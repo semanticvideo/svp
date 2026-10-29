@@ -28,6 +28,9 @@
 //       One session process (session_process.hpp).
 //   worker verify-runtime --runtime-dir <dir> [--expect b3:<hex>]
 //       Verifies a runtime directory against its manifest; prints its id.
+//   worker records --root <dir> --address <ip> [--port <n>] [--join-port <n>]
+//       Prints the Bonjour records this worker advertises as peers-file lines
+//       (see Worker_Fleet_Setup.md, "Networks without multicast"); read only.
 
 #include "svp/exec/worker/worker_agent.hpp"
 
@@ -83,11 +86,13 @@ struct WorkerCliOptions {
   std::string join_token;
   bool dry_run = false;
   std::string dry_run_dir;
+  std::string address;
 
   CLI::App* worker = nullptr;
   CLI::App* serve = nullptr;
   CLI::App* verify_runtime = nullptr;
   CLI::App* install = nullptr;
+  CLI::App* records = nullptr;
 };
 
 void register_workers_cli(CLI::App& app, WorkersCliOptions& workers, WorkerCliOptions& worker);
@@ -111,6 +116,7 @@ int run_worker_serve(const WorkerCliOptions& options);
 int run_worker_session(const WorkerCliOptions& options);
 int run_worker_verify_runtime(const WorkerCliOptions& options);
 int run_worker_install(const WorkerCliOptions& options);
+int run_worker_records(const WorkerCliOptions& options);
 
 // A token argument, or one line from stdin when it is "-" (keeps the token
 // out of the shell history and the process list).

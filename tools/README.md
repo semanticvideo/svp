@@ -285,7 +285,12 @@ svp-builder workers fleet token --coordinator     # the fleet secret, for anothe
 svp-builder workers fleet join -                  # on another coordinator: paste that token
 svp-builder workers fleet pair [--models ...]     # pair, supply, and calibrate every joinable worker
 svp-builder worker install --join -               # on a new worker Mac: paste a worker token
+svp-builder worker records --root <root> --address <ip>  # on a worker: the lines for a peers file
 ```
+
+`worker records` prints, as the worker's user, what the service at `--root` advertises on Bonjour, one
+[peers-file](../docs/macos/Worker_Fleet_Setup.md#networks-without-multicast) line per record, led by
+`--address`. It writes nothing and prints no key. Pass the `--port` and `--join-port` the service runs with.
 
 `worker install --join` runs on the new Mac itself; its administrator
 password is asked once, by `sudo`, to install the LaunchDaemon with the

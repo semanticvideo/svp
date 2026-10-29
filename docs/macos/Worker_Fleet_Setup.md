@@ -203,6 +203,14 @@ fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
   `workers list` shows) or `worker=` (a worker id, once the coordinator knows
   it). Fleet joins use the lines with `fleet=` and `join=` the worker
   advertises on its join port (7462).
+- On each worker, run `svp-builder worker records --root <worker root>
+  --address <ip>` as the worker's user (with the `--port` and `--join-port`
+  the service runs with) and copy its lines into the file. It prints the
+  records the worker advertises: its `worker=` line and, for a joinable worker,
+  its join line. The `join=` value changes from `token.…` to `member` once the
+  worker is paired, so print the lines again after pairing. A coordinator that
+  paired by `workers pair` and has no worker id yet needs a `pairing=` line
+  instead, with the id from `workers list`.
 - The address is only where to try. The pairing key still decides whether the
   Mac there is the worker; one that does not hold it fails the TLS handshake.
 - The file is read when the command starts, so a mistake stops it before any

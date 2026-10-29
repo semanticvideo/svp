@@ -116,6 +116,19 @@ void register_workers_cli(CLI::App& app, WorkersCliOptions& workers, WorkerCliOp
                            "the sudo command instead of running it");
   worker.install->add_option("--dry-run-dir", worker.dry_run_dir,
                              "Where --dry-run stages (default: a new temporary directory)");
+  worker.records = worker.worker->add_subcommand(
+      "records",
+      "Print the Bonjour records this worker advertises, one peers-file line each (read only)");
+  worker.records->add_option("--root", worker.root, "Worker root directory")->required();
+  worker.records
+      ->add_option("--address", worker.address, "This Mac's IP address, first on each line")
+      ->required();
+  worker.records->add_option("--port", worker.port,
+                             "TCP port for sessions, as given to `worker serve`")
+      ->capture_default_str();
+  worker.records->add_option("--join-port", worker.join_port,
+                             "TCP port for fleet joins, as given to `worker serve`")
+      ->capture_default_str();
 }
 
 std::string read_token_argument(const std::string& argument) {
@@ -147,6 +160,7 @@ std::optional<int> run_workers_cli(const WorkersCliOptions& workers,
     if (worker.serve && *worker.serve) return run_worker_serve(worker);
     if (worker.verify_runtime && *worker.verify_runtime) return run_worker_verify_runtime(worker);
     if (worker.install && *worker.install) return run_worker_install(worker);
+    if (worker.records && *worker.records) return run_worker_records(worker);
     if (worker.worker && *worker.worker) {
       if (worker.serve_fd < 0) {
         std::cerr << "svp-builder worker: use `worker serve`, `worker verify-runtime`, or "

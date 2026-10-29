@@ -14,9 +14,9 @@ constexpr std::string_view kWorkerIdRecordName = "worker-id";
 
 }  // namespace
 
-std::string load_or_create_worker_id(const WorkerLayout& layout) {
-  const PairingDirectory directory(layout.root);
-  if (const std::optional<std::string> bytes = directory.read(kWorkerIdRecordName)) {
+std::optional<std::string> load_worker_id(const WorkerLayout& layout) {
+  if (const std::optional<std::string> bytes =
+          PairingDirectory(layout.root).read(kWorkerIdRecordName)) {
     try {
       const nlohmann::json body = decode_canonical_json(*bytes);
       const std::string id = detail::required_string(body, "worker_id", "worker_id_record");
@@ -25,9 +25,17 @@ std::string load_or_create_worker_id(const WorkerLayout& layout) {
         return id;
       }
     } catch (const std::exception&) {
-      // Replaced below.
+      // Treated as none.
     }
   }
+  return std::nullopt;
+}
+
+std::string load_or_create_worker_id(const WorkerLayout& layout) {
+  if (const std::optional<std::string> id = load_worker_id(layout)) {
+    return *id;
+  }
+  const PairingDirectory directory(layout.root);
   const std::string id = random_fleet_identifier(kWorkerIdPrefix);
   directory.write(kWorkerIdRecordName,
                   encode_canonical_json(nlohmann::json{{"schema", std::string(kWorkerIdSchema)},
