@@ -693,6 +693,9 @@ Coordinators find workers with Bonjour (mDNS, UDP 5353). Each worker listens
 on TCP 7461 for builds and TCP 7462 for fleet joins, all TLS with pre-shared
 keys. To open a firewall or change the ports, see
 [Network and firewalls](docs/macos/Worker_Fleet_Setup.md#network-and-firewalls).
+Without multicast between the Macs, a coordinator can read worker addresses from a
+file instead; see
+[Networks without multicast](docs/macos/Worker_Fleet_Setup.md#networks-without-multicast).
 
 ## Create and Use SVPI Sidecars
 

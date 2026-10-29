@@ -39,7 +39,9 @@ struct AdvertisedService {
 // Every kWorkerServiceType service whose TXT record has `key`=`value`, however
 // many: browsing ends once policy.discovery_settle passes without a new one,
 // or at policy.discovery_timeout. Unlike RemoteConnector, nothing is resolved
-// or connected. Throws RemoteTransportError(worker_not_found) when browsing
+// or connected. With a peers file in use (static_peers.hpp) the file's
+// lines that carry `key`=`value` are returned instead, and nothing is
+// browsed. Throws RemoteTransportError(worker_not_found) when browsing
 // fails.
 [[nodiscard]] std::vector<AdvertisedService> browse_advertised_services(
     std::string_view key, std::string_view value, const RoutePolicy& policy = {});
@@ -50,7 +52,9 @@ struct RemoteConnection {
 };
 
 // The coordinator side of the transport (plan §3.4): finds a worker by
-// pairing id through Bonjour, never by host name or address; resolves the
+// pairing id through Bonjour, never by host name or address (unless a peers
+// file is in use, static_peers.hpp: its lines then stand in for the Bonjour
+// records, and no Bonjour call is made); resolves the
 // service to its addresses on every interface it answered on; measures every
 // route at once with an authenticated throughput probe (route_policy.hpp);
 // and opens the session connection on the route RoutePolicy prefers. Dialing

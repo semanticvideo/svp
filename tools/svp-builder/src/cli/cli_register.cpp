@@ -3,6 +3,10 @@
 #include "distributed_cli.hpp"
 #include "resize/resize_geometry.hpp"
 
+#if defined(__APPLE__)
+#include "svp/exec/remote/static_peers.hpp"
+#endif
+
 #include <limits>
 #include <string>
 
@@ -494,5 +498,18 @@ void register_cli(CLI::App& app, CliContext& context) {
 
 #if defined(__APPLE__)
   svp::builder::workers::register_workers_cli(app, context.workers_opts, context.worker_opts);
+  // Read now, so a mistake in the file stops the run before any command.
+  app.add_option_function<std::string>(
+         "--peers-file",
+         [](const std::string& path) {
+           try {
+             svp::exec::remote::set_peers_file(path);
+           } catch (const std::exception& error) {
+             throw CLI::ValidationError("--peers-file", error.what());
+           }
+         },
+         "Find workers in this file instead of with Bonjour, for networks without "
+         "multicast (see Worker Fleet Setup). Give it before the command")
+      ->envname("SVP_PEERS_FILE");
 #endif
 }

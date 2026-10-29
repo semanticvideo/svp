@@ -34,6 +34,9 @@ struct ResolvedAddress {
   std::string text;
 };
 
+// "<numeric host> port <port>" for reports; "?" when it cannot be printed.
+[[nodiscard]] std::string numeric_text(const sockaddr_storage& address);
+
 // Resolves every request concurrently with dns_sd (SRV, then A and AAAA on
 // the same interface). A request is settled once it has both an IPv4 and an
 // IPv6 answer, or `settle` after its first address, or on error. Returns

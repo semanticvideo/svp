@@ -95,8 +95,8 @@ void print_row(const Row& row, const CoordinatorContext& context, bool detailed)
     return;
   }
   const WorkerHelloAck& ack = *row.reach.ack;
-  std::cout << "reachable via " << row.reach.route->route.interface_name << " ("
-            << svp::exec::remote::route_medium_name(row.reach.route->route.medium) << ")  macOS "
+  std::cout << "reachable via "
+            << svp::exec::remote::describe_route(row.reach.route->route) << "  macOS "
             << ack.host.os.product_version << " (" << ack.host.os.build << ")  "
             << ack.host.logical_cpus << " cpus  " << format_bytes(ack.host.physical_memory_bytes)
             << "  runtime " << (ack.runtime_present ? "current" : "missing") << "\n";

@@ -272,6 +272,10 @@ create-batch` with `--coordinators`) waits for that worker to answer on the
 new runtime before its next session (bounded by the time the switch can take
 for that runtime's size), instead of dropping a worker that is restarting.
 
+Without multicast, `svp-builder --peers-file <path>` finds workers in a file
+instead of with Bonjour; see
+[Networks without multicast](../docs/macos/Worker_Fleet_Setup.md#networks-without-multicast).
+
 Fleets pair new Macs without SSH and without a coordinator key on them:
 
 ```

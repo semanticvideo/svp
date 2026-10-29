@@ -195,9 +195,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
     {
       const std::unique_ptr<WorkerConnection> connection =
           connect_within_window(outcome.record.key, cancellation);
-      route = connection->connection.route.route.interface_name + " (" +
-              std::string(remote::route_medium_name(connection->connection.route.route.medium)) +
-              ")";
+      route = remote::describe_route(connection->connection.route.route);
       WorkerSessionClient client(*connection->reader, *connection->writer);
       // A worker that accepted HELLO may hold this build's source, also
       // when a transfer failed part way; one that refused holds nothing.

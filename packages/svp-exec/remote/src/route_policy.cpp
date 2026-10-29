@@ -41,6 +41,20 @@ std::string_view route_medium_name(RouteMedium medium) noexcept {
   return "unknown";
 }
 
+std::string describe_route(const RouteCandidate& route) {
+  if (!route.static_peer) {
+    return route.interface_name + " (" + std::string(route_medium_name(route.medium)) + ")";
+  }
+  // address is "<host> port <port>" (numeric_text).
+  const std::size_t split = route.address.find(" port ");
+  if (split == std::string::npos) {
+    return route.address + " (static)";
+  }
+  const std::string host = route.address.substr(0, split);
+  return (host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" +
+         route.address.substr(split + 6) + " (static)";
+}
+
 void validate_route_policy(const RoutePolicy& policy) {
   std::set<RouteMedium> seen;
   for (const auto& tier : policy.tiers) {

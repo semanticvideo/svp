@@ -142,7 +142,7 @@ must be moved once to the `current` layout (repoint the plist to
 - Coordinators find workers with Bonjour: mDNS on UDP 5353 (multicast
   224.0.0.251 and ff02::fb). Macs on different subnets or VLANs need mDNS
   allowed or reflected between them. A network that carries no multicast
-  between the Macs is not supported.
+  between the Macs needs a [peers file](#networks-without-multicast).
 - Each worker service listens on two TCP ports:
   - **7461:** builds. Every coordinator's sessions and route measurements.
   - **7462:** fleet joins. Only on Macs installed with `worker install
@@ -175,6 +175,45 @@ Updates keep the plist, so the ports stay. Installing the worker again writes
 a new plist without them. `0` lets macOS choose a free port each time the
 service starts. If a port is taken, the service logs why in `agent.log` and
 launchd starts it again.
+
+## Networks without multicast
+
+Give the coordinator a peers file and it reads its workers' addresses from the
+file, making no Bonjour call. Workers need nothing. Put `--peers-file <path>`
+(or the environment variable `SVP_PEERS_FILE`) before the command:
+
+```bash
+svp-builder --peers-file ~/svp-peers workers list
+```
+
+One worker per line; `#` starts a comment:
+
+```
+# <ip address> [port=<n>] pairing=<id> | worker=<id> [<key>=<value> ...]
+192.168.50.12 port=7461 pairing=cp_ab12
+192.168.50.13 worker=wk_9f
+fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
+```
+
+- The address is an IPv4 or IPv6 literal (host names are not looked up); the
+  port is 7461 unless given.
+- The `key=value` entries are those of the worker's Bonjour record
+  (`pairing`, `worker`, `fleet`, `join`), and a line is matched as the record
+  would be. A line must name its worker with `pairing=` (a pairing id, as
+  `workers list` shows) or `worker=` (a worker id, once the coordinator knows
+  it). Fleet joins use the lines with `fleet=` and `join=` the worker
+  advertises on its join port (7462).
+- The address is only where to try. The pairing key still decides whether the
+  Mac there is the worker; one that does not hold it fails the TLS handshake.
+- The file is read when the command starts, so a mistake stops it before any
+  work, and again at every connection, so a change applies without a restart.
+  A line that does not parse, or a file that is missing or unreadable, fails
+  with its line number; it never falls back to Bonjour. Replace the file
+  atomically (write a new one, then rename it over the old).
+- With `SVP_PEERS_FILE` set in a shell, every `svp-builder` command needs the
+  file, including `worker serve`.
+- A route from a peers file has no interface, so it ranks with wired routes
+  (loopback addresses rank first); Wi-Fi is not demoted.
 
 ## Local network access
 
