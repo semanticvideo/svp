@@ -12,6 +12,8 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace svp::exec::remote {
 namespace {
@@ -92,8 +94,10 @@ StaticPeer parse_line(std::string_view source, std::size_t line,
   if (!parse_address(words.front(), port, peer.address)) {
     fail("`" + words.front() + "` is not an IPv4 or IPv6 address (host names are not looked up)");
   }
-  if (!peer.txt.contains("pairing") && !peer.txt.contains("worker")) {
-    fail("name the worker (worker=<id> or pairing=<id>)");
+  // An address line is the address alone, and perhaps its port; anything else
+  // must name the worker, so that a mistyped key is not taken for an address.
+  if (!peer.txt.empty() && !peer.txt.contains("pairing") && !peer.txt.contains("worker")) {
+    fail("name the worker (worker=<id> or pairing=<id>), or give the address alone");
   }
   return peer;
 }

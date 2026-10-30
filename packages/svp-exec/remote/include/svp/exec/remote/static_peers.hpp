@@ -21,9 +21,14 @@ namespace svp::exec::remote {
 // multicast".
 //
 //   <ip address> [port=<n>] pairing=<id> | worker=<id> [<key>=<value> ...]
+//   <ip address> [port=<n>]
 //
-// The key=value entries are the TXT entries the worker's Bonjour record
-// carries, and a line is matched as that record would be.
+// The key=value entries of a record line are the TXT entries the worker's
+// Bonjour record carries, and a line is matched as that record would be. An
+// address line (the address and perhaps a port) names nobody: "a paired
+// worker may be here". Connections to a paired worker try it when no record
+// line answers, and the coordinator remembers which pairing answered at which
+// address (RemoteConnectorOptions::addresses); fleet joins ignore it.
 
 // A worker service listens here unless told otherwise (worker_agent.hpp).
 inline constexpr std::uint16_t kDefaultStaticPeerPort = 7461;
@@ -33,6 +38,10 @@ struct StaticPeer {
   std::map<std::string, std::string> txt;
   // 1-based line in the file.
   std::size_t line = 0;
+
+  // A record line names its worker (a pairing or worker entry); an address
+  // line carries nothing but its address.
+  [[nodiscard]] bool is_address_line() const { return txt.empty(); }
 };
 
 // Throws RemoteTransportError(invalid_configuration) naming the line and the

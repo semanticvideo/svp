@@ -69,6 +69,8 @@ struct RouteProbe {
   // Failed because its handshake did not finish in time, as a sleeping
   // worker's does (RoutePolicy wake_window).
   bool handshake_timed_out = false;
+  // Failed in the TLS handshake: the peer does not hold the pairing secret.
+  bool failed_in_tls = false;
 
   // The slower direction: what a route sustains for transfers both ways.
   [[nodiscard]] double throughput() const;

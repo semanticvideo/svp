@@ -190,18 +190,20 @@ One worker per line; `#` starts a comment:
 
 ```
 # <ip address> [port=<n>] pairing=<id> | worker=<id> [<key>=<value> ...]
+# <ip address> [port=<n>]
 192.168.50.12 port=7461 pairing=cp_ab12
 192.168.50.13 worker=wk_9f
 fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
+192.168.50.14
 ```
 
 - The address is an IPv4 or IPv6 literal (host names are not looked up); the
   port is 7461 unless given.
 - The `key=value` entries are those of the worker's Bonjour record
   (`pairing`, `worker`, `fleet`, `join`), and a line is matched as the record
-  would be. A line must name its worker with `pairing=` (a pairing id, as
-  `workers list` shows) or `worker=` (a worker id, once the coordinator knows
-  it). Fleet joins use the lines with `fleet=` and `join=` the worker
+  would be. A record line must name its worker with `pairing=` (a pairing id,
+  as `workers list` shows) or `worker=` (a worker id, once the coordinator
+  knows it). Fleet joins use the lines with `fleet=` and `join=` the worker
   advertises on its join port (7462).
 - On each worker, run `svp-builder worker records --root <worker root>
   --address <ip>` as the worker's user (with the `--port` and `--join-port`
@@ -211,6 +213,21 @@ fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
   worker is paired, so print the lines again after pairing. A coordinator that
   paired by `workers pair` and has no worker id yet needs a `pairing=` line
   instead, with the id from `workers list`.
+- A line with an address and nothing else (an address line) means "a paired
+  worker may be here", for Macs that are listed by address alone, such as ones
+  that follow DHCP. Fleet joins ignore address lines.
+- To reach a worker, the coordinator tries at once the record lines that name
+  it and the address where it last answered. Only when none of them
+  authenticates (or the first attempt times out) does it try the other address
+  lines, the ones no other worker answered at first. It remembers the address
+  that answered in a file of its own beside the pairings
+  (`PeerAddresses/<pairing id>.json`), so a connection is normally one
+  handshake. With nothing remembered yet, as after pairing, every address line
+  is tried once.
+- A peer at an address line that fails the handshake is not the worker, so the
+  connection fails with `no_route` and can be retried, for instance while the
+  worker restarts. A record line that fails the handshake still fails with
+  `authentication_failed`.
 - The address is only where to try. The pairing key still decides whether the
   Mac there is the worker; one that does not hold it fails the TLS handshake.
 - The file is read when the command starts, so a mistake stops it before any

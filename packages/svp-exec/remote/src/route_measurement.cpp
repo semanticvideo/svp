@@ -90,6 +90,7 @@ void run_probe(ProbeSlot& slot, Clock::time_point handshake_deadline, std::uint6
       slot.finished = true;
       slot.probe.state = RouteProbeState::failed;
       slot.tls_failure = stream.failed_in_tls();
+      slot.probe.failed_in_tls = slot.tls_failure;
       slot.probe.handshake_timed_out = !ready && stream.failure().empty();
       slot.probe.failure = ready                      ? "peer negotiated an unexpected TLS session"
                            : stream.failure().empty() ? "handshake timed out"

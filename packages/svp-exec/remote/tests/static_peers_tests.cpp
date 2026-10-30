@@ -15,11 +15,16 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -150,7 +155,6 @@ void test_parser_refuses_malformed_lines_with_their_number() {
   expect_parse_error("# c\n\n10.0.0.1 worker=w port=1 port=2\n", "3", "port");
   expect_parse_error("10.0.0.1 worker=a worker=b\n", "1", "given twice");
   expect_parse_error("10.0.0.1 worker=\n", "1", "key=value");
-  expect_parse_error("10.0.0.1\n", "1", "name the worker");
   expect_parse_error("10.0.0.1 port=7461 fleet=f\n", "1", "name the worker");
   expect_parse_error("worker=w 10.0.0.1\n", "1", "key=value");
   expect_parse_error("worker-3.example.net worker=w\n", "1", "not an IPv4 or IPv6 address");
@@ -324,6 +328,303 @@ void test_the_file_is_read_again_for_each_connect() {
          "failed at once instead of browsing");
 }
 
+// The memory a coordinator keeps for address lines, which the worker library
+// backs with the pairing records (WorkerIdBook).
+struct AddressMemory {
+  std::mutex mutex;
+  std::string last;
+  std::set<std::string> others;
+  std::vector<std::string> learned;
+
+  void attach(RemoteConnectorOptions& options) {
+    options.addresses.last = [this] {
+      const std::lock_guard lock(mutex);
+      return last;
+    };
+    options.addresses.others = [this] {
+      const std::lock_guard lock(mutex);
+      return others;
+    };
+    options.addresses.learned = [this](const std::string& address) {
+      const std::lock_guard lock(mutex);
+      learned.push_back(address);
+      last = address;
+    };
+  }
+  [[nodiscard]] std::vector<std::string> learned_so_far() {
+    const std::lock_guard lock(mutex);
+    return learned;
+  }
+};
+
+RemoteConnectorOptions remembering(const PairingKey& key, AddressMemory& memory) {
+  RemoteConnectorOptions options{.pairing = key};
+  memory.attach(options);
+  return options;
+}
+
+std::string address_line(std::uint16_t port) {
+  return "127.0.0.1 port=" + std::to_string(port) + "\n";
+}
+
+// What RouteCandidate::address (and so the memory) holds for a loopback port.
+std::string address_text(std::uint16_t port) {
+  return "127.0.0.1 port " + std::to_string(port);
+}
+
+// Every handshake a listener has seen, whatever came of it.
+std::size_t handshakes(const RemoteListener& listener) {
+  return listener.handshakes_rejected() + listener.route_probes_served() +
+         listener.sessions_started();
+}
+
+// Listeners count a connection when its handshake ends, a moment after the
+// coordinator is done with it.
+void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(700)); }
+
+void test_parser_accepts_address_lines() {
+  const std::vector<StaticPeer> peers =
+      parse_static_peers("10.0.0.9\n10.0.0.10 port=7500 # a comment\nfe80::2%lo0\n"
+                         "10.0.0.11 worker=wk_1\n",
+                         "peers");
+  expect(peers.size() == 4, "four lines");
+  expect(peers[0].is_address_line() && peers[0].txt.empty(), "an address alone");
+  const auto& v4 = reinterpret_cast<const sockaddr_in&>(peers[1].address);
+  expect(peers[1].is_address_line() && ntohs(v4.sin_port) == 7500, "an address and a port");
+  expect(peers[2].is_address_line(), "an IPv6 address line");
+  expect(!peers[3].is_address_line(), "a record line names its worker");
+  // Anything else on the line must name the worker: no silent typos.
+  expect_parse_error("10.0.0.1 pairin=cp_1\n", "1", "name the worker");
+  expect_parse_error("10.0.0.1 port=7461 fleet=f\n", "1", "or give the address alone");
+  expect_parse_error("10.0.0.1 port=0\n", "1", "port");
+  expect_parse_error("worker-3.example.net\n", "1", "not an IPv4 or IPv6 address");
+}
+
+void test_joins_ignore_address_lines() {
+  PeersFile peers;
+  peers.write("10.0.0.1\n"
+              "10.0.0.5 port=7462 pairing=jn_a fleet=fl_1 join=token.x\n"
+              "10.0.0.2 port=7462\n");
+  peers.use();
+  const std::vector<AdvertisedService> services = browse_advertised_services("fleet", "fl_1");
+  expect(services.size() == 1 && services[0].txt.at("pairing") == "jn_a",
+         "only the record line is a join");
+  expect(browse_advertised_services("pairing", "").empty(), "an address line has no entries");
+}
+
+void test_address_lines_find_the_worker_and_it_is_remembered() {
+  const PairingKey key = pairing::random_pairing("svp-addr-learn");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  RemoteListener decoy_a(quiet_options(pairing::random_pairing("svp-addr-decoy-a")), echo_frames);
+  RemoteListener decoy_b(quiet_options(pairing::random_pairing("svp-addr-decoy-b")), echo_frames);
+  worker.start();
+  decoy_a.start();
+  decoy_b.start();
+  PeersFile peers;
+  peers.write(address_line(decoy_a.port()) + address_line(worker.port()) +
+              address_line(decoy_b.port()));
+  peers.use();
+
+  AddressMemory memory;
+  RemoteConnector connector(remembering(key, memory));
+  RemoteConnection first = connector.connect();
+  expect_equal(first.route.service_name, "peers file line 2",
+               "the address line the worker answered at");
+  expect(first.route.route.address == address_text(worker.port()),
+         "the route is the worker's address");
+  expect(memory.learned_so_far() == std::vector<std::string>{address_text(worker.port())},
+         "the address was learned");
+  first.stream->cancel();
+
+  // From now on the worker is tried alone: the decoys see nothing.
+  settle();
+  const std::size_t decoys_before = handshakes(decoy_a) + handshakes(decoy_b);
+  const std::size_t probes_before = worker.route_probes_served();
+  RemoteConnection second = connector.connect();
+  second.stream->cancel();
+  settle();
+  expect(handshakes(decoy_a) + handshakes(decoy_b) == decoys_before,
+         "a connect with a known address handshakes with no other peer");
+  expect(worker.route_probes_served() == probes_before + 1 && second.route.probes.size() == 1,
+         "one route probe on the worker, one handshake per connect");
+  expect(memory.learned_so_far().size() == 1, "an address that did not change is not learned again");
+}
+
+void test_a_stale_address_is_corrected() {
+  const PairingKey key = pairing::random_pairing("svp-addr-stale");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  RemoteListener decoy(quiet_options(pairing::random_pairing("svp-addr-moved")), echo_frames);
+  RemoteListener outsider(quiet_options(pairing::random_pairing("svp-addr-outside")), echo_frames);
+  worker.start();
+  decoy.start();
+  outsider.start();
+  PeersFile peers;
+  peers.write(address_line(decoy.port()) + address_line(worker.port()));
+  peers.use();
+
+  // The worker moved: its remembered address is now another Mac's.
+  AddressMemory memory;
+  memory.last = address_text(decoy.port());
+  RemoteConnector connector(remembering(key, memory));
+  RemoteConnection connection = connector.connect();
+  expect_equal(connection.route.service_name, "peers file line 2", "found at its new address");
+  expect(memory.learned_so_far() == std::vector<std::string>{address_text(worker.port())},
+         "the new address replaced the stale one");
+  connection.stream->cancel();
+
+  // An address that is not in the file is never dialed, remembered or not.
+  memory.last = address_text(outsider.port());
+  memory.learned.clear();
+  RemoteConnection again = connector.connect();
+  again.stream->cancel();
+  settle();
+  expect(handshakes(outsider) == 0, "a remembered address outside the file is not dialed");
+  expect(memory.learned_so_far() == std::vector<std::string>{address_text(worker.port())},
+         "and is replaced by the address that answered");
+}
+
+void test_a_restarting_worker_is_retryable_not_refused() {
+  const PairingKey key = pairing::random_pairing("svp-addr-restart");
+  RemoteListener decoy(quiet_options(pairing::random_pairing("svp-addr-bystander")), echo_frames);
+  decoy.start();
+  const std::uint16_t worker_port = free_tcp_port();  // the worker is not up yet
+  PeersFile peers;
+  peers.write(address_line(decoy.port()) + address_line(worker_port));
+  peers.use();
+
+  AddressMemory memory;
+  RemoteConnector connector(remembering(key, memory));
+  // The decoy fails the TLS handshake. That is some other Mac, not a worker
+  // that does not hold the secret, so the build may retry.
+  expect_remote_error(RemoteErrorCode::no_route, [&] { (void)connector.connect(); },
+                      "worker down, another peer refuses TLS");
+  expect(memory.learned_so_far().empty(), "nothing learned from a failure");
+
+  RemoteListenerOptions restarted = quiet_options(key);
+  restarted.port = worker_port;
+  RemoteListener worker(std::move(restarted), echo_frames);
+  worker.start();
+  RemoteConnection connection = connector.connect();
+  expect_equal(connection.route.service_name, "peers file line 2",
+               "the retry finds the restarted worker");
+  connection.stream->cancel();
+
+  // A record line that names the worker keeps the permanent answer.
+  peers.write(loopback_line(decoy.port(), "pairing=" + key.pairing_id));
+  expect_remote_error(RemoteErrorCode::authentication_failed, [&] { (void)connector.connect(); },
+                      "a line that names the worker, answered by another secret");
+}
+
+void test_record_lines_come_first_and_other_claims_last() {
+  const PairingKey key = pairing::random_pairing("svp-addr-order");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  RemoteListener decoy(quiet_options(pairing::random_pairing("svp-addr-claimed")), echo_frames);
+  worker.start();
+  decoy.start();
+  PeersFile peers;
+  // A record line that names the worker answers before any address line is
+  // dialed, so the decoy on the line above it is never handshaken with.
+  peers.write(address_line(decoy.port()) +
+              loopback_line(worker.port(), "pairing=" + key.pairing_id));
+  peers.use();
+  AddressMemory memory;
+  RemoteConnector connector(remembering(key, memory));
+  RemoteConnection by_record = connector.connect();
+  expect_equal(by_record.route.service_name, "peers file line 2",
+               "the record line answered");
+  by_record.stream->cancel();
+
+  // Without a record line, the address another pairing answered at comes last.
+  peers.write(address_line(decoy.port()) + address_line(worker.port()));
+  memory.last.clear();
+  memory.learned.clear();
+  memory.others = {address_text(decoy.port())};
+  RemoteConnection by_address = connector.connect();
+  expect_equal(by_address.route.service_name, "peers file line 2",
+               "the unclaimed address line answered");
+  by_address.stream->cancel();
+  settle();
+  expect(handshakes(decoy) == 0, "the claimed address was never tried");
+}
+
+void test_a_dead_line_is_skipped_when_the_remembered_address_wins() {
+  const PairingKey key = pairing::random_pairing("svp-addr-dead");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  worker.start();
+  PeersFile peers;
+  peers.write(address_line(free_tcp_port()) + address_line(worker.port()));  // nothing listens first
+  peers.use();
+  AddressMemory memory;
+  memory.last = address_text(worker.port());
+  RemoteConnector connector(remembering(key, memory));
+  RemoteConnection connection = connector.connect();
+  expect(connection.route.probes.size() == 1, "only the remembered address was measured");
+  expect(memory.learned_so_far().empty(), "it already was the remembered address");
+}
+
+// A TCP port that accepts connections and never answers, as a vacant address
+// that drops packets does.
+struct SilentAcceptor {
+  int descriptor = ::socket(AF_INET, SOCK_STREAM, 0);
+  std::uint16_t port = 0;
+
+  SilentAcceptor() {
+    sockaddr_in address{};
+    address.sin_len = sizeof(address);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    if (::bind(descriptor, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+        ::listen(descriptor, 16) != 0 ||
+        ::getsockname(descriptor, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+      throw std::runtime_error("cannot listen on a loopback port");
+    }
+    port = ntohs(address.sin_port);
+  }
+  ~SilentAcceptor() { ::close(descriptor); }
+  SilentAcceptor(const SilentAcceptor&) = delete;
+  SilentAcceptor& operator=(const SilentAcceptor&) = delete;
+};
+
+void test_a_vacant_remembered_address_does_not_hold_up_the_search() {
+  const PairingKey key = pairing::random_pairing("svp-addr-vacant");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  worker.start();
+  const SilentAcceptor vacant;
+  PeersFile peers;
+  peers.write(address_line(vacant.port) + address_line(worker.port()));
+  peers.use();
+
+  AddressMemory memory;
+  memory.last = address_text(vacant.port);  // where the worker used to be
+  RemoteConnectorOptions options = remembering(key, memory);
+  options.transport.handshake_timeout = std::chrono::seconds(1);
+  options.routes.wake_window = std::chrono::seconds(30);
+  const auto started = std::chrono::steady_clock::now();
+  RemoteConnector connector(options);
+  RemoteConnection connection = connector.connect();
+  expect(std::chrono::steady_clock::now() - started < std::chrono::seconds(10),
+         "the other lines were tried after one handshake timeout, not after the wake window");
+  expect(memory.learned_so_far() == std::vector<std::string>{address_text(worker.port())},
+         "and the new address was learned");
+}
+
+void test_an_ipv6_address_line_connects() {
+  const PairingKey key = pairing::random_pairing("svp-addr-v6");
+  RemoteListener worker(quiet_options(key), echo_frames);
+  worker.start();
+  PeersFile peers;
+  peers.write("::1 port=" + std::to_string(worker.port()) + "\n");
+  peers.use();
+  AddressMemory memory;
+  RemoteConnector connector(remembering(key, memory));
+  RemoteConnection connection = connector.connect();
+  expect(connection.route.route.medium == RouteMedium::loopback, "::1 is a loopback route");
+  expect(memory.learned_so_far() == std::vector<std::string>{"::1 port " +
+                                                             std::to_string(worker.port())},
+         "the IPv6 address is learned as it prints");
+}
+
 }  // namespace
 
 int main() {
@@ -343,5 +644,19 @@ int main() {
           {"the secret still decides who is the worker",
            test_the_secret_still_decides_who_is_the_worker},
           {"the file is read again for each connect", test_the_file_is_read_again_for_each_connect},
+          {"parser accepts address lines", test_parser_accepts_address_lines},
+          {"joins ignore address lines", test_joins_ignore_address_lines},
+          {"address lines find the worker and it is remembered",
+           test_address_lines_find_the_worker_and_it_is_remembered},
+          {"a stale address is corrected", test_a_stale_address_is_corrected},
+          {"a restarting worker is retryable, not refused",
+           test_a_restarting_worker_is_retryable_not_refused},
+          {"record lines come first and other claims last",
+           test_record_lines_come_first_and_other_claims_last},
+          {"a dead line is skipped when the remembered address wins",
+           test_a_dead_line_is_skipped_when_the_remembered_address_wins},
+          {"a vacant remembered address does not hold up the search",
+           test_a_vacant_remembered_address_does_not_hold_up_the_search},
+          {"an IPv6 address line connects", test_an_ipv6_address_line_connects},
       });
 }
