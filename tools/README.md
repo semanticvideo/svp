@@ -374,10 +374,14 @@ size times the number of workers. The stage completes once every worker's
 supply has ended, and fails when none was supplied or the build was
 cancelled. With `--max-workers` (below), the total counts the workers
 started: a worker that replaces one not ready adds its share when it starts
-(the total grows), and pairings never started are not counted. A
-replacement that starts after the stage has closed is not reported. The
-stage appears only in a distributed build with paired workers to supply,
-and carries counts only, never a worker's name or address.
+(the total grows, so the percentage done can drop), and pairings never
+started are not counted. Until `n` workers have been supplied, the stage
+stays open while a replacement may still start; once `n` have been, it
+closes when the last supply ends, as without a cap. A replacement that
+starts after the stage has closed (one taking the place of a supplied
+worker that later turned out not to be ready) is not reported. The stage
+appears only in a distributed build with paired workers to supply, and
+carries counts only, never a worker's name or address.
 
 `--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
 build supplies and uses. Workers are prepared in pairing id order, at most

@@ -46,7 +46,8 @@ WorkerSupplyProgress::WorkerSupplyProgress(BuildProgressSink& sink,
       settled_(workers, 0),
       begun_(workers, false),
       ended_(workers, false),
-      begun_count_(std::min(expected, workers)) {
+      expected_(std::min(expected, workers)),
+      begun_count_(expected_) {
   // Counted here, before any worker's thread can report.
   std::fill_n(begun_.begin(), begun_count_, true);
   if (!hooks_.cancelled) {
@@ -102,7 +103,18 @@ void WorkerSupplyProgress::supply_ended(std::size_t worker, bool supplied) {
     ++supplied_count_;
   }
   emit_progress_locked(false);
+  close_if_done_locked();
+}
+
+void WorkerSupplyProgress::close_if_done_locked() {
   if (ended_count_ < begun_count_) {
+    return;
+  }
+  // Under a cap, a worker that was not supplied may still be replaced: wait
+  // for that replacement to begin, unless the workers counted from the
+  // start were all supplied (the cap is met; the stage closes at the last
+  // supply's end, as without a cap) or none will begin.
+  if (expected_ < settled_.size() && supplied_count_ < expected_ && !no_more_workers_) {
     return;
   }
   const std::string summary = std::to_string(supplied_count_) + " of " +
@@ -119,6 +131,15 @@ void WorkerSupplyProgress::supply_ended(std::size_t worker, bool supplied) {
   } else {
     close_locked(make_stage_completed(ProgressStageId::worker_supply, summary));
   }
+}
+
+void WorkerSupplyProgress::no_more_workers() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!open_locked()) {
+    return;
+  }
+  no_more_workers_ = true;
+  close_if_done_locked();
 }
 
 void WorkerSupplyProgress::abandon(const std::string& why) {

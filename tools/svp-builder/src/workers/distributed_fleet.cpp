@@ -500,17 +500,18 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   // The workers' copies are reported as the worker_supply stage, which
   // closes when the supply of the last worker started has ended. Under
   // --max-workers it counts the workers tried first; a replacement adds its
-  // share when it starts, and a pairing never started is not counted.
+  // share when it starts, and a pairing never started is not counted. While
+  // fewer than N of the workers tried were supplied, it also waits until
+  // the fill has returned, since a replacement may still begin; once N
+  // were, it closes at the last supply's end, as without a cap.
   if (work.progress_sink && !records.empty()) {
     std::uint64_t bytes_per_worker = 0;
     for (const BlobSource& blob : supplies->blobs) {
       bytes_per_worker += blob.ref.bytes;
     }
-    const std::size_t tried_first = options_.max_workers > 0
-                                        ? std::min(options_.max_workers, records.size())
-                                        : records.size();
     supply_progress.emplace(
-        *work.progress_sink, bytes_per_worker, records.size(), tried_first,
+        *work.progress_sink, bytes_per_worker, records.size(),
+        workers_started_first(records.size(), options_.max_workers),
         WorkerSupplyProgress::Hooks{.cancelled = [&cancellation] {
           return cancellation.requested();
         }});
@@ -527,6 +528,21 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   std::future<PreparedWorkers> pending;
   try {
     pending = std::async(std::launch::async, [&] {
+      // However the fill returns, no worker begins after it: a stage still
+      // waiting for a replacement closes then.
+      struct NoMoreWorkersOnExit {
+        WorkerSupplyProgress* progress;
+        ~NoMoreWorkersOnExit() {
+          if (progress == nullptr) {
+            return;
+          }
+          try {
+            progress->no_more_workers();
+          } catch (...) {
+          }
+        }
+      };
+      const NoMoreWorkersOnExit no_more_workers{progress};
       return prepare_paired_workers(records, options_.max_workers, [&](std::size_t index) {
         // A replacement is counted from now; the workers tried first
         // already are.
@@ -742,6 +758,12 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       throw;
     }
   }();
+  // Every worker started has returned and no_more_workers() has run, so the
+  // stage has closed. If it has not (it counted a worker the fill never
+  // started), it fails here rather than staying open; otherwise nothing.
+  if (progress != nullptr) {
+    progress->abandon("worker supply ended without closing");
+  }
   for (const std::size_t index : chosen.prepared) {
     if (prepared[index]) {
       outcomes.push_back(std::move(*prepared[index]));

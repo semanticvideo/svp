@@ -11,7 +11,7 @@ namespace svp::builder::workers {
 
 std::vector<std::size_t> fill_workers(std::size_t count, std::size_t max_workers,
                                       const std::function<bool(std::size_t)>& prepare) {
-  const std::size_t wanted = max_workers == 0 ? count : std::min(max_workers, count);
+  const std::size_t wanted = workers_started_first(count, max_workers);
   std::mutex mutex;
   std::condition_variable returned;
   std::size_t running = 0;

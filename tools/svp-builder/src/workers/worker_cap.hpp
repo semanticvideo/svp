@@ -9,6 +9,7 @@
 // can use them without the worker libraries; the selection
 // (prepare_paired_workers) is in worker_cap.cpp.
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -54,6 +55,15 @@ namespace svp::builder::workers {
     value = value * 10 + add;
   }
   return value;
+}
+
+// How many of `count` candidates fill_workers starts at once, before any
+// returns (candidates 0 .. this-1), and how many ready ones it fills up to:
+// every one without a cap (0), else at most `max_workers`. The worker_supply
+// stage counts the ones started first from the start (supply_progress.hpp).
+[[nodiscard]] inline std::size_t workers_started_first(std::size_t count,
+                                                       std::size_t max_workers) {
+  return max_workers == 0 ? count : std::min(max_workers, count);
 }
 
 // Runs `prepare` for candidates 0 .. count-1, in that order, each on its

@@ -57,19 +57,23 @@ inline constexpr std::chrono::milliseconds kSupplyProgressInterval{500};
 //     workers counted, `total` is bytes_per_worker x workers counted. While
 //     bytes flow, at most one per kSupplyProgressInterval and only after
 //     another 1% of the total; also whenever a worker's supply ends, and
-//     whenever begin() adds a worker's share to the total;
+//     whenever begin() adds a worker's share to the total (so the fraction
+//     done can drop);
 //   - once every counted worker's supply has ended: stage_completed with how
 //     many were supplied, or stage_failed when none was or the build was
-//     cancelled. abandon() fails a stage that is still open.
+//     cancelled. With `expected` below `workers`, a replacement may still
+//     begin, so the stage also waits until `expected` were supplied or
+//     no_more_workers() says none will begin. abandon() fails a stage that
+//     is still open.
 // A worker's share counts as settled once its supply ends, whether it was
 // sent, already held, or failed, so `current` never decreases, never passes
 // `total`, and ends at `total`. A worker that is never counted (a pairing
-// --max-workers never started, or one begun after the stage closed) is
-// never reported: what is said about it is ignored. Nothing at all is
-// emitted for no workers. Events carry counts only, never a worker's name
-// or address. Thread-safe: each event is emitted under one lock, so they
-// reach `sink` in order. Nothing here passes on what the sink or a hook
-// throws.
+// --max-workers never started, or one begun after the stage closed, as when
+// a supplied worker later turns out not to be ready) is never reported:
+// what is said about it is ignored. Nothing at all is emitted for no
+// workers. Events carry counts only, never a worker's name or address.
+// Thread-safe: each event is emitted under one lock, so they reach `sink` in
+// order. Nothing here passes on what the sink or a hook throws.
 class WorkerSupplyProgress {
  public:
   using Clock = std::chrono::steady_clock;
@@ -85,9 +89,10 @@ class WorkerSupplyProgress {
   WorkerSupplyProgress(BuildProgressSink& sink, std::uint64_t bytes_per_worker,
                        std::size_t workers, Hooks hooks = {});
   // Workers 0 .. expected-1 counted from the start (at most `workers`), the
-  // rest from begin().
+  // rest from begin(). `hooks` has no default, so (sink, bytes, workers, {})
+  // can only mean the constructor above, never `expected` 0.
   WorkerSupplyProgress(BuildProgressSink& sink, std::uint64_t bytes_per_worker,
-                       std::size_t workers, std::size_t expected, Hooks hooks = {});
+                       std::size_t workers, std::size_t expected, Hooks hooks);
 
   void start();
   // Worker `worker` has started: counted from now, with its share added to
@@ -99,6 +104,10 @@ class WorkerSupplyProgress {
   // Worker `worker`'s supply has ended; `supplied` when it holds everything
   // it was sent. Later reports for it are ignored.
   void supply_ended(std::size_t worker, bool supplied);
+  // No worker will begin any more: a stage waiting only for a replacement
+  // closes now. Nothing without `expected` below `workers`, or once the
+  // stage has closed.
+  void no_more_workers();
   // Fails the stage, naming `why`, unless it has closed; every later report
   // is ignored.
   void abandon(const std::string& why);
@@ -109,6 +118,8 @@ class WorkerSupplyProgress {
   // one emitted or, when `throttled`, it comes too soon or too little after
   // that one.
   void emit_progress_locked(bool throttled);
+  // Completes or fails the stage once nothing more can be reported to it.
+  void close_if_done_locked();
   void close_locked(const ProgressEvent& last);
   [[nodiscard]] bool open_locked() const { return started_ && !closed_; }
   // Whether reports for `worker` count: in range, counted, and not ended.
@@ -126,6 +137,10 @@ class WorkerSupplyProgress {
   std::vector<std::uint64_t> settled_;
   std::vector<bool> begun_;
   std::vector<bool> ended_;
+  // The workers counted from the start; below settled_.size() a replacement
+  // may begin until no_more_workers().
+  std::size_t expected_;
+  bool no_more_workers_ = false;
   std::uint64_t current_ = 0;
   std::size_t begun_count_ = 0;
   std::size_t ended_count_ = 0;

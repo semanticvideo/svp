@@ -237,6 +237,14 @@ void test_require_workers_above_the_cap_is_refused() {
           "equal to the cap, or no cap, is accepted");
 }
 
+void test_workers_started_first_follows_the_cap() {
+  // fill_workers starts these first and fills to as many ready (the tests
+  // above); the worker_supply stage counts them from the start.
+  require(workers::workers_started_first(5, 0) == 5, "no cap starts every candidate");
+  require(workers::workers_started_first(5, 2) == 2, "a cap starts that many first");
+  require(workers::workers_started_first(2, 5) == 2, "a cap above the count starts every one");
+}
+
 }  // namespace
 
 int main() {
@@ -248,6 +256,7 @@ int main() {
   test_a_preparation_that_throws_leaves_a_worker_not_used();
   test_max_workers_from_the_environment_parses_strictly();
   test_require_workers_above_the_cap_is_refused();
+  test_workers_started_first_follows_the_cap();
   std::cout << "worker cap tests passed\n";
   return 0;
 }

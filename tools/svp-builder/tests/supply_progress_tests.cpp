@@ -5,7 +5,8 @@
 // throttled byte progress that never decreases and ends at its total, then
 // completed or failed once every worker's supply has ended; nothing at all
 // without workers. Under --max-workers only the workers started are counted:
-// those tried first from the start, a replacement from when it begins.
+// those tried first from the start, a replacement from when it begins, and
+// the stage waits for a replacement until the cap is met or none will begin.
 
 #include "workers/supply_progress.hpp"
 
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -465,18 +467,19 @@ std::vector<std::pair<std::uint64_t, std::uint64_t>> progress_points(
 }
 
 void test_a_capped_stage_counts_the_workers_tried_first() {
-  // Five pairings, two tried first (--max-workers 2): the stage closes once
-  // those two have ended; the three never started are never counted.
+  // Five pairings, two tried first (--max-workers 2): both are supplied, so
+  // the cap is met and the stage closes at the last supply's end, with no
+  // no_more_workers(); the three never started are never counted.
   RecordingSink sink;
   WorkerSupplyProgress progress(sink, 1000, 5, 2, one_second_per_read());
   progress.start();
   require(sink.events.front().message == "2 worker(s)", "the stage starts with the workers tried");
   progress.sent(0, 100);
   progress.supply_ended(0, true);
-  progress.supply_ended(1, false);
+  progress.supply_ended(1, true);
   require(sink.events.back().kind == ProgressEventKind::stage_completed &&
-              sink.events.back().message == "1 of 2 worker(s) supplied",
-          "the stage completes once the workers tried have ended");
+              sink.events.back().message == "2 of 2 worker(s) supplied",
+          "the stage completes once the workers tried have been supplied");
   require(progress_points(sink.events) ==
               std::vector<std::pair<std::uint64_t, std::uint64_t>>{
                   {100, 2000}, {1000, 2000}, {2000, 2000}},
@@ -540,6 +543,7 @@ void test_reports_for_a_worker_never_begun_are_ignored() {
   progress.supply_ended(2, true);
   require(sink.events.size() == 1, "a worker never begun is not reported");
   progress.supply_ended(0, false);
+  progress.no_more_workers();
   require(sink.events.back().kind == ProgressEventKind::stage_failed &&
               sink.events.back().message == "0 of 1 worker(s) supplied",
           "a worker never begun neither closes the stage nor counts as supplied");
@@ -581,6 +585,83 @@ void test_expecting_every_worker_is_the_uncapped_stage() {
           "begin() for a worker counted from the start emits nothing");
 }
 
+void test_a_replacement_for_a_worker_not_supplied_is_waited_for() {
+  // --max-workers 1: worker 0 is not supplied (it could not be reached), so
+  // the stage stays open for worker 1, which replaces it.
+  RecordingSink sink;
+  WorkerSupplyProgress progress(sink, 1000, 3, 1, one_second_per_read());
+  progress.start();
+  progress.supply_ended(0, false);
+  require(count_kind(sink, ProgressEventKind::stage_completed) == 0 &&
+              count_kind(sink, ProgressEventKind::stage_failed) == 0,
+          "the stage stays open while a replacement may still begin");
+  progress.begin(1);
+  require(progress_points(sink.events).back() == std::pair<std::uint64_t, std::uint64_t>{1000, 2000},
+          "the replacement is counted");
+  progress.supply_ended(1, true);
+  require(sink.events.back().kind == ProgressEventKind::stage_completed &&
+              sink.events.back().message == "1 of 2 worker(s) supplied",
+          "the stage completes once the replacement has been supplied");
+  const std::size_t events = sink.events.size();
+  progress.no_more_workers();
+  require(sink.events.size() == events, "no_more_workers() on a closed stage emits nothing");
+}
+
+void test_no_more_workers_closes_a_stage_left_waiting() {
+  // --max-workers 1: worker 0 is not supplied and no pairing is left to
+  // replace it.
+  RecordingSink sink;
+  WorkerSupplyProgress progress(sink, 1000, 2, 1, one_second_per_read());
+  progress.start();
+  progress.supply_ended(0, false);
+  require(count_kind(sink, ProgressEventKind::stage_failed) == 0,
+          "the stage waits for a replacement");
+  progress.no_more_workers();
+  require(sink.events.back().kind == ProgressEventKind::stage_failed &&
+              sink.events.back().message == "0 of 1 worker(s) supplied",
+          "with no replacement to come, the stage fails");
+}
+
+void test_no_more_workers_without_a_cap_changes_nothing() {
+  RecordingSink sink;
+  WorkerSupplyProgress progress(sink, 1000, 2, one_second_per_read());
+  progress.start();
+  progress.supply_ended(0, false);
+  std::size_t events = sink.events.size();
+  progress.no_more_workers();
+  require(sink.events.size() == events, "it does not close a stage still waiting for a supply");
+  progress.supply_ended(1, true);
+  require(sink.events.back().kind == ProgressEventKind::stage_completed &&
+              sink.events.back().message == "1 of 2 worker(s) supplied",
+          "the stage closes at the last supply's end, as before");
+  events = sink.events.size();
+  progress.no_more_workers();
+  require(sink.events.size() == events, "nor does anything once the stage has closed");
+}
+
+void test_hooks_alone_select_the_uncapped_constructor() {
+  // `expected` comes only with hooks, so a braced {} is always the hooks,
+  // never `expected` 0 (which would silence the stage).
+  static_assert(!std::is_constructible_v<WorkerSupplyProgress, builder::BuildProgressSink&,
+                                         std::uint64_t, std::size_t, std::size_t>);
+  RecordingSink sink;
+  WorkerSupplyProgress progress(sink, 1000, 2, {});
+  progress.start();
+  require(!sink.events.empty() && sink.events.front().message == "2 worker(s)",
+          "(sink, bytes, workers, {}) counts every worker");
+}
+
+void test_a_settled_point_is_not_emitted_twice() {
+  RecordingSink sink;
+  WorkerSupplyProgress progress(sink, 1000, 1, one_second_per_read());
+  progress.start();
+  progress.sent(0, 1000);
+  progress.supply_ended(0, true);
+  require(progress_points(sink.events) ==
+              std::vector<std::pair<std::uint64_t, std::uint64_t>>{{1000, 1000}},
+          "a worker sent in full adds no second identical point when its supply ends");
+}
+
 }  // namespace
 
 int main() {
@@ -601,6 +682,11 @@ int main() {
   test_a_replacement_begun_after_the_stage_closed_is_not_reported();
   test_reports_for_a_worker_never_begun_are_ignored();
   test_expecting_every_worker_is_the_uncapped_stage();
+  test_a_replacement_for_a_worker_not_supplied_is_waited_for();
+  test_no_more_workers_closes_a_stage_left_waiting();
+  test_no_more_workers_without_a_cap_changes_nothing();
+  test_hooks_alone_select_the_uncapped_constructor();
+  test_a_settled_point_is_not_emitted_twice();
   std::cout << "supply progress tests passed\n";
   return 0;
 }
