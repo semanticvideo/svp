@@ -365,6 +365,20 @@ Run the coordinator from Terminal or an SSH session in the foreground: a
 process detached from them is subject to Local Network privacy and cannot
 reach workers.
 
+While the workers are supplied, the build reports a `worker_supply` stage
+("Worker Supply") through `--progress`, like any other stage. Its
+`stage_progress` lines count `"bytes"`: `current` is the source bytes sent
+so far across the workers (a worker that already holds the source, or whose
+supply fails, counts in full once its supply ends), and `total` is the source
+size times the number of workers. The stage completes once every worker's
+supply has ended, and fails when none was supplied or the build was
+cancelled. With `--max-workers` (below), the total counts the workers
+started: a worker that replaces one not ready adds its share when it starts
+(the total grows), and pairings never started are not counted. A
+replacement that starts after the stage has closed is not reported. The
+stage appears only in a distributed build with paired workers to supply,
+and carries counts only, never a worker's name or address.
+
 `--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
 build supplies and uses. Workers are prepared in pairing id order, at most
 `n` at a time; one that turns out not to be ready (it cannot be reached, or

@@ -18,6 +18,7 @@
 // cancelled build (Ctrl-C) stops waiting for workers and returns no workers;
 // the build then ends as cancelled.
 
+#include "svp/builder/build_progress.hpp"
 #include "svp/exec/artifact_ref.hpp"
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/executor.hpp"
@@ -114,6 +115,9 @@ struct DistributedOcrWork {
   std::optional<DistributedTrackingWork> tracking;
   // The audio stage work the build may also dispatch (M5).
   DistributedAudioWork audio;
+  // Where the worker_supply stage is reported while workers are supplied
+  // (the build's progress sink); none when null.
+  std::shared_ptr<BuildProgressSink> progress_sink;
 };
 
 // How one dispatched task type runs on this Mac, from its measured capacity

@@ -191,6 +191,7 @@ if(APPLE)
     src/workers/resize_piece_task.cpp
     src/workers/track_window_calibration_runs.cpp
     src/workers/ssh_session.cpp
+    src/workers/supply_progress.cpp
     src/workers/worker_commands.cpp
     src/workers/worker_install.cpp
     src/workers/worker_model_view.cpp
@@ -681,6 +682,20 @@ if(BUILD_TESTING)
     target_link_libraries(svp-builder-stream-deadline-tests PRIVATE svp::exec_remote)
     add_test(NAME svp-builder-stream-deadline-tests
              COMMAND svp-builder-stream-deadline-tests)
+
+    # The worker_supply progress stage (workers/supply_progress.hpp).
+    add_executable(svp-builder-supply-progress-tests
+      tests/supply_progress_tests.cpp
+      src/workers/supply_progress.cpp
+    )
+    target_include_directories(svp-builder-supply-progress-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-supply-progress-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-supply-progress-tests
+      PRIVATE svp::builder svp::exec svp::exec_worker svp::exec_remote)
+    add_test(NAME svp-builder-supply-progress-tests
+             COMMAND svp-builder-supply-progress-tests)
 
     # --max-workers (workers/worker_cap.hpp): filling up to N ready workers in
     # pairing id order, and the line saying how many were left out.

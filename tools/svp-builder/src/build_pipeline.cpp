@@ -274,6 +274,7 @@ PlannedSplitExecution plan_split_execution(
         .tracking = tracking ? std::optional(distributed_tracking_work(*tracking))
                              : std::nullopt,
         .audio = audio,
+        .progress_sink = options.progress_sink,
     });
     execution.workers = fleet.workers;
     execution.release_ocr_workers = fleet.release_ocr_workers;
