@@ -57,9 +57,13 @@ int run_build_batch_command(const BuildBatchCliOptions& options, CLI::App* subco
   }
   auto render_sink = resolve_cli_render_sink(options.progress_mode, options.quiet, subcommand);
   if (!render_sink) return 2;
+  // SVP_MAX_WORKERS is read only for a distributed build (distributed_flags.hpp).
+  const std::optional<std::size_t> max_workers = resolve_max_workers(
+      options.distributed, options.require_workers, options.max_workers, "build-batch");
+  if (!max_workers) return 2;
   // Fails early, as `build` does, when --distributed cannot be used here.
   if (!make_cli_distributed_execution(options.distributed, options.require_workers,
-                                      options.quiet, "build-batch")) {
+                                      *max_workers, options.quiet, "build-batch")) {
     return 2;
   }
   std::optional<CliBatchCoordinators> coordinators = make_cli_batch_coordinators(
@@ -97,8 +101,10 @@ int run_build_batch_command(const BuildBatchCliOptions& options, CLI::App* subco
   if (options.distributed || options.require_workers > 0) {
     batch.make_distributed = [distributed = options.distributed,
                               require_workers = options.require_workers,
+                              max_workers = *max_workers,
                               quiet = options.quiet]() {
-      return make_cli_distributed_execution(distributed, require_workers, quiet, "build-batch")
+      return make_cli_distributed_execution(distributed, require_workers, max_workers, quiet,
+                                            "build-batch")
           .value_or(nullptr);
     };
   }

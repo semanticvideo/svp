@@ -599,6 +599,13 @@ svp-builder build "$SVP_VIDEO_PATH" \
 - `--require-workers <n>` fails before any work unless at least `n` paired
   workers are ready. Without it, unreachable workers are skipped with a
   warning, and one Mac with no workers is a fully supported configuration.
+- With `--distributed`, `--max-workers <n>` (or `SVP_MAX_WORKERS`) uses at
+  most `n` paired workers, in pairing id order, the next taking the place of
+  one that is not ready; the others get no build session and no source copy.
+  Every worker used first receives the whole source, so on one network link
+  the wait before remote work grows with each one. The default, 0, uses every
+  paired worker; without `--distributed` it changes nothing. See
+  [Worker Fleet Setup](docs/macos/Worker_Fleet_Setup.md#one-link-many-workers).
 - Spread work: OCR frame batches, OCR evidence crops, text and keyframe
   embeddings, depth, visual tracking windows, ASR chunks, diarization
   windows, and the pieces of a `--max-resolution` resize. Workers receive the

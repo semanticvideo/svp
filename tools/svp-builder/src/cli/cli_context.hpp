@@ -91,8 +91,11 @@ struct BuildCliOptions {
   bool fresh = false;
   // --distributed: OCR frame batches may also run on paired workers.
   // --require-workers N (implies --distributed): fail unless N are ready.
+  // --max-workers N: a distributed build supplies and uses at most N; unset,
+  // SVP_MAX_WORKERS decides (resolve_max_workers).
   bool distributed = false;
   std::size_t require_workers = 0;
+  std::optional<std::size_t> max_workers;
   std::string progress_mode = "auto";
   std::string run_report_path;
   bool quiet = false;
@@ -126,6 +129,7 @@ struct BuildBatchCliOptions {
   bool overwrite = false;
   bool distributed = false;
   std::size_t require_workers = 0;
+  std::optional<std::size_t> max_workers;
   std::vector<std::string> coordinators;
   // One run report per video, beside its output (<output>.run-report.json).
   bool run_report = false;
@@ -161,6 +165,7 @@ struct InterlaceCliOptions {
   bool ic_quiet = false;
   bool ic_distributed = false;
   std::size_t ic_require_workers = 0;
+  std::optional<std::size_t> ic_max_workers;
   // Filled by apply_cli_runtime_tools() after parsing.
   std::optional<svp::builder::RuntimeToolSelection> ic_runtime_tools;
 
@@ -222,6 +227,7 @@ struct InterlaceCliOptions {
   bool cb_quiet = false;
   bool cb_distributed = false;
   std::size_t cb_require_workers = 0;
+  std::optional<std::size_t> cb_max_workers;
   // --coordinators (M6): other Macs that each build one item at a time.
   std::vector<std::string> cb_coordinators;
 

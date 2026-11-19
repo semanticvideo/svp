@@ -333,7 +333,7 @@ reason, so work that stayed on this Mac is never unexplained.
 Distributed builds:
 
 ```
-svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>]
+svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>] [--max-workers <n>]
 ```
 
 `--distributed` runs the OCR stage's frame batches and the visual tracking
@@ -364,3 +364,23 @@ Without `--distributed` nothing above is loaded and no socket is opened.
 Run the coordinator from Terminal or an SSH session in the foreground: a
 process detached from them is subject to Local Network privacy and cannot
 reach workers.
+
+`--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
+build supplies and uses. Workers are prepared in pairing id order, at most
+`n` at a time; one that turns out not to be ready (it cannot be reached, or
+refuses the session) is replaced by the next pairing, until `n` are ready or
+none is left. A pairing never started gets no build session and no source
+copy; one that fails part way through its copy has cost that partial copy.
+Offline Macs are tried one after another within a slot, so several early in
+pairing order can each add a connect window before the build starts (without
+a cap they are all tried at once).
+Every worker used first receives the whole source, so when the copies share
+one network link the wait before the first remote task grows with each
+worker. The default, 0, uses every paired worker. It only caps a build that
+`--distributed` or `--require-workers` makes distributed; on its own it
+changes nothing, and `SVP_MAX_WORKERS` is read only by a distributed build (a
+value that is not a whole number is a usage error there). A
+`--require-workers` above it is refused. A `--max-resolution` resize encodes
+its pieces on at most `n` Macs at a time the same way. It applies to this
+Mac's builds: a video another Mac coordinates (`--coordinators`) uses all of
+that Mac's workers, since the cap is not sent with the video.

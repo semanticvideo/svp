@@ -127,7 +127,8 @@ void register_cli(CLI::App& app, CliContext& context) {
   build->add_flag("--serial", build_opts.serial_pipeline,
                   "Run per-video semantic pipeline stages serially instead of overlapping ASR/OCR work");
   add_recovery_journal_flags(*build, build_opts.resume, build_opts.fresh);
-  add_distributed_flags(*build, build_opts.distributed, build_opts.require_workers);
+  add_distributed_flags(*build, build_opts.distributed, build_opts.require_workers,
+                        build_opts.max_workers);
   build->add_option("--progress", build_opts.progress_mode,
                     "Progress output mode: auto, plain, json, none")
       ->check(CLI::IsMember({"auto", "plain", "json", "none"}));
@@ -180,7 +181,8 @@ void register_cli(CLI::App& app, CliContext& context) {
       "--overwrite", batch_opts.overwrite,
       "Replace existing outputs (every video is built again, as with --fresh)");
   batch_resume->excludes(batch_overwrite);
-  add_distributed_flags(*build_batch, batch_opts.distributed, batch_opts.require_workers);
+  add_distributed_flags(*build_batch, batch_opts.distributed, batch_opts.require_workers,
+                        batch_opts.max_workers);
   add_coordinators_option(*build_batch, batch_opts.coordinators);
   build_batch->add_flag("--run-report", batch_opts.run_report,
                         "Write each video's JSON per-stage timing and resource report beside "
@@ -262,7 +264,8 @@ void register_cli(CLI::App& app, CliContext& context) {
   ic_create->add_flag("--serial", opts.ic_serial_pipeline,
       "Run per-video semantic pipeline stages serially instead of overlapping ASR/OCR work");
   add_recovery_journal_flags(*ic_create, opts.ic_resume, opts.ic_fresh);
-  add_distributed_flags(*ic_create, opts.ic_distributed, opts.ic_require_workers);
+  add_distributed_flags(*ic_create, opts.ic_distributed, opts.ic_require_workers,
+                        opts.ic_max_workers);
   ic_create->add_option("--progress", opts.ic_progress_mode,
       "Progress output mode: auto, plain, json, none")
       ->check(CLI::IsMember({"auto", "plain", "json", "none"}));
@@ -368,7 +371,8 @@ void register_cli(CLI::App& app, CliContext& context) {
       "Force single-speaker diarization");
   cb_create_batch->add_flag("--serial", opts.cb_serial_pipeline,
       "Run each media item's semantic pipeline stages serially; --jobs still controls batch item concurrency");
-  add_distributed_flags(*cb_create_batch, opts.cb_distributed, opts.cb_require_workers);
+  add_distributed_flags(*cb_create_batch, opts.cb_distributed, opts.cb_require_workers,
+                        opts.cb_max_workers);
   add_coordinators_option(*cb_create_batch, opts.cb_coordinators);
   cb_create_batch->add_option("--progress", opts.cb_progress_mode,
       "Progress output mode: auto, plain, json, none")

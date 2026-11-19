@@ -8,17 +8,9 @@
 #include <iostream>
 #include <string>
 
-void add_distributed_flags(CLI::App& command, bool& distributed, std::size_t& require_workers) {
-  command.add_flag("--distributed", distributed,
-                   "Also run this build's work on this Mac's paired workers "
-                   "(svp-builder workers pair); unreachable workers are skipped with a warning");
-  command.add_option("--require-workers", require_workers,
-                     "With --distributed: fail before any work unless at least this many "
-                     "paired workers are ready (implies --distributed)");
-}
-
 std::optional<std::shared_ptr<svp::builder::DistributedExecution>>
-make_cli_distributed_execution(bool distributed, std::size_t require_workers, bool quiet,
+make_cli_distributed_execution(bool distributed, std::size_t require_workers,
+                               std::size_t max_workers, bool quiet,
                                std::string_view command_name) {
   if (!distributed && require_workers == 0) {
     return std::shared_ptr<svp::builder::DistributedExecution>{};
@@ -27,8 +19,10 @@ make_cli_distributed_execution(bool distributed, std::size_t require_workers, bo
   return std::shared_ptr<svp::builder::DistributedExecution>(
       std::make_shared<svp::builder::workers::PairedWorkerFleet>(
           svp::builder::workers::DistributedFleetOptions{.require_workers = require_workers,
+                                                         .max_workers = max_workers,
                                                          .quiet = quiet}));
 #else
+  (void)max_workers;
   (void)quiet;
   std::cerr << "svp-builder " << command_name << ": --distributed needs macOS (paired workers)\n";
   return std::nullopt;
@@ -36,13 +30,15 @@ make_cli_distributed_execution(bool distributed, std::size_t require_workers, bo
 }
 
 std::shared_ptr<svp::builder::resize::RemotePieceEncoders> make_cli_remote_piece_encoders(
-    bool distributed, std::size_t require_workers, const std::filesystem::path& ffmpeg_path) {
+    bool distributed, std::size_t require_workers, std::size_t max_workers,
+    const std::filesystem::path& ffmpeg_path) {
   if (!distributed && require_workers == 0) {
     return nullptr;
   }
 #if defined(__APPLE__)
-  return std::make_shared<svp::builder::workers::PairedPieceEncoders>(ffmpeg_path);
+  return std::make_shared<svp::builder::workers::PairedPieceEncoders>(ffmpeg_path, max_workers);
 #else
+  (void)max_workers;
   (void)ffmpeg_path;
   return nullptr;
 #endif

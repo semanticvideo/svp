@@ -176,6 +176,40 @@ a new plist without them. `0` lets macOS choose a free port each time the
 service starts. If a port is taken, the service logs why in `agent.log` and
 launchd starts it again.
 
+## One link, many workers
+
+Before a distributed build sends its first task to a worker, it sends each
+paired worker it reaches the whole source, all at once. When those copies
+share the coordinator's one network link, the wait grows with the number of
+workers: twelve copies of a 6 GB source take about twelve times as long as
+one, and the slowest copy holds up every worker.
+
+`--max-workers <n>` (or `SVP_MAX_WORKERS=<n>` in the coordinator's
+environment) makes a build use at most `n` paired workers. They are prepared
+in pairing id order, at most `n` at a time, and one that is not ready (an
+offline Mac, say) is replaced by the next pairing until `n` are ready, so
+the choice is stable while the pairings and their health stay the same. A
+fleet coordinator pairs newly joined Macs before the cap is applied, so a new
+pairing can change which `n` are chosen. Macs the cap leaves out may still be
+contacted by fleet discovery, but get no build session and no source copy;
+the build log says how many were left out. A worker that fails part way
+through its copy has cost that partial copy. Offline Macs are tried one after
+another within a slot, so several early in pairing order can each add a
+connect window before the build starts; without a cap (0) they are all tried
+at once, as before.
+
+The default, 0, uses every paired worker. It only caps a build that is
+already distributed (`--distributed` or `--require-workers`): set in a
+service's environment, it leaves that service's local builds local, and a
+malformed value is an error only for a distributed build. A
+`--require-workers` above it is refused. It applies to this Mac's builds
+only: a video handed to another Mac (`--coordinators`) uses all of that
+Mac's workers, since the cap is not sent with the video.
+
+```bash
+svp-builder build "$SVP_VIDEO_PATH" --out out.svp --distributed --max-workers 5
+```
+
 ## Networks without multicast
 
 Give the coordinator a peers file and it reads its workers' addresses from the

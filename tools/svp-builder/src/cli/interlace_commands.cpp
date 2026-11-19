@@ -20,6 +20,10 @@
 int run_interlace_command(const InterlaceCliOptions& opts) {
   // interlace create
   if (*opts.ic_create_sub) {
+    // SVP_MAX_WORKERS is read only for a distributed build (distributed_flags.hpp).
+    const std::optional<std::size_t> max_workers = resolve_max_workers(
+        opts.ic_distributed, opts.ic_require_workers, opts.ic_max_workers, "interlace create");
+    if (!max_workers) return 2;
     auto render_sink = resolve_cli_render_sink(
         opts.ic_progress_mode, opts.ic_quiet, opts.ic_create_sub);
     if (!render_sink) return 2;
@@ -44,7 +48,7 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
            .resume = opts.ic_resume,
            .overwrite = opts.ic_fresh,
            .remote_pieces = make_cli_remote_piece_encoders(
-               opts.ic_distributed, opts.ic_require_workers, opts.ic_ffmpeg),
+               opts.ic_distributed, opts.ic_require_workers, *max_workers, opts.ic_ffmpeg),
            .cancellation = &cancellation},
           *sink, opts.ic_quiet);
       if (resized.cancelled) {
@@ -81,7 +85,7 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     ic_opts.progress_sink = sink;
     const std::optional<std::shared_ptr<svp::builder::DistributedExecution>> fleet =
         make_cli_distributed_execution(opts.ic_distributed, opts.ic_require_workers,
-                                       opts.ic_quiet, "interlace create");
+                                       *max_workers, opts.ic_quiet, "interlace create");
     if (!fleet) return 2;
     ic_opts.distributed = *fleet;
 
@@ -264,15 +268,22 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     cb_opts.force_single_speaker = opts.cb_force_single;
     cb_opts.serial_pipeline = opts.cb_serial_pipeline;
     cb_opts.progress_sink = resolve_cli_progress_sink(opts.cb_progress_mode, opts.cb_quiet, opts.cb_create_batch_sub);
+    // SVP_MAX_WORKERS is read only for a distributed build (distributed_flags.hpp).
+    const std::optional<std::size_t> max_workers =
+        resolve_max_workers(opts.cb_distributed, opts.cb_require_workers, opts.cb_max_workers,
+                            "interlace create-batch");
+    if (!max_workers) return 2;
     if (!make_cli_distributed_execution(opts.cb_distributed, opts.cb_require_workers,
-                                        opts.cb_quiet, "interlace create-batch")) {
+                                        *max_workers, opts.cb_quiet,
+                                        "interlace create-batch")) {
       return 2;
     }
     if (opts.cb_distributed || opts.cb_require_workers > 0) {
       cb_opts.make_distributed = [distributed = opts.cb_distributed,
                                   require_workers = opts.cb_require_workers,
+                                  max_workers = *max_workers,
                                   quiet = opts.cb_quiet]() {
-        return make_cli_distributed_execution(distributed, require_workers, quiet,
+        return make_cli_distributed_execution(distributed, require_workers, max_workers, quiet,
                                               "interlace create-batch")
             .value_or(nullptr);
       };

@@ -6,6 +6,7 @@
 #include "dispatched_calibration_runs.hpp"
 #include "fleet_pairing.hpp"
 #include "track_window_calibration_runs.hpp"
+#include "worker_cap.hpp"
 #include "worker_reach.hpp"
 #include "worker_restart.hpp"
 
@@ -487,15 +488,28 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   }
 
   // Workers are prepared in parallel with each other and with this Mac's
-  // own calibration.
-  std::vector<std::future<WorkerOutcome>> pending;
-  for (CoordinatorPairingRecord& record : records) {
-    pending.push_back(std::async(std::launch::async, [&, record = std::move(record)]() mutable {
-      return prepare_worker(std::move(record), *supplies, setup, dispatched,
-                            tracking ? &*tracking : nullptr, audio, clip, store, cancellation,
-                            *release_);
-    }));
-  }
+  // own calibration, in pairing id order. With --max-workers N, at most N
+  // at a time, and a worker that turns out not to be ready is replaced by
+  // the next pairing until N are ready (worker_cap.hpp): a pairing never
+  // started gets no build session and no copy of the source.
+  std::vector<std::optional<WorkerOutcome>> prepared(records.size());
+  std::future<PreparedWorkers> pending = std::async(std::launch::async, [&] {
+    return prepare_paired_workers(records, options_.max_workers, [&](std::size_t index) {
+      // Whatever prepare_worker throws leaves this worker not used, never
+      // an empty entry (worker_cap.hpp).
+      prepared[index] = outcome_or_problem<WorkerOutcome>(
+          [&] {
+            return prepare_worker(records[index], *supplies, setup, dispatched,
+                                  tracking ? &*tracking : nullptr, audio, clip, store,
+                                  cancellation, *release_);
+          },
+          [&](const std::string& why) {
+            return WorkerOutcome{.record = records[index], .problem = why};
+          });
+      // A cancelled build starts no more workers.
+      return prepared[index]->ready || cancellation.requested();
+    });
+  });
   const auto coordinator_start = std::chrono::steady_clock::now();
   DistributedFleet fleet;
   fleet.local_load = local_load;
@@ -666,8 +680,16 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   }
 
   std::vector<WorkerOutcome> outcomes;
-  for (std::future<WorkerOutcome>& future : pending) {
-    outcomes.push_back(future.get());
+  const PreparedWorkers chosen = pending.get();
+  for (const std::size_t index : chosen.prepared) {
+    if (prepared[index]) {
+      outcomes.push_back(std::move(*prepared[index]));
+    } else {
+      outcomes.push_back(WorkerOutcome{.record = records[index], .problem = "not prepared"});
+    }
+  }
+  if (chosen.left_out && !cancellation.requested()) {
+    log("--distributed: " + *chosen.left_out);
   }
   if (cancellation.requested()) {
     // The build ends as cancelled right after this; no worker is used.
@@ -688,10 +710,17 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     }
   }
   if (ready < options_.require_workers) {
-    throw DistributedPreparationError(
-        "--require-workers " + std::to_string(options_.require_workers) + ": only " +
-        std::to_string(ready) + " of " + std::to_string(outcomes.size()) +
-        " paired worker(s) are ready" + problems);
+    // Under a cap, say so: the other pairings were never tried.
+    const std::string of =
+        options_.max_workers > 0 && options_.max_workers < records.size()
+            ? std::to_string(options_.max_workers) + " allowed by --max-workers (" +
+                  std::to_string(outcomes.size()) + " of " + std::to_string(records.size()) +
+                  " paired worker(s) tried)"
+            : std::to_string(outcomes.size()) + " paired worker(s)";
+    throw DistributedPreparationError("--require-workers " +
+                                      std::to_string(options_.require_workers) + ": only " +
+                                      std::to_string(ready) + " of " + of + " are ready" +
+                                      problems);
   }
   if (!outcomes.empty() && ready == 0) {
     log("warning: no worker is ready; OCR runs on this Mac only");

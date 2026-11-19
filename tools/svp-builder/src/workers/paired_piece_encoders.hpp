@@ -2,7 +2,8 @@
 
 // The coordinator side of resize.piece (resize/piece_task.hpp): this Mac's
 // paired workers encoding pieces of a split resize (resize/split_resize.hpp)
-// alongside it. For each paired Mac, one session:
+// alongside it. For each paired Mac (at most --max-workers at a time, another
+// taking the place of one that stops on a problem), one session:
 //   1. reaches it by pairing id and sends HELLO declaring one resize.piece
 //      slot and this runtime, then the runtime when that Mac lacks it
 //      (waiting first when an earlier session left it switching runtimes);
@@ -17,6 +18,7 @@
 
 #include "resize/split_resize.hpp"
 
+#include <cstddef>
 #include <filesystem>
 
 namespace svp::builder::workers {
@@ -24,7 +26,9 @@ namespace svp::builder::workers {
 class PairedPieceEncoders final : public svp::builder::resize::RemotePieceEncoders {
  public:
   // `ffmpeg_path`: this Mac's ffmpeg, whose build every worker must have.
-  explicit PairedPieceEncoders(std::filesystem::path ffmpeg_path);
+  // `max_workers` (--max-workers): at most this many Macs encode at once,
+  // another taking the place of one that stops on a problem; 0: every one.
+  explicit PairedPieceEncoders(std::filesystem::path ffmpeg_path, std::size_t max_workers = 0);
 
   void run(svp::builder::resize::PieceQueue& queue,
            const svp::builder::resize::PieceEncoding& encoding,
@@ -33,6 +37,7 @@ class PairedPieceEncoders final : public svp::builder::resize::RemotePieceEncode
 
  private:
   std::filesystem::path ffmpeg_path_;
+  std::size_t max_workers_ = 0;
 };
 
 }  // namespace svp::builder::workers

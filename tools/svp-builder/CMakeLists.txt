@@ -156,6 +156,7 @@ add_executable(svp-builder
   src/cli/build_command.cpp
   src/cli/build_selected_output.cpp
   src/cli/distributed_cli.cpp
+  src/cli/distributed_flags.cpp
   src/cli/diarize_command.cpp
   src/cli/diarize_replay_command.cpp
   src/cli/interlace_commands.cpp
@@ -194,6 +195,7 @@ if(APPLE)
     src/workers/worker_install.cpp
     src/workers/worker_model_view.cpp
     src/workers/worker_reach.cpp
+    src/workers/worker_cap.cpp
     src/workers/worker_records.cpp
     src/workers/worker_restart.cpp
     src/workers/worker_supplies.cpp
@@ -335,6 +337,60 @@ if(BUILD_TESTING)
       PASS_REGULAR_EXPRESSION "--max-resolution"
       ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
   endforeach()
+
+  # --max-workers as CLI11 parses it and SVP_MAX_WORKERS as a build reads it
+  # (cli/distributed_flags.hpp): a cap alone does not make a build
+  # distributed, and the variable counts only for a distributed build.
+  add_executable(svp-builder-distributed-flags-tests
+    tests/distributed_flags_tests.cpp
+    src/cli/distributed_flags.cpp
+  )
+  target_include_directories(svp-builder-distributed-flags-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-distributed-flags-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-distributed-flags-tests PRIVATE CLI11::CLI11)
+  add_test(NAME svp-builder-distributed-flags-tests
+           COMMAND svp-builder-distributed-flags-tests)
+  # The same through svp-builder, with exit statuses (tests/expect_command.cmake).
+  set(svp_expect_command ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_command.cmake)
+  set(svp_no_model_cache "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
+  foreach(svp_flag_order IN ITEMS "--require-workers;3;--max-workers;2"
+                                  "--max-workers;2;--require-workers;3")
+    string(REPLACE ";" "-" svp_flag_order_name "${svp_flag_order}")
+    add_test(NAME svp-builder-build-refuses${svp_flag_order_name}
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=nonzero
+                     "-DEXPECT_OUTPUT=--max-workers: --require-workers 3 asks for more workers than --max-workers 2"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp ${svp_flag_order})
+    set_tests_properties(svp-builder-build-refuses${svp_flag_order_name} PROPERTIES
+      ENVIRONMENT "${svp_no_model_cache}")
+  endforeach()
+  add_test(NAME svp-builder-build-refuses-require-workers-above-env-max-workers
+           COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=2
+                   "-DEXPECT_OUTPUT=SVP_MAX_WORKERS: --require-workers 3 asks for more workers than --max-workers 2"
+                   -P ${svp_expect_command} --
+                   $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp --require-workers 3)
+  set_tests_properties(svp-builder-build-refuses-require-workers-above-env-max-workers
+    PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=2")
+  add_test(NAME svp-builder-build-refuses-malformed-env-max-workers-when-distributed
+           COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=2
+                   "-DEXPECT_OUTPUT=SVP_MAX_WORKERS must be a whole number"
+                   -P ${svp_expect_command} --
+                   $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp --distributed)
+  set_tests_properties(svp-builder-build-refuses-malformed-env-max-workers-when-distributed
+    PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=2.5")
+  add_test(NAME svp-builder-build-help-ignores-malformed-env-max-workers
+           COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=0 -DEXPECT_OUTPUT=--max-workers
+                   -P ${svp_expect_command} -- $<TARGET_FILE:svp-builder> build --help)
+  set_tests_properties(svp-builder-build-help-ignores-malformed-env-max-workers
+    PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=abc")
+  add_test(NAME svp-builder-local-build-ignores-malformed-env-max-workers
+           COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=any -DREJECT_OUTPUT=SVP_MAX_WORKERS
+                   -P ${svp_expect_command} --
+                   $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp)
+  set_tests_properties(svp-builder-local-build-ignores-malformed-env-max-workers
+    PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=-1")
   add_test(NAME svp-builder-build-rejects-max-resolution-below-raster
            COMMAND svp-builder build in.mp4 --out out.svp --max-resolution 639)
   set_tests_properties(svp-builder-build-rejects-max-resolution-below-raster PROPERTIES
@@ -626,6 +682,19 @@ if(BUILD_TESTING)
     add_test(NAME svp-builder-stream-deadline-tests
              COMMAND svp-builder-stream-deadline-tests)
 
+    # --max-workers (workers/worker_cap.hpp): filling up to N ready workers in
+    # pairing id order, and the line saying how many were left out.
+    add_executable(svp-builder-worker-cap-tests
+      tests/worker_cap_tests.cpp
+      src/workers/worker_cap.cpp
+    )
+    target_include_directories(svp-builder-worker-cap-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-worker-cap-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-worker-cap-tests PRIVATE svp::exec svp::exec_worker)
+    add_test(NAME svp-builder-worker-cap-tests COMMAND svp-builder-worker-cap-tests)
+
     # The worker commands parse without a model cache, a pairing, or a
     # network; `worker verify-runtime` fails cleanly on a missing runtime.
     add_test(NAME svp-builder-workers-help COMMAND svp-builder workers pair --help)
@@ -634,14 +703,15 @@ if(BUILD_TESTING)
                      ${CMAKE_CURRENT_BINARY_DIR}/no-such-runtime)
     set_tests_properties(svp-builder-worker-verify-missing-runtime PROPERTIES WILL_FAIL TRUE)
   endif()
-  # Every command that builds a package offers --distributed and
-  # --require-workers (distributed_cli.hpp).
-  foreach(svp_distributed_command IN ITEMS "build" "interlace;create" "interlace;create-batch")
+  # Every command that builds a package offers --distributed,
+  # --require-workers, and --max-workers (distributed_cli.hpp).
+  foreach(svp_distributed_command IN ITEMS
+          "build" "build-batch" "interlace;create" "interlace;create-batch")
     string(REPLACE ";" "-" svp_distributed_test_name "${svp_distributed_command}")
     add_test(NAME svp-builder-${svp_distributed_test_name}-offers-distributed
              COMMAND svp-builder ${svp_distributed_command} --help)
     set_tests_properties(svp-builder-${svp_distributed_test_name}-offers-distributed PROPERTIES
-      PASS_REGULAR_EXPRESSION "--distributed.*--require-workers"
+      PASS_REGULAR_EXPRESSION "--distributed.*--require-workers.*--max-workers"
       ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
   endforeach()
   set_tests_properties(

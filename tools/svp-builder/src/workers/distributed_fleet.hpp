@@ -4,7 +4,9 @@
 // paired workers a build's OCR frame batches and tracking windows may also run
 // on.
 //
-// prepare(), once per build, for every pairing this Mac holds, all at once:
+// prepare(), once per build, for every pairing this Mac holds, all at once
+// (with `--max-workers N`, at most N at a time in pairing id order, the next
+// pairing taking the place of a worker that is not ready, until N are):
 //   1. reach the worker by pairing id and send HELLO with this build's
 //      runtime, macOS, and thread plan; the worker refuses a different macOS
 //      version or a host-dependent thread plan, and is left out;
@@ -47,6 +49,10 @@ struct DistributedFleetOptions {
   // --require-workers: the build fails unless at least this many workers
   // are ready.
   std::size_t require_workers = 0;
+  // --max-workers: at most this many paired workers are prepared at once and
+  // used, in pairing id order, the next replacing one that is not ready
+  // (worker_cap.hpp); 0: every one.
+  std::size_t max_workers = 0;
   bool quiet = false;
 };
 
