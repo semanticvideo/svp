@@ -160,7 +160,7 @@ minos="$(minos_of "$c_api")"
 json_include="$(find "$sherpa_build/_deps" "$REPO_ROOT/build" -path '*/include/nlohmann/json_fwd.hpp' -print -quit 2>/dev/null | sed 's|/nlohmann/json_fwd.hpp$||' || true)"
 [ -n "$json_include" ] || die "nlohmann/json_fwd.hpp not found (needed to compile SVP's sherpa mirror header)"
 checker="$SHERPA_WORK/sherpa-compat-check"
-run_clean clang++ -std=c++17 -Wall -Werror \
+run_clean clang++ -std=c++20 -Wall -Werror \
   "-mmacosx-version-min=$TARGET" \
   -I "$sherpa_src" \
   -I "$REPO_ROOT/packages/svp-audio/src/sherpa_diarization" \
