@@ -93,8 +93,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Also opencv4's two GitHub commit patches: that endpoint answers
+          # 503 now and then, and vcpkg gives up after three quick tries.
           gh release download deps-onnxruntime-1.23.2 --repo "$GITHUB_REPOSITORY" \
-            --pattern microsoft-onnxruntime-v1.23.2.tar.gz --dir "$VCPKG_ROOT/downloads" --clobber
+            --pattern microsoft-onnxruntime-v1.23.2.tar.gz --pattern '*.patch' --pattern '*.diff' \
+            --dir "$VCPKG_ROOT/downloads" --clobber
 
       - name: Bootstrap vcpkg on Windows
         if: runner.os == 'Windows'
