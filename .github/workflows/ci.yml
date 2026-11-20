@@ -75,6 +75,19 @@ jobs:
           cmake -E make_directory "$VCPKG_DEFAULT_BINARY_CACHE"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
+      # github.com/microsoft/onnxruntime has returned 404 since 2026-11-19,
+      # so vcpkg cannot fetch the onnxruntime source. The fork release
+      # deps-onnxruntime-1.23.2 holds a byte-identical copy; vcpkg uses a
+      # file already in its downloads folder only after checking it against
+      # the SHA512 pinned in the port, so a wrong file fails the build.
+      - name: Seed the onnxruntime source into vcpkg downloads
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download deps-onnxruntime-1.23.2 --repo "$GITHUB_REPOSITORY" \
+            --pattern microsoft-onnxruntime-v1.23.2.tar.gz --dir "$VCPKG_ROOT/downloads" --clobber
+
       - name: Bootstrap vcpkg on Windows
         if: runner.os == 'Windows'
         env:
