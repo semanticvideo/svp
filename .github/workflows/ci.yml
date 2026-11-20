@@ -107,10 +107,12 @@ jobs:
       - name: Configure
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
-        # --clean-after-build drops each port's build tree once it is
+        # Drop each port's build tree and package folder once it is
         # installed: a cold vcpkg cache otherwise fills the hosted runner's
         # disk (the ubuntu job ran out of space on the fork's first run).
-        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+        # Not --clean-after-build: it also empties the downloads folder,
+        # which deletes the seeded onnxruntime source before its port runs.
+        run: cmake --preset "${{ matrix.preset }}" "-DVCPKG_INSTALL_OPTIONS=--clean-buildtrees-after-build;--clean-packages-after-build"
 
       - name: Save vcpkg packages
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
