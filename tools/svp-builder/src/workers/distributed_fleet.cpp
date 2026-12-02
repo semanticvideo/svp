@@ -544,6 +544,14 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       };
       const NoMoreWorkersOnExit no_more_workers{progress};
       return prepare_paired_workers(records, options_.max_workers, [&](std::size_t index) {
+        // A replacement scheduled as the build was cancelled is not
+        // connected or supplied. True only stops the fill: the worker is
+        // recorded as not used.
+        if (cancellation.requested()) {
+          prepared[index] =
+              WorkerOutcome{.record = records[index], .problem = "the build was cancelled"};
+          return true;
+        }
         // A replacement is counted from now; the workers tried first
         // already are.
         if (progress != nullptr) {
