@@ -10,8 +10,10 @@
 //                 already names every file; all of them are verified here
 //                 before anything is pushed.
 //   builder_only  no bundle is installed (for example svp-builder run from a
-//                 build tree). The runtime is svp-builder alone, under
-//                 kSessionProgram, with a manifest assembled here; workers
+//                 build tree). The runtime is svp-builder, under
+//                 kSessionProgram, and the shared libraries it loaded that
+//                 macOS does not provide (ONNX Runtime), under
+//                 kRuntimeLibraryDir, with a manifest assembled here; workers
 //                 then resolve ffmpeg, ffprobe, and sherpa-onnx the way a
 //                 local build without a bundle does. RuntimeKind records it.
 //
@@ -52,7 +54,9 @@ struct CoordinatorRuntime {
   std::optional<std::uint64_t> release_stamp;
 };
 
-// The runtime of the svp-builder at `executable` (its real path). Throws
+// The runtime of the svp-builder at `executable` (its real path), which is
+// this process: a builder_only runtime carries the libraries this process
+// loaded (program_libraries.hpp). Throws
 // WorkerError(verification) when an installed bundle does not match its
 // manifest, and WorkerError(io) when a file cannot be read.
 [[nodiscard]] CoordinatorRuntime locate_coordinator_runtime(

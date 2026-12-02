@@ -187,7 +187,8 @@ Normal builds and CLI operation expect:
 - vcpkg bootstrapped from its upstream repository.
 - FFmpeg and ffprobe for media probing/extraction.
 - whisper.cpp for local ASR with word-level timestamps.
-- ONNX Runtime for OCR, depth, and embedding model paths.
+- ONNX Runtime for OCR, depth, and embedding model paths: Microsoft's prebuilt
+  library, which vcpkg installs through SVP's port in `cmake/vcpkg-ports`.
 - A local SVP model cache for full media builds.
 - Optional sherpa-onnx C API dynamic library for real diarization.
 
@@ -290,7 +291,11 @@ This installs:
 ~/.local/bin/svp-models-tool
 ~/.local/share/svp/registries/*.json
 ~/.local/share/svp/schemas/*.json
+~/.local/libexec/svp/runtime/lib/libonnxruntime.1.dylib
 ```
+
+The tools link ONNX Runtime, Microsoft's prebuilt shared library, and find it
+at `../libexec/svp/runtime/lib` relative to themselves.
 
 Add the installed `bin` directory to `PATH` so the commands can be run from
 any directory instead of through the repository's `build` folder:
@@ -371,8 +376,11 @@ each tool it uses the first of:
 4. `ffmpeg`/`ffprobe` on `PATH`, and the previous sherpa-onnx search (pip,
    virtual environments, Homebrew, and system library paths).
 
-Without `SVP_RUNTIME_BUNDLE_DIR` nothing under `libexec` is installed and the
-builder behaves exactly as before. The builder records which source each tool
+Without `SVP_RUNTIME_BUNDLE_DIR` only the tools' ONNX Runtime library is
+installed under `libexec`, and the builder uses `ffmpeg`, `ffprobe`, and
+sherpa-onnx from the locations above. With it, the bundle's ONNX Runtime is
+that same library (the install fails if they differ), shared by the tools and
+sherpa-onnx. The builder records which source each tool
 came from, with the bundle's BLAKE3 digest for bundled tools and the
 `runtime_id`, under `runtime_tools` in the builder foundation JSON
 (`builder_command.runtime_tools`) and in `--run-report`. None of this is

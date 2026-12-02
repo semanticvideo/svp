@@ -52,7 +52,7 @@ bundle).
 | FFmpeg | 9.0.2 | LGPL-2.1-or-later (built `--disable-gpl --disable-nonfree`) | `ffmpeg`, `ffprobe` (static) |
 | dav1d | 1.5.4 | BSD-2-Clause | linked into `ffmpeg`, `ffprobe` |
 | sherpa-onnx | 1.13.5 | Apache-2.0 | `libsherpa-onnx-c-api.dylib` |
-| ONNX Runtime (Microsoft release) | 1.27.1 | MIT | `libonnxruntime.1.dylib` |
+| ONNX Runtime (Microsoft's prebuilt NuGet package) | 1.27.1 | MIT | `libonnxruntime.1.dylib`, linked by the SVP tools and sherpa-onnx |
 
 Compiled into the sherpa-onnx library, at the versions pinned by sherpa-onnx
 1.13.5:

@@ -60,7 +60,7 @@ If code changed and tests could not be run, explain why.
 
 - Agents may configure (`cmake --preset …`), build, and test in their own checkout or worktree, using the preset's build directory inside that worktree.
 - Agents may use and bootstrap vcpkg. `VCPKG_ROOT` is `$HOME/.local/share/vcpkg`; `vcpkg.json`'s `builtin-baseline` pins every port. Changing the baseline or ports is a shared-contract change.
-- Reuse the shared vcpkg binary cache (`~/.cache/vcpkg/archives`). Do not delete or rewrite it; it lets a new worktree or machine configure in seconds instead of rebuilding ONNX Runtime and OpenCV.
+- Reuse the shared vcpkg binary cache (`~/.cache/vcpkg/archives`). Do not delete or rewrite it; it lets a new worktree or machine configure in seconds instead of rebuilding OpenCV and the other ports.
 - Builds are memory-heavy. Check `memory_pressure` before starting a second concurrent build on the same Mac, and never run a build and a benchmark on the same Mac at the same time.
 - Other Macs may be used as build, test, and benchmark machines over SSH. Keep machine names, addresses, and credentials out of the repository.
 - Install into `~/.local/bin` or the model cache only when the task asks for an install.

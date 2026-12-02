@@ -1,0 +1,8 @@
+{
+  "name": "onnxruntime",
+  "version-semver": "1.27.1",
+  "description": "ONNX Runtime: Microsoft's official prebuilt shared library from NuGet (Microsoft.ML.OnnxRuntime), pinned in package.env.",
+  "homepage": "https://onnxruntime.ai",
+  "license": "MIT",
+  "supports": "(osx & arm64) | (linux & x64)"
+}
