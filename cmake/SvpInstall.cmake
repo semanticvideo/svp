@@ -36,9 +36,10 @@ if(TARGET onnxruntime::onnxruntime)
   else()
     set(svp_executable_origin "$ORIGIN")
   endif()
+  # The FULL_ forms stay right when an install directory is absolute.
   file(RELATIVE_PATH svp_bin_to_runtime_lib
-    "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}"
-    "${CMAKE_INSTALL_PREFIX}/${SVP_RUNTIME_LIBRARY_INSTALL_DIR}"
+    "${CMAKE_INSTALL_FULL_BINDIR}"
+    "${CMAKE_INSTALL_FULL_LIBEXECDIR}/svp/runtime/lib"
   )
   set(svp_worker_runtime_rpath "${svp_executable_origin}/../libexec/svp/runtime/lib")
   set(svp_install_rpath
