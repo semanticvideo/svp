@@ -59,6 +59,9 @@ int onnx_runtime_default_pool_threads(const HostCpuTopology& host) {
   // DefaultNumCores() = max(1, hardware_concurrency() / 2). This holds for
   // both the intra-op pool and the ORT_PARALLEL inter-op pool. Measured on an
   // M4 (10 logical CPUs): an explicit 5 is byte-identical to 0, 4/6/10 are not.
+  // Microsoft's 1.27.1 build (cmake/vcpkg-ports/onnxruntime) keeps that
+  // default: on the same M4 a session asked for 0 intra-op threads starts the
+  // same pool as one asked for 5.
   return std::max(1, static_cast<int>(host.logical_cpus / 2));
 #else
   // Elsewhere ONNX Runtime asks cpuinfo for physical cores, which SVP does
