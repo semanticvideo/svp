@@ -432,6 +432,25 @@ if(BUILD_TESTING)
                      $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp)
     set_tests_properties(svp-builder-refuses-missing-env-peers-file PROPERTIES
       ENVIRONMENT "${svp_no_model_cache};SVP_PEERS_FILE=${CMAKE_CURRENT_BINARY_DIR}/no-peers")
+    # worker records prints only lines a peers file takes: an IP address, never
+    # a host name, checked before the worker's state is read.
+    foreach(svp_records_address IN ITEMS "worker.example.net" "#none" "10.0.0.1 x")
+      string(MAKE_C_IDENTIFIER "address-${svp_records_address}" svp_records_case)
+      add_test(NAME svp-builder-worker-records-refuses-${svp_records_case}
+               COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=2
+                       "-DEXPECT_OUTPUT=--address must be an IPv4 or IPv6 address"
+                       -P ${svp_expect_command} --
+                       $<TARGET_FILE:svp-builder> worker records
+                       --root ${CMAKE_CURRENT_BINARY_DIR}/no-worker-root
+                       --address "${svp_records_address}")
+    endforeach()
+    # An IPv6 address with a zone passes the check; the missing worker fails next.
+    add_test(NAME svp-builder-worker-records-takes-ipv6-with-zone
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=nonzero "-DEXPECT_OUTPUT=no worker id"
+                     "-DREJECT_OUTPUT=--address must be"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> worker records
+                     --root ${CMAKE_CURRENT_BINARY_DIR}/no-worker-root --address fe80::1%lo0)
   endif()
   add_test(NAME svp-builder-build-rejects-max-resolution-below-raster
            COMMAND svp-builder build in.mp4 --out out.svp --max-resolution 639)

@@ -1,8 +1,11 @@
+#include "svp/exec/remote/static_peers.hpp"
 #include "svp/exec/worker/advertised_records.hpp"
 #include "svp/exec/worker/worker_layout.hpp"
 #include "workers_cli.hpp"
 
+#include <exception>
 #include <iostream>
+#include <string>
 
 namespace svp::builder::workers {
 
@@ -15,6 +18,22 @@ int run_worker_records(const WorkerCliOptions& options) {
   }
   if (options.port == options.join_port) {
     std::cerr << "svp-builder worker records: --port and --join-port must differ\n";
+    return 2;
+  }
+  // A coordinator's peers file takes only an IP address literal; a host name
+  // would make it refuse the whole file. An address alone is a valid line,
+  // so the peers parser itself decides.
+  std::string refused;
+  try {
+    if (svp::exec::remote::parse_static_peers(options.address + "\n", "--address").size() != 1) {
+      refused = "no address given";
+    }
+  } catch (const std::exception& error) {
+    refused = error.what();
+  }
+  if (!refused.empty()) {
+    std::cerr << "svp-builder worker records: --address must be an IPv4 or IPv6 address: "
+              << refused << "\n";
     return 2;
   }
   for (const auto& record :
