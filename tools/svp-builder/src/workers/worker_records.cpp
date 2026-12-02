@@ -21,15 +21,21 @@ int run_worker_records(const WorkerCliOptions& options) {
     return 2;
   }
   // A coordinator's peers file takes only an IP address literal; a host name
-  // would make it refuse the whole file. An address alone is a valid line,
-  // so the peers parser itself decides.
+  // would make it refuse the whole file. The address must be one bare word
+  // (no port=, no comment, which would clash with or hide the fields this
+  // prints), and the peers parser decides that it is an address.
   std::string refused;
-  try {
-    if (svp::exec::remote::parse_static_peers(options.address + "\n", "--address").size() != 1) {
-      refused = "no address given";
+  if (options.address.find_first_of(" \t\r\n#") != std::string::npos) {
+    refused = "give the address alone";
+  } else {
+    try {
+      const auto peers = svp::exec::remote::parse_static_peers(options.address + "\n", "--address");
+      if (peers.size() != 1 || !peers.front().is_address_line()) {
+        refused = "no address given";
+      }
+    } catch (const std::exception& error) {
+      refused = error.what();
     }
-  } catch (const std::exception& error) {
-    refused = error.what();
   }
   if (!refused.empty()) {
     std::cerr << "svp-builder worker records: --address must be an IPv4 or IPv6 address: "

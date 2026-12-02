@@ -434,7 +434,8 @@ if(BUILD_TESTING)
       ENVIRONMENT "${svp_no_model_cache};SVP_PEERS_FILE=${CMAKE_CURRENT_BINARY_DIR}/no-peers")
     # worker records prints only lines a peers file takes: an IP address, never
     # a host name, checked before the worker's state is read.
-    foreach(svp_records_address IN ITEMS "worker.example.net" "#none" "10.0.0.1 x")
+    foreach(svp_records_address IN ITEMS "worker.example.net" "#none" "10.0.0.1 x"
+                                     "10.0.0.1 port=1234" "10.0.0.1#c")
       string(MAKE_C_IDENTIFIER "address-${svp_records_address}" svp_records_case)
       add_test(NAME svp-builder-worker-records-refuses-${svp_records_case}
                COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=2
