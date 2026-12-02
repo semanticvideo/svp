@@ -10,6 +10,9 @@ set(expected_schema_files "@SVP_INSTALL_SCHEMA_RELATIVE_FILES@")
 set(runtime_bundle_directory "@SVP_RUNTIME_BUNDLE_DIR@")
 set(runtime_install_directory "@SVP_RUNTIME_INSTALL_DIR@")
 set(expected_runtime_files "@SVP_INSTALL_RUNTIME_RELATIVE_FILES@")
+# The tools' ONNX Runtime library when it is installed without a bundle.
+set(onnxruntime_library "@SVP_ONNXRUNTIME_LIBRARY@")
+set(onnxruntime_library_install_path "@SVP_ONNXRUNTIME_LIBRARY_INSTALL_PATH@")
 set(runtime_manifest_tool_file "@SVP_RUNTIME_MANIFEST_TOOL_FILE@")
 
 string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef temporary_token)
@@ -208,6 +211,20 @@ assert_inventory(
   "schema"
 )
 
+if(NOT onnxruntime_library_install_path STREQUAL "")
+  execute_process(
+    COMMAND "@CMAKE_COMMAND@" -E compare_files
+            "${onnxruntime_library}"
+            "${install_prefix}/${onnxruntime_library_install_path}"
+    RESULT_VARIABLE compare_result
+  )
+  if(NOT compare_result EQUAL 0)
+    fail_verification(
+      "Installed ONNX Runtime library is missing or differs: ${onnxruntime_library_install_path}"
+    )
+  endif()
+endif()
+
 if(NOT runtime_install_directory STREQUAL "")
   set(installed_runtime "${install_prefix}/${runtime_install_directory}")
   foreach(relative_path IN LISTS expected_runtime_files)
@@ -303,6 +320,9 @@ if(NOT runtime_install_directory STREQUAL "")
   # install time.
   list(LENGTH expected_runtime_files runtime_count)
   math(EXPR expected_manifest_count "${expected_manifest_count} + ${runtime_count} + 2")
+endif()
+if(NOT onnxruntime_library_install_path STREQUAL "")
+  math(EXPR expected_manifest_count "${expected_manifest_count} + 1")
 endif()
 if(NOT manifest_entry_count EQUAL expected_manifest_count)
   fail_verification(

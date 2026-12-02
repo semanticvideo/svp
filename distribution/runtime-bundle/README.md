@@ -11,9 +11,9 @@ This directory only builds the bundle. To install it next to `svp-builder`, conf
 | `bin/ffmpeg`, `bin/ffprobe` | FFmpeg | 9.0.2 | LGPL-2.1-or-later | static FFmpeg libraries; OS libraries only |
 | (inside ffmpeg/ffprobe) | dav1d | 1.5.4 | BSD-2-Clause | static |
 | `lib/libsherpa-onnx-c-api.dylib` | sherpa-onnx | 1.13.5 | Apache-2.0 | `@rpath/libonnxruntime.1.dylib`, libc++, libSystem |
-| `lib/libonnxruntime.1.dylib` | ONNX Runtime (official Microsoft release) | 1.27.1 | MIT | Apple frameworks and OS libraries |
+| `lib/libonnxruntime.1.dylib` | ONNX Runtime (Microsoft's prebuilt NuGet package) | 1.27.1 | MIT | Apple frameworks and OS libraries |
 
-`versions.env` owns every version, URL, and SHA-256, plus the macOS deployment target (15.0, the CI runner's macOS; the repository declares no lower minimum). Each archive is checked against its SHA-256 before it is used. The FFmpeg and dav1d hashes are the same ones Homebrew pins for its own builds of those versions.
+`versions.env` owns every version, URL, and SHA-256, plus the macOS deployment target (15.0, the CI runner's macOS; the repository declares no lower minimum), except ONNX Runtime's, which `cmake/vcpkg-ports/onnxruntime/package.env` owns because `svp-builder` links the same library. Each archive is checked against its pinned hash before it is used. The FFmpeg and dav1d hashes are the same ones Homebrew pins for its own builds of those versions.
 
 ### Why these versions
 
@@ -23,7 +23,7 @@ This directory only builds the bundle. To install it next to `svp-builder`, conf
   - 1.13.8 adds `compute_confidence` to the clustering config and a `confidence` field to each result segment, which changes the size of each segment in the result array.
 
   Moving to a newer release requires updating SVP's struct copy first. `build-sherpa-onnx.sh` enforces this with `lib/sherpa-compat-check.cpp`, which fails the build on a mismatch (tested against the 1.13.8 header).
-- **ONNX Runtime 1.27.1.** This is the version sherpa-onnx 1.13.5 pins for osx-arm64. The script uses Microsoft's official release package of that version rather than the sherpa maintainer's repackaged archive.
+- **ONNX Runtime 1.27.1.** This is the version sherpa-onnx 1.13.5 pins for osx-arm64. The script takes the library from Microsoft's NuGet package (`Microsoft.ML.OnnxRuntime`, signed with Microsoft's Developer ID) rather than the sherpa maintainer's repackaged archive, and ships it unmodified. `svp-builder` links the same file: the SVP install checks that the bundle's copy matches the one the tools were built against.
 
 ## Output layout
 

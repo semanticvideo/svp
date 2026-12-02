@@ -14,5 +14,9 @@ if(NOT EXISTS "${_svp_vcpkg_toolchain}")
   )
 endif()
 
+# SVP's own ports (cmake/vcpkg-ports) replace the registry's: onnxruntime
+# comes from Microsoft's prebuilt NuGet package, not a source build.
+list(APPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_LIST_DIR}/vcpkg-ports")
+
 include("${_svp_vcpkg_toolchain}")
 unset(_svp_vcpkg_toolchain)

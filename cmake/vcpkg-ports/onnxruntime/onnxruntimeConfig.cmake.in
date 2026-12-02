@@ -1,0 +1,15 @@
+# onnxruntime::onnxruntime: Microsoft's official prebuilt ONNX Runtime shared
+# library (SVP's vcpkg overlay port, cmake/vcpkg-ports/onnxruntime). Global,
+# so the install rules (cmake/SvpInstall.cmake) can install the library the
+# tools link wherever the package was found.
+get_filename_component(_svp_onnxruntime_prefix "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+if(NOT TARGET onnxruntime::onnxruntime)
+  add_library(onnxruntime::onnxruntime SHARED IMPORTED GLOBAL)
+  set_target_properties(onnxruntime::onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${_svp_onnxruntime_prefix}/lib/@SVP_ORT_LIBRARY@"
+    IMPORTED_SONAME "@SVP_ORT_SONAME@"
+    INTERFACE_INCLUDE_DIRECTORIES "${_svp_onnxruntime_prefix}/include/onnxruntime"
+  )
+endif()
+set(onnxruntime_VERSION "@VERSION@")
+unset(_svp_onnxruntime_prefix)
