@@ -169,7 +169,7 @@ void WorkerSupplyProgress::emit_progress_locked(bool throttled) {
   } catch (...) {
   }
   if (throttled && emitted_progress_) {
-    const std::uint64_t step = std::max<std::uint64_t>(1, total_ / 100);
+    const std::uint64_t step = std::max<std::uint64_t>(1, total_ / kSupplyProgressSteps);
     if (now - last_emitted_at_ < kSupplyProgressInterval || current_ - last_emitted_ < step) {
       return;
     }

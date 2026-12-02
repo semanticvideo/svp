@@ -46,6 +46,11 @@ class BlobBytesCountingWriter final : public svp::exec::FrameWriter {
 // The least time between two stage_progress events while bytes flow.
 inline constexpr std::chrono::milliseconds kSupplyProgressInterval{500};
 
+// While bytes flow, a stage_progress event also waits until another
+// 1/kSupplyProgressSteps of the total has settled, so a multi-GB copy reports
+// at most this many steps and a reader is not flooded on a fast link.
+inline constexpr std::uint64_t kSupplyProgressSteps = 100;
+
 // The worker_supply stage for up to `workers` workers (indices 0 ..
 // workers-1), each to be sent `bytes_per_worker` (the build's source). The
 // first `expected` of them are counted from the start; a later one is
@@ -56,9 +61,9 @@ inline constexpr std::chrono::milliseconds kSupplyProgressInterval{500};
 //   - stage_progress in "bytes": `current` is the bytes settled across the
 //     workers counted, `total` is bytes_per_worker x workers counted. While
 //     bytes flow, at most one per kSupplyProgressInterval and only after
-//     another 1% of the total; also whenever a worker's supply ends, and
-//     whenever begin() adds a worker's share to the total (so the fraction
-//     done can drop);
+//     another 1/kSupplyProgressSteps of the total; also whenever a worker's
+//     supply ends, and whenever begin() adds a worker's share to the total
+//     (so the fraction done can drop);
 //   - once every counted worker's supply has ended: stage_completed with how
 //     many were supplied, or stage_failed when none was or the build was
 //     cancelled. With `expected` below `workers`, a replacement may still

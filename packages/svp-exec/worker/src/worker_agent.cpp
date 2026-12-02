@@ -11,6 +11,7 @@
 #include "svp/exec/worker/pairings_server.hpp"
 #include "svp/exec/worker/worker_identity.hpp"
 #include "svp/exec/remote/service_advertiser.hpp"
+#include "svp/exec/remote/static_peers.hpp"
 #include "svp/exec/remote/stream_deadline.hpp"
 #include "svp/exec/remote/transport_policy.hpp"
 #include "svp/exec/worker/service_updater.hpp"
@@ -27,6 +28,13 @@
 #include <set>
 #include <unistd.h>
 #include <vector>
+
+// A peers-file line without port= dials the port a worker service listens on
+// by default; the remote package cannot see this header, so the two are tied
+// here.
+static_assert(svp::exec::remote::kDefaultStaticPeerPort ==
+                  svp::exec::worker::kDefaultWorkerSessionPort,
+              "a peers file's default port is the worker session port");
 
 namespace svp::exec::worker {
 namespace {
