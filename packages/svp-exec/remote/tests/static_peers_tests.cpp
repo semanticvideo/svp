@@ -16,6 +16,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -179,6 +180,37 @@ void test_files_that_cannot_be_read_fail_clearly() {
   expect(peers_file() == peers.path, "a good file is in use");
   set_peers_file(std::nullopt);
   expect(!peers_file(), "Bonjour is the default again");
+}
+
+void test_files_others_could_rewrite_or_that_never_end_are_refused() {
+  PeersFile peers;
+  peers.write("10.0.0.1 worker=w\n");
+  fs::permissions(peers.path, fs::perms::others_write, fs::perm_options::add);
+  expect_remote_error(RemoteErrorCode::invalid_configuration, [&] { peers.use(); },
+                      "a file any user may write");
+  fs::permissions(peers.path, fs::perms::others_write, fs::perm_options::remove);
+  peers.use();
+  expect(peers_file() == peers.path, "the same file without o+w is in use");
+  set_peers_file(std::nullopt);
+
+  const fs::path fifo = peers.directory.path / "fifo";
+  expect(::mkfifo(fifo.c_str(), 0600) == 0, "made a FIFO");
+  expect_remote_error(RemoteErrorCode::invalid_configuration, [&] { set_peers_file(fifo); },
+                      "a FIFO, refused without blocking on it");
+
+  // Comment lines parse, so only the size can refuse this file.
+  std::string large;
+  while (large.size() <= kMaxPeersFileBytes) {
+    large += "# a comment line that pads the file\n";
+  }
+  peers.write(large);
+  expect_remote_error(RemoteErrorCode::invalid_configuration, [&] { peers.use(); },
+                      "a file larger than kMaxPeersFileBytes");
+  large.resize(kMaxPeersFileBytes);
+  large.back() = '\n';
+  peers.write(large);
+  peers.use();
+  expect(peers_file() == peers.path, "a file of exactly kMaxPeersFileBytes is read");
 }
 
 void test_connector_takes_matching_peers_without_browsing() {
@@ -635,6 +667,8 @@ int main() {
           {"parser refuses malformed lines with their number",
            test_parser_refuses_malformed_lines_with_their_number},
           {"files that cannot be read fail clearly", test_files_that_cannot_be_read_fail_clearly},
+          {"files others could rewrite or that never end are refused",
+           test_files_others_could_rewrite_or_that_never_end_are_refused},
           {"connector takes matching peers without browsing",
            test_connector_takes_matching_peers_without_browsing},
           {"joins are found by TXT entry in the file",

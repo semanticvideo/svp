@@ -33,6 +33,12 @@ namespace svp::exec::remote {
 // A worker service listens here unless told otherwise (worker_agent.hpp).
 inline constexpr std::uint16_t kDefaultStaticPeerPort = 7461;
 
+// The largest peers file read. A line is an address and a few short TXT
+// entries, well under 256 bytes, so this holds thousands of workers, far more
+// than one coordinator pairs; a larger file is a mistake (a wrong path), and
+// is refused instead of read into memory whole.
+inline constexpr std::size_t kMaxPeersFileBytes = 1024 * 1024;
+
 struct StaticPeer {
   sockaddr_storage address{};
   std::map<std::string, std::string> txt;
@@ -50,7 +56,8 @@ struct StaticPeer {
                                                          std::string_view source);
 
 // Throws RemoteTransportError(invalid_configuration) when the file cannot be
-// read or does not parse.
+// read, is not a regular file, may be written by any user, is larger than
+// kMaxPeersFileBytes, or does not parse.
 [[nodiscard]] std::vector<StaticPeer> read_static_peers(const std::filesystem::path& path);
 
 // Uses `path` (nullopt: Bonjour, the default) for every connector and

@@ -3,13 +3,17 @@
 #include "svp/exec/remote/remote_error.hpp"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <charconv>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -133,13 +137,47 @@ std::vector<StaticPeer> parse_static_peers(std::string_view text, std::string_vi
 }
 
 std::vector<StaticPeer> read_static_peers(const std::filesystem::path& path) {
-  std::ifstream file(path, std::ios::binary);
-  std::ostringstream text;
-  if (!file || std::filesystem::is_directory(path)) {
-    invalid("cannot read peers file `" + path.string() + "`");
+  // A FIFO or device would block or never end, so only a regular file is
+  // read; one any local user may rewrite could point this Mac's workers at
+  // other hosts, so it is refused (its owner is not checked: an orchestrator's
+  // root-owned file is read by the build account). The checks are made on the
+  // descriptor that is read, opened without blocking, so the file cannot be
+  // swapped between check and read.
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    invalid("cannot read peers file `" + path.string() + "`: " + std::strerror(errno));
   }
-  text << file.rdbuf();
-  return parse_static_peers(text.str(), path.string());
+  struct Closer {
+    int fd;
+    ~Closer() { ::close(fd); }
+  } const closer{fd};
+  struct stat info {};
+  if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+    invalid("cannot read peers file `" + path.string() + "`: not a regular file");
+  }
+  if ((info.st_mode & S_IWOTH) != 0) {
+    invalid("peers file `" + path.string() + "` may be written by any user; remove o+w");
+  }
+  std::string text;
+  std::array<char, 65536> buffer{};
+  while (text.size() <= kMaxPeersFileBytes) {
+    const ssize_t count = ::read(fd, buffer.data(), buffer.size());
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count < 0) {
+      invalid("cannot read peers file `" + path.string() + "`: " + std::strerror(errno));
+    }
+    if (count == 0) {
+      break;
+    }
+    text.append(buffer.data(), static_cast<std::size_t>(count));
+  }
+  if (text.size() > kMaxPeersFileBytes) {
+    invalid("peers file `" + path.string() + "` is larger than " +
+            std::to_string(kMaxPeersFileBytes) + " bytes");
+  }
+  return parse_static_peers(text, path.string());
 }
 
 void set_peers_file(std::optional<std::filesystem::path> path) {

@@ -269,6 +269,12 @@ fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
   A line that does not parse, or a file that is missing or unreadable, fails
   with its line number; it never falls back to Bonjour. Replace the file
   atomically (write a new one, then rename it over the old).
+- The file must be a regular file of at most 1 MiB that only its owner and
+  group may write. A file any user may write is refused, since it would decide
+  where this Mac sends its builds. Its owner is not checked, so a file an
+  orchestrator owns can be read by the account that builds. Keep it in a
+  folder only trusted accounts can write, since whoever can write the folder
+  can replace the file.
 - With `SVP_PEERS_FILE` set in a shell, every `svp-builder` command needs the
   file, including `worker serve`.
 - A route from a peers file has no interface, so it ranks with wired routes
