@@ -84,7 +84,7 @@ jobs:
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
       # github.com/microsoft/onnxruntime has returned 404 since 2026-11-19,
-      # so vcpkg cannot fetch the onnxruntime source. The fork release
+      # so vcpkg cannot fetch the onnxruntime source. This repository's release
       # deps-onnxruntime-1.23.2 holds a byte-identical copy; vcpkg uses a
       # file already in its downloads folder only after checking it against
       # the SHA512 pinned in the port, so a wrong file fails the build.
@@ -112,7 +112,7 @@ jobs:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
         # Drop each port's build tree and package folder once it is
         # installed: a cold vcpkg cache otherwise fills the hosted runner's
-        # disk (the ubuntu job ran out of space on the fork's first run).
+        # disk (the ubuntu job ran out of space on its first cold run).
         # Not --clean-after-build: it also empties the downloads folder,
         # which deletes the seeded onnxruntime source before its port runs.
         run: cmake --preset "${{ matrix.preset }}" "-DVCPKG_INSTALL_OPTIONS=--clean-buildtrees-after-build;--clean-packages-after-build"
