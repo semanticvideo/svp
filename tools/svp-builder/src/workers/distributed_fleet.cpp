@@ -198,6 +198,12 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
     {
       const std::unique_ptr<WorkerConnection> connection =
           connect_within_window(outcome.record.key, cancellation);
+      // Connecting can take the whole reconnect window; a build cancelled
+      // meanwhile sends this worker nothing.
+      if (cancellation.requested()) {
+        outcome.problem = "the build was cancelled";
+        return outcome;
+      }
       route = remote::describe_route(connection->connection.route.route);
       WorkerSessionClient client(*connection->reader, *connection->writer);
       // A worker that accepted HELLO may hold this build's source, also
