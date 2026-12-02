@@ -61,6 +61,9 @@ struct PeersFile {
   void write(const std::string& text) const {
     const fs::path staged = directory.path / "peers.new";
     std::ofstream(staged, std::ios::binary) << text;
+    // Not writable by others whatever the umask: such a file is refused.
+    fs::permissions(staged, fs::perms::owner_read | fs::perms::owner_write |
+                                fs::perms::group_read | fs::perms::others_read);
     fs::rename(staged, path);
   }
   void use() const { set_peers_file(path); }
@@ -577,6 +580,23 @@ void test_record_lines_come_first_and_other_claims_last() {
   by_address.stream->cancel();
   settle();
   expect(handshakes(decoy) == 0, "the claimed address was never tried");
+
+  // Two workers swapped addresses: the worker now answers where another
+  // pairing last did, and that claimed line is still tried, last.
+  memory.last.clear();
+  memory.learned.clear();
+  memory.others = {address_text(worker.port())};
+  const std::size_t decoy_before = handshakes(decoy);
+  RemoteConnection by_claim = connector.connect();
+  expect_equal(by_claim.route.service_name, "peers file line 2",
+               "the worker is found at an address another pairing claimed");
+  expect(memory.learned_so_far() == std::vector<std::string>{address_text(worker.port())},
+         "and that address is learned for it");
+  by_claim.stream->cancel();
+  // The unclaimed line was measured before it, and refused the secret.
+  expect(by_claim.route.probes.size() == 1, "the claimed round measured only the worker");
+  settle();
+  expect(handshakes(decoy) > decoy_before, "the unclaimed line was tried first");
 }
 
 void test_a_dead_line_is_skipped_when_the_remembered_address_wins() {

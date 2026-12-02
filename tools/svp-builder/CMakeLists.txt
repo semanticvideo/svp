@@ -392,6 +392,47 @@ if(BUILD_TESTING)
                    $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp)
   set_tests_properties(svp-builder-local-build-ignores-malformed-env-max-workers
     PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=-1")
+  # The other distributed commands read SVP_MAX_WORKERS the same way.
+  foreach(svp_cap_case IN ITEMS "build-batch|build-batch;in;--out-dir;od"
+                                "interlace-create|interlace;create;in.mp4;--out;out.svpi"
+                                "interlace-create-batch|interlace;create-batch;in;--out-dir;od")
+    string(REPLACE "|" ";" svp_cap_case "${svp_cap_case}")
+    list(POP_FRONT svp_cap_case svp_cap_command_name)
+    set(svp_cap_command ${svp_cap_case})
+    add_test(NAME svp-builder-${svp_cap_command_name}-refuses-malformed-env-max-workers
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=2
+                     "-DEXPECT_OUTPUT=SVP_MAX_WORKERS must be a whole number"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> ${svp_cap_command} --distributed)
+    set_tests_properties(svp-builder-${svp_cap_command_name}-refuses-malformed-env-max-workers
+      PROPERTIES ENVIRONMENT "${svp_no_model_cache};SVP_MAX_WORKERS=2.5")
+  endforeach()
+  # A peers file is checked before any command runs, by flag or environment
+  # (macOS only: the option exists where the worker fleet does).
+  if(APPLE)
+    set(svp_malformed_peers ${CMAKE_CURRENT_BINARY_DIR}/malformed-peers)
+    file(WRITE ${svp_malformed_peers} "10.0.0.1 worker=w port=nine\n")
+    # Not writable by others whatever the umask, so only the bad port refuses it.
+    file(CHMOD ${svp_malformed_peers} PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    add_test(NAME svp-builder-refuses-missing-peers-file
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=nonzero
+                     "-DEXPECT_OUTPUT=cannot read peers file"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> --peers-file ${CMAKE_CURRENT_BINARY_DIR}/no-peers
+                     workers list)
+    add_test(NAME svp-builder-refuses-malformed-peers-file-naming-its-line
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=nonzero
+                     "-DEXPECT_OUTPUT=line 1: port must be given once"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> --peers-file ${svp_malformed_peers} workers list)
+    add_test(NAME svp-builder-refuses-missing-env-peers-file
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=nonzero
+                     "-DEXPECT_OUTPUT=cannot read peers file"
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp)
+    set_tests_properties(svp-builder-refuses-missing-env-peers-file PROPERTIES
+      ENVIRONMENT "${svp_no_model_cache};SVP_PEERS_FILE=${CMAKE_CURRENT_BINARY_DIR}/no-peers")
+  endif()
   add_test(NAME svp-builder-build-rejects-max-resolution-below-raster
            COMMAND svp-builder build in.mp4 --out out.svp --max-resolution 639)
   set_tests_properties(svp-builder-build-rejects-max-resolution-below-raster PROPERTIES

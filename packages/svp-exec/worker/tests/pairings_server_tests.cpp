@@ -18,6 +18,7 @@
 #include "network_test_support.hpp"
 #include "worker_test_support.hpp"
 
+#include <sys/stat.h>
 #include <atomic>
 #include <set>
 #include <thread>
@@ -323,9 +324,18 @@ void test_address_hints_are_kept_beside_the_records() {
          "the other pairings' addresses");
 
   // Learning the same address again writes nothing; a new one replaces it.
+  // A write replaces the file (a new inode), so an unchanged inode shows
+  // that nothing was written, even the same bytes.
+  const auto inode_of_hint = [&] {
+    struct stat info {};
+    expect(::stat(hints.file_for(records[1].key.pairing_id).c_str(), &info) == 0, "hint exists");
+    return info.st_ino;
+  };
   const std::string before = *hints.read(records[1].key.pairing_id);
+  const ino_t inode_before = inode_of_hint();
   later.learn_address(records[1].key.pairing_id, address_of(1));
-  expect(*hints.read(records[1].key.pairing_id) == before, "no rewrite without a change");
+  expect(*hints.read(records[1].key.pairing_id) == before && inode_of_hint() == inode_before,
+         "no rewrite without a change");
   later.learn_address(records[1].key.pairing_id, "10.9.9.9 port 7461");
   expect_equal(*hints.read(records[1].key.pairing_id),
                records[1].key.pairing_id + " 10.9.9.9 port 7461", "the new address replaced the old");
