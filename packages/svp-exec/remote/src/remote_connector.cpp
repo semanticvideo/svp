@@ -327,11 +327,6 @@ RemoteConnection RemoteConnector::connect() {
     }
   }
 
-  std::string reasons;
-  // A TLS failure from a line that names the worker means that worker does not
-  // hold the secret; from an address line it is some other peer, which is
-  // expected and retryable.
-  bool named_tls_failure = false;
   const Candidate* won = nullptr;
   detail::RouteMeasurement measurement;
   const auto measure = [&](const std::vector<Candidate>& candidates) {
@@ -354,6 +349,9 @@ RemoteConnection RemoteConnector::connect() {
   // round is all that timed out and the window has not passed, it is measured
   // again.
   const auto first_measurement = std::chrono::steady_clock::now();
+  // The failure reported is each measured round's latest measurement, so a
+  // round measured again while waking reports how its last attempt failed.
+  std::vector<detail::RouteMeasurement> latest;
   bool waking = false;
   for (std::size_t index = 0; index < rounds.size() && !won; ++index) {
     const std::vector<Candidate>& candidates = rounds[index];
@@ -365,15 +363,7 @@ RemoteConnection RemoteConnector::connect() {
     if (index == 0) {
       waking = all_timed_out(measurement);
     }
-    for (std::size_t probe_index = 0; probe_index < measurement.probes.size(); ++probe_index) {
-      const RouteProbe& probe = measurement.probes[probe_index];
-      reasons += (reasons.empty() ? "" : "; ") +
-                 (probe.candidate.interface_name.empty() ? std::string("any interface")
-                                                         : probe.candidate.interface_name) +
-                 " " + probe.candidate.address + ": " + probe.failure;
-      named_tls_failure = named_tls_failure ||
-                          (probe.failed_in_tls && candidates[probe_index].named);
-    }
+    latest.push_back(measurement);
   }
   while (!won && waking &&
          std::chrono::steady_clock::now() - first_measurement < options.routes.wake_window) {
@@ -382,9 +372,27 @@ RemoteConnection RemoteConnector::connect() {
       won = &rounds.front()[*measurement.winner];
     } else {
       waking = all_timed_out(measurement);
+      latest.front() = measurement;
     }
   }
   if (!won) {
+    std::string reasons;
+    // A TLS failure from a line that names the worker means that worker does
+    // not hold the secret; from an address line it is some other peer, which
+    // is expected and retryable.
+    bool named_tls_failure = false;
+    for (std::size_t index = 0; index < latest.size(); ++index) {
+      const std::vector<RouteProbe>& probes = latest[index].probes;
+      for (std::size_t probe_index = 0; probe_index < probes.size(); ++probe_index) {
+        const RouteProbe& probe = probes[probe_index];
+        reasons += (reasons.empty() ? "" : "; ") +
+                   (probe.candidate.interface_name.empty() ? std::string("any interface")
+                                                           : probe.candidate.interface_name) +
+                   " " + probe.candidate.address + ": " + probe.failure;
+        named_tls_failure = named_tls_failure ||
+                            (probe.failed_in_tls && rounds[index].at(probe_index).named);
+      }
+    }
     throw RemoteTransportError(named_tls_failure ? RemoteErrorCode::authentication_failed
                                                  : RemoteErrorCode::no_route,
                                "pairing `" + options.pairing.pairing_id + "`: " + reasons);
