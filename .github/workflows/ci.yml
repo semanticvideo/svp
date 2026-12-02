@@ -42,6 +42,14 @@ jobs:
       SVP_CI_BUILD_PARALLELISM: 2
 
     steps:
+      # The hosted ubuntu image ships SDKs this build never uses; removing
+      # them leaves room for a cold vcpkg build.
+      - name: Free disk space on ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Check out SVP
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -75,6 +83,22 @@ jobs:
           cmake -E make_directory "$VCPKG_DEFAULT_BINARY_CACHE"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
+      # github.com/microsoft/onnxruntime has returned 404 since 2026-11-19,
+      # so vcpkg cannot fetch the onnxruntime source. This repository's release
+      # deps-onnxruntime-1.23.2 holds a byte-identical copy; vcpkg uses a
+      # file already in its downloads folder only after checking it against
+      # the SHA512 pinned in the port, so a wrong file fails the build.
+      - name: Seed the onnxruntime source into vcpkg downloads
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Also opencv4's two GitHub commit patches: that endpoint answers
+          # 503 now and then, and vcpkg gives up after three quick tries.
+          gh release download deps-onnxruntime-1.23.2 --repo "$GITHUB_REPOSITORY" \
+            --pattern microsoft-onnxruntime-v1.23.2.tar.gz --pattern '*.patch' --pattern '*.diff' \
+            --dir "$VCPKG_ROOT/downloads" --clobber
+
       - name: Bootstrap vcpkg on Windows
         if: runner.os == 'Windows'
         env:
@@ -86,7 +110,12 @@ jobs:
       - name: Configure
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
-        run: cmake --preset "${{ matrix.preset }}"
+        # Drop each port's build tree and package folder once it is
+        # installed: a cold vcpkg cache otherwise fills the hosted runner's
+        # disk (the ubuntu job ran out of space on its first cold run).
+        # Not --clean-after-build: it also empties the downloads folder,
+        # which deletes the seeded onnxruntime source before its port runs.
+        run: cmake --preset "${{ matrix.preset }}" "-DVCPKG_INSTALL_OPTIONS=--clean-buildtrees-after-build;--clean-packages-after-build"
 
       - name: Save vcpkg packages
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
