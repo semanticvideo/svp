@@ -311,10 +311,10 @@ void test_a_failed_ticket_change_in_a_session_is_rebuilt() {
   // goes away, however the test ends.
   std::promise<std::string> changed;
   std::atomic<bool> first{true};
+  const remote::PairingKey ticket = make_relay_ticket();
   Harness harness;
   const remote::PairingKey pairing = random_key();
   harness.server.set_pairings({pairing});
-  const remote::PairingKey ticket = make_relay_ticket();
   harness.in_session = [&] {
     if (!first.exchange(false)) {
       return;
