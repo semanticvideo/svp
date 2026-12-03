@@ -43,6 +43,15 @@ enum class MessageType {
   // Fleet membership over a proven pairing session (worker/fleet_join.hpp):
   // a coordinator issuing a worker's member key, and the worker's answer.
   fleet_member,
+  // Worker protocol 1.3: a source relay between workers
+  // (worker/relay_messages.hpp). RELAY_ACCEPT, RELAY_FORWARD, and RELAY_WAIT
+  // travel in coordinator sessions; RELAY_OPEN and RELAY_DONE only on a
+  // relay ticket's connection between two workers.
+  relay_accept,
+  relay_forward,
+  relay_wait,
+  relay_open,
+  relay_done,
 };
 
 inline constexpr std::array kAllMessageTypes = {
@@ -54,6 +63,8 @@ inline constexpr std::array kAllMessageTypes = {
     MessageType::unpair,    MessageType::error,     MessageType::blob_get,
     MessageType::blob_release, MessageType::join_offer, MessageType::join_challenge,
     MessageType::join_accept, MessageType::join_done, MessageType::fleet_member,
+    MessageType::relay_accept, MessageType::relay_forward, MessageType::relay_wait,
+    MessageType::relay_open, MessageType::relay_done,
 };
 
 [[nodiscard]] std::string_view message_type_name(MessageType type) noexcept;

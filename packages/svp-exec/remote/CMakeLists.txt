@@ -6,6 +6,7 @@
 add_library(svp-exec-remote
   src/bonjour_browser.cpp
   src/interface_link_rate.cpp
+  src/numeric_address.cpp
   src/nw_stream.cpp
   src/pairing_key.cpp
   src/remote_connector.cpp

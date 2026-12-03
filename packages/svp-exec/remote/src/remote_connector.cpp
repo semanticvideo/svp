@@ -2,6 +2,7 @@
 
 #include "bonjour_browser.hpp"
 #include "interface_link_rate.hpp"
+#include "numeric_address.hpp"
 #include "nw_stream.hpp"
 #include "route_measurement.hpp"
 #include "service_resolver.hpp"
@@ -136,8 +137,9 @@ RouteMedium address_medium(const sockaddr_storage& address) {
   return IN6_IS_ADDR_LOOPBACK(&v6.sin6_addr) ? RouteMedium::loopback : RouteMedium::other;
 }
 
-// What Bonjour would have delivered, from the peers file when one is set
-// (static_peers.hpp), else nullopt: rounds of candidates to measure in order,
+// What Bonjour would have delivered: options.endpoints when given
+// (endpoint_rounds), else from the peers file when one is set
+// (static_peers.hpp), else nullopt. From the file: rounds of candidates to measure in order,
 // none of them empty, and the address this pairing last answered at. The file
 // is read on every call.
 //   1. the record lines that answer for the pairing, and the address line at
@@ -153,7 +155,47 @@ struct StaticRounds {
   std::string last_address;
 };
 
+// options.endpoints as one round: every address that parses and that the
+// route policy allows, each a candidate that names the peer. Throws
+// RemoteTransportError(invalid_configuration) when an address is not a
+// literal, (no_route) when the policy allows none.
+StaticRounds endpoint_rounds(RemoteConnector::State& state) {
+  throw_if_cancelled(state);
+  const RemoteConnectorOptions& options = state.options;
+  std::vector<Candidate> round;
+  std::set<std::string> seen;
+  for (const std::string& address : options.endpoints->addresses) {
+    sockaddr_storage parsed{};
+    if (!detail::parse_numeric_address(address, options.endpoints->port, parsed)) {
+      throw RemoteTransportError(RemoteErrorCode::invalid_configuration,
+                                 "endpoint `" + address + "` is not an address literal");
+    }
+    const RouteMedium medium = address_medium(parsed);
+    std::string text = detail::numeric_text(parsed);
+    if (!route_tier(options.routes, medium) || !seen.insert(text).second) {
+      continue;
+    }
+    round.push_back(Candidate{.service_name = "endpoint " + text,
+                              .target = {.address = parsed,
+                                         .route = {.address = std::move(text),
+                                                   .medium = medium,
+                                                   .static_peer = true}},
+                              .named = true});
+  }
+  if (round.empty()) {
+    throw RemoteTransportError(RemoteErrorCode::no_route,
+                               "no endpoint given for `" + options.pairing.pairing_id +
+                                   "` is on a route the policy allows");
+  }
+  StaticRounds rounds;
+  rounds.rounds.push_back(std::move(round));
+  return rounds;
+}
+
 std::optional<StaticRounds> static_rounds(RemoteConnector::State& state) {
+  if (state.options.endpoints) {
+    return endpoint_rounds(state);
+  }
   const std::optional<std::filesystem::path> file = peers_file();
   if (!file) {
     return std::nullopt;
@@ -316,7 +358,7 @@ RemoteConnection RemoteConnector::connect() {
   if (std::optional<StaticRounds> fixed = static_rounds(*state_)) {
     rounds = std::move(fixed->rounds);
     last_address = std::move(fixed->last_address);
-    from_file = true;
+    from_file = !options.endpoints;
   } else {
     rounds.push_back(resolve_candidates(browse(*state_), options.routes, signal));
     if (rounds.back().empty()) {

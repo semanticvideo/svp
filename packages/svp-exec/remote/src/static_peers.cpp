@@ -1,5 +1,6 @@
 #include "svp/exec/remote/static_peers.hpp"
 
+#include "numeric_address.hpp"
 #include "svp/exec/remote/remote_error.hpp"
 
 #include <arpa/inet.h>
@@ -30,35 +31,6 @@ bool is_name_character(char character) {
   return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
          (character >= '0' && character <= '9') || character == '.' || character == '_' ||
          character == '-';
-}
-
-// An IPv4 literal, or an IPv6 literal with an optional zone (fe80::1%en0);
-// never a host name. False when `host` is neither.
-bool parse_address(const std::string& host, std::uint16_t port, sockaddr_storage& out) {
-  out = {};
-  in_addr v4{};
-  if (::inet_pton(AF_INET, host.c_str(), &v4) == 1) {
-    auto& address = reinterpret_cast<sockaddr_in&>(out);
-    address.sin_len = sizeof(sockaddr_in);
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    address.sin_addr = v4;
-    return true;
-  }
-  if (host.find(':') == std::string::npos) {
-    return false;
-  }
-  addrinfo hints{};
-  hints.ai_family = AF_INET6;
-  hints.ai_socktype = SOCK_STREAM;
-  hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
-  addrinfo* found = nullptr;
-  if (::getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0) {
-    return false;
-  }
-  std::memcpy(&out, found->ai_addr, found->ai_addrlen);
-  ::freeaddrinfo(found);
-  return true;
 }
 
 StaticPeer parse_line(std::string_view source, std::size_t line,
@@ -95,7 +67,7 @@ StaticPeer parse_line(std::string_view source, std::size_t line,
       fail("`" + key + "` is given twice");
     }
   }
-  if (!parse_address(words.front(), port, peer.address)) {
+  if (!detail::parse_numeric_address(words.front(), port, peer.address)) {
     fail("`" + words.front() + "` is not an IPv4 or IPv6 address (host names are not looked up)");
   }
   // An address line is the address alone, and perhaps its port; anything else
