@@ -35,6 +35,8 @@ svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
       runtime_switch_watch(key.pairing_id, supplies->runtime);
   options.connector.worker_id =
       svp::exec::worker::default_worker_id_book().worker_id_of(key.pairing_id);
+  svp::exec::worker::use_address_book(options.connector,
+                                      svp::exec::worker::default_worker_id_book());
   options.session_preamble = [supplies, watch, key](svp::exec::FrameReader& reader,
                                                     svp::exec::FrameWriter& writer,
                                                     svp::exec::remote::RemoteStream& stream) {

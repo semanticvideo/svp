@@ -36,6 +36,10 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
                  "vision-plan, foundation-color, foundation-ocr, or package\n";
     return 2;
   }
+  // SVP_MAX_WORKERS is read only for a distributed build (distributed_flags.hpp).
+  const std::optional<std::size_t> max_workers = resolve_max_workers(
+      requested.distributed, requested.require_workers, requested.max_workers, "build");
+  if (!max_workers) return 2;
   if (requested.stop_after == "package-skeleton") {
     std::cerr << "warning: --stop-after package-skeleton is deprecated; use --stop-after package\n";
   }
@@ -64,7 +68,8 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
          .resume = requested.resume,
          .overwrite = requested.fresh || requested.overwrite,
          .remote_pieces = make_cli_remote_piece_encoders(
-             requested.distributed, requested.require_workers, requested.ffmpeg_path),
+             requested.distributed, requested.require_workers, *max_workers,
+             requested.ffmpeg_path),
          .cancellation = &cancellation},
         *progress_sink, requested.quiet);
     if (resized->cancelled) {
@@ -189,7 +194,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   // format (the .svp, SVPI, and embedded SVPI builds run the same pipeline).
   const std::optional<std::shared_ptr<svp::builder::DistributedExecution>> fleet =
       make_cli_distributed_execution(options.distributed, options.require_workers,
-                                     options.quiet, "build");
+                                     *max_workers, options.quiet, "build");
   if (!fleet) return 2;
   const std::shared_ptr<svp::builder::DistributedExecution>& distributed = *fleet;
   if (options.output_format != "svp") {

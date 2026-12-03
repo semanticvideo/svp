@@ -6,6 +6,7 @@
 #include "ssh_session.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
 #include "svp/exec/worker/worker_error.hpp"
+#include "svp/exec/worker/worker_id_book.hpp"
 #include "svp/exec/worker/worker_scripts.hpp"
 #include "worker_reach.hpp"
 #include "workers_cli.hpp"
@@ -44,6 +45,7 @@ int run_workers_unpair(const WorkersCliOptions& options) {
     }
   }
   store.remove(record.key.pairing_id);
+  forget_peer_address(store, record.key.pairing_id);
   CalibrationStore().remove(record.key.pairing_id);
   // The last pairing takes the (then empty) store directory with it.
   std::error_code ignored;

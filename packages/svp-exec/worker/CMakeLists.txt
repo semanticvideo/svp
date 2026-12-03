@@ -7,6 +7,7 @@
 
 add_library(svp-exec-worker
   src/admission.cpp
+  src/advertised_records.cpp
   src/agent_session.cpp
   src/blob_receiver.cpp
   src/blob_source.cpp
@@ -91,6 +92,7 @@ if(BUILD_TESTING)
     worker_restart_wait
     fleet_join
     pairings_server
+    advertised_records
     runtime_source
   )
   foreach(SVP_EXEC_TEST IN LISTS SVP_EXEC_WORKER_TESTS)

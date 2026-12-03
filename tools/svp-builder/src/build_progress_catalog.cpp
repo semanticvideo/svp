@@ -45,6 +45,7 @@ constexpr StageCatalogEntry stage_catalog[] = {
     {ProgressStageId::batch_scan, "batch_scan", "Batch Scan"},
     {ProgressStageId::batch_item, "batch_item", "Batch Item"},
     {ProgressStageId::identity, "identity", "Identity"},
+    {ProgressStageId::worker_supply, "worker_supply", "Worker Supply"},
 };
 
 constexpr std::size_t stage_catalog_size =

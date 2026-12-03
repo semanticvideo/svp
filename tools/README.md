@@ -273,6 +273,10 @@ create-batch` with `--coordinators`) waits for that worker to answer on the
 new runtime before its next session (bounded by the time the switch can take
 for that runtime's size), instead of dropping a worker that is restarting.
 
+Without multicast, `svp-builder --peers-file <path>` finds workers in a file
+instead of with Bonjour; see
+[Networks without multicast](../docs/macos/Worker_Fleet_Setup.md#networks-without-multicast).
+
 Fleets pair new Macs without SSH and without a coordinator key on them:
 
 ```
@@ -282,7 +286,12 @@ svp-builder workers fleet token --coordinator     # the fleet secret, for anothe
 svp-builder workers fleet join -                  # on another coordinator: paste that token
 svp-builder workers fleet pair [--models ...]     # pair, supply, and calibrate every joinable worker
 svp-builder worker install --join -               # on a new worker Mac: paste a worker token
+svp-builder worker records --root <root> --address <ip>  # on a worker: the lines for a peers file
 ```
+
+`worker records` prints, as the worker's user, what the service at `--root` advertises on Bonjour, one
+[peers-file](../docs/macos/Worker_Fleet_Setup.md#networks-without-multicast) line per record, led by
+`--address`. It writes nothing and prints no key. Pass the `--port` and `--join-port` the service runs with.
 
 `worker install --join` runs on the new Mac itself; its administrator
 password is asked once, by `sudo`, to install the LaunchDaemon with the
@@ -325,7 +334,7 @@ reason, so work that stayed on this Mac is never unexplained.
 Distributed builds:
 
 ```
-svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>]
+svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>] [--max-workers <n>]
 ```
 
 `--distributed` runs the OCR stage's frame batches and the visual tracking
@@ -356,3 +365,41 @@ Without `--distributed` nothing above is loaded and no socket is opened.
 Run the coordinator from Terminal or an SSH session in the foreground: a
 process detached from them is subject to Local Network privacy and cannot
 reach workers.
+
+While the workers are supplied, the build reports a `worker_supply` stage
+("Worker Supply") through `--progress`, like any other stage. Its
+`stage_progress` lines count `"bytes"`: `current` is the source bytes sent
+so far across the workers (a worker that already holds the source, or whose
+supply fails, counts in full once its supply ends), and `total` is the source
+size times the number of workers. The stage completes once every worker's
+supply has ended, and fails when none was supplied or the build was
+cancelled. With `--max-workers` (below), the total counts the workers
+started: a worker that replaces one not ready adds its share when it starts
+(the total grows, so the percentage done can drop), and pairings never
+started are not counted. Until `n` workers have been supplied, the stage
+stays open while a replacement may still start; once `n` have been, it
+closes when the last supply ends, as without a cap. A replacement that
+starts after the stage has closed (one taking the place of a supplied
+worker that later turned out not to be ready) is not reported. The stage
+appears only in a distributed build with paired workers to supply, and
+carries counts only, never a worker's name or address.
+
+`--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
+build supplies and uses. Workers are prepared in pairing id order, at most
+`n` at a time; one that turns out not to be ready (it cannot be reached, or
+refuses the session) is replaced by the next pairing, until `n` are ready or
+none is left. A pairing never started gets no build session and no source
+copy; one that fails part way through its copy has cost that partial copy.
+Offline Macs are tried one after another within a slot, so several early in
+pairing order can each add a connect window before the build starts (without
+a cap they are all tried at once).
+Every worker used first receives the whole source, so when the copies share
+one network link the wait before the first remote task grows with each
+worker. The default, 0, uses every paired worker. It only caps a build that
+`--distributed` or `--require-workers` makes distributed; on its own it
+changes nothing, and `SVP_MAX_WORKERS` is read only by a distributed build (a
+value that is not a whole number is a usage error there). A
+`--require-workers` above it is refused. A `--max-resolution` resize encodes
+its pieces on at most `n` Macs at a time the same way. It applies to this
+Mac's builds: a video another Mac coordinates (`--coordinators`) uses all of
+that Mac's workers, since the cap is not sent with the video.

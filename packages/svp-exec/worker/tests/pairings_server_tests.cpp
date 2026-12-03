@@ -18,8 +18,11 @@
 #include "network_test_support.hpp"
 #include "worker_test_support.hpp"
 
+#include <sys/stat.h>
 #include <atomic>
 #include <set>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -265,6 +268,92 @@ void test_worker_identity_and_book() {
                "a later process reads it from the record");
 }
 
+void test_address_hints_are_kept_beside_the_records() {
+  TemporaryDirectory scratch("svp-address-book");
+  const PairingDirectory store(scratch.path / "Pairings");
+  constexpr int kPairings = 4;
+  std::vector<CoordinatorPairingRecord> records;
+  for (int index = 0; index < kPairings; ++index) {
+    CoordinatorPairingRecord record;
+    record.key = random_key();
+    record.created_at = "2026-10-03T00:00:00Z";
+    record.runtime_id = svp::exec::blake3_digest(std::string_view("runtime"));
+    record.worker.ssh_target = "w" + std::to_string(index) + "@host";
+    store.write(record.key.pairing_id, encode_coordinator_pairing(record));
+    records.push_back(record);
+  }
+  const auto address_of = [](int index) {
+    return "10.0.0." + std::to_string(index + 1) + " port 7461";
+  };
+  const PairingDirectory hints(scratch.path / "PeerAddresses");
+
+  // Connects to every pairing at once (workers list does that) learn their
+  // addresses and worker ids together; no change is lost to another.
+  WorkerIdBook book(store);
+  expect(book.last_address_of(records[0].key.pairing_id).empty(), "no address yet");
+  std::vector<std::thread> connects;
+  for (int index = 0; index < kPairings; ++index) {
+    connects.emplace_back([&, index] {
+      const std::string& pairing_id = records[static_cast<std::size_t>(index)].key.pairing_id;
+      for (int round = 0; round < 20; ++round) {
+        book.learn_address(pairing_id, address_of(index));
+        book.learn(pairing_id, "svpn-" + std::to_string(index));
+      }
+    });
+  }
+  for (std::thread& connect : connects) {
+    connect.join();
+  }
+  for (int index = 0; index < kPairings; ++index) {
+    const CoordinatorPairingRecord& original = records[static_cast<std::size_t>(index)];
+    // The pairing record changed only by its worker id: the address is not in it.
+    CoordinatorPairingRecord expected = original;
+    expected.worker.worker_id = "svpn-" + std::to_string(index);
+    expect_equal(*store.read(original.key.pairing_id), encode_coordinator_pairing(expected),
+                 "a pairing record is byte-identical but for the worker id");
+    expect_equal(*hints.read(original.key.pairing_id),
+                 original.key.pairing_id + " " + address_of(index), "the hint has its own file");
+  }
+
+  // A later process reads them; the others' addresses exclude this pairing's.
+  WorkerIdBook later(store);
+  expect_equal(later.last_address_of(records[2].key.pairing_id), address_of(2), "read back");
+  const std::set<std::string> others = later.addresses_other_than(records[0].key.pairing_id);
+  expect(others.size() == kPairings - 1 && !others.contains(address_of(0)) &&
+             others.contains(address_of(3)),
+         "the other pairings' addresses");
+
+  // Learning the same address again writes nothing; a new one replaces it.
+  // A write replaces the file (a new inode), so an unchanged inode shows
+  // that nothing was written, even the same bytes.
+  const auto inode_of_hint = [&] {
+    struct stat info {};
+    expect(::stat(hints.file_for(records[1].key.pairing_id).c_str(), &info) == 0, "hint exists");
+    return info.st_ino;
+  };
+  const std::string before = *hints.read(records[1].key.pairing_id);
+  const ino_t inode_before = inode_of_hint();
+  later.learn_address(records[1].key.pairing_id, address_of(1));
+  expect(*hints.read(records[1].key.pairing_id) == before && inode_of_hint() == inode_before,
+         "no rewrite without a change");
+  later.learn_address(records[1].key.pairing_id, "10.9.9.9 port 7461");
+  expect_equal(*hints.read(records[1].key.pairing_id),
+               records[1].key.pairing_id + " 10.9.9.9 port 7461", "the new address replaced the old");
+  expect_equal(WorkerIdBook(store).last_address_of(records[1].key.pairing_id), "10.9.9.9 port 7461",
+               "and a later process reads it");
+
+  // Removing the pairing removes its hint; a missing one is fine.
+  forget_peer_address(store, records[1].key.pairing_id);
+  expect(!hints.read(records[1].key.pairing_id), "the hint is gone with the pairing");
+  forget_peer_address(store, records[1].key.pairing_id);
+  expect(!WorkerIdBook(store).last_address_of(records[1].key.pairing_id).size(), "and not read back");
+
+  // A pairing without a record is remembered for this process only.
+  later.learn_address("svpw-no-record", "10.8.8.8 port 7461");
+  expect_equal(later.last_address_of("svpw-no-record"), "10.8.8.8 port 7461", "in memory");
+  expect(!hints.read("svpw-no-record"), "and no hint file was made");
+}
+
 }  // namespace
 
 int main() {
@@ -276,5 +365,7 @@ int main() {
                        {"pairings change while serving", test_pairings_change_while_serving},
                        {"a failed listener change is rebuilt", test_a_failed_listener_change_is_rebuilt},
                        {"worker identity and book", test_worker_identity_and_book},
+                       {"address hints are kept beside the records",
+                        test_address_hints_are_kept_beside_the_records},
                    });
 }

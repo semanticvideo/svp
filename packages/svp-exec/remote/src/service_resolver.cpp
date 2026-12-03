@@ -36,16 +36,6 @@ struct Resolution {
   }
 };
 
-std::string numeric_text(const sockaddr_storage& address) {
-  char host[NI_MAXHOST] = {};
-  char service[NI_MAXSERV] = {};
-  if (::getnameinfo(reinterpret_cast<const sockaddr*>(&address), address.ss_len, host,
-                    sizeof(host), service, sizeof(service), NI_NUMERICHOST | NI_NUMERICSERV) != 0) {
-    return "?";
-  }
-  return std::string(host) + " port " + service;
-}
-
 void DNSSD_API on_address(DNSServiceRef, DNSServiceFlags flags, uint32_t, DNSServiceErrorType error,
                           const char*, const sockaddr* address, uint32_t, void* context) {
   auto* resolution = static_cast<Resolution*>(context);
@@ -117,6 +107,16 @@ void DNSSD_API on_resolved(DNSServiceRef, DNSServiceFlags, uint32_t, DNSServiceE
 }
 
 }  // namespace
+
+std::string numeric_text(const sockaddr_storage& address) {
+  char host[NI_MAXHOST] = {};
+  char service[NI_MAXSERV] = {};
+  if (::getnameinfo(reinterpret_cast<const sockaddr*>(&address), address.ss_len, host,
+                    sizeof(host), service, sizeof(service), NI_NUMERICHOST | NI_NUMERICSERV) != 0) {
+    return "?";
+  }
+  return std::string(host) + " port " + service;
+}
 
 std::vector<std::vector<ResolvedAddress>> resolve_services(
     const std::vector<ServiceOnInterface>& requests, std::chrono::milliseconds timeout,

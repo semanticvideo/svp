@@ -20,7 +20,8 @@ enum class RouteMedium { loopback, wired, other, wifi, cellular };
 // One way to reach a discovered worker: an address the worker's service
 // resolved to on an interface it was discovered on. Everything here is
 // reported by the system at run time; nothing is configured by name or
-// address, and `address` and `link_rate_bps` are for reports only.
+// address (but in a peers file, static_peers.hpp, which has no interface),
+// and `address` and `link_rate_bps` are for reports only.
 struct RouteCandidate {
   // Interface the route is pinned to. Empty when discovery reported no
   // interface; the system then picks one.
@@ -29,7 +30,13 @@ struct RouteCandidate {
   RouteMedium medium = RouteMedium::other;
   // Link rate the interface reports, in bits per second; 0 when unknown.
   std::uint64_t link_rate_bps = 0;
+  // From a peers file (static_peers.hpp): no interface was discovered, and
+  // `address` is where the file said to connect.
+  bool static_peer = false;
 };
+
+// "en0 (wired)", or "192.168.1.5:7461 (static)" for a peers file route.
+[[nodiscard]] std::string describe_route(const RouteCandidate& route);
 
 enum class RouteProbeState {
   // Still connecting or measuring.
@@ -62,6 +69,8 @@ struct RouteProbe {
   // Failed because its handshake did not finish in time, as a sleeping
   // worker's does (RoutePolicy wake_window).
   bool handshake_timed_out = false;
+  // Failed in the TLS handshake: the peer does not hold the pairing secret.
+  bool failed_in_tls = false;
 
   // The slower direction: what a route sustains for transfers both ways.
   [[nodiscard]] double throughput() const;

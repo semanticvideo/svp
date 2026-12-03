@@ -682,6 +682,27 @@ void test_a_sleeping_worker_is_reached_once_it_wakes() {
   expect(reader.read().has_value(), "the woken worker serves the session");
 }
 
+// A worker that wakes but no longer holds the secret is a failed pairing, as
+// it is when it answered awake: the error reports the wake's handshakes, not
+// the timeouts measured while it slept.
+void test_a_woken_worker_without_the_secret_fails_authentication() {
+  const PairingKey key = pairing::random_pairing("svp-transport-woken");
+  const std::string worker_id = "svpn-" + key.pairing_id;
+  RemoteListenerOptions options;
+  options.pairing = pairing::random_pairing("svp-transport-repaired");
+  options.advertise = false;
+  RemoteListener listener(options, echo_frames);
+  listener.start();
+  SleepingWorker sleeper(listener.port(), std::chrono::seconds(3));
+  ServiceAdvertiser ad(ServiceAdvertisement{
+      .name = "woken-" + key.pairing_id, .port = sleeper.port(), .txt = {{"worker", worker_id}}});
+  expect(ad.wait_registered(std::chrono::seconds(10)), "registered");
+  RemoteConnector connector(RemoteConnectorOptions{.pairing = key, .worker_id = worker_id});
+  expect_remote_error(RemoteErrorCode::authentication_failed, [&] { (void)connector.connect(); },
+                      "a woken worker that refuses the secret fails authentication");
+  expect(sleeper.held_while_asleep() > 0, "the first handshakes found it asleep");
+}
+
 // A worker that never wakes fails once the wake window has passed, not at
 // the first timeout and not forever.
 void test_a_worker_that_never_wakes_fails_after_the_wake_window() {
@@ -820,6 +841,8 @@ int main() {
                         test_a_sleeping_worker_is_reached_once_it_wakes},
                        {"a worker that never wakes fails after the wake window",
                         test_a_worker_that_never_wakes_fails_after_the_wake_window},
+                       {"a woken worker without the secret fails authentication",
+                        test_a_woken_worker_without_the_secret_fails_authentication},
                        {"a spoofed advertisement does not displace the worker",
                         test_a_spoofed_advertisement_does_not_displace_the_worker},
                        {"discovery skips instances of other pairings",

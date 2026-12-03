@@ -373,8 +373,8 @@ int run_workers_pair(const WorkersCliOptions& options) {
               << "` removes it\n";
     return 1;
   }
-  std::cout << "worker reachable by pairing id via " << reach.route->route.interface_name << " ("
-            << svp::exec::remote::route_medium_name(reach.route->route.medium) << ") as `"
+  std::cout << "worker reachable by pairing id via "
+            << svp::exec::remote::describe_route(reach.route->route) << " as `"
             << reach.route->service_name << "`; runtime present: "
             << (reach.ack->runtime_present ? "yes" : "NO") << "\n";
 

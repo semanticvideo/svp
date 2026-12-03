@@ -1,6 +1,7 @@
 #include "paired_piece_encoders.hpp"
 
 #include "coordinator_context.hpp"
+#include "worker_cap.hpp"
 #include "silence_watch.hpp"
 #include "worker_restart.hpp"
 #include "worker_supplies.hpp"
@@ -151,7 +152,9 @@ PieceEnd encode_on(Shared& shared, WorkerConnection& connection, WorkerSessionCl
 }
 
 // Every piece this Mac takes until the queue has none left or it stops.
-void serve(Shared& shared, const CoordinatorPairingRecord& record) {
+// False when it stopped on a problem (it could not be reached, or turned a
+// session or piece away), so --max-workers lets another Mac take its place.
+bool serve(Shared& shared, const CoordinatorPairingRecord& record) {
   const std::string mac = mac_name(record);
   const std::shared_ptr<RuntimeSwitchWatch> switch_watch =
       runtime_switch_watch(record.key.pairing_id, shared.supplies->runtime);
@@ -167,7 +170,7 @@ void serve(Shared& shared, const CoordinatorPairingRecord& record) {
           *due);
     }
     if (shared.stopping()) {
-      return;
+      return true;
     }
     std::unique_ptr<WorkerConnection> connection = connect_to_worker(record.key);
     const WorkerHelloAck ack =
@@ -180,7 +183,8 @@ void serve(Shared& shared, const CoordinatorPairingRecord& record) {
       const PieceEnd end = encode_on(shared, *connection, client, ack, *job, mac, leases);
       job.reset();
       if (end == PieceEnd::stop) {
-        return;
+        // A stop because the build was cancelled starts no replacement.
+        return shared.stopping();
       }
       ++encoded;
     }
@@ -192,6 +196,7 @@ void serve(Shared& shared, const CoordinatorPairingRecord& record) {
     if (encoded > 0) {
       shared.tell("resize: " + mac + " encoded " + std::to_string(encoded) + " pieces");
     }
+    return true;
   } catch (const std::exception& error) {
     if (job) {
       shared.queue.give_back(job->index);
@@ -199,13 +204,15 @@ void serve(Shared& shared, const CoordinatorPairingRecord& record) {
     if (!shared.stopping()) {
       shared.tell("resize: " + mac + " is not taking pieces: " + error.what());
     }
+    return shared.stopping();
   }
 }
 
 }  // namespace
 
-PairedPieceEncoders::PairedPieceEncoders(std::filesystem::path ffmpeg_path)
-    : ffmpeg_path_(std::move(ffmpeg_path)) {}
+PairedPieceEncoders::PairedPieceEncoders(std::filesystem::path ffmpeg_path,
+                                         std::size_t max_workers)
+    : ffmpeg_path_(std::move(ffmpeg_path)), max_workers_(max_workers) {}
 
 void PairedPieceEncoders::run(PieceQueue& queue,
                               const svp::builder::resize::PieceEncoding& encoding,
@@ -243,12 +250,13 @@ void PairedPieceEncoders::run(PieceQueue& queue,
                 .session_id = resize_session_id(),
                 .report = report,
                 .cancellation = cancellation};
-  std::vector<std::thread> threads;
-  for (const CoordinatorPairingRecord& record : macs) {
-    threads.emplace_back([&shared, &record] { serve(shared, record); });
-  }
-  for (std::thread& thread : threads) {
-    thread.join();
+  // With --max-workers N, at most N Macs at a time, the next taking the
+  // place of one that stops on a problem (worker_cap.hpp).
+  const PreparedWorkers chosen = prepare_paired_workers(
+      macs, max_workers_,
+      [&shared, &macs](std::size_t index) { return serve(shared, macs[index]); });
+  if (chosen.left_out && (cancellation == nullptr || !cancellation->requested())) {
+    shared.tell("resize: " + *chosen.left_out);
   }
 }
 

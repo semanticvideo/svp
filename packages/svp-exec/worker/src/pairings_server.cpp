@@ -1,6 +1,7 @@
 #include "svp/exec/worker/pairings_server.hpp"
 
 #include "svp/exec/remote/transport_policy.hpp"
+#include "svp/exec/worker/advertised_records.hpp"
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 
@@ -52,11 +53,7 @@ void PairingsServer::advertise_all(std::uint16_t port) {
     return;
   }
   own_advertisement_ = std::make_unique<remote::ServiceAdvertiser>(
-      remote::ServiceAdvertisement{
-          .name = options_.service_name,
-          .port = port,
-          .txt = {{std::string(remote::kWorkerTxtKey), options_.worker_id}}},
-      options_.log);
+      worker_advertisement(options_.service_name, options_.worker_id, port), options_.log);
 }
 
 void PairingsServer::open_or_replace_listener(const remote::PairingKey& first,
@@ -165,12 +162,7 @@ void PairingsServer::set_pairings(const std::vector<remote::PairingKey>& pairing
     if (!pairing_advertisements_.contains(id)) {
       pairing_advertisements_.emplace(
           id, std::make_unique<remote::ServiceAdvertiser>(
-                  remote::ServiceAdvertisement{
-                      .name = id,
-                      .port = port,
-                      .txt = {{std::string(remote::kPairingTxtKey), id},
-                              {std::string(remote::kWorkerTxtKey), options_.worker_id}}},
-                  options_.log));
+                  pairing_advertisement(id, options_.worker_id, port), options_.log));
     }
   }
 }

@@ -2,6 +2,7 @@
 
 #include "svp/exec/frame_stream.hpp"
 #include "svp/exec/remote/remote_listener.hpp"
+#include "svp/exec/worker/advertised_records.hpp"
 #include "svp/exec/worker/fleet_join.hpp"
 #include "svp/exec/worker/fleet_store.hpp"
 #include "svp/exec/worker/join_service.hpp"
@@ -10,6 +11,7 @@
 #include "svp/exec/worker/pairings_server.hpp"
 #include "svp/exec/worker/worker_identity.hpp"
 #include "svp/exec/remote/service_advertiser.hpp"
+#include "svp/exec/remote/static_peers.hpp"
 #include "svp/exec/remote/stream_deadline.hpp"
 #include "svp/exec/remote/transport_policy.hpp"
 #include "svp/exec/worker/service_updater.hpp"
@@ -26,6 +28,13 @@
 #include <set>
 #include <unistd.h>
 #include <vector>
+
+// A peers-file line without port= dials the port a worker service listens on
+// by default; the remote package cannot see this header, so the two are tied
+// here.
+static_assert(svp::exec::remote::kDefaultStaticPeerPort ==
+                  svp::exec::worker::kDefaultWorkerSessionPort,
+              "a peers file's default port is the worker session port");
 
 namespace svp::exec::worker {
 namespace {
@@ -114,14 +123,7 @@ class AgentListeners {
     // Its own instance, named after its join id, so it never collides with
     // the worker's instance or another worker's.
     join_advertisement_ = std::make_unique<remote::ServiceAdvertiser>(
-        remote::ServiceAdvertisement{
-            .name = credential->worker_join_id,
-            .port = join_->port(),
-            .txt = {{std::string(remote::kPairingTxtKey), credential->worker_join_id},
-                    {std::string(kFleetTxtKey), credential->token.fleet_id},
-                    {std::string(kJoinTxtKey), join_txt_value(*credential)},
-                    {std::string(remote::kWorkerTxtKey), worker_id_}}},
-        log_line);
+        join_advertisement(*credential, worker_id_, join_->port()), log_line);
     log_line("joinable fleet=" + credential->token.fleet_id + " join=" +
              join_txt_value(*credential) + " id=" + credential->worker_join_id +
              " port=" + std::to_string(join_->port()));

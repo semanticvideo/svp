@@ -142,7 +142,7 @@ must be moved once to the `current` layout (repoint the plist to
 - Coordinators find workers with Bonjour: mDNS on UDP 5353 (multicast
   224.0.0.251 and ff02::fb). Macs on different subnets or VLANs need mDNS
   allowed or reflected between them. A network that carries no multicast
-  between the Macs is not supported.
+  between the Macs needs a [peers file](#networks-without-multicast).
 - Each worker service listens on two TCP ports:
   - **7461:** builds. Every coordinator's sessions and route measurements.
   - **7462:** fleet joins. Only on Macs installed with `worker install
@@ -175,6 +175,110 @@ Updates keep the plist, so the ports stay. Installing the worker again writes
 a new plist without them. `0` lets macOS choose a free port each time the
 service starts. If a port is taken, the service logs why in `agent.log` and
 launchd starts it again.
+
+## One link, many workers
+
+Before a distributed build sends its first task to a worker, it sends each
+paired worker it reaches the whole source, all at once. When those copies
+share the coordinator's one network link, the wait grows with the number of
+workers: twelve copies of a 6 GB source take about twelve times as long as
+one, and the slowest copy holds up every worker.
+
+`--max-workers <n>` (or `SVP_MAX_WORKERS=<n>` in the coordinator's
+environment) makes a build use at most `n` paired workers. They are prepared
+in pairing id order, at most `n` at a time, and one that is not ready (an
+offline Mac, say) is replaced by the next pairing until `n` are ready, so
+the choice is stable while the pairings and their health stay the same. A
+fleet coordinator pairs newly joined Macs before the cap is applied, so a new
+pairing can change which `n` are chosen. Macs the cap leaves out may still be
+contacted by fleet discovery, but get no build session and no source copy;
+the build log says how many were left out. A worker that fails part way
+through its copy has cost that partial copy. Offline Macs are tried one after
+another within a slot, so several early in pairing order can each add a
+connect window before the build starts; without a cap (0) they are all tried
+at once, as before.
+
+The default, 0, uses every paired worker. It only caps a build that is
+already distributed (`--distributed` or `--require-workers`): set in a
+service's environment, it leaves that service's local builds local, and a
+malformed value is an error only for a distributed build. A
+`--require-workers` above it is refused. It applies to this Mac's builds
+only: a video handed to another Mac (`--coordinators`) uses all of that
+Mac's workers, since the cap is not sent with the video.
+
+```bash
+svp-builder build "$SVP_VIDEO_PATH" --out out.svp --distributed --max-workers 5
+```
+
+## Networks without multicast
+
+Give the coordinator a peers file and it reads its workers' addresses from the
+file, making no Bonjour call. Workers need nothing. Put `--peers-file <path>`
+(or the environment variable `SVP_PEERS_FILE`) before the command:
+
+```bash
+svp-builder --peers-file ~/svp-peers workers list
+```
+
+One worker per line; `#` starts a comment:
+
+```
+# <ip address> [port=<n>] pairing=<id> | worker=<id> [<key>=<value> ...]
+# <ip address> [port=<n>]
+192.168.50.12 port=7461 pairing=cp_ab12
+192.168.50.13 worker=wk_9f
+fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
+192.168.50.14
+```
+
+- The address is an IPv4 or IPv6 literal (host names are not looked up); the
+  port is 7461 unless given.
+- The `key=value` entries are those of the worker's Bonjour record
+  (`pairing`, `worker`, `fleet`, `join`), and a line is matched as the record
+  would be. A record line must name its worker with `pairing=` (a pairing id,
+  as `workers list` shows) or `worker=` (a worker id, once the coordinator
+  knows it). Fleet joins use the lines with `fleet=` and `join=` the worker
+  advertises on its join port (7462).
+- On each worker, run `svp-builder worker records --root <worker root>
+  --address <ip>` as the worker's user (with the `--port` and `--join-port`
+  the service runs with) and copy its lines into the file. It prints the
+  records the worker advertises: its `worker=` line and, for a joinable worker,
+  its join line. The `join=` value changes from `token.…` to `member` once the
+  worker is paired, so print the lines again after pairing. A coordinator that
+  paired by `workers pair` and has no worker id yet needs a `pairing=` line
+  instead, with the id from `workers list`.
+- A line with an address and nothing else (an address line) means "a paired
+  worker may be here", for Macs that are listed by address alone, such as ones
+  that follow DHCP. Fleet joins ignore address lines.
+- To reach a worker, the coordinator tries at once the record lines that name
+  it and the address where it last answered. Only when none of them
+  authenticates (or the first attempt times out) does it try the other address
+  lines, the ones no other worker answered at first. It remembers the address
+  that answered in a file of its own beside the pairings
+  (`PeerAddresses/<pairing id>.json`), so a connection is normally one
+  handshake. With nothing remembered yet, as after pairing, every address line
+  is tried once.
+- A peer at an address line that fails the handshake is not the worker, so the
+  connection fails with `no_route` and can be retried, for instance while the
+  worker restarts. A record line that fails the handshake still fails with
+  `authentication_failed`.
+- The address is only where to try. The pairing key still decides whether the
+  Mac there is the worker; one that does not hold it fails the TLS handshake.
+- The file is read when the command starts, so a mistake stops it before any
+  work, and again at every connection, so a change applies without a restart.
+  A line that does not parse, or a file that is missing or unreadable, fails
+  with its line number; it never falls back to Bonjour. Replace the file
+  atomically (write a new one, then rename it over the old).
+- The file must be a regular file of at most 1 MiB that only its owner and
+  group may write. A file any user may write is refused, since it would decide
+  where this Mac sends its builds. Its owner is not checked, so a file an
+  orchestrator owns can be read by the account that builds. Keep it in a
+  folder only trusted accounts can write, since whoever can write the folder
+  can replace the file.
+- With `SVP_PEERS_FILE` set in a shell, every `svp-builder` command needs the
+  file, including `worker serve`.
+- A route from a peers file has no interface, so it ranks with wired routes
+  (loopback addresses rank first); Wi-Fi is not demoted.
 
 ## Local network access
 

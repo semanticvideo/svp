@@ -17,6 +17,7 @@ add_library(svp-exec-remote
   src/route_probe_responder.cpp
   src/service_advertiser.cpp
   src/service_resolver.cpp
+  src/static_peers.cpp
   src/stream_deadline.cpp
   src/tls_psk_parameters.cpp
   src/transport_policy.cpp
@@ -79,6 +80,17 @@ if(BUILD_TESTING)
   add_test(NAME svp-exec-remote-executor-tests
            COMMAND svp-exec-remote-executor-tests $<TARGET_FILE:svp-exec-test-worker>)
   set_tests_properties(svp-exec-remote-executor-tests PROPERTIES TIMEOUT 180 LABELS network)
+
+  # Peers file (static_peers.hpp): the parser, and loopback listeners that
+  # advertise nothing, so nothing here needs Bonjour.
+  add_executable(svp-exec-static-peers-tests tests/static_peers_tests.cpp)
+  target_include_directories(svp-exec-static-peers-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_link_libraries(svp-exec-static-peers-tests PRIVATE svp::exec_remote)
+  add_test(NAME svp-exec-static-peers-tests COMMAND svp-exec-static-peers-tests)
+  set_tests_properties(svp-exec-static-peers-tests PROPERTIES TIMEOUT 120 LABELS network)
 
   # Coordinator driver for cross-machine runs against test workers started
   # with --listen (not a ctest: it needs workers on other Macs).

@@ -6,11 +6,16 @@
 #include "route_measurement.hpp"
 #include "service_resolver.hpp"
 #include "svp/exec/remote/remote_error.hpp"
+#include "svp/exec/remote/static_peers.hpp"
+#include "svp/exec/remote/transport_policy.hpp"
 #include "tls_psk_parameters.hpp"
 #include "wait_signal.hpp"
 
+#include <netinet/in.h>
+
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -30,6 +35,10 @@ namespace {
 struct Candidate {
   std::string service_name;
   detail::RouteTarget target;
+  // Found by a record naming the worker (or Bonjour), not by an address line:
+  // a TLS failure there is a worker that does not hold the secret, and here it
+  // is only some other peer.
+  bool named = true;
 };
 
 // Resolves every (service, interface) the policy allows to addresses; every
@@ -91,13 +100,126 @@ std::vector<Candidate> resolve_candidates(const std::vector<detail::DiscoveredSe
   return candidates;
 }
 
-std::vector<detail::DiscoveredService> browse(RemoteConnector::State& state) {
-  {
-    const std::lock_guard lock(state.signal->mutex);
-    if (state.signal->cancelled) {
-      throw RemoteTransportError(RemoteErrorCode::cancelled, "connector was cancelled");
+void throw_if_cancelled(RemoteConnector::State& state) {
+  const std::lock_guard lock(state.signal->mutex);
+  if (state.signal->cancelled) {
+    throw RemoteTransportError(RemoteErrorCode::cancelled, "connector was cancelled");
+  }
+}
+
+// Whether a peers file line can answer for the pairing, as the Bonjour record
+// it stands in for would (browse_for_pairing, browse_for_worker).
+bool peer_may_serve(const StaticPeer& peer, std::string_view worker_id,
+                    std::string_view pairing_id) {
+  const auto by_pairing = peer.txt.find(std::string(kPairingTxtKey));
+  if (by_pairing != peer.txt.end()) {
+    return by_pairing->second == pairing_id;
+  }
+  const auto by_worker = peer.txt.find(std::string(kWorkerTxtKey));
+  return !worker_id.empty() && by_worker != peer.txt.end() && by_worker->second == worker_id;
+}
+
+std::string peer_name(const StaticPeer& peer) {
+  return "peers file line " + std::to_string(peer.line);
+}
+
+// A peers file address has no interface, so its route is classified by the
+// address: a worker on this Mac is the loopback tier, any other the tier of
+// `other` (the system picks the interface).
+RouteMedium address_medium(const sockaddr_storage& address) {
+  if (address.ss_family == AF_INET) {
+    const auto& v4 = reinterpret_cast<const sockaddr_in&>(address);
+    return (ntohl(v4.sin_addr.s_addr) >> 24U) == 127U ? RouteMedium::loopback
+                                                      : RouteMedium::other;
+  }
+  const auto& v6 = reinterpret_cast<const sockaddr_in6&>(address);
+  return IN6_IS_ADDR_LOOPBACK(&v6.sin6_addr) ? RouteMedium::loopback : RouteMedium::other;
+}
+
+// What Bonjour would have delivered, from the peers file when one is set
+// (static_peers.hpp), else nullopt: rounds of candidates to measure in order,
+// none of them empty, and the address this pairing last answered at. The file
+// is read on every call.
+//   1. the record lines that answer for the pairing, and the address line at
+//      the address this pairing last answered from (options.addresses.last);
+//   2. the other address lines, those no other pairing last answered from
+//      (options.addresses.others) first;
+//   3. the address lines another pairing last answered from.
+// Nothing outside the file is ever dialed. Throws
+// RemoteTransportError(worker_not_found) when no line can answer for the
+// pairing, (invalid_configuration) when a file cannot be read.
+struct StaticRounds {
+  std::vector<std::vector<Candidate>> rounds;
+  std::string last_address;
+};
+
+std::optional<StaticRounds> static_rounds(RemoteConnector::State& state) {
+  const std::optional<std::filesystem::path> file = peers_file();
+  if (!file) {
+    return std::nullopt;
+  }
+  throw_if_cancelled(state);
+  const RemoteConnectorOptions& options = state.options;
+  const std::string hint = options.addresses.last ? options.addresses.last() : std::string();
+  const std::set<std::string> others =
+      options.addresses.others ? options.addresses.others() : std::set<std::string>();
+  const std::vector<StaticPeer> peers = read_static_peers(*file);
+
+  std::vector<Candidate> hinted;
+  std::vector<Candidate> unclaimed;
+  std::vector<Candidate> claimed;
+  // One endpoint is measured once, whichever lines give it.
+  std::set<std::string> seen;
+  const auto add = [&](std::vector<Candidate>& round, const StaticPeer& peer, RouteMedium medium) {
+    std::string text = detail::numeric_text(peer.address);
+    if (!seen.insert(text).second) {
+      return;
+    }
+    round.push_back(Candidate{.service_name = peer_name(peer),
+                              .target = {.address = peer.address,
+                                         .route = {.address = std::move(text),
+                                                   .medium = medium,
+                                                   .static_peer = true}},
+                              .named = !peer.is_address_line()});
+  };
+  // Record lines first, so a line that names its worker is not taken for an
+  // address line at the same address.
+  for (const StaticPeer& peer : peers) {
+    const RouteMedium medium = address_medium(peer.address);
+    if (peer_may_serve(peer, options.worker_id, options.pairing.pairing_id) &&
+        route_tier(options.routes, medium)) {
+      add(hinted, peer, medium);
     }
   }
+  for (const StaticPeer& peer : peers) {
+    const RouteMedium medium = address_medium(peer.address);
+    if (!peer.is_address_line() || !route_tier(options.routes, medium)) {
+      continue;
+    }
+    const std::string text = detail::numeric_text(peer.address);
+    if (!hint.empty() && text == hint) {
+      add(hinted, peer, medium);
+    } else {
+      add(others.contains(text) ? claimed : unclaimed, peer, medium);
+    }
+  }
+  std::vector<std::vector<Candidate>> rounds;
+  for (std::vector<Candidate>* round : {&hinted, &unclaimed, &claimed}) {
+    if (!round->empty()) {
+      rounds.push_back(std::move(*round));
+    }
+  }
+  if (rounds.empty()) {
+    throw RemoteTransportError(RemoteErrorCode::worker_not_found,
+                               "no line of peers file `" + file->string() +
+                                   "` can answer for pairing `" + options.pairing.pairing_id +
+                                   "`");
+  }
+  return StaticRounds{.rounds = std::move(rounds), .last_address = hint};
+}
+
+std::vector<detail::DiscoveredService> browse(RemoteConnector::State& state) {
+  throw_if_cancelled(state);
   std::vector<detail::DiscoveredService> services =
       state.options.worker_id.empty()
           ? detail::browse_for_pairing(state.options.pairing.pairing_id, state.options.routes,
@@ -120,8 +242,20 @@ std::vector<AdvertisedService> browse_advertised_services(std::string_view key,
                                                           std::string_view value,
                                                           const RoutePolicy& policy) {
   validate_route_policy(policy);
-  const auto signal = std::make_shared<detail::WaitSignal>();
   std::vector<AdvertisedService> services;
+  if (const std::optional<std::filesystem::path> file = peers_file()) {
+    // The lines that carry the entry, as the records Bonjour would deliver;
+    // an address line carries none.
+    for (StaticPeer& peer : read_static_peers(*file)) {
+      const auto found = peer.txt.find(std::string(key));
+      if (found != peer.txt.end() && found->second == value) {
+        services.push_back(AdvertisedService{.service_name = peer_name(peer),
+                                             .txt = std::move(peer.txt)});
+      }
+    }
+    return services;
+  }
+  const auto signal = std::make_shared<detail::WaitSignal>();
   for (detail::DiscoveredService& service : detail::browse_for_txt(key, value, policy, signal)) {
     services.push_back(AdvertisedService{.service_name = std::move(service.name),
                                          .txt = std::move(service.txt)});
@@ -142,6 +276,18 @@ RemoteConnector::~RemoteConnector() = default;
 void RemoteConnector::cancel() { state_->signal->cancel(); }
 
 std::vector<DiscoveredWorker> RemoteConnector::discover() {
+  if (std::optional<StaticRounds> fixed = static_rounds(*state_)) {
+    // Every line that may answer, one "service" per line.
+    std::vector<DiscoveredWorker> workers;
+    for (std::vector<Candidate>& round : fixed->rounds) {
+      for (Candidate& candidate : round) {
+        DiscoveredWorker worker{.service_name = candidate.service_name, .candidates = {}};
+        worker.candidates.push_back(std::move(candidate.target.route));
+        workers.push_back(std::move(worker));
+      }
+    }
+    return workers;
+  }
   const std::vector<detail::DiscoveredService> services = browse(*state_);
   std::vector<DiscoveredWorker> workers;
   for (const detail::DiscoveredService& service : services) {
@@ -161,51 +307,99 @@ std::vector<DiscoveredWorker> RemoteConnector::discover() {
 RemoteConnection RemoteConnector::connect() {
   const RemoteConnectorOptions& options = state_->options;
   const std::shared_ptr<detail::WaitSignal> signal = state_->signal;
-  const std::vector<Candidate> candidates =
-      resolve_candidates(browse(*state_), options.routes, signal);
-  if (candidates.empty()) {
-    throw RemoteTransportError(RemoteErrorCode::no_route,
-                               "pairing `" + options.pairing.pairing_id +
-                                   "` resolved to no address on an interface the route "
-                                   "policy allows");
+  // Bonjour gives one round. A peers file gives its rounds in order
+  // (static_rounds): the next is measured only while no route of the earlier
+  // ones authenticated, so a connect with a known address is one handshake.
+  std::vector<std::vector<Candidate>> rounds;
+  std::string last_address;
+  bool from_file = false;
+  if (std::optional<StaticRounds> fixed = static_rounds(*state_)) {
+    rounds = std::move(fixed->rounds);
+    last_address = std::move(fixed->last_address);
+    from_file = true;
+  } else {
+    rounds.push_back(resolve_candidates(browse(*state_), options.routes, signal));
+    if (rounds.back().empty()) {
+      throw RemoteTransportError(RemoteErrorCode::no_route,
+                                 "pairing `" + options.pairing.pairing_id +
+                                     "` resolved to no address on an interface the route "
+                                     "policy allows");
+    }
   }
-  std::vector<detail::RouteTarget> targets;
-  for (const Candidate& candidate : candidates) {
-    targets.push_back(candidate.target);
-  }
-  // A sleeping worker is found but answers no handshake until the attempts
-  // wake it (route_policy.hpp wake_window): measure again while every route
-  // timed out and the window has not passed.
-  const auto first_measurement = std::chrono::steady_clock::now();
+
+  const Candidate* won = nullptr;
   detail::RouteMeasurement measurement;
-  while (true) {
-    measurement = detail::measure_routes(targets, options.pairing, options.transport,
-                                         options.routes, signal);
-    const bool all_timed_out =
-        !measurement.winner && !measurement.probes.empty() &&
-        std::all_of(measurement.probes.begin(), measurement.probes.end(),
-                    [](const RouteProbe& probe) { return probe.handshake_timed_out; });
-    if (!all_timed_out ||
-        std::chrono::steady_clock::now() - first_measurement >= options.routes.wake_window) {
+  const auto measure = [&](const std::vector<Candidate>& candidates) {
+    std::vector<detail::RouteTarget> targets;
+    for (const Candidate& candidate : candidates) {
+      targets.push_back(candidate.target);
+    }
+    return detail::measure_routes(targets, options.pairing, options.transport, options.routes,
+                                  signal);
+  };
+  const auto all_timed_out = [](const detail::RouteMeasurement& result) {
+    return !result.winner && !result.probes.empty() &&
+           std::all_of(result.probes.begin(), result.probes.end(),
+                       [](const RouteProbe& probe) { return probe.handshake_timed_out; });
+  };
+  // A sleeping worker is found but answers no handshake until the attempts
+  // wake it (route_policy.hpp wake_window). Every round is measured once
+  // first, so that a first round that only timed out (a remembered address
+  // that is vacant now) does not hold up the others; then, while the first
+  // round is all that timed out and the window has not passed, it is measured
+  // again.
+  const auto first_measurement = std::chrono::steady_clock::now();
+  // The failure reported is each measured round's latest measurement, so a
+  // round measured again while waking reports how its last attempt failed.
+  std::vector<detail::RouteMeasurement> latest;
+  bool waking = false;
+  for (std::size_t index = 0; index < rounds.size() && !won; ++index) {
+    const std::vector<Candidate>& candidates = rounds[index];
+    measurement = measure(candidates);
+    if (measurement.winner) {
+      won = &candidates[*measurement.winner];
       break;
     }
-  }
-  if (!measurement.winner) {
-    std::string reasons;
-    for (const RouteProbe& probe : measurement.probes) {
-      reasons += (reasons.empty() ? "" : "; ") +
-                 (probe.candidate.interface_name.empty() ? std::string("any interface")
-                                                         : probe.candidate.interface_name) +
-                 " " + probe.candidate.address + ": " + probe.failure;
+    if (index == 0) {
+      waking = all_timed_out(measurement);
     }
-    throw RemoteTransportError(measurement.any_tls_failure
-                                   ? RemoteErrorCode::authentication_failed
-                                   : RemoteErrorCode::no_route,
+    latest.push_back(measurement);
+  }
+  while (!won && waking &&
+         std::chrono::steady_clock::now() - first_measurement < options.routes.wake_window) {
+    measurement = measure(rounds.front());
+    if (measurement.winner) {
+      won = &rounds.front()[*measurement.winner];
+    } else {
+      waking = all_timed_out(measurement);
+      latest.front() = measurement;
+    }
+  }
+  if (!won) {
+    std::string reasons;
+    // A TLS failure from a line that names the worker means that worker does
+    // not hold the secret; from an address line it is some other peer, which
+    // is expected and retryable.
+    bool named_tls_failure = false;
+    for (std::size_t index = 0; index < latest.size(); ++index) {
+      const std::vector<RouteProbe>& probes = latest[index].probes;
+      for (std::size_t probe_index = 0; probe_index < probes.size(); ++probe_index) {
+        const RouteProbe& probe = probes[probe_index];
+        reasons += (reasons.empty() ? "" : "; ") +
+                   (probe.candidate.interface_name.empty() ? std::string("any interface")
+                                                           : probe.candidate.interface_name) +
+                   " " + probe.candidate.address + ": " + probe.failure;
+        named_tls_failure = named_tls_failure ||
+                            (probe.failed_in_tls && rounds[index].at(probe_index).named);
+      }
+    }
+    throw RemoteTransportError(named_tls_failure ? RemoteErrorCode::authentication_failed
+                                                 : RemoteErrorCode::no_route,
                                "pairing `" + options.pairing.pairing_id + "`: " + reasons);
   }
 
   // The session gets its own connection on the chosen route.
-  const Candidate& chosen = candidates[*measurement.winner];
+  const Candidate& chosen = *won;
   auto stream = std::make_unique<NwStream>(
       detail::make_pinned_connection(chosen.target, options.pairing, options.transport,
                                      kSessionAlpn),
@@ -229,10 +423,15 @@ RemoteConnection RemoteConnector::connect() {
   if (!ready || !detail::is_expected_tls_session(tls) || tls.application_protocol != kSessionAlpn) {
     stream->cancel();
     throw RemoteTransportError(
-        stream->failed_in_tls() ? RemoteErrorCode::authentication_failed : RemoteErrorCode::no_route,
+        stream->failed_in_tls() && chosen.named ? RemoteErrorCode::authentication_failed
+                                                : RemoteErrorCode::no_route,
         "session connection over " + chosen.target.route.interface_name + " " +
             chosen.target.route.address + " failed: " +
             (ready ? "unexpected TLS session" : stream->failure()));
+  }
+  // The worker answered here: remember it for the next connect.
+  if (from_file && options.addresses.learned && chosen.target.route.address != last_address) {
+    options.addresses.learned(chosen.target.route.address);
   }
   RemoteConnection connection;
   connection.route = RouteChoice{.service_name = chosen.service_name,

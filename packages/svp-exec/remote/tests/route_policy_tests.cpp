@@ -159,6 +159,18 @@ void test_policy_validation() {
   validate_route_policy(RoutePolicy{});
 }
 
+void test_route_description() {
+  using svp::exec::test::expect_equal;
+  const RouteCandidate discovered{
+      .interface_name = "en5", .address = "169.254.1.2 port 7461", .medium = RouteMedium::wired};
+  expect_equal(describe_route(discovered), "en5 (wired)", "a discovered route names its interface");
+  RouteCandidate fixed{.address = "192.168.128.57 port 7461", .static_peer = true};
+  expect_equal(describe_route(fixed), "192.168.128.57:7461 (static)",
+               "a peers file route names the address it connects to");
+  fixed.address = "fe80::1%en0 port 7462";
+  expect_equal(describe_route(fixed), "[fe80::1%en0]:7462 (static)", "an IPv6 address is bracketed");
+}
+
 }  // namespace
 
 int main() {
@@ -176,5 +188,6 @@ int main() {
                        {"excluded medium never chosen", test_excluded_medium_never_chosen},
                        {"failures are not routes", test_failures_are_not_routes},
                        {"policy validation", test_policy_validation},
+                       {"route description", test_route_description},
                    });
 }

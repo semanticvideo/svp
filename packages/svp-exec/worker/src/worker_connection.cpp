@@ -3,6 +3,8 @@
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/worker_id_book.hpp"
 
+#include <utility>
+
 namespace svp::exec::worker {
 
 WorkerConnection::~WorkerConnection() {
@@ -18,8 +20,10 @@ WorkerConnection::~WorkerConnection() {
 std::unique_ptr<WorkerConnection> connect_to_worker(const remote::PairingKey& key,
                                                     const remote::RoutePolicy& routes) {
   WorkerIdBook& book = default_worker_id_book();
-  remote::RemoteConnector connector(remote::RemoteConnectorOptions{
-      .pairing = key, .worker_id = book.worker_id_of(key.pairing_id), .routes = routes});
+  remote::RemoteConnectorOptions options{
+      .pairing = key, .worker_id = book.worker_id_of(key.pairing_id), .routes = routes};
+  use_address_book(options, book);
+  remote::RemoteConnector connector(std::move(options));
   auto result = std::make_unique<WorkerConnection>();
   result->connection = connector.connect();
   result->stream_reader = std::make_unique<StreamFrameReader>(*result->connection.stream);

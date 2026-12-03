@@ -63,7 +63,12 @@ nlohmann::json row_json(const Row& row, const CoordinatorContext& context) {
   for (const auto& bundle : ack.model_bundles) {
     bundles.push_back(svp::exec::blake3_hex(bundle));
   }
+  // route.address is "<host> port <port>" (numeric_text).
+  const std::string& route_address = row.reach.route->route.address;
+  const std::size_t port_at = route_address.find(" port ");
   value["route"] = nlohmann::json{
+      {"address", route_address.substr(0, port_at)},
+      {"port", port_at == std::string::npos ? std::string() : route_address.substr(port_at + 6)},
       {"interface", row.reach.route->route.interface_name},
       {"medium", std::string(svp::exec::remote::route_medium_name(row.reach.route->route.medium))},
       {"service", row.reach.route->service_name}};
@@ -95,8 +100,8 @@ void print_row(const Row& row, const CoordinatorContext& context, bool detailed)
     return;
   }
   const WorkerHelloAck& ack = *row.reach.ack;
-  std::cout << "reachable via " << row.reach.route->route.interface_name << " ("
-            << svp::exec::remote::route_medium_name(row.reach.route->route.medium) << ")  macOS "
+  std::cout << "reachable via "
+            << svp::exec::remote::describe_route(row.reach.route->route) << "  macOS "
             << ack.host.os.product_version << " (" << ack.host.os.build << ")  "
             << ack.host.logical_cpus << " cpus  " << format_bytes(ack.host.physical_memory_bytes)
             << "  runtime " << (ack.runtime_present ? "current" : "missing") << "\n";

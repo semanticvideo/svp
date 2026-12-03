@@ -5,7 +5,9 @@
 #include "coordinator_context.hpp"
 #include "dispatched_calibration_runs.hpp"
 #include "fleet_pairing.hpp"
+#include "supply_progress.hpp"
 #include "track_window_calibration_runs.hpp"
+#include "worker_cap.hpp"
 #include "worker_reach.hpp"
 #include "worker_restart.hpp"
 
@@ -185,7 +187,8 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
                              const TrackingCalibration* tracking, const AudioCalibration& audio,
                              CalibrationClipFile& clip, const CalibrationStore& store,
                              const svp::exec::CancellationToken& cancellation,
-                             BuildBlobRelease& release) {
+                             BuildBlobRelease& release, WorkerSupplyProgress* progress,
+                             std::size_t progress_index) {
   WorkerOutcome outcome{.record = std::move(record)};
   const auto start = std::chrono::steady_clock::now();
   try {
@@ -195,15 +198,23 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
     {
       const std::unique_ptr<WorkerConnection> connection =
           connect_within_window(outcome.record.key, cancellation);
-      route = connection->connection.route.route.interface_name + " (" +
-              std::string(remote::route_medium_name(connection->connection.route.route.medium)) +
-              ")";
+      // Connecting can take the whole reconnect window; a build cancelled
+      // meanwhile sends this worker nothing.
+      if (cancellation.requested()) {
+        outcome.problem = "the build was cancelled";
+        return outcome;
+      }
+      route = remote::describe_route(connection->connection.route.route);
       WorkerSessionClient client(*connection->reader, *connection->writer);
       // A worker that accepted HELLO may hold this build's source, also
       // when a transfer failed part way; one that refused holds nothing.
       SuppliedSession session;
       try {
-        session = supply_worker_session(*connection->reader, *connection->writer, supplies);
+        // With progress, the copy is reported as it goes (supply_progress.hpp);
+        // the frames sent are the same.
+        session = supply_reporting_progress(supply_worker_session, *connection->reader,
+                                            *connection->writer, supplies, progress,
+                                            progress_index);
       } catch (const WorkerError& error) {
         if (error.code() != WorkerErrorCode::refused) {
           release.add_worker(outcome.record);
@@ -339,6 +350,10 @@ PairedWorkerFleet::~PairedWorkerFleet() {
 }
 
 DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
+  // The worker_supply progress stage while workers are supplied
+  // (supply_progress.hpp). Declared before anything that waits for the
+  // workers, so it outlives every report they make.
+  std::optional<WorkerSupplyProgress> supply_progress;
   const auto log = [this](const std::string& line) {
     if (!options_.quiet) {
       std::cerr << "svp-builder: " << line << "\n";
@@ -488,15 +503,92 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     records.clear();
   }
 
+  // The workers' copies are reported as the worker_supply stage, which
+  // closes when the supply of the last worker started has ended. Under
+  // --max-workers it counts the workers tried first; a replacement adds its
+  // share when it starts, and a pairing never started is not counted. While
+  // fewer than N of the workers tried were supplied, it also waits until
+  // the fill has returned, since a replacement may still begin; once N
+  // were, it closes at the last supply's end, as without a cap.
+  if (work.progress_sink && !records.empty()) {
+    std::uint64_t bytes_per_worker = 0;
+    for (const BlobSource& blob : supplies->blobs) {
+      bytes_per_worker += blob.ref.bytes;
+    }
+    supply_progress.emplace(
+        *work.progress_sink, bytes_per_worker, records.size(),
+        workers_started_first(records.size(), options_.max_workers),
+        WorkerSupplyProgress::Hooks{.cancelled = [&cancellation] {
+          return cancellation.requested();
+        }});
+    supply_progress->start();
+  }
+  WorkerSupplyProgress* const progress = supply_progress ? &*supply_progress : nullptr;
+
   // Workers are prepared in parallel with each other and with this Mac's
-  // own calibration.
-  std::vector<std::future<WorkerOutcome>> pending;
-  for (CoordinatorPairingRecord& record : records) {
-    pending.push_back(std::async(std::launch::async, [&, record = std::move(record)]() mutable {
-      return prepare_worker(std::move(record), *supplies, setup, dispatched,
-                            tracking ? &*tracking : nullptr, audio, clip, store, cancellation,
-                            *release_);
-    }));
+  // own calibration, in pairing id order. With --max-workers N, at most N
+  // at a time, and a worker that turns out not to be ready is replaced by
+  // the next pairing until N are ready (worker_cap.hpp): a pairing never
+  // started gets no build session and no copy of the source.
+  std::vector<std::optional<WorkerOutcome>> prepared(records.size());
+  std::future<PreparedWorkers> pending;
+  try {
+    pending = std::async(std::launch::async, [&] {
+      // However the fill returns, no worker begins after it: a stage still
+      // waiting for a replacement closes then.
+      struct NoMoreWorkersOnExit {
+        WorkerSupplyProgress* progress;
+        ~NoMoreWorkersOnExit() {
+          if (progress == nullptr) {
+            return;
+          }
+          try {
+            progress->no_more_workers();
+          } catch (...) {
+          }
+        }
+      };
+      const NoMoreWorkersOnExit no_more_workers{progress};
+      return prepare_paired_workers(records, options_.max_workers, [&](std::size_t index) {
+        // A replacement scheduled as the build was cancelled is not
+        // connected or supplied. True only stops the fill: the worker is
+        // recorded as not used.
+        if (cancellation.requested()) {
+          prepared[index] =
+              WorkerOutcome{.record = records[index], .problem = "the build was cancelled"};
+          return true;
+        }
+        // A replacement is counted from now; the workers tried first
+        // already are.
+        if (progress != nullptr) {
+          progress->begin(index);
+        }
+        // A worker that never reached its supply (it could not be reached),
+        // or whose preparation threw anything, ends it here when this
+        // returns; one whose supply ended is not counted twice. Progress
+        // never fails a worker.
+        const SupplyEndedOnExit supply_ended(progress, index);
+        // Whatever prepare_worker throws leaves this worker not used, never
+        // an empty entry (worker_cap.hpp).
+        prepared[index] = outcome_or_problem<WorkerOutcome>(
+            [&] {
+              return prepare_worker(records[index], *supplies, setup, dispatched,
+                                    tracking ? &*tracking : nullptr, audio, clip, store,
+                                    cancellation, *release_, progress, index);
+            },
+            [&](const std::string& why) {
+              return WorkerOutcome{.record = records[index], .problem = why};
+            });
+        // A cancelled build starts no more workers.
+        return prepared[index]->ready || cancellation.requested();
+      });
+    });
+  } catch (...) {
+    // No worker will report: the stage cannot finish on its own.
+    if (progress != nullptr) {
+      progress->abandon("could not start preparing the workers");
+    }
+    throw;
   }
   const auto coordinator_start = std::chrono::steady_clock::now();
   DistributedFleet fleet;
@@ -668,8 +760,33 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   }
 
   std::vector<WorkerOutcome> outcomes;
-  for (std::future<WorkerOutcome>& future : pending) {
-    outcomes.push_back(future.get());
+  const PreparedWorkers chosen = [&] {
+    try {
+      return pending.get();
+    } catch (...) {
+      // The fill could not start every worker the stage counts, and those
+      // will never report: the stage cannot finish on its own.
+      if (progress != nullptr) {
+        progress->abandon("could not start preparing every worker");
+      }
+      throw;
+    }
+  }();
+  // Every worker started has returned and no_more_workers() has run, so the
+  // stage has closed. If it has not (it counted a worker the fill never
+  // started), it fails here rather than staying open; otherwise nothing.
+  if (progress != nullptr) {
+    progress->abandon("worker supply ended without closing");
+  }
+  for (const std::size_t index : chosen.prepared) {
+    if (prepared[index]) {
+      outcomes.push_back(std::move(*prepared[index]));
+    } else {
+      outcomes.push_back(WorkerOutcome{.record = records[index], .problem = "not prepared"});
+    }
+  }
+  if (chosen.left_out && !cancellation.requested()) {
+    log("--distributed: " + *chosen.left_out);
   }
   if (cancellation.requested()) {
     // The build ends as cancelled right after this; no worker is used.
@@ -690,10 +807,17 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     }
   }
   if (ready < options_.require_workers) {
-    throw DistributedPreparationError(
-        "--require-workers " + std::to_string(options_.require_workers) + ": only " +
-        std::to_string(ready) + " of " + std::to_string(outcomes.size()) +
-        " paired worker(s) are ready" + problems);
+    // Under a cap, say so: the other pairings were never tried.
+    const std::string of =
+        options_.max_workers > 0 && options_.max_workers < records.size()
+            ? std::to_string(options_.max_workers) + " allowed by --max-workers (" +
+                  std::to_string(outcomes.size()) + " of " + std::to_string(records.size()) +
+                  " paired worker(s) tried)"
+            : std::to_string(outcomes.size()) + " paired worker(s)";
+    throw DistributedPreparationError("--require-workers " +
+                                      std::to_string(options_.require_workers) + ": only " +
+                                      std::to_string(ready) + " of " + of + " are ready" +
+                                      problems);
   }
   if (!outcomes.empty() && ready == 0) {
     log("warning: no worker is ready; OCR runs on this Mac only");
