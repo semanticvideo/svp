@@ -240,9 +240,10 @@ logged in (`/Library/Application Support/SVP/Worker`, installed with `sudo`).
 A worker serves all of its pairings on one TLS listener with one Bonjour
 instance of its own (named after the Mac, advertising its worker id), however
 many coordinators it is paired with; each session proves its pairing in HELLO,
-bound to its TLS connection. Coordinators find a worker by that worker id
-(learned from the worker's first answer and kept with the pairing), never by
-address; for coordinators that predate worker ids the worker also advertises
+bound to its TLS connection, and a HELLO that proves none is refused, so a
+coordinator older than that proof is updated before it uses the worker.
+Coordinators find a worker by that worker id (learned from the worker's first
+answer and kept with the pairing), never by address; for coordinators that predate worker ids the worker also advertises
 one small instance per pairing, named after the pairing id, on the same port.
 A pairing added or removed while the worker runs (fleet join, `pair`,
 `unpair`) is served at once, without a restart, and a Bonjour registration
@@ -368,8 +369,9 @@ reach workers.
 
 While the workers are supplied, the build reports a `worker_supply` stage
 ("Worker Supply") through `--progress`, like any other stage. Its
-`stage_progress` lines count `"bytes"`: `current` is the source bytes sent
-so far across the workers (a worker that already holds the source, or whose
+`stage_progress` lines count `"bytes"`: `current` is the source bytes each
+worker has received so far, from this Mac or by relay from another worker,
+across the workers (a worker that already holds the source, or whose
 supply fails, counts in full once its supply ends), and `total` is the source
 size times the number of workers. The stage completes once every worker's
 supply has ended, and fails when none was supplied or the build was
@@ -393,9 +395,10 @@ copy; one that fails part way through its copy has cost that partial copy.
 Offline Macs are tried one after another within a slot, so several early in
 pairing order can each add a connect window before the build starts (without
 a cap they are all tried at once).
-Every worker used first receives the whole source, so when the copies share
-one network link the wait before the first remote task grows with each
-worker. The default, 0, uses every paired worker. It only caps a build that
+The workers used first share one copy of the source: a source relay passes it
+from worker to worker (see below), so this Mac's link carries it once. A
+worker that replaces one not ready is sent its own copy. The default, 0, uses
+every paired worker. It only caps a build that
 `--distributed` or `--require-workers` makes distributed; on its own it
 changes nothing, and `SVP_MAX_WORKERS` is read only by a distributed build (a
 value that is not a whole number is a usage error there). A
@@ -403,3 +406,16 @@ value that is not a whole number is a usage error there). A
 its pieces on at most `n` Macs at a time the same way. It applies to this
 Mac's builds: a video another Mac coordinates (`--coordinators`) uses all of
 that Mac's workers, since the cap is not sent with the video.
+
+The source relay: once the workers started first have their runtime and
+models, those that lack the source and speak worker protocol 1.3 or later
+form a chain in pairing id order. This Mac sends the source to the first;
+each passes every chunk on to the next as it arrives, before storing its
+own copy, and every worker verifies each chunk and the whole source before
+using it. Each hop uses a one-time key this build makes and sends only over
+its own sessions to the two workers of that hop; the connection it opens can
+only pass that source, never start a session or run a task. Whatever the relay does not deliver (a worker that
+cannot reach the next, a link that breaks part way, an older worker) is
+sent by this Mac directly, as without a relay, so the output never depends
+on it. The build log names the chain once, and each worker's line says what
+it received by relay or why it was sent directly.

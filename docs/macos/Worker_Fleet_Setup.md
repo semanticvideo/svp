@@ -144,15 +144,21 @@ must be moved once to the `current` layout (repoint the plist to
   allowed or reflected between them. A network that carries no multicast
   between the Macs needs a [peers file](#networks-without-multicast).
 - Each worker service listens on two TCP ports:
-  - **7461:** builds. Every coordinator's sessions and route measurements.
+  - **7461:** builds. Every coordinator's sessions and route measurements,
+    and the source relay between workers.
   - **7462:** fleet joins. Only on Macs installed with `worker install
     --join`.
 - Coordinators only connect out. A worker building a video another Mac
   handed it (`--coordinators`) connects out to the other workers the same
-  way. A Mac that is also a worker listens on the same two ports.
+  way. During a distributed build, workers also connect to each other on
+  7461 to pass the source along ([one link, many
+  workers](#one-link-many-workers)), so workers must be able to reach each
+  other there as coordinators reach them. A Mac that is also a worker
+  listens on the same two ports.
 - Everything on both ports is TLS 1.2 with a pre-shared key: each pairing's
-  key for builds, the fleet's worker key for joins. A connection without a
-  key the worker holds is dropped during the handshake.
+  key for builds, a one-time key for each hop of a source relay, the fleet's
+  worker key for joins. A connection without a key the worker holds is
+  dropped during the handshake.
 
 To use other ports on a Mac, add `--port <n>` and `--join-port <n>` after
 `worker serve --root <worker root>` in the job's plist, then reload the job.
@@ -178,14 +184,24 @@ launchd starts it again.
 
 ## One link, many workers
 
-Before a distributed build sends its first task to a worker, it sends each
-paired worker it reaches the whole source, all at once. When those copies
-share the coordinator's one network link, the wait grows with the number of
-workers: twelve copies of a 6 GB source take about twelve times as long as
-one, and the slowest copy holds up every worker.
+Before a distributed build sends its first task to a worker, every worker it
+uses needs the whole source. The coordinator sends it once: the workers pass
+it along a chain (a source relay), each sending every chunk on to the next
+as it arrives, so all of them receive at once and the coordinator's link
+carries one copy however many workers there are. Every worker still checks
+each chunk and the whole source before using it.
+
+A worker is sent its own copy by the coordinator instead when it runs an SVP
+release from before the relay, when the worker before it cannot reach it
+(see [Local network access](#local-network-access) and [Network and
+firewalls](#network-and-firewalls)), or when the relay into it breaks part
+way. The build log says which. Its output is the same either way; only the
+wait differs.
 
 `--max-workers <n>` (or `SVP_MAX_WORKERS=<n>` in the coordinator's
-environment) makes a build use at most `n` paired workers. They are prepared
+environment) makes a build use at most `n` paired workers. The workers it
+starts first share the relay; one that replaces a worker that is not ready
+is sent its own copy. They are prepared
 in pairing id order, at most `n` at a time, and one that is not ready (an
 offline Mac, say) is replaced by the next pairing until `n` are ready, so
 the choice is stable while the pairings and their health stay the same. A
@@ -279,15 +295,23 @@ fe80::1%en0 port=7462 pairing=jn_77 fleet=fl_3 join=token
   file, including `worker serve`.
 - A route from a peers file has no interface, so it ranks with wired routes
   (loopback addresses rank first); Wi-Fi is not demoted.
+- A worker passing the source on in a relay never reads the file: it
+  measures the addresses the next worker reports for itself and connects on
+  the best route.
 
 ## Local network access
 
-macOS local network privacy denies a worker service's outbound connections:
-the service runs as its user, which Apple's exemption for launchd daemons
-does not cover. A worker connects out only when it builds a video another Mac
-handed it, to spread that video over the other workers. Without access it
-builds the video alone, and its log says the other workers are not used
-because "macOS denies this process local network access".
+macOS local network privacy denies a worker service's outbound connections
+when the service runs as a person's account, which Apple's exemption for
+launchd daemons does not cover; a daemon running as root or as a role
+account (such as `_www`) is not affected. A worker connects out in two
+cases: when it builds a video another Mac handed it, to spread that video
+over the other workers, and during a distributed build, to pass the source
+on to the next worker of the relay. Without access it builds a handed-off
+video alone, and its log says the other workers are not used because "macOS
+denies this process local network access"; in a relay, the next worker is
+sent its copy by the coordinator instead, and the coordinator's log says
+why.
 
 The worker install therefore adds every private, link-local, and unique-local
 range to Apple's site setting for this (`com.apple.network.local-network`,
