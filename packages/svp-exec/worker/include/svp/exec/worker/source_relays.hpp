@@ -62,14 +62,22 @@ class RelayTicket {
   [[nodiscard]] const svp::exec::remote::PairingKey& key() const noexcept { return key_; }
   [[nodiscard]] const std::vector<BlobRef>& blobs() const noexcept { return blobs_; }
 
-  // The forward the relay connection passes what it receives on to.
-  void set_forward(std::shared_ptr<RelayForward> forward);
+  // The forward the relay connection passes what it receives on to. False,
+  // and not kept, once the forward was taken or the ticket ended: nothing
+  // would feed or close it; the caller closes it.
+  [[nodiscard]] bool set_forward(std::shared_ptr<RelayForward> forward);
   [[nodiscard]] std::shared_ptr<RelayForward> forward() const;
+  // The relay connection's forward (null when none was set); no forward is
+  // set after this.
+  [[nodiscard]] std::shared_ptr<RelayForward> take_forward();
   // When no relay connection claimed the ticket: claims it, so none can
-  // any more, and hands over its forward (null when none was set). The
-  // session that accepted the ticket then receives the blobs from the
-  // coordinator itself and feeds the forward. Null once claimed.
+  // any more, ends it incomplete (no relay arrives into this worker, so a
+  // RELAY_WAIT answers at once), and hands over its forward (null when none
+  // was set). The session that accepted the ticket then receives the blobs
+  // from the coordinator itself and feeds the forward. Null once claimed.
   [[nodiscard]] std::shared_ptr<RelayForward> take_forward_if_unclaimed();
+  // The relay connection is gone: end_session no longer cuts it off.
+  void release_connection();
 
   // The relay connection stored (or is storing) `bytes` more.
   void received(std::uint64_t bytes);
@@ -89,8 +97,11 @@ class RelayTicket {
   mutable std::mutex mutex_;
   std::condition_variable changed_;
   std::shared_ptr<RelayForward> forward_;
+  // Cleared by release_connection before the connection is freed; called
+  // only while mutex_ is held, so never after.
   std::function<void()> close_connection_;
   bool claimed_ = false;
+  bool forward_taken_ = false;
   bool ended_ = false;
   bool complete_ = false;
   std::string reason_;
@@ -110,7 +121,8 @@ class SourceRelays {
 
   // RELAY_OPEN: the live ticket `proof` names, when the proof verifies over
   // `exporter` and no connection claimed it before; claimed now by the
-  // connection `close_connection` cuts off (end_session calls it). Throws
+  // connection `close_connection` cuts off (end_session calls it, until the
+  // connection calls RelayTicket::release_connection). Throws
   // WorkerError(refused) otherwise.
   [[nodiscard]] std::shared_ptr<RelayTicket> claim(const PairingProof& proof,
                                                    const std::vector<std::byte>& exporter,

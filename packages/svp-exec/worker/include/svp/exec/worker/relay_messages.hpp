@@ -37,8 +37,9 @@
 //               being stored), then {"kind":"end","complete":bool,
 //               "received":n,"reason":"..."}, sent once the relay into this
 //               worker ended and so did its own forward, if any. A session
-//               whose ticket never received a connection ends at once,
-//               incomplete.
+//               whose ticket no relay connection claimed ends at once,
+//               incomplete: none arrived yet, or the session's own BLOB_PUT
+//               took the relay's place.
 //
 // Worker -> worker, on a ticket's connection:
 //

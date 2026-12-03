@@ -236,6 +236,62 @@ void test_an_unfed_worker_still_feeds_the_next() {
   expect(middle_stats.bytes_sent == kBlobBytes, "the middle is sent its copy directly");
   expect(tail_end.complete && c.holds(file.source.ref),
          "and the tail still receives by relay: " + tail_end.reason);
+  // The middle's own BLOB_PUT took its relay's place: its wait ends at once.
+  const RelayWaitReport middle_end = middle.client().relay_wait({});
+  expect(!middle_end.complete && middle_end.received == 0,
+         "a ticket the session fed itself ends incomplete: " + middle_end.reason);
+}
+
+void test_a_forward_after_the_relay_ended_is_refused() {
+  Agents agents;
+  Agent& a = agents.add("a");
+  Agent& b = agents.add("b");
+  Agent& c = agents.add("c");
+  const std::vector<BlobRef> blobs{SourceFile(kBlobBytes).source.ref};
+  Session head(a);
+  Session middle(b);
+  Session tail(c);
+  const remote::PairingKey to_middle = make_relay_ticket();
+  const remote::PairingKey to_tail = make_relay_ticket();
+  const RelayAcceptAnswer middle_accepted = middle.client().relay_accept({to_middle, blobs});
+  const RelayAcceptAnswer tail_accepted = tail.client().relay_accept({to_tail, blobs});
+  expect(head.client().relay_forward({to_middle, blobs, middle_accepted.endpoint}).connected,
+         "the head connects");
+  // The head's session ends before any blob flows: the relay into the
+  // middle ends.
+  head.end();
+  expect(!middle.client().relay_wait({}).complete, "the middle's relay ended");
+  const RelayForwardAnswer late =
+      middle.client().relay_forward({to_tail, blobs, tail_accepted.endpoint});
+  expect(!late.connected && !late.reason.empty(),
+         "a forward set after the relay ended is refused: " + late.reason);
+  // Closed at once, so the tail's wait ends now, not with the middle's
+  // session.
+  const RelayWaitReport tail_end = tail.client().relay_wait({});
+  expect(!tail_end.complete, "the tail ends incomplete: " + tail_end.reason);
+}
+
+void test_a_released_connection_is_never_cut_off() {
+  SourceRelays relays(SourceRelaysOptions{
+      .accept_keys = [](const std::vector<remote::PairingKey>&) { return std::uint16_t{1}; },
+      .addresses = [] { return std::vector<std::string>{"a"}; },
+      .dialer = {}});
+  const std::vector<BlobRef> blobs{SourceFile(kChunkBytes).source.ref};
+  const std::vector<std::byte> exporter = exporter_for(1);
+  int released_cuts = 0;
+  int held_cuts = 0;
+  const remote::PairingKey released = make_relay_ticket();
+  const remote::PairingKey held = make_relay_ticket();
+  expect(relays.accept("released", {released, blobs}).accepted &&
+             relays.accept("held", {held, blobs}).accepted,
+         "both tickets are accepted");
+  relays.claim(make_pairing_proof(released, exporter), exporter, [&] { ++released_cuts; })
+      ->release_connection();
+  (void)relays.claim(make_pairing_proof(held, exporter), exporter, [&] { ++held_cuts; });
+  relays.end_session("released");
+  relays.end_session("held");
+  expect(released_cuts == 0, "a connection that released itself is never touched again");
+  expect(held_cuts == 1, "a connection still held is cut off when its session ends");
 }
 
 void test_a_relay_cut_off_part_way_ends_incomplete() {
@@ -346,5 +402,8 @@ int main() {
           {"only a proven session takes part", test_only_a_proven_session_takes_part},
           {"a listener that cannot take the ticket refuses it",
            test_a_listener_that_cannot_take_the_ticket_refuses_it},
+          {"a forward after the relay ended is refused",
+           test_a_forward_after_the_relay_ended_is_refused},
+          {"a released connection is never cut off", test_a_released_connection_is_never_cut_off},
       });
 }

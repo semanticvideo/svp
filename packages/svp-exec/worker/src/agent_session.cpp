@@ -331,12 +331,15 @@ class AgentSession {
       auto forward = std::make_shared<RelayForward>(
           core_.relays().dial(request.to, request.ticket, core_.options().frame_limits),
           request.ticket, request.blobs);
-      if (ticket) {
-        ticket->set_forward(std::move(forward));
-      } else {
+      if (!ticket) {
         forward_ = std::move(forward);
+        answer.connected = true;
+      } else if (ticket->set_forward(forward)) {
+        answer.connected = true;
+      } else {
+        forward->close();
+        answer.reason = "this worker's own relay no longer takes a forward";
       }
-      answer.connected = true;
     } catch (const std::exception& error) {
       answer.reason = error.what();
     }

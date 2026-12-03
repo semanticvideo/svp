@@ -14,9 +14,13 @@ namespace svp::exec::worker {
 RelayTicket::RelayTicket(remote::PairingKey key, std::vector<BlobRef> blobs)
     : key_(std::move(key)), blobs_(std::move(blobs)) {}
 
-void RelayTicket::set_forward(std::shared_ptr<RelayForward> forward) {
+bool RelayTicket::set_forward(std::shared_ptr<RelayForward> forward) {
   const std::lock_guard lock(mutex_);
+  if (forward_taken_ || ended_) {
+    return false;
+  }
   forward_ = std::move(forward);
+  return true;
 }
 
 std::shared_ptr<RelayForward> RelayTicket::forward() const {
@@ -24,13 +28,35 @@ std::shared_ptr<RelayForward> RelayTicket::forward() const {
   return forward_;
 }
 
-std::shared_ptr<RelayForward> RelayTicket::take_forward_if_unclaimed() {
+std::shared_ptr<RelayForward> RelayTicket::take_forward() {
   const std::lock_guard lock(mutex_);
-  if (claimed_) {
-    return nullptr;
+  forward_taken_ = true;
+  return forward_;
+}
+
+std::shared_ptr<RelayForward> RelayTicket::take_forward_if_unclaimed() {
+  std::shared_ptr<RelayForward> forward;
+  {
+    const std::lock_guard lock(mutex_);
+    if (claimed_) {
+      return nullptr;
+    }
+    claimed_ = true;
+    forward_taken_ = true;
+    forward = std::move(forward_);
+    if (!ended_) {
+      ended_ = true;
+      complete_ = false;
+      reason_ = "the coordinator sent this worker the blobs itself";
+    }
   }
-  claimed_ = true;
-  return std::move(forward_);
+  changed_.notify_all();
+  return forward;
+}
+
+void RelayTicket::release_connection() {
+  const std::lock_guard lock(mutex_);
+  close_connection_ = nullptr;
 }
 
 void RelayTicket::received(std::uint64_t bytes) {
@@ -218,25 +244,25 @@ void SourceRelays::end_session(const std::string& session_id) {
       }
     }
   }
-  // Ended in the same step that reads the connection to close: a connection
-  // that claims the ticket after this finds it ended (claim), so none
-  // outlives it.
-  std::function<void()> close_connection;
+  // Ended in the same step that cuts the connection off: a connection that
+  // claims the ticket after this finds it ended (claim), so none outlives
+  // it. Cut off while the ticket's mutex is held, so a connection that has
+  // released itself (and may be freed) is never touched; cutting off only
+  // cancels the stream, which takes no lock of the ticket's.
   std::shared_ptr<RelayForward> forward;
   {
     const std::lock_guard lock(ticket->mutex_);
-    close_connection = ticket->close_connection_;
     forward = ticket->forward_;
     if (!ticket->ended_) {
       ticket->ended_ = true;
       ticket->complete_ = false;
       ticket->reason_ = "the coordinator session that accepted the ticket ended";
     }
+    if (ticket->close_connection_) {
+      ticket->close_connection_();
+    }
   }
   ticket->changed_.notify_all();
-  if (close_connection) {
-    close_connection();
-  }
   if (forward) {
     forward->close();
   }

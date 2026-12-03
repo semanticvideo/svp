@@ -46,7 +46,7 @@ void receive_blobs(RelayTicket& ticket, FrameReader& input, BlobReceiver& receiv
     }
     const FramePayload& bytes = frame->payloads.front();
     if (next_blob == 0 && next_offset == 0) {
-      forward = ticket.forward();
+      forward = ticket.take_forward();
     }
     if (forward != nullptr) {
       forward->pass(*chunk, bytes);
@@ -71,6 +71,19 @@ RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, Fram
                                         const std::string& session_id) {
   RelaySessionOutcome outcome;
   std::shared_ptr<RelayTicket> ticket;
+  // However this returns, the ticket no longer cuts off the connection,
+  // which the caller frees afterwards.
+  struct ReleaseConnection {
+    explicit ReleaseConnection(std::shared_ptr<RelayTicket>& claimed) : ticket(claimed) {}
+    std::shared_ptr<RelayTicket>& ticket;
+    ReleaseConnection(const ReleaseConnection&) = delete;
+    ReleaseConnection& operator=(const ReleaseConnection&) = delete;
+    ~ReleaseConnection() {
+      if (ticket) {
+        ticket->release_connection();
+      }
+    }
+  } const release{ticket};
   try {
     const PairingProof proof = relay_open_from_frame(open);
     outcome.ticket_id = proof.pairing_id;
@@ -115,8 +128,9 @@ RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, Fram
   }
   std::string reason = outcome.reason;
   if (!forward) {
-    // Ended before a chunk arrived: the forward set meanwhile ends too.
-    forward = ticket->forward();
+    // Ended before a chunk arrived: the forward set meanwhile ends too, and
+    // none is set after.
+    forward = ticket->take_forward();
   }
   if (forward && !outcome.complete) {
     forward->close();
