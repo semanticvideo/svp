@@ -191,6 +191,7 @@ if(APPLE)
     src/workers/resize_piece_task.cpp
     src/workers/track_window_calibration_runs.cpp
     src/workers/ssh_session.cpp
+    src/workers/source_relay.cpp
     src/workers/supply_progress.cpp
     src/workers/worker_commands.cpp
     src/workers/worker_install.cpp
@@ -757,6 +758,23 @@ if(BUILD_TESTING)
       PRIVATE svp::builder svp::exec svp::exec_worker svp::exec_remote)
     add_test(NAME svp-builder-supply-progress-tests
              COMMAND svp-builder-supply-progress-tests)
+
+    # The source relay (workers/source_relay.hpp): members supplying their
+    # workers on their own threads, against worker sessions in this process.
+    add_executable(svp-builder-source-relay-tests
+      tests/source_relay_tests.cpp
+      src/workers/source_relay.cpp
+    )
+    target_include_directories(svp-builder-source-relay-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
+      ${CMAKE_SOURCE_DIR}/packages/svp-exec/worker/tests
+    )
+    target_compile_features(svp-builder-source-relay-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-source-relay-tests
+      PRIVATE svp::exec svp::exec_worker svp::exec_remote)
+    add_test(NAME svp-builder-source-relay-tests COMMAND svp-builder-source-relay-tests)
+    set_tests_properties(svp-builder-source-relay-tests PROPERTIES TIMEOUT 120)
 
     # --max-workers (workers/worker_cap.hpp): filling up to N ready workers in
     # pairing id order, and the line saying how many were left out.

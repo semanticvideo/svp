@@ -1,9 +1,9 @@
 #pragma once
 
 // --max-workers (distributed_flags.hpp): how many of this Mac's paired
-// workers a distributed build supplies and uses at once. Each worker it
-// supplies is sent the whole source, so when the copies share one network
-// link, the time before the first remote task grows with every worker.
+// workers a distributed build supplies and uses at once. The workers it
+// starts first share one copy of the source through the source relay
+// (source_relay.hpp); a replacement started later is sent its own.
 //
 // The check and the SVP_MAX_WORKERS parser are inline so the command line
 // can use them without the worker libraries; the selection
@@ -74,8 +74,14 @@ namespace svp::builder::workers {
 // left. A candidate runs at most once, and one that never runs is never
 // called. An exception from `prepare` counts as not ready. Returns, once
 // every call has returned, the candidates that ran, in order.
+//
+// When a call's thread cannot be started, `not_started` (if any) hears that
+// candidate and every later one, none of which will run, before the calls
+// already running are waited for and the failure is rethrown: a running
+// call that waits on another candidate can stop waiting for those.
 [[nodiscard]] std::vector<std::size_t> fill_workers(
-    std::size_t count, std::size_t max_workers, const std::function<bool(std::size_t)>& prepare);
+    std::size_t count, std::size_t max_workers, const std::function<bool(std::size_t)>& prepare,
+    const std::function<void(std::size_t)>& not_started = {});
 
 // The paired workers a distributed build prepares (PairedWorkerFleet and
 // PairedPieceEncoders): `records` (this Mac's pairings in pairing id order,
@@ -88,9 +94,11 @@ struct PreparedWorkers {
   std::vector<std::size_t> prepared;
   std::optional<std::string> left_out;
 };
+// `not_started` as for fill_workers.
 [[nodiscard]] PreparedWorkers prepare_paired_workers(
     const std::vector<svp::exec::worker::CoordinatorPairingRecord>& records,
-    std::size_t max_workers, const std::function<bool(std::size_t)>& prepare);
+    std::size_t max_workers, const std::function<bool(std::size_t)>& prepare,
+    const std::function<void(std::size_t)>& not_started = {});
 
 // `prepare()`, or, when it throws anything, `failed(why)`: the exception's
 // what(), or "unknown error" for one that is not a std::exception. A worker

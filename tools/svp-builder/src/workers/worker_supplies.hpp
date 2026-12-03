@@ -6,6 +6,8 @@
 // load, and the blobs they read (a build's source, a calibration clip), each
 // sent only when the worker lacks it and verified there by BLAKE3.
 
+#include "source_relay.hpp"
+
 #include "svp/exec/frame_stream.hpp"
 #include "svp/exec/remote/remote_executor.hpp"
 #include "svp/exec/worker/blob_source.hpp"
@@ -16,6 +18,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -31,13 +34,19 @@ struct WorkerSupplies {
 struct SuppliedSession {
   svp::exec::worker::WorkerHelloAck ack;
   svp::exec::worker::TransferStats stats;
+  // What the source relay said about this worker (source_relay.hpp
+  // RelayPart::note); empty without one.
+  std::string relay_note;
 };
 
-// On an open session: HELLO, then the runtime, models, and blobs. Throws
-// WorkerError (refused, protocol, verification, io).
+// On an open session: HELLO, then the runtime, models, and blobs. With a
+// `seat` in a build's source relay (source_relay.hpp), the worker takes its
+// part before the blobs, and only what the relay did not deliver is sent.
+// Throws WorkerError (refused, protocol, verification, io).
 SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
-                                      const WorkerSupplies& supplies);
+                                      const WorkerSupplies& supplies,
+                                      SourceRelaySeat* seat = nullptr);
 
 // `supplies` whose HELLO declares `slots` of `task_type` (M6 slot sharing,
 // slot_sharing.hpp): what a session restricted to that type tells the worker

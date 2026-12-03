@@ -10,7 +10,8 @@
 namespace svp::builder::workers {
 
 std::vector<std::size_t> fill_workers(std::size_t count, std::size_t max_workers,
-                                      const std::function<bool(std::size_t)>& prepare) {
+                                      const std::function<bool(std::size_t)>& prepare,
+                                      const std::function<void(std::size_t)>& not_started) {
   const std::size_t wanted = workers_started_first(count, max_workers);
   std::mutex mutex;
   std::condition_variable returned;
@@ -29,21 +30,34 @@ std::vector<std::size_t> fill_workers(std::size_t count, std::size_t max_workers
   while (true) {
     while (next < count && ready + running < wanted) {
       const std::size_t candidate = next++;
-      calls.push_back(std::async(std::launch::async, [&, candidate] {
-        bool is_ready = false;
-        try {
-          is_ready = prepare(candidate);
-        } catch (...) {
-        }
-        {
-          const std::lock_guard<std::mutex> done(mutex);
-          --running;
-          if (is_ready) {
-            ++ready;
+      try {
+        calls.push_back(std::async(std::launch::async, [&, candidate] {
+          bool is_ready = false;
+          try {
+            is_ready = prepare(candidate);
+          } catch (...) {
+          }
+          {
+            const std::lock_guard<std::mutex> done(mutex);
+            --running;
+            if (is_ready) {
+              ++ready;
+            }
+          }
+          returned.notify_all();
+        }));
+      } catch (...) {
+        lock.unlock();
+        if (not_started) {
+          for (std::size_t never = candidate; never < count; ++never) {
+            try {
+              not_started(never);
+            } catch (...) {
+            }
           }
         }
-        returned.notify_all();
-      }));
+        throw;
+      }
       ++running;
       ran.push_back(candidate);
     }
@@ -61,8 +75,9 @@ std::vector<std::size_t> fill_workers(std::size_t count, std::size_t max_workers
 
 PreparedWorkers prepare_paired_workers(
     const std::vector<svp::exec::worker::CoordinatorPairingRecord>& records,
-    std::size_t max_workers, const std::function<bool(std::size_t)>& prepare) {
-  PreparedWorkers result{.prepared = fill_workers(records.size(), max_workers, prepare),
+    std::size_t max_workers, const std::function<bool(std::size_t)>& prepare,
+    const std::function<void(std::size_t)>& not_started) {
+  PreparedWorkers result{.prepared = fill_workers(records.size(), max_workers, prepare, not_started),
                          .left_out = std::nullopt};
   if (max_workers > 0 && result.prepared.size() < records.size()) {
     result.left_out = "--max-workers " + std::to_string(max_workers) + ": " +

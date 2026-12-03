@@ -5,6 +5,7 @@
 #include "coordinator_context.hpp"
 #include "dispatched_calibration_runs.hpp"
 #include "fleet_pairing.hpp"
+#include "source_relay.hpp"
 #include "supply_progress.hpp"
 #include "track_window_calibration_runs.hpp"
 #include "worker_cap.hpp"
@@ -188,12 +189,24 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
                              CalibrationClipFile& clip, const CalibrationStore& store,
                              const svp::exec::CancellationToken& cancellation,
                              BuildBlobRelease& release, WorkerSupplyProgress* progress,
-                             std::size_t progress_index) {
+                             std::size_t progress_index, SourceRelay* relay) {
   WorkerOutcome outcome{.record = std::move(record)};
   const auto start = std::chrono::steady_clock::now();
+  // Left however this worker's supply ends, so the relay never waits for it
+  // (source_relay.hpp); a replacement begun later takes no part.
+  std::uint64_t relayed_so_far = 0;
+  SourceRelaySeat seat(
+      relay != nullptr && progress_index < relay->members() ? relay : nullptr, progress_index,
+      [&relayed_so_far, progress, progress_index](std::uint64_t received) {
+        if (progress != nullptr && received > relayed_so_far) {
+          progress->sent(progress_index, received - relayed_so_far);
+        }
+        relayed_so_far = std::max(relayed_so_far, received);
+      });
   try {
     WorkerHelloAck ack;
     TransferStats stats;
+    std::string relay_note;
     std::string route;
     {
       const std::unique_ptr<WorkerConnection> connection =
@@ -212,9 +225,12 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       try {
         // With progress, the copy is reported as it goes (supply_progress.hpp);
         // the frames sent are the same.
-        session = supply_reporting_progress(supply_worker_session, *connection->reader,
-                                            *connection->writer, supplies, progress,
-                                            progress_index);
+        session = supply_reporting_progress(
+            [&seat](svp::exec::FrameReader& reader, svp::exec::FrameWriter& writer,
+                    const WorkerSupplies& with) {
+              return supply_worker_session(reader, writer, with, &seat);
+            },
+            *connection->reader, *connection->writer, supplies, progress, progress_index);
       } catch (const WorkerError& error) {
         if (error.code() != WorkerErrorCode::refused) {
           release.add_worker(outcome.record);
@@ -227,6 +243,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       release.add_worker(outcome.record);
       ack = session.ack;
       stats = session.stats;
+      relay_note = session.relay_note;
       client.shutdown();
     }
     // A runtime this worker's service will move to (pushed now, or by
@@ -242,6 +259,12 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
     detail << "via " << route << ", sent " << format_bytes(stats.bytes_sent) << " ("
            << (stats.runtime_pushed ? "runtime, " : "") << stats.model_bundles_pushed.size()
            << " model bundle(s), " << stats.blobs_sent << " blob(s))";
+    if (stats.bytes_relayed > 0) {
+      detail << ", received " << format_bytes(stats.bytes_relayed) << " by relay";
+    }
+    if (!relay_note.empty()) {
+      detail << ", " << relay_note;
+    }
     if (!restart_note.empty()) {
       detail << ", " << restart_note;
     }
@@ -525,6 +548,16 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   }
   WorkerSupplyProgress* const progress = supply_progress ? &*supply_progress : nullptr;
 
+  // The workers started first pass the source along a chain, so this Mac
+  // sends it once (source_relay.hpp); a replacement is sent its own copy.
+  std::vector<BlobRef> relayed;
+  for (const BlobSource& blob : supplies->blobs) {
+    relayed.push_back(blob.ref);
+  }
+  SourceRelay relay(workers_started_first(records.size(), options_.max_workers),
+                    std::move(relayed),
+                    [&log](const std::string& line) { log("--distributed: " + line); });
+
   // Workers are prepared in parallel with each other and with this Mac's
   // own calibration, in pairing id order. With --max-workers N, at most N
   // at a time, and a worker that turns out not to be ready is replaced by
@@ -554,6 +587,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
         // connected or supplied. True only stops the fill: the worker is
         // recorded as not used.
         if (cancellation.requested()) {
+          // Nor does it take part in the source relay: no member waits for it.
+          relay.leave(index);
           prepared[index] =
               WorkerOutcome{.record = records[index], .problem = "the build was cancelled"};
           return true;
@@ -574,13 +609,17 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
             [&] {
               return prepare_worker(records[index], *supplies, setup, dispatched,
                                     tracking ? &*tracking : nullptr, audio, clip, store,
-                                    cancellation, *release_, progress, index);
+                                    cancellation, *release_, progress, index, &relay);
             },
             [&](const std::string& why) {
               return WorkerOutcome{.record = records[index], .problem = why};
             });
         // A cancelled build starts no more workers.
         return prepared[index]->ready || cancellation.requested();
+      }, [&relay](std::size_t index) {
+        // A worker whose preparation never starts takes no part in the
+        // source relay either.
+        relay.leave(index);
       });
     });
   } catch (...) {

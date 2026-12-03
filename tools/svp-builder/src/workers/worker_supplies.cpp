@@ -9,12 +9,17 @@ namespace svp::builder::workers {
 
 SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
-                                      const WorkerSupplies& supplies) {
+                                      const WorkerSupplies& supplies, SourceRelaySeat* seat) {
   svp::exec::worker::WorkerSessionClient client(reader, writer);
   SuppliedSession session;
   session.ack = client.hello(supplies.hello);
   client.ensure_runtime(supplies.runtime, session.stats);
   client.ensure_model_bundles(supplies.models, session.stats);
+  if (seat != nullptr) {
+    const RelayPart part = seat->take_part(client, session.ack);
+    session.stats.bytes_relayed = part.bytes_relayed;
+    session.relay_note = part.note;
+  }
   client.send_blobs(supplies.blobs, session.stats);
   return session;
 }
