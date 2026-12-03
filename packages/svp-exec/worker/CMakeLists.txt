@@ -10,6 +10,7 @@ add_library(svp-exec-worker
   src/advertised_records.cpp
   src/agent_session.cpp
   src/blob_receiver.cpp
+  src/blob_ref_json.cpp
   src/blob_source.cpp
   src/coordinator_session.cpp
   src/fleet_crypto.cpp
@@ -22,6 +23,7 @@ add_library(svp-exec-worker
   src/host_facts.cpp
   src/join_service.cpp
   src/launchd_job.cpp
+  src/local_addresses.cpp
   src/local_load.cpp
   src/memory_turns.cpp
   src/message_fields.cpp
@@ -29,6 +31,10 @@ add_library(svp-exec-worker
   src/pairing_proof.cpp
   src/pairing_store.cpp
   src/pairings_server.cpp
+  src/relay_forward.cpp
+  src/relay_link.cpp
+  src/relay_messages.cpp
+  src/relay_session.cpp
   src/released_blobs.cpp
   src/runtime_files.cpp
   src/program_libraries.cpp
@@ -40,6 +46,7 @@ add_library(svp-exec-worker
   src/session_memory.cpp
   src/session_process.cpp
   src/slot_sharing.cpp
+  src/source_relays.cpp
   src/stay_awake.cpp
   src/transfer_messages.cpp
   src/worker_agent.cpp
@@ -94,6 +101,7 @@ if(BUILD_TESTING)
     pairings_server
     advertised_records
     runtime_source
+    source_relay
   )
   foreach(SVP_EXEC_TEST IN LISTS SVP_EXEC_WORKER_TESTS)
     string(REPLACE "_" "-" SVP_EXEC_TEST_NAME "${SVP_EXEC_TEST}")

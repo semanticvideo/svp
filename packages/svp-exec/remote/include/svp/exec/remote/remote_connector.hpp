@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -31,6 +32,14 @@ struct PeerAddressMemory {
   std::function<void(const std::string&)> learned;
 };
 
+// A peer's own addresses, given instead of finding it (a worker's source
+// relay to another worker, worker/relay_messages.hpp): IPv4 or IPv6
+// literals, all at `port`.
+struct KnownEndpoints {
+  std::vector<std::string> addresses;
+  std::uint16_t port = 0;
+};
+
 struct RemoteConnectorOptions {
   PairingKey pairing;
   // The worker's id when known (learned from HELLO_ACK): discovery then
@@ -41,6 +50,11 @@ struct RemoteConnectorOptions {
   RoutePolicy routes{};
   TransportPolicy transport{};
   PeerAddressMemory addresses;
+  // Set: these addresses are the only routes, measured together like one
+  // round of a peers file; nothing is browsed, no peers file is read, and
+  // `worker_id` and `addresses` are unused. A TLS failure there is
+  // authentication_failed, as for a worker found by name.
+  std::optional<KnownEndpoints> endpoints;
 };
 
 // A Bonjour service that advertises the pairing, with the routes to it.
@@ -76,10 +90,14 @@ struct RemoteConnection {
 // records, and no Bonjour call is made); resolves the
 // service to its addresses on every interface it answered on; measures every
 // route at once with an authenticated throughput probe (route_policy.hpp);
-// and opens the session connection on the route RoutePolicy prefers. Dialing
-// out requires Local Network permission unless the process is a command-line
-// tool run from Terminal or SSH, a launchd daemon, or root (plan §3.3,
-// Apple TN3179).
+// and opens the session connection on the route RoutePolicy prefers. With
+// options.endpoints, it measures and connects to those addresses instead of
+// finding the peer. Dialing out needs macOS Local Network access (plan §3.3,
+// Apple TN3179): a command-line tool run from Terminal or SSH, root, and a
+// launchd daemon running as a role account (an `_`-prefixed system user) have
+// it; a launchd job running as a person's account does not, unless the Mac's
+// local network site setting covers the address (Worker_Fleet_Setup.md,
+// "Local network access").
 class RemoteConnector {
  public:
   explicit RemoteConnector(RemoteConnectorOptions options);

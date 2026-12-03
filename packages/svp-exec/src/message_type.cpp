@@ -52,6 +52,16 @@ std::string_view message_type_name(MessageType type) noexcept {
       return "JOIN_DONE";
     case MessageType::fleet_member:
       return "FLEET_MEMBER";
+    case MessageType::relay_accept:
+      return "RELAY_ACCEPT";
+    case MessageType::relay_forward:
+      return "RELAY_FORWARD";
+    case MessageType::relay_wait:
+      return "RELAY_WAIT";
+    case MessageType::relay_open:
+      return "RELAY_OPEN";
+    case MessageType::relay_done:
+      return "RELAY_DONE";
   }
   return "UNKNOWN";
 }

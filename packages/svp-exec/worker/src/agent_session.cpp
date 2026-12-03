@@ -6,6 +6,7 @@
 #include "svp/exec/task_frames.hpp"
 #include "svp/exec/worker/blob_receiver.hpp"
 #include "svp/exec/worker/fleet_member_messages.hpp"
+#include "svp/exec/worker/relay_messages.hpp"
 #include "svp/exec/worker/stay_awake.hpp"
 #include "svp/exec/worker/transfer_messages.hpp"
 #include "svp/exec/worker/worker_error.hpp"
@@ -153,6 +154,11 @@ class AgentSession {
     }
     core_.ledger().release_session(session_id_);
     core_.slots().release_session(session_id_);
+    if (forward_) {
+      forward_->close();
+      forward_.reset();
+    }
+    core_.relays().end_session(session_id_);
     receiver_.reset();
     std::error_code error;
     std::filesystem::remove_all(scratch_, error);
@@ -184,6 +190,7 @@ class AgentSession {
         const BlobHaveQuery query = blob_have_query_from_frame(frame);
         if (const auto* blobs = std::get_if<BlobQuery>(&query)) {
           BlobQuery missing;
+          std::vector<BlobRef> present;
           for (const BlobRef& blob : blobs->blobs) {
             pin(blob.blake3);
             if (!cas_.has(blob.blake3)) {
@@ -191,8 +198,10 @@ class AgentSession {
             } else {
               // Declared for use: the most recently used for eviction.
               cas_.refresh(blob.blake3);
+              present.push_back(blob);
             }
           }
+          end_forward_of_present(present);
           output_.write(make_blob_answer_frame(missing));
         } else {
           ModelBundleQuery missing;
@@ -208,7 +217,26 @@ class AgentSession {
       case MessageType::blob_put: {
         const BlobPut put = blob_put_from_frame(frame);
         if (const auto* chunk = std::get_if<BlobChunk>(&put)) {
+          // A session whose ticket no relay connection claimed is sent the
+          // blobs by the coordinator instead, and feeds its ticket's
+          // forward itself.
+          if (!forward_) {
+            if (const std::shared_ptr<RelayTicket> ticket = core_.relays().ticket_of(session_id_)) {
+              forward_ = ticket->take_forward_if_unclaimed();
+            }
+          }
+          // Passed on first, so the next worker receives while this one
+          // stores (relay_forward.hpp).
+          if (forward_) {
+            forward_->pass(*chunk, frame.payloads.front());
+          }
           receiver().put_chunk(*chunk, frame.payloads.front());
+          if (forward_ && forward_->all_passed()) {
+            // The next worker's confirmation; how it went reaches the
+            // coordinator through that worker's RELAY_WAIT.
+            (void)forward_->finish();
+            forward_.reset();
+          }
         } else {
           const ModelBundlePut& bundle = std::get<ModelBundlePut>(put);
           core_.models().install_from_cas(bundle.lock, bundle.manifest, cas_);
@@ -244,6 +272,33 @@ class AgentSession {
         output_.write(make_member_key_answer_frame(answer));
         return;
       }
+      case MessageType::relay_accept: {
+        const RelayAccept accept = relay_accept_from_frame(frame);
+        require_proven_for_relay();
+        // Pinned before they arrive, as BLOB_HAVE pins what it names, so the
+        // blobs the relay stores are not evicted before they are used.
+        for (const BlobRef& blob : accept.blobs) {
+          pin(blob.blake3);
+        }
+        output_.write(make_relay_accept_answer_frame(core_.relays().accept(session_id_, accept)));
+        return;
+      }
+      case MessageType::relay_forward:
+        relay_forward(relay_forward_from_frame(frame));
+        return;
+      case MessageType::relay_wait: {
+        relay_wait_from_frame(frame);
+        require_proven_for_relay();
+        const std::shared_ptr<RelayTicket> ticket = core_.relays().ticket_of(session_id_);
+        if (!ticket) {
+          throw WorkerError(WorkerErrorCode::protocol,
+                            "RELAY_WAIT in a session that accepted no relay ticket");
+        }
+        output_.write(make_relay_wait_report_frame(ticket->wait([this](std::uint64_t received) {
+          output_.write(make_relay_wait_report_frame(RelayWaitReport{.received = received}));
+        })));
+        return;
+      }
       case MessageType::cancel: {
         const std::string lease_id = lease_id_from_cancel_frame(frame);
         release(lease_id);
@@ -257,6 +312,65 @@ class AgentSession {
                           "unexpected " + std::string(message_type_name(frame.type)) +
                               " frame from the coordinator");
     }
+  }
+
+  // A blob answered present here is not sent by the coordinator, so the
+  // forward this session feeds from its own BLOB_PUT never passes it: that
+  // forward ends now, and the worker after this one is sent its copy
+  // another way instead of waiting for it.
+  void end_forward_of_present(const std::vector<BlobRef>& present) {
+    if (present.empty()) {
+      return;
+    }
+    if (!forward_) {
+      const std::shared_ptr<RelayTicket> ticket = core_.relays().ticket_of(session_id_);
+      if (!ticket || !ticket->forward()) {
+        return;
+      }
+      forward_ = ticket->take_forward_if_unclaimed();
+      if (!forward_) {
+        return;
+      }
+    }
+    if (std::ranges::any_of(present, [this](const BlobRef& blob) { return forward_->carries(blob); })) {
+      forward_->close();
+      forward_.reset();
+    }
+  }
+
+  void require_proven_for_relay() const {
+    if (!named_coordinator_) {
+      throw WorkerError(WorkerErrorCode::refused,
+                        "a source relay is taken only on a session whose pairing is proven");
+    }
+  }
+
+  // RELAY_FORWARD: the forward feeds on this session's ticket when it
+  // accepted one, else on this session's own BLOB_PUT.
+  void relay_forward(const RelayForwardRequest& request) {
+    require_proven_for_relay();
+    const std::shared_ptr<RelayTicket> ticket = core_.relays().ticket_of(session_id_);
+    if (forward_ || (ticket && ticket->forward())) {
+      throw WorkerError(WorkerErrorCode::protocol, "this session already forwards a relay");
+    }
+    RelayForwardAnswer answer;
+    try {
+      auto forward = std::make_shared<RelayForward>(
+          core_.relays().dial(request.to, request.ticket, core_.options().frame_limits),
+          request.ticket, request.blobs);
+      if (!ticket) {
+        forward_ = std::move(forward);
+        answer.connected = true;
+      } else if (ticket->set_forward(forward)) {
+        answer.connected = true;
+      } else {
+        forward->close();
+        answer.reason = "this worker's own relay no longer takes a forward";
+      }
+    } catch (const std::exception& error) {
+      answer.reason = error.what();
+    }
+    output_.write(make_relay_forward_answer_frame(answer));
   }
 
   // Pins `digest` for this session, before its presence is answered, so a
@@ -477,6 +591,9 @@ class AgentSession {
   CasStore cas_;
   CoordinatorHello hello_;
   std::unique_ptr<BlobReceiver> receiver_;
+  // The forward this session's own BLOB_PUT chunks feed (RELAY_FORWARD
+  // without RELAY_ACCEPT); reset once it finished.
+  std::shared_ptr<RelayForward> forward_;
   // The blobs this session declared (pin()) or is sending (hold());
   // released in finish().
   std::optional<CasPinSet> pins_;
@@ -501,6 +618,7 @@ AgentCore::AgentCore(AgentCoreOptions options)
       ledger_(options_.admission, options_.host.physical_memory_bytes),
       slots_(options_.slot_contention_window, options_.local_load),
       session_memory_(options_.sample_process_memory),
+      relays_(options_.relay),
       runtimes_(options_.layout.runtimes()),
       models_(options_.layout.models()),
       cas_([&] {

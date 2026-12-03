@@ -32,6 +32,13 @@
 //      unpinned blobs down to the cache's size budget, so blobs no release
 //      reaches (a coordinator that crashed or lost the connection first, or
 //      a release the agent forgot by restarting) do not stay forever.
+//   6. The source relay (protocol 1.3, relay_messages.hpp), on a session
+//      whose pairing is proven: RELAY_ACCEPT holds a ticket for this
+//      session (source_relays.hpp) and pins its blobs as BLOB_HAVE does;
+//      RELAY_FORWARD opens the forward to the next worker, which this
+//      session's own BLOB_PUT chunks feed, or, after RELAY_ACCEPT, the
+//      relay connection's; RELAY_WAIT reports until the ticket ends. The
+//      ticket and the forward end with the session.
 //
 // A put or query the worker cannot honour is answered with ERROR
 // {"code","message"} and ends the session, as plan §4.3 defines ERROR.
@@ -49,6 +56,7 @@
 #include "svp/exec/worker/session_memory.hpp"
 #include "svp/exec/worker/session_process.hpp"
 #include "svp/exec/worker/slot_sharing.hpp"
+#include "svp/exec/worker/source_relays.hpp"
 #include "svp/exec/worker/worker_layout.hpp"
 
 #include <atomic>
@@ -114,6 +122,9 @@ struct AgentCoreOptions {
   // returns "" when stored, else why not.
   std::function<std::string(const std::string& join_id, const std::vector<std::byte>& key)>
       store_member_key;
+  // How this worker takes part in a source relay (source_relays.hpp); with
+  // no accept_keys, it takes no ticket but still forwards.
+  SourceRelaysOptions relay{};
 };
 
 // State shared by every session of one agent. Thread-safe.
@@ -128,6 +139,7 @@ class AgentCore {
   [[nodiscard]] SlotSharing& slots() noexcept { return slots_; }
   [[nodiscard]] SessionMemory& session_memory() noexcept { return session_memory_; }
   [[nodiscard]] ReleasedBlobs& released() noexcept { return released_; }
+  [[nodiscard]] SourceRelays& relays() noexcept { return relays_; }
   [[nodiscard]] const WorkerRuntimeStore& runtimes() const noexcept { return runtimes_; }
   [[nodiscard]] const WorkerModelStore& models() const noexcept { return models_; }
   [[nodiscard]] CasStore cas() const { return cas_; }
@@ -155,6 +167,7 @@ class AgentCore {
   SlotSharing slots_;
   SessionMemory session_memory_;
   ReleasedBlobs released_;
+  SourceRelays relays_;
   WorkerRuntimeStore runtimes_;
   WorkerModelStore models_;
   CasStore cas_;
@@ -190,9 +203,10 @@ AgentSessionEnd serve_agent_session(AgentCore& core, FrameReader& input, FrameWr
 
 // Which coordinator a session serves, decided from its HELLO: the pairing id
 // whose proof verified (pairing_proof.hpp), or "" for a coordinator that
-// sent none (it counts as a coordinator of its own). Throws WorkerError
-// (refused) for a proof that does not verify; the session then ends with
-// ERROR before HELLO_ACK.
+// sent none, where the resolver serves one (it counts as a coordinator of
+// its own; the worker's listener refuses it, pairings_server.hpp). Throws
+// WorkerError(refused) for a session it does not serve; the session then
+// ends with ERROR before HELLO_ACK.
 using CoordinatorResolver = std::function<std::string(const CoordinatorHello& hello)>;
 
 // As above, with the coordinator decided by `resolve` after HELLO.

@@ -10,9 +10,17 @@
 // directory is watched). With a fleet join credential (<root>/join.json,
 // `worker install --join`) it also runs the join listener (fleet_join.hpp)
 // with its own instance. Advertising is retried in the background and never
-// stops it (service_advertiser.hpp). It only accepts connections and never
-// dials out, so macOS Local Network privacy does not apply to it in either
-// launchd mode (Apple TN3179).
+// stops it (service_advertiser.hpp). A connection that opens with
+// RELAY_OPEN instead of HELLO is a source relay from another worker
+// (relay_session.hpp), served only for a ticket a coordinator gave it.
+//
+// Accepting needs no Local Network access. The agent dials out only to pass
+// a build's source on to the next worker of a source relay
+// (relay_forward.hpp), which needs that access: a daemon running as a role
+// account has it, one running as a person's account has it where the Mac's
+// local network site setting covers the address (Worker_Fleet_Setup.md,
+// "Local network access"). Without it the next worker is sent its copy by
+// the coordinator instead.
 //
 // It moves itself to a newer runtime when one arrives (service_updater.hpp)
 // and then exits with kWorkerRestartExitCode for launchd to restart it.

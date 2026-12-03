@@ -14,11 +14,22 @@
 //     worker exactly as before;
 //   - which pairing a session serves is proven in HELLO (pairing_proof.hpp)
 //     and checked against the secrets held, never trusted from the TLS
-//     identity (the worker cannot read it) or from the claim alone;
+//     identity (the worker cannot read it) or from the claim alone. A HELLO
+//     that proves no pairing is refused: the listener also holds source
+//     relay tickets (set_relay_keys), so a connection that completed TLS
+//     may hold only a ticket, which must never open a coordinator session;
+//   - the source relay tickets the agent holds (source_relays.hpp) are
+//     accepted beside the pairings, on the same port, and changed the same
+//     way;
 //   - a pairing added or removed while serving (fleet join, `workers pair`,
 //     `workers unpair`) takes effect at once: the listener restarts with
 //     the new key set on its port, sessions in flight go on, and only the
-//     advertisements that changed are registered again.
+//     advertisements that changed are registered again;
+//   - a listener is stopped (its sessions cut off and waited for) only by
+//     set_pairings and stop, never while changing_ is held: a session that
+//     ends may change the relay tickets, which takes changing_. When
+//     set_relay_keys finds nothing listening any more, it retires the
+//     listener for the next set_pairings or stop to stop.
 //
 // Advertisements are registered with service_advertiser.hpp: off the
 // serving path and retried with backoff, so a slow or failed registration
@@ -74,6 +85,15 @@ class PairingsServer {
   // had before, so the next call opens a listener again.
   void set_pairings(const std::vector<svp::exec::remote::PairingKey>& pairings);
 
+  // Accepts exactly `tickets` (relay_messages.hpp) beside the pairings from
+  // now on, and returns the port listened on. Never names a pairing a HELLO
+  // can resolve. Throws RemoteTransportError(listener_failed) when no
+  // pairing is served (nothing listens), the server is stopping, or no port
+  // could be listened on; on that last failure it then accepts only the
+  // tickets that were accepted before and are still in `tickets`, and
+  // serves nothing until the next set_pairings. Any session's thread.
+  std::uint16_t set_relay_keys(const std::vector<svp::exec::remote::PairingKey>& tickets);
+
   // 0 while not listening.
   [[nodiscard]] std::uint16_t port() const;
   [[nodiscard]] std::size_t pairing_count() const;
@@ -83,7 +103,8 @@ class PairingsServer {
   // Blocks until every advertisement held is registered, or `timeout`.
   bool wait_advertised(std::chrono::milliseconds timeout) const;
 
-  // Stops listening and advertising; open sessions end. Idempotent.
+  // Stops listening and advertising; open sessions end. Idempotent and
+  // final: set_pairings does nothing and set_relay_keys fails from then on.
   void stop();
 
  private:
@@ -94,13 +115,31 @@ class PairingsServer {
   void advertise_all(std::uint16_t port);
   void open_or_replace_listener(const svp::exec::remote::PairingKey& first,
                                 const std::vector<svp::exec::remote::PairingKey>& accepted);
+  // set_pairings's work; caller holds changing_.
+  void set_pairings_locked(const std::vector<svp::exec::remote::PairingKey>& pairings);
+  // `accepted` and the relay tickets held. Caller holds changing_.
+  [[nodiscard]] std::vector<svp::exec::remote::PairingKey> with_relay_keys(
+      std::vector<svp::exec::remote::PairingKey> accepted) const;
+  // Caller holds changing_: forgets the listener (nothing listens on it any
+  // more) and the advertisements; it is stopped later (retired_).
+  void retire_listener_locked();
+  // Stops every listener given; caller does not hold changing_.
+  static void stop_listeners(
+      std::vector<std::unique_ptr<svp::exec::remote::RemoteListener>> listeners);
 
   PairingsServerOptions options_;
   mutable std::mutex mutex_;
   // pairing id -> key; read by sessions, replaced by set_pairings.
   std::map<std::string, svp::exec::remote::PairingKey> keys_;
-  std::mutex changing_;
+  // Guards every member below.
+  mutable std::mutex changing_;
+  // Relay tickets accepted beside the pairings.
+  std::vector<svp::exec::remote::PairingKey> relay_keys_;
   std::unique_ptr<svp::exec::remote::RemoteListener> listener_;
+  // Listeners that no longer listen, whose sessions set_pairings or stop
+  // ends and waits for.
+  std::vector<std::unique_ptr<svp::exec::remote::RemoteListener>> retired_;
+  bool stopping_ = false;
   std::unique_ptr<svp::exec::remote::ServiceAdvertiser> own_advertisement_;
   std::map<std::string, std::unique_ptr<svp::exec::remote::ServiceAdvertiser>> pairing_advertisements_;
 };

@@ -147,6 +147,35 @@ void WorkerSessionClient::send_blobs(const std::vector<BlobSource>& blobs, Trans
   }
 }
 
+std::vector<BlobRef> WorkerSessionClient::missing_blobs(const std::vector<BlobRef>& blobs) {
+  writer_.write(make_blob_query_frame(BlobQuery{.blobs = blobs}));
+  return blob_answer_from_frame(expect(MessageType::blob_have)).blobs;
+}
+
+RelayAcceptAnswer WorkerSessionClient::relay_accept(const RelayAccept& accept) {
+  writer_.write(make_relay_accept_frame(accept));
+  return relay_accept_answer_from_frame(expect(MessageType::relay_accept));
+}
+
+RelayForwardAnswer WorkerSessionClient::relay_forward(const RelayForwardRequest& forward) {
+  writer_.write(make_relay_forward_frame(forward));
+  return relay_forward_answer_from_frame(expect(MessageType::relay_forward));
+}
+
+RelayWaitReport WorkerSessionClient::relay_wait(
+    const std::function<void(std::uint64_t)>& progress) {
+  writer_.write(make_relay_wait_frame());
+  while (true) {
+    RelayWaitReport report = relay_wait_report_from_frame(expect(MessageType::relay_wait));
+    if (report.ended) {
+      return report;
+    }
+    if (progress) {
+      progress(report.received);
+    }
+  }
+}
+
 void WorkerSessionClient::fetch_blob(const BlobRef& blob,
                                      const std::filesystem::path& destination) {
   writer_.write(make_blob_get_frame(blob));

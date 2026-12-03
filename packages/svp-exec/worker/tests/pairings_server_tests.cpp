@@ -12,6 +12,7 @@
 #include "svp/exec/worker/fleet_keys.hpp"
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/pairings_server.hpp"
+#include "svp/exec/worker/relay_messages.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 #include "svp/exec/worker/worker_id_book.hpp"
 #include "svp/exec/worker/worker_identity.hpp"
@@ -20,6 +21,7 @@
 
 #include <sys/stat.h>
 #include <atomic>
+#include <future>
 #include <set>
 #include <thread>
 #include <vector>
@@ -48,12 +50,16 @@ CoordinatorHello sample_hello() {
 }
 
 // Worker side: answers HELLO with the coordinator the resolver decided (or
-// the refusal) in an ERROR-typed frame's message, then ends.
+// the refusal) in an ERROR-typed frame's message, then runs `in_session`,
+// and, when `at_end` is set, waits for the connection to end and runs it.
+// Both are set before any session starts.
 struct Harness {
   std::string worker_id = random_fleet_identifier(kWorkerIdPrefix);
   std::atomic<bool> fail_listener_change{false};
   std::mutex mutex;
   std::vector<std::string> resolved;
+  std::function<void()> in_session;
+  std::function<void()> at_end;
   PairingsServer server{PairingsServerOptions{
       .worker_id = worker_id,
       .serve =
@@ -78,6 +84,17 @@ struct Harness {
             writer.write(svp::exec::Frame{.type = svp::exec::MessageType::error,
                                           .body = {{"message", answer}},
                                           .payloads = {}});
+            if (in_session) {
+              in_session();
+            }
+            if (at_end) {
+              try {
+                while (reader.read()) {
+                }
+              } catch (const std::exception&) {
+              }
+              at_end();
+            }
           },
       .log = {},
       .advertise_each_pairing = true,
@@ -143,10 +160,13 @@ void test_many_pairings_one_listener() {
     expect_equal(session(key, harness.worker_id), "coordinator=" + key.pairing_id,
                  "a proven session serves its own pairing");
   }
-  // Older coordinators: by pairing id, without a proof.
-  expect_equal(session(keys[7], {}, std::nullopt, /*send_proof=*/false),
-               std::string("coordinator="),
-               "an older coordinator finds the worker by pairing id and is served unnamed");
+  // Coordinators that find the worker by pairing id, proving it.
+  expect_equal(session(keys[7], {}), "coordinator=" + keys[7].pairing_id,
+               "a coordinator finds the worker by pairing id");
+  // A HELLO that proves no pairing is refused: the listener may hold relay
+  // tickets, which must never open a coordinator session.
+  const std::string unproven = session(keys[7], {}, std::nullopt, /*send_proof=*/false);
+  expect(unproven.starts_with("refused:"), "a HELLO without a proof is refused: " + unproven);
   expect(harness.server.port() == port, "all of it on the one port");
 }
 
@@ -190,6 +210,135 @@ void test_proofs_cannot_be_forged() {
          "a pairing the worker does not serve is refused");
 }
 
+// A connection holding `ticket` to this Mac's `port`, sending HELLO that
+// proves the ticket as if it were a pairing when `prove_ticket`, else no
+// proof; returns the worker's answer.
+std::string ticket_session(const remote::PairingKey& ticket, std::uint16_t port,
+                           bool prove_ticket) {
+  remote::RemoteConnector connector(remote::RemoteConnectorOptions{
+      .pairing = ticket,
+      .worker_id = {},
+      .routes = {},
+      .transport = {},
+      .addresses = {},
+      .endpoints = remote::KnownEndpoints{.addresses = {"127.0.0.1"}, .port = port}});
+  remote::RemoteConnection connection = connector.connect();
+  svp::exec::StreamFrameReader reader(*connection.stream);
+  svp::exec::StreamFrameWriter stream_writer(*connection.stream);
+  ProvingFrameWriter writer(stream_writer, prove_ticket
+                                               ? prove_pairing(*connection.stream, ticket)
+                                               : std::nullopt);
+  writer.write(make_hello_frame(sample_hello()));
+  const std::optional<svp::exec::Frame> answer = reader.read();
+  return answer ? answer->body.value("message", std::string()) : std::string("no answer");
+}
+
+void test_relay_tickets_share_the_listener() {
+  Harness harness;
+  const remote::PairingKey pairing = random_key();
+  harness.server.set_pairings({pairing});
+  const std::uint16_t port = harness.server.port();
+  const remote::PairingKey ticket = make_relay_ticket();
+  expect(harness.server.set_relay_keys({ticket}) == port,
+         "a relay ticket is accepted on the session port");
+  const std::string unproven = ticket_session(ticket, port, false);
+  expect(unproven.starts_with("refused:"),
+         "a ticket's connection cannot open a coordinator session: " + unproven);
+  const std::string as_pairing = ticket_session(ticket, port, true);
+  expect(as_pairing.starts_with("refused:"),
+         "nor can it prove the ticket as a pairing: " + as_pairing);
+  expect_equal(session(pairing, harness.worker_id), "coordinator=" + pairing.pairing_id,
+               "pairings are served beside the ticket");
+  harness.server.set_pairings({pairing, random_key()});
+  expect(ticket_session(ticket, port, false).starts_with("refused:"),
+         "a pairing change keeps the tickets");
+  expect(harness.server.set_relay_keys({}) == port, "the ticket goes");
+  expect_transport_error(remote::RemoteErrorCode::authentication_failed,
+                         [&] { (void)ticket_session(ticket, port, false); },
+                         "a ticket no longer held fails TLS");
+  expect_equal(session(pairing, harness.worker_id), "coordinator=" + pairing.pairing_id,
+               "and the pairing is still served");
+}
+
+// The listener's tickets as a session changes them (source_relays.hpp):
+// the error code of a change that failed, or "changed".
+std::string change_tickets(PairingsServer& server, const std::vector<remote::PairingKey>& tickets) {
+  try {
+    (void)server.set_relay_keys(tickets);
+    return "changed";
+  } catch (const remote::RemoteTransportError& error) {
+    return std::string(remote::remote_error_code_name(error.code())) + ": " + error.what();
+  } catch (const std::exception& error) {
+    return std::string("unexpected: ") + error.what();
+  }
+}
+
+void test_stopping_while_a_session_ends_with_a_ticket() {
+  // Before the harness, so its listener stops before what its callbacks use
+  // goes away, however the test ends.
+  std::promise<std::string> ended;
+  Harness harness;
+  const remote::PairingKey pairing = random_key();
+  harness.server.set_pairings({pairing});
+  const std::uint16_t port = harness.server.port();
+  (void)harness.server.set_relay_keys({make_relay_ticket()});
+  harness.at_end = [&] { ended.set_value(change_tickets(harness.server, {})); };
+  // A coordinator session that stays open until the worker stops.
+  remote::RemoteConnector connector(remote::RemoteConnectorOptions{
+      .pairing = pairing,
+      .worker_id = {},
+      .routes = {},
+      .transport = {},
+      .addresses = {},
+      .endpoints = remote::KnownEndpoints{.addresses = {"127.0.0.1"}, .port = port}});
+  remote::RemoteConnection connection = connector.connect();
+  svp::exec::StreamFrameReader reader(*connection.stream);
+  svp::exec::StreamFrameWriter stream_writer(*connection.stream);
+  ProvingFrameWriter writer(stream_writer, prove_pairing(*connection.stream, pairing));
+  writer.write(make_hello_frame(sample_hello()));
+  expect(reader.read().has_value(), "the session is answered");
+  // The session, cut off by stop, changes the tickets as it ends; stop waits
+  // for it, so the change must not wait for stop.
+  harness.server.stop();
+  const std::string change = ended.get_future().get();
+  expect(change.starts_with("listener_failed"),
+         "a ticket change while stopping fails at once: " + change);
+  expect(harness.server.port() == 0, "nothing listens after stop");
+}
+
+void test_a_failed_ticket_change_in_a_session_is_rebuilt() {
+  // Before the harness, so its listener stops before what its callbacks use
+  // goes away, however the test ends.
+  std::promise<std::string> changed;
+  std::atomic<bool> first{true};
+  const remote::PairingKey ticket = make_relay_ticket();
+  Harness harness;
+  const remote::PairingKey pairing = random_key();
+  harness.server.set_pairings({pairing});
+  harness.in_session = [&] {
+    if (!first.exchange(false)) {
+      return;
+    }
+    harness.fail_listener_change = true;
+    changed.set_value(change_tickets(harness.server, {ticket}));
+  };
+  expect_equal(session(pairing, harness.worker_id), "coordinator=" + pairing.pairing_id,
+               "the session is served");
+  const std::string change = changed.get_future().get();
+  expect(change.starts_with("listener_failed"),
+         "the change fails on the session's own thread: " + change);
+  expect(harness.server.port() == 0, "nothing listens after the failure");
+  harness.fail_listener_change = false;
+  harness.server.set_pairings({pairing});
+  const std::uint16_t port = harness.server.port();
+  expect(port != 0, "the next rescan builds the listener again");
+  expect_equal(session(pairing, harness.worker_id), "coordinator=" + pairing.pairing_id,
+               "and serves the pairing");
+  expect_transport_error(remote::RemoteErrorCode::authentication_failed,
+                         [&] { (void)ticket_session(ticket, port, false); },
+                         "a ticket whose change failed is not accepted");
+}
+
 void test_pairings_change_while_serving() {
   Harness harness;
   const remote::PairingKey first = random_key();
@@ -205,8 +354,8 @@ void test_pairings_change_while_serving() {
   expect_equal(session(added, harness.worker_id), "coordinator=" + added.pairing_id,
                "a pairing added while serving works at once");
   expect(harness.server.wait_advertised(kRegistrationWait), "its instance registered");
-  expect_equal(session(added, {}, std::nullopt, false), std::string("coordinator="),
-               "and older coordinators find it by its pairing id");
+  expect_equal(session(added, {}), "coordinator=" + added.pairing_id,
+               "and coordinators find it by its pairing id");
 
   harness.server.set_pairings({added});
   expect(harness.server.advertised_instances().size() == 2, "the removed pairing's instance goes");
@@ -363,6 +512,11 @@ int main() {
                        {"a fixed port", test_a_fixed_port},
                        {"proofs cannot be forged", test_proofs_cannot_be_forged},
                        {"pairings change while serving", test_pairings_change_while_serving},
+                       {"relay tickets share the listener", test_relay_tickets_share_the_listener},
+                       {"stopping while a session ends with a ticket",
+                        test_stopping_while_a_session_ends_with_a_ticket},
+                       {"a failed ticket change in a session is rebuilt",
+                        test_a_failed_ticket_change_in_a_session_is_rebuilt},
                        {"a failed listener change is rebuilt", test_a_failed_listener_change_is_rebuilt},
                        {"worker identity and book", test_worker_identity_and_book},
                        {"address hints are kept beside the records",

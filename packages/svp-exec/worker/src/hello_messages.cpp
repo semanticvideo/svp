@@ -50,6 +50,11 @@ bool worker_accepts_blob_release(ProtocolVersion worker) noexcept {
          worker.minor >= kBlobReleaseMinorVersion;
 }
 
+bool worker_accepts_source_relay(ProtocolVersion worker) noexcept {
+  return worker.major == kWorkerProtocolVersion.major &&
+         worker.minor >= kSourceRelayMinorVersion;
+}
+
 std::string_view runtime_kind_name(RuntimeKind kind) noexcept {
   switch (kind) {
     case RuntimeKind::bundle:
