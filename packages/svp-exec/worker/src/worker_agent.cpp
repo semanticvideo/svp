@@ -7,8 +7,11 @@
 #include "svp/exec/worker/fleet_store.hpp"
 #include "svp/exec/worker/join_service.hpp"
 #include "svp/exec/worker/local_load.hpp"
+#include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
 #include "svp/exec/worker/pairings_server.hpp"
+#include "svp/exec/worker/relay_session.hpp"
+#include "replay_frame_reader.hpp"
 #include "svp/exec/worker/worker_identity.hpp"
 #include "svp/exec/remote/service_advertiser.hpp"
 #include "svp/exec/remote/static_peers.hpp"
@@ -153,6 +156,25 @@ class AgentListeners {
     }
   }
 
+  // The source relay tickets the session listener accepts beside the
+  // pairings (source_relays.hpp); returns its port. Any session's thread.
+  std::uint16_t set_relay_keys(const std::vector<remote::PairingKey>& tickets) {
+    try {
+      const std::uint16_t port = pairings_.set_relay_keys(tickets);
+      if (session_port_ != 0 && port != session_port_) {
+        log_line("port " + std::to_string(session_port_) +
+                 " could not be bound again; serving on " + std::to_string(port) +
+                 " until the agent restarts");
+      }
+      return port;
+    } catch (const std::exception& error) {
+      // Nothing listens now: the main thread opens the listener again.
+      log_line(std::string("cannot change the relay tickets: ") + error.what());
+      wake_main_thread();
+      throw;
+    }
+  }
+
   void stop_all() {
     join_advertisement_.reset();
     if (join_) {
@@ -173,11 +195,29 @@ class AgentListeners {
                " not served: the agent is switching to a newer runtime");
       return;
     }
-    log_line("session " + session_id + " from " + info.peer + " started");
     StreamFrameReader reader(stream, core_.options().frame_limits);
     StreamFrameWriter writer(stream, core_.options().frame_limits);
+    // A coordinator session begins with HELLO, a source relay connection
+    // with RELAY_OPEN (relay_session.hpp).
+    std::optional<Frame> first;
+    try {
+      first = reader.read();
+    } catch (const std::exception& error) {
+      log_line("session " + session_id + " from " + info.peer + " failed: " + error.what());
+    }
+    if (!first) {
+      updater_.leave_session();
+      return;
+    }
+    if (first->type == MessageType::relay_open) {
+      serve_relay(stream, info, session_id, *first, reader, writer);
+      updater_.leave_session();
+      return;
+    }
+    log_line("session " + session_id + " from " + info.peer + " started");
+    detail::ReplayFrameReader replay(std::move(*first), reader);
     AgentSessionEnd end = AgentSessionEnd::protocol_error;
-    std::string coordinator = "(unproven: an older coordinator)";
+    std::string coordinator = "(no proven pairing)";
     const CoordinatorResolver logging_resolve = [&](const CoordinatorHello& hello) {
       const std::string id = resolve(hello);
       if (!id.empty()) {
@@ -186,7 +226,7 @@ class AgentListeners {
       return id;
     };
     try {
-      end = serve_agent_session(core_, reader, writer, session_id, [&stream] { stream.cancel(); },
+      end = serve_agent_session(core_, replay, writer, session_id, [&stream] { stream.cancel(); },
                                 logging_resolve);
     } catch (const std::exception& error) {
       log_line("session " + session_id + " failed: " + error.what());
@@ -194,6 +234,20 @@ class AgentListeners {
     log_line("session " + session_id + " " + coordinator + " ended (" +
              std::string(agent_session_end_name(end)) + ")");
     updater_.leave_session();
+  }
+
+  void serve_relay(remote::RemoteStream& stream, const remote::RemoteSessionInfo& info,
+                   const std::string& session_id, const Frame& open, FrameReader& reader,
+                   FrameWriter& writer) {
+    const std::vector<std::byte> exporter =
+        stream.export_keying_material(kPairingProofExporterLabel, kPairingProofExporterBytes)
+            .value_or(std::vector<std::byte>{});
+    const RelaySessionOutcome outcome = serve_relay_session(
+        core_, open, reader, writer, exporter, [&stream] { stream.cancel(); }, session_id);
+    log_line("relay " + session_id + " from " + info.peer + " ticket=" +
+             (outcome.ticket_id.empty() ? std::string("(none)") : outcome.ticket_id) +
+             " received " + std::to_string(outcome.received) + " bytes" +
+             (outcome.complete ? std::string(", complete") : ", ended: " + outcome.reason));
   }
 
   void serve_join(remote::RemoteStream& stream, const remote::RemoteSessionInfo& info) {
@@ -310,6 +364,9 @@ int run_worker_agent(const WorkerAgentOptions& options) {
   // issued a member key (fleet_member_messages.hpp).
   std::mutex credential_mutex;
   std::atomic<bool> member_key_changed{false};
+  // The session listener takes relay tickets; it belongs to the listeners,
+  // which exist only once the core does.
+  std::atomic<AgentListeners*> relay_listener{nullptr};
   AgentCore core(AgentCoreOptions{.layout = layout,
                                   .host = detect_host_facts(),
                                   .admission = options.admission,
@@ -345,7 +402,20 @@ int run_worker_agent(const WorkerAgentOptions& options) {
                                           wake_main_thread();
                                         }
                                         return refusal;
-                                      }});
+                                      },
+                                  .relay = SourceRelaysOptions{
+                                      .accept_keys =
+                                          [&relay_listener](
+                                              const std::vector<remote::PairingKey>& tickets) {
+                                            AgentListeners* const listeners = relay_listener.load();
+                                            if (listeners == nullptr) {
+                                              throw WorkerError(WorkerErrorCode::refused,
+                                                                "the agent is not listening yet");
+                                            }
+                                            return listeners->set_relay_keys(tickets);
+                                          },
+                                      .addresses = {},
+                                      .dialer = {}}});
   const HostFacts& host = core.options().host;
   log_line("starting pid=" + std::to_string(::getpid()) + " macOS " + host.os.product_version +
            " (" + host.os.build + ") " + host.arch + " cpus=" + std::to_string(host.logical_cpus) +
@@ -365,6 +435,7 @@ int run_worker_agent(const WorkerAgentOptions& options) {
 
   AgentListeners listeners(core, updater, layout, worker_id, credential_mutex,
                            options.session_port, options.join_port);
+  relay_listener = &listeners;
   // Only a listener that cannot open ends the agent (launchd restarts it);
   // advertising never does (pairings_server.hpp).
   listeners.rescan_pairings();
@@ -389,6 +460,7 @@ int run_worker_agent(const WorkerAgentOptions& options) {
     listeners.apply_requests(member_key_changed.exchange(false));
   }
   listeners.stop_all();
+  relay_listener = nullptr;
   clear_worker_scratch(layout);
   return exit_code;
 }

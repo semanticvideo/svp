@@ -1,9 +1,12 @@
 #include "svp/exec/worker/pairings_server.hpp"
 
+#include "svp/exec/remote/remote_error.hpp"
 #include "svp/exec/remote/transport_policy.hpp"
 #include "svp/exec/worker/advertised_records.hpp"
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/worker_error.hpp"
+
+#include <exception>
 
 namespace svp::exec::worker {
 
@@ -16,7 +19,8 @@ PairingsServer::~PairingsServer() { stop(); }
 std::string PairingsServer::resolve(const CoordinatorHello& hello,
                                     const std::vector<std::byte>& exporter) const {
   if (!hello.pairing) {
-    return {};
+    throw WorkerError(WorkerErrorCode::refused,
+                      "HELLO proves no pairing; this worker serves only coordinators that do");
   }
   remote::PairingKey key;
   {
@@ -80,8 +84,44 @@ void PairingsServer::open_or_replace_listener(const remote::PairingKey& first,
   listener_ = std::move(listener);
 }
 
+void PairingsServer::stop_listeners(std::vector<std::unique_ptr<remote::RemoteListener>> listeners) {
+  for (const std::unique_ptr<remote::RemoteListener>& listener : listeners) {
+    listener->stop();
+  }
+}
+
+void PairingsServer::retire_listener_locked() {
+  if (listener_) {
+    retired_.push_back(std::move(listener_));
+  }
+  own_advertisement_.reset();
+  pairing_advertisements_.clear();
+}
+
 void PairingsServer::set_pairings(const std::vector<remote::PairingKey>& pairings) {
-  const std::lock_guard changing(changing_);
+  std::vector<std::unique_ptr<remote::RemoteListener>> retired;
+  std::exception_ptr failure;
+  {
+    const std::lock_guard changing(changing_);
+    try {
+      set_pairings_locked(pairings);
+    } catch (...) {
+      failure = std::current_exception();
+    }
+    retired.swap(retired_);
+  }
+  // Outside changing_: their sessions may change the relay tickets as they
+  // end, and are waited for here.
+  stop_listeners(std::move(retired));
+  if (failure) {
+    std::rethrow_exception(failure);
+  }
+}
+
+void PairingsServer::set_pairings_locked(const std::vector<remote::PairingKey>& pairings) {
+  if (stopping_) {
+    return;
+  }
   std::map<std::string, remote::PairingKey> wanted;
   for (const remote::PairingKey& key : pairings) {
     remote::validate_pairing_key(key);
@@ -99,12 +139,7 @@ void PairingsServer::set_pairings(const std::vector<remote::PairingKey>& pairing
     return;
   }
   if (wanted.empty()) {
-    pairing_advertisements_.clear();
-    own_advertisement_.reset();
-    if (listener_) {
-      listener_->stop();
-      listener_.reset();
-    }
+    retire_listener_locked();
     const std::lock_guard lock(mutex_);
     keys_.clear();
     return;
@@ -127,17 +162,12 @@ void PairingsServer::set_pairings(const std::vector<remote::PairingKey>& pairing
   }
   const std::uint16_t old_port = listener_ ? listener_->port() : 0;
   try {
-    open_or_replace_listener(first, accepted);
+    open_or_replace_listener(first, with_relay_keys(accepted));
   } catch (...) {
     // Nothing listens any more (replace_keys released the port first, or the
     // first start failed): forget the listener and the keys, so the next
     // set_pairings builds both again instead of finding them unchanged.
-    if (listener_) {
-      listener_->stop();
-      listener_.reset();
-    }
-    own_advertisement_.reset();
-    pairing_advertisements_.clear();
+    retire_listener_locked();
     const std::lock_guard lock(mutex_);
     keys_ = previous;
     throw;
@@ -167,7 +197,78 @@ void PairingsServer::set_pairings(const std::vector<remote::PairingKey>& pairing
   }
 }
 
-std::uint16_t PairingsServer::port() const { return listener_ ? listener_->port() : 0; }
+std::vector<remote::PairingKey> PairingsServer::with_relay_keys(
+    std::vector<remote::PairingKey> accepted) const {
+  accepted.insert(accepted.end(), relay_keys_.begin(), relay_keys_.end());
+  return accepted;
+}
+
+std::uint16_t PairingsServer::set_relay_keys(const std::vector<remote::PairingKey>& tickets) {
+  const std::lock_guard changing(changing_);
+  for (const remote::PairingKey& ticket : tickets) {
+    remote::validate_pairing_key(ticket);
+  }
+  if (stopping_) {
+    throw remote::RemoteTransportError(remote::RemoteErrorCode::listener_failed,
+                                       "this worker is stopping");
+  }
+  std::vector<remote::PairingKey> accepted;
+  {
+    const std::lock_guard lock(mutex_);
+    for (const auto& [id, key] : keys_) {
+      accepted.push_back(key);
+    }
+  }
+  if (!listener_ || accepted.empty()) {
+    throw remote::RemoteTransportError(remote::RemoteErrorCode::listener_failed,
+                                       "this worker serves no pairing, so nothing listens");
+  }
+  const remote::PairingKey first = accepted.front();
+  accepted.erase(accepted.begin());
+  accepted.insert(accepted.end(), tickets.begin(), tickets.end());
+  const std::uint16_t old_port = listener_->port();
+  try {
+    open_or_replace_listener(first, accepted);
+  } catch (...) {
+    // As in set_pairings: nothing listens any more; without a listener the
+    // next set_pairings opens one again. It is stopped from there, never
+    // from this session's thread. The tickets it then accepts are the ones
+    // both before and after this change: a ticket being added was not taken
+    // (source_relays.hpp drops it), one being removed is gone either way.
+    retire_listener_locked();
+    std::vector<remote::PairingKey> kept;
+    for (const remote::PairingKey& held : relay_keys_) {
+      for (const remote::PairingKey& ticket : tickets) {
+        if (held.pairing_id == ticket.pairing_id) {
+          kept.push_back(held);
+          break;
+        }
+      }
+    }
+    relay_keys_ = std::move(kept);
+    throw;
+  }
+  relay_keys_ = tickets;
+  const std::uint16_t port = listener_->port();
+  if (port != old_port) {
+    advertise_all(port);
+    if (options_.advertise_each_pairing) {
+      pairing_advertisements_.clear();
+      const std::lock_guard lock(mutex_);
+      for (const auto& [id, key] : keys_) {
+        pairing_advertisements_.emplace(
+            id, std::make_unique<remote::ServiceAdvertiser>(
+                    pairing_advertisement(id, options_.worker_id, port), options_.log));
+      }
+    }
+  }
+  return port;
+}
+
+std::uint16_t PairingsServer::port() const {
+  const std::lock_guard changing(changing_);
+  return listener_ ? listener_->port() : 0;
+}
 
 std::size_t PairingsServer::pairing_count() const {
   const std::lock_guard lock(mutex_);
@@ -175,10 +276,12 @@ std::size_t PairingsServer::pairing_count() const {
 }
 
 std::size_t PairingsServer::sessions_started() const {
+  const std::lock_guard changing(changing_);
   return listener_ ? listener_->sessions_started() : 0;
 }
 
 std::vector<std::string> PairingsServer::advertised_instances() const {
+  const std::lock_guard changing(changing_);
   std::vector<std::string> names;
   if (own_advertisement_) {
     names.push_back(own_advertisement_->advertisement().name);
@@ -190,6 +293,7 @@ std::vector<std::string> PairingsServer::advertised_instances() const {
 }
 
 bool PairingsServer::wait_advertised(std::chrono::milliseconds timeout) const {
+  const std::lock_guard changing(changing_);
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   const auto left = [&] {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -207,12 +311,15 @@ bool PairingsServer::wait_advertised(std::chrono::milliseconds timeout) const {
 }
 
 void PairingsServer::stop() {
-  const std::lock_guard changing(changing_);
-  pairing_advertisements_.clear();
-  own_advertisement_.reset();
-  if (listener_) {
-    listener_->stop();
+  std::vector<std::unique_ptr<remote::RemoteListener>> stopping;
+  {
+    const std::lock_guard changing(changing_);
+    stopping_ = true;
+    retire_listener_locked();
+    stopping.swap(retired_);
   }
+  // Outside changing_, as in set_pairings.
+  stop_listeners(std::move(stopping));
 }
 
 }  // namespace svp::exec::worker

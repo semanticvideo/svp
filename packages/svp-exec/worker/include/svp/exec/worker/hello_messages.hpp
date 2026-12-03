@@ -16,8 +16,10 @@
 // `pairing` (pairing_proof.hpp) proves which pairing secret the coordinator
 // holds, bound to this TLS connection: one worker listener serves every
 // pairing, and the TLS stack does not tell the worker which PSK a peer used.
-// Coordinators that predate it omit it; their sessions count as a
-// coordinator of their own (slot_sharing.hpp, released_blobs.hpp).
+// A worker's listener refuses a HELLO without it (pairings_server.hpp), so a
+// coordinator that predates it must be updated first. An AgentCore served
+// without a resolver treats such a session as a coordinator of its own
+// (slot_sharing.hpp, released_blobs.hpp).
 //
 // HELLO_ACK (worker -> coordinator), no payloads:
 //   {"accepted":bool,
@@ -106,16 +108,27 @@ struct ProtocolVersion {
 // says it understands it (worker_accepts_blob_release); an older worker
 // would end the session on an unknown message, and keeps its blobs until
 // its cache budget evicts them.
-inline constexpr ProtocolVersion kWorkerProtocolVersion{1, 2};
+// 1.3: the source relay (relay_messages.hpp): RELAY_ACCEPT, RELAY_FORWARD,
+// and RELAY_WAIT, sent only to a worker whose HELLO_ACK says it understands
+// them (worker_accepts_source_relay); an older worker is sent its copy
+// directly, as before.
+inline constexpr ProtocolVersion kWorkerProtocolVersion{1, 3};
 
 // The first minor of major 1 whose workers understand BLOB_RELEASE.
 inline constexpr std::uint32_t kBlobReleaseMinorVersion = 2;
+
+// The first minor of major 1 whose workers take part in a source relay.
+inline constexpr std::uint32_t kSourceRelayMinorVersion = 3;
 
 [[nodiscard]] bool protocol_compatible(ProtocolVersion local, ProtocolVersion peer) noexcept;
 
 // Whether a worker that answered HELLO with `worker` understands
 // BLOB_RELEASE.
 [[nodiscard]] bool worker_accepts_blob_release(ProtocolVersion worker) noexcept;
+
+// Whether a worker that answered HELLO with `worker` takes part in a source
+// relay (relay_messages.hpp).
+[[nodiscard]] bool worker_accepts_source_relay(ProtocolVersion worker) noexcept;
 
 // How the coordinator's runtime was assembled (plan §3.2): a full bundle
 // (svp-builder plus the pinned ffmpeg, ffprobe, and sherpa-onnx), or only
