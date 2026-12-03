@@ -69,11 +69,14 @@ void RelayForward::close() {
   }
 }
 
+bool RelayForward::carries(const BlobRef& blob) const {
+  return std::find(blobs_.begin(), blobs_.end(), blob) != blobs_.end();
+}
+
 bool RelayForward::all_passed() const { return next_blob_ == blobs_.size(); }
 
 void RelayForward::pass(const BlobChunk& chunk, std::span<const std::byte> bytes) {
-  if (std::find(blobs_.begin(), blobs_.end(), chunk.blob) == blobs_.end() ||
-      !failure().empty()) {
+  if (!carries(chunk.blob) || !failure().empty()) {
     return;
   }
   if (all_passed() || chunk.blob != blobs_[next_blob_] || chunk.offset != next_offset_) {

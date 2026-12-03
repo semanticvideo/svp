@@ -62,6 +62,16 @@ void receive_blobs(RelayTicket& ticket, FrameReader& input, BlobReceiver& receiv
   }
 }
 
+// The relay into this worker ended before any blob arrived: the forward set
+// on its ticket ends with it, so the next worker does not wait on it, and
+// none is set after.
+void end_before_blobs(RelayTicket& ticket, const std::string& reason) {
+  if (const std::shared_ptr<RelayForward> forward = ticket.take_forward()) {
+    forward->close();
+  }
+  ticket.end(false, reason);
+}
+
 }  // namespace
 
 RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, FrameReader& input,
@@ -93,14 +103,14 @@ RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, Fram
     send_error(output, worker_error_code_name(error.code()), error.what());
     outcome.reason = error.what();
     if (ticket) {
-      ticket->end(false, outcome.reason);
+      end_before_blobs(*ticket, outcome.reason);
     }
     return outcome;
   } catch (const ExecError& error) {
     send_error(output, "protocol_error", error.what());
     outcome.reason = error.what();
     if (ticket) {
-      ticket->end(false, outcome.reason);
+      end_before_blobs(*ticket, outcome.reason);
     }
     return outcome;
   }

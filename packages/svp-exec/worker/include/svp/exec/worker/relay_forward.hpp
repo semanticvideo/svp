@@ -38,6 +38,9 @@ class RelayForward {
   // fails to write, fails the forward, which then passes nothing more.
   void pass(const BlobChunk& chunk, std::span<const std::byte> bytes);
 
+  // `blob` is one of the blobs this forward passes on.
+  [[nodiscard]] bool carries(const BlobRef& blob) const;
+
   // Every chunk of every blob was passed on.
   [[nodiscard]] bool all_passed() const;
 

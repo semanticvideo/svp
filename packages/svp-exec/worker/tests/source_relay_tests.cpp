@@ -242,6 +242,37 @@ void test_an_unfed_worker_still_feeds_the_next() {
          "a ticket the session fed itself ends incomplete: " + middle_end.reason);
 }
 
+void test_a_worker_that_already_holds_the_blob_ends_its_forward() {
+  Agents agents;
+  Agent& a = agents.add("a");
+  Agent& b = agents.add("b");
+  Agent& c = agents.add("c");
+  agents.unreachable.insert("b");
+  const SourceFile file(kBlobBytes);
+  const std::vector<BlobRef> blobs{file.source.ref};
+  Session head(a);
+  Session middle(b);
+  Session tail(c);
+  const Chain chain(head, middle, tail, blobs);
+  expect(!chain.head_connected.connected && chain.middle_connected.connected,
+         "the middle is fed by the coordinator and forwards to the tail");
+  // The middle comes to hold the blob another way (another build) before
+  // its coordinator sends it, so the coordinator sends it nothing.
+  Session other(b);
+  TransferStats other_stats;
+  other.client().send_blobs({file.source}, other_stats);
+  TransferStats middle_stats;
+  middle.client().send_blobs({file.source}, middle_stats);
+  expect(middle_stats.bytes_sent == 0, "a blob the middle holds is not sent");
+  // The tail's relay ends at once instead of waiting for the middle's session.
+  const RelayWaitReport tail_end = tail.client().relay_wait({});
+  expect(!tail_end.complete, "the tail ends incomplete: " + tail_end.reason);
+  TransferStats tail_stats;
+  tail.client().send_blobs({file.source}, tail_stats);
+  expect(tail_stats.bytes_sent == kBlobBytes && c.holds(file.source.ref),
+         "and the coordinator sends the tail its copy");
+}
+
 void test_a_forward_after_the_relay_ended_is_refused() {
   Agents agents;
   Agent& a = agents.add("a");
@@ -402,6 +433,8 @@ int main() {
           {"only a proven session takes part", test_only_a_proven_session_takes_part},
           {"a listener that cannot take the ticket refuses it",
            test_a_listener_that_cannot_take_the_ticket_refuses_it},
+          {"a worker that already holds the blob ends its forward",
+           test_a_worker_that_already_holds_the_blob_ends_its_forward},
           {"a forward after the relay ended is refused",
            test_a_forward_after_the_relay_ended_is_refused},
           {"a released connection is never cut off", test_a_released_connection_is_never_cut_off},

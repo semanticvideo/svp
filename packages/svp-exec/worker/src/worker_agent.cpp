@@ -1,5 +1,6 @@
 #include "svp/exec/worker/worker_agent.hpp"
 
+#include "svp/exec/exec_error.hpp"
 #include "svp/exec/frame_stream.hpp"
 #include "svp/exec/remote/remote_listener.hpp"
 #include "svp/exec/worker/advertised_records.hpp"
@@ -202,6 +203,17 @@ class AgentListeners {
     std::optional<Frame> first;
     try {
       first = reader.read();
+    } catch (const ExecError& error) {
+      // Not a frame: answered as AgentSession answers one.
+      log_line("session " + session_id + " from " + info.peer + " failed: " + error.what());
+      try {
+        writer.write(Frame{.type = MessageType::error,
+                           .body = nlohmann::json{{"code", "protocol_error"},
+                                                  {"message", std::string(error.what())}},
+                           .payloads = {}});
+      } catch (const ExecError&) {
+        // The peer is gone; nothing to report to.
+      }
     } catch (const std::exception& error) {
       log_line("session " + session_id + " from " + info.peer + " failed: " + error.what());
     }

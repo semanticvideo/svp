@@ -190,6 +190,7 @@ class AgentSession {
         const BlobHaveQuery query = blob_have_query_from_frame(frame);
         if (const auto* blobs = std::get_if<BlobQuery>(&query)) {
           BlobQuery missing;
+          std::vector<BlobRef> present;
           for (const BlobRef& blob : blobs->blobs) {
             pin(blob.blake3);
             if (!cas_.has(blob.blake3)) {
@@ -197,8 +198,10 @@ class AgentSession {
             } else {
               // Declared for use: the most recently used for eviction.
               cas_.refresh(blob.blake3);
+              present.push_back(blob);
             }
           }
+          end_forward_of_present(present);
           output_.write(make_blob_answer_frame(missing));
         } else {
           ModelBundleQuery missing;
@@ -308,6 +311,30 @@ class AgentSession {
         throw WorkerError(WorkerErrorCode::protocol,
                           "unexpected " + std::string(message_type_name(frame.type)) +
                               " frame from the coordinator");
+    }
+  }
+
+  // A blob answered present here is not sent by the coordinator, so the
+  // forward this session feeds from its own BLOB_PUT never passes it: that
+  // forward ends now, and the worker after this one is sent its copy
+  // another way instead of waiting for it.
+  void end_forward_of_present(const std::vector<BlobRef>& present) {
+    if (present.empty()) {
+      return;
+    }
+    if (!forward_) {
+      const std::shared_ptr<RelayTicket> ticket = core_.relays().ticket_of(session_id_);
+      if (!ticket || !ticket->forward()) {
+        return;
+      }
+      forward_ = ticket->take_forward_if_unclaimed();
+      if (!forward_) {
+        return;
+      }
+    }
+    if (std::ranges::any_of(present, [this](const BlobRef& blob) { return forward_->carries(blob); })) {
+      forward_->close();
+      forward_.reset();
     }
   }
 

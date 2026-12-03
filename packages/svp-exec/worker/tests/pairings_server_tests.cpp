@@ -274,12 +274,14 @@ std::string change_tickets(PairingsServer& server, const std::vector<remote::Pai
 }
 
 void test_stopping_while_a_session_ends_with_a_ticket() {
+  // Before the harness, so its listener stops before what its callbacks use
+  // goes away, however the test ends.
+  std::promise<std::string> ended;
   Harness harness;
   const remote::PairingKey pairing = random_key();
   harness.server.set_pairings({pairing});
   const std::uint16_t port = harness.server.port();
   (void)harness.server.set_relay_keys({make_relay_ticket()});
-  std::promise<std::string> ended;
   harness.at_end = [&] { ended.set_value(change_tickets(harness.server, {})); };
   // A coordinator session that stays open until the worker stops.
   remote::RemoteConnector connector(remote::RemoteConnectorOptions{
@@ -305,12 +307,14 @@ void test_stopping_while_a_session_ends_with_a_ticket() {
 }
 
 void test_a_failed_ticket_change_in_a_session_is_rebuilt() {
+  // Before the harness, so its listener stops before what its callbacks use
+  // goes away, however the test ends.
+  std::promise<std::string> changed;
+  std::atomic<bool> first{true};
   Harness harness;
   const remote::PairingKey pairing = random_key();
   harness.server.set_pairings({pairing});
   const remote::PairingKey ticket = make_relay_ticket();
-  std::promise<std::string> changed;
-  std::atomic<bool> first{true};
   harness.in_session = [&] {
     if (!first.exchange(false)) {
       return;
