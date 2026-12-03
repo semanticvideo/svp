@@ -1,5 +1,6 @@
 #include "svp/exec/worker/runtime_source.hpp"
 
+#include "program_libraries.hpp"
 #include "runtime_files.hpp"
 #include "svp/exec/runtime_manifest_assembly.hpp"
 #include "svp/exec/runtime_release.hpp"
@@ -88,11 +89,32 @@ CoordinatorRuntime locate_coordinator_runtime(const std::filesystem::path& execu
   const bool installed_layout = program.parent_path().filename() == "bin";
   if (!installed_layout || !std::filesystem::exists(manifest_file, error) ||
       !std::filesystem::exists(components_file, error)) {
-    return single_program_runtime(
+    CoordinatorRuntime runtime = single_program_runtime(
         program, "svp-builder",
         "no runtime bundle is installed next to " + program.string() +
             "; workers run svp-builder alone and find ffmpeg, ffprobe, and sherpa-onnx the "
             "way a local build without a bundle does");
+    // svp-builder does not start without the libraries it links that macOS
+    // lacks, so they travel with it, where its rpath looks.
+    for (const std::filesystem::path& library : detail::loaded_program_libraries()) {
+      RuntimeManifestFile file;
+      try {
+        file = describe_runtime_file(library.parent_path(), library.filename().string(),
+                                     "svp-builder");
+      } catch (const std::exception& failure) {
+        throw WorkerError(WorkerErrorCode::io,
+                          "cannot describe " + library.string() + ": " + failure.what());
+      }
+      file.path = std::string(kRuntimeLibraryDir) + "/" + library.filename().string();
+      runtime.manifest.files.push_back(file);
+      runtime.files.push_back(RuntimeFileSource{
+          .path = file.path,
+          .blob = BlobSource{.ref = BlobRef{.blake3 = file.blake3, .bytes = file.size_bytes},
+                             .file = library}});
+    }
+    normalize_runtime_manifest(runtime.manifest);
+    finish(runtime);
+    return runtime;
   }
 
   CoordinatorRuntime runtime;

@@ -62,6 +62,10 @@ inline constexpr std::string_view kWorkerJobLabel = "org.svp.worker";
 // installed one does (svp/builder/runtime_tools.hpp).
 inline constexpr std::string_view kRuntimeBundleDir = "libexec/svp/runtime";
 inline constexpr std::string_view kSessionProgram = "bin/svp-builder";
+// The shared libraries svp-builder loads that macOS does not provide (ONNX
+// Runtime): its rpath names this directory (cmake/SvpInstall.cmake), which
+// is the bundle's lib/ when a bundle is installed.
+inline constexpr std::string_view kRuntimeLibraryDir = "libexec/svp/runtime/lib";
 
 [[nodiscard]] std::filesystem::path runtime_manifest_path(const std::filesystem::path& runtime_dir);
 [[nodiscard]] std::filesystem::path runtime_components_path(

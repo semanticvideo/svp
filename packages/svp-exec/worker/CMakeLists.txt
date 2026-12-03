@@ -31,6 +31,7 @@ add_library(svp-exec-worker
   src/pairings_server.cpp
   src/released_blobs.cpp
   src/runtime_files.cpp
+  src/program_libraries.cpp
   src/runtime_source.cpp
   src/runtime_store.cpp
   src/runtime_test_start.cpp
@@ -92,6 +93,7 @@ if(BUILD_TESTING)
     fleet_join
     pairings_server
     advertised_records
+    runtime_source
   )
   foreach(SVP_EXEC_TEST IN LISTS SVP_EXEC_WORKER_TESTS)
     string(REPLACE "_" "-" SVP_EXEC_TEST_NAME "${SVP_EXEC_TEST}")

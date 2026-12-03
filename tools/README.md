@@ -230,7 +230,8 @@ svp-builder workers unpair <pairing-id>|<user>@<host> [--forget]
 
 `pair` checks arm64, the macOS product version, and free disk; copies this
 Mac's runtime (svp-builder plus its runtime bundle when one is installed,
-otherwise svp-builder alone) and has the worker verify every file's BLAKE3;
+otherwise svp-builder and the ONNX Runtime library it links) and has the
+worker verify every file's BLAKE3;
 writes a 256-bit pairing secret on both Macs (0600); and installs a launchd
 job that only accepts connections. The default is a LaunchAgent for the
 worker's user (`~/Library/Application Support/SVP/Worker`); with

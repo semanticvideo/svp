@@ -2,8 +2,10 @@
 # Build the sherpa-onnx C API dynamic library for the SVP runtime bundle,
 # together with the ONNX Runtime dylib it links.
 #
-# Inputs:  pinned sherpa-onnx source and ONNX Runtime release archives
-#          (versions.env), verified by SHA-256 before use. sherpa-onnx's own
+# Inputs:  the pinned sherpa-onnx source archive (versions.env), verified by
+#          SHA-256, and Microsoft's ONNX Runtime NuGet package
+#          (cmake/vcpkg-ports/onnxruntime/package.env, the same file the
+#          svp-builder build links), verified by SHA-512. sherpa-onnx's own
 #          CMake fetches its small build dependencies (kaldi-native-fbank,
 #          kaldi-decoder, simple-sentencepiece, nlohmann-json, eigen,
 #          hclust-cpp, openfst, ...) and verifies each with the SHA-256 pinned
@@ -19,6 +21,8 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
+# shellcheck source=../../cmake/vcpkg-ports/onnxruntime/package.env
+source "$REPO_ROOT/cmake/vcpkg-ports/onnxruntime/package.env"
 
 usage() {
   echo "Usage: $0 [options]"
@@ -39,15 +43,39 @@ rm -rf "$SHERPA_PREFIX"
 
 # --- sources -------------------------------------------------------------------
 sherpa_archive="$(download_verified "$SHERPA_ONNX_URL" "$SHERPA_ONNX_SHA256" "sherpa-onnx-$SHERPA_ONNX_VERSION.tar.gz")"
-ort_archive="$(download_verified "$ONNXRUNTIME_URL" "$ONNXRUNTIME_SHA256" "onnxruntime-osx-arm64-$ONNXRUNTIME_VERSION.tgz")"
+ort_archive="$(download_verified "$ONNXRUNTIME_NUGET_URL" "$ONNXRUNTIME_NUGET_SHA512" \
+  "microsoft.ml.onnxruntime.$ONNXRUNTIME_VERSION.nupkg" 512)"
 sherpa_src="$(extract_fresh "$sherpa_archive" "$SHERPA_WORK/src-sherpa-onnx")"
-ort_root="$(extract_fresh "$ort_archive" "$SHERPA_WORK/onnxruntime")"
+
+# The NuGet package is a zip holding every platform's library. Lay out the
+# macOS one as sherpa-onnx expects a package (lib/, include/), the library
+# under its install name (@rpath/libonnxruntime.1.dylib), unmodified.
+ort_package="$SHERPA_WORK/onnxruntime-package"
+ort_root="$SHERPA_WORK/onnxruntime"
+rm -rf "$ort_package" "$ort_root"
+mkdir -p "$ort_package" "$ort_root/lib"
+/usr/bin/unzip -q "$ort_archive" -d "$ort_package" \
+  Microsoft.ML.OnnxRuntime.nuspec LICENSE ThirdPartyNotices.txt \
+  'build/native/include/*' runtimes/osx-arm64/native/libonnxruntime.dylib
+cp "$ort_package/runtimes/osx-arm64/native/libonnxruntime.dylib" "$ort_root/lib/libonnxruntime.1.dylib"
+ln -s libonnxruntime.1.dylib "$ort_root/lib/libonnxruntime.dylib"
+cp -R "$ort_package/build/native/include" "$ort_root/include"
+# sherpa-onnx includes coreml_provider_factory.h, which the package's
+# build/native/include omits; the package's own iOS framework carries it.
+/usr/bin/unzip -q "$ort_archive" -d "$ort_package" runtimes/ios/native/onnxruntime.xcframework.zip
+/usr/bin/unzip -q -j "$ort_package/runtimes/ios/native/onnxruntime.xcframework.zip" \
+  onnxruntime.xcframework/ios-arm64/onnxruntime.framework/Headers/coreml_provider_factory.h \
+  -d "$ort_root/include"
+cp "$ort_package/LICENSE" "$ort_package/ThirdPartyNotices.txt" "$ort_root/"
+[ "$(otool -D "$ort_root/lib/libonnxruntime.1.dylib" | tail -n +2)" = "@rpath/libonnxruntime.1.dylib" ] \
+  || die "unexpected ONNX Runtime install name"
 
 grep -q "set(SHERPA_ONNX_VERSION \"$SHERPA_ONNX_VERSION\")" "$sherpa_src/CMakeLists.txt" \
   || die "sherpa-onnx source does not declare version $SHERPA_ONNX_VERSION"
 grep -q "v$ONNXRUNTIME_VERSION/onnxruntime-osx-arm64-$ONNXRUNTIME_VERSION" "$sherpa_src/cmake/onnxruntime-osx-arm64.cmake" \
   || die "sherpa-onnx $SHERPA_ONNX_VERSION does not pin ONNX Runtime $ONNXRUNTIME_VERSION for osx-arm64"
-[ "$(cat "$ort_root/VERSION_NUMBER")" = "$ONNXRUNTIME_VERSION" ] || die "unexpected ONNX Runtime package version"
+grep -q "<version>$ONNXRUNTIME_VERSION</version>" "$ort_package/Microsoft.ML.OnnxRuntime.nuspec" \
+  || die "unexpected ONNX Runtime package version"
 
 # Point sherpa-onnx at the verified official ONNX Runtime package instead of
 # letting it download its own copy.
@@ -202,8 +230,8 @@ write_component_record sherpa-onnx "$(cat <<EOF
       "name": "onnxruntime",
       "version": "$ONNXRUNTIME_VERSION",
       "license": "MIT",
-      "linkage": "dynamic (prebuilt official release, shipped as lib/libonnxruntime.1.dylib)",
-      "source": {"url": "$ONNXRUNTIME_URL", "sha256": "$ONNXRUNTIME_SHA256"}
+      "linkage": "dynamic (Microsoft's prebuilt NuGet package Microsoft.ML.OnnxRuntime, shipped unmodified as lib/libonnxruntime.1.dylib)",
+      "source": {"url": "$ONNXRUNTIME_NUGET_URL", "sha512": "$ONNXRUNTIME_NUGET_SHA512"}
     }
   ],
   "svp_abi_check": "lib/sherpa-compat-check.cpp passed (${#svp_symbols[@]} symbols)",

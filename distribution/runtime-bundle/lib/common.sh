@@ -91,16 +91,14 @@ run_clean() {
     "$@"
 }
 
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
-
-# download_verified URL SHA256 FILENAME -> prints the local path.
-# Reuses a cached file only when its SHA-256 matches; never trusts a partial
-# or mismatched file.
+# download_verified URL HASH FILENAME [BITS] -> prints the local path.
+# HASH is the SHA-256 (or SHA-512 with BITS=512) of the file. Reuses a cached
+# file only when its hash matches; never trusts a partial or mismatched file.
 download_verified() {
-  local url="$1" expected="$2" name="$3"
+  local url="$1" expected="$2" name="$3" bits="${4:-256}"
   local dest="$DOWNLOAD_DIR/$name"
-  if [ -f "$dest" ] && [ "$(sha256_of "$dest")" = "$expected" ]; then
-    log "using cached $name (sha256 ok)"
+  if [ -f "$dest" ] && [ "$(shasum -a "$bits" "$dest" | awk '{print $1}')" = "$expected" ]; then
+    log "using cached $name (sha$bits ok)"
     printf '%s\n' "$dest"
     return
   fi
@@ -109,13 +107,13 @@ download_verified() {
   curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
     --output "$dest.part" "$url" || die "download failed: $url"
   local actual
-  actual="$(sha256_of "$dest.part")"
+  actual="$(shasum -a "$bits" "$dest.part" | awk '{print $1}')"
   if [ "$actual" != "$expected" ]; then
     rm -f "$dest.part"
-    die "SHA-256 mismatch for $name: expected $expected, got $actual"
+    die "SHA-$bits mismatch for $name: expected $expected, got $actual"
   fi
   mv "$dest.part" "$dest"
-  log "verified $name sha256=$actual"
+  log "verified $name sha$bits=$actual"
   printf '%s\n' "$dest"
 }
 
