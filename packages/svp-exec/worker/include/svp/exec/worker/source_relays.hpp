@@ -35,13 +35,6 @@
 
 namespace svp::exec::worker {
 
-// How often RELAY_WAIT reports progress: often enough for a coordinator's
-// supply progress, which reports at most twice a second, to move smoothly,
-// and far inside the coordinator's stall limit (stall_limits.hpp), so a
-// worker waiting on its relay is never taken for a stalled one; one small
-// frame each time.
-inline constexpr std::chrono::milliseconds kRelayProgressInterval{500};
-
 struct SourceRelaysOptions {
   // Makes the session listener accept exactly `tickets` besides its
   // pairings, and returns the port it listens on. Throws when it cannot.
@@ -92,8 +85,8 @@ class RelayTicket {
   void end(bool complete, std::string reason);
 
   // Blocks until the ticket ends, calling `progress` with the bytes received
-  // so far every kRelayProgressInterval. A ticket no relay connection
-  // claimed ends at once, incomplete.
+  // so far every kProgressReportInterval (stall_limits.hpp). A ticket no
+  // relay connection claimed ends at once, incomplete.
   [[nodiscard]] RelayWaitReport wait(const std::function<void(std::uint64_t)>& progress);
 
  private:

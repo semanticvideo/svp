@@ -34,7 +34,8 @@ class StallGuard {
   void write(FrameWriter& writer, const Frame& frame);
 
   // While one is held, reads and writes are not timed: a wait for the peer's
-  // own work, which grows with the data (stall_limits.hpp).
+  // own work, which grows with the data, from a peer that does not report
+  // it (stall_limits.hpp).
   class Pause {
    public:
     explicit Pause(StallGuard& guard);

@@ -219,4 +219,13 @@ std::vector<BlobRef> blob_release_from_frame(const Frame& frame) {
   return blob_refs_from_json(frame.body, "blobs", path);
 }
 
+Frame make_working_frame() {
+  return Frame{.type = MessageType::working, .body = nlohmann::json::object(), .payloads = {}};
+}
+
+void working_from_frame(const Frame& frame) {
+  const std::string path = require_frame(frame, MessageType::working, 0);
+  reject_unknown_fields(frame.body, {}, path);
+}
+
 }  // namespace svp::exec::worker

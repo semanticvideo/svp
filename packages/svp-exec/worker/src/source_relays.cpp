@@ -86,7 +86,7 @@ RelayWaitReport RelayTicket::wait(const std::function<void(std::uint64_t)>& prog
                            .reason = "no relay connection arrived for this ticket"};
   }
   while (!ended_) {
-    changed_.wait_for(lock, kRelayProgressInterval, [this] { return ended_; });
+    changed_.wait_for(lock, kProgressReportInterval, [this] { return ended_; });
     // Every interval, also when nothing arrived: the coordinator tells a
     // worker waiting on its relay from one that stopped answering
     // (stall_limits.hpp).

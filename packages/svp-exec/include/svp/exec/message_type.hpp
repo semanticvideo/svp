@@ -52,6 +52,9 @@ enum class MessageType {
   relay_wait,
   relay_open,
   relay_done,
+  // Worker protocol 1.4: a worker reporting it is still at its own work on
+  // what a coordinator sent (worker/transfer_messages.hpp).
+  working,
 };
 
 inline constexpr std::array kAllMessageTypes = {
@@ -64,7 +67,7 @@ inline constexpr std::array kAllMessageTypes = {
     MessageType::blob_release, MessageType::join_offer, MessageType::join_challenge,
     MessageType::join_accept, MessageType::join_done, MessageType::fleet_member,
     MessageType::relay_accept, MessageType::relay_forward, MessageType::relay_wait,
-    MessageType::relay_open, MessageType::relay_done,
+    MessageType::relay_open, MessageType::relay_done, MessageType::working,
 };
 
 [[nodiscard]] std::string_view message_type_name(MessageType type) noexcept;

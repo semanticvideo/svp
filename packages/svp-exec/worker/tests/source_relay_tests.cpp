@@ -353,7 +353,7 @@ void test_a_waiting_worker_is_not_taken_for_a_stalled_one() {
   // The coordinator times the middle's session at twice the progress
   // interval, and feeds the head only after twice that: only the regular
   // progress reports keep the middle (its relay waits kTestRelayStallLimit).
-  constexpr std::chrono::milliseconds kCoordinatorLimit = 2 * kRelayProgressInterval;
+  constexpr std::chrono::milliseconds kCoordinatorLimit = 2 * kProgressReportInterval;
   StallGuard stall(kCoordinatorLimit, [&middle] { middle.cut_off(); }, "the worker");
   middle.client().bound_by(&stall);
   // The head is fed only once the timed wait has had its first report, and

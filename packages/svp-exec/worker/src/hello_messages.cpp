@@ -55,6 +55,10 @@ bool worker_accepts_source_relay(ProtocolVersion worker) noexcept {
          worker.minor >= kSourceRelayMinorVersion;
 }
 
+bool speaks_work_reports(ProtocolVersion peer) noexcept {
+  return peer.major == kWorkerProtocolVersion.major && peer.minor >= kWorkReportsMinorVersion;
+}
+
 std::string_view runtime_kind_name(RuntimeKind kind) noexcept {
   switch (kind) {
     case RuntimeKind::bundle:

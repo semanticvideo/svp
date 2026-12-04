@@ -39,6 +39,10 @@
 //      session's own BLOB_PUT chunks feed, or, after RELAY_ACCEPT, the
 //      relay connection's; RELAY_WAIT reports until the ticket ends. The
 //      ticket and the forward end with the session.
+//   7. While the session handles a BLOB_PUT that completes a blob, a model
+//      bundle's BLOB_PUT, or a RUNTIME_PUT, it reports
+//      WORKING (protocol 1.4, work_reports.hpp) to a coordinator whose HELLO
+//      speaks 1.4, so that coordinator times the work (stall_limits.hpp).
 //
 // A put or query the worker cannot honour is answered with ERROR
 // {"code","message"} and ends the session, as plan §4.3 defines ERROR.
