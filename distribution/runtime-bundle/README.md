@@ -33,7 +33,8 @@ This directory only builds the bundle. To install it next to `svp-builder`, conf
   bin/ffprobe
   lib/libsherpa-onnx-c-api.dylib
   lib/libonnxruntime.1.dylib
-  licenses/                      upstream license texts
+  licenses/                      upstream license texts, including those of the
+                                 libraries compiled into sherpa-onnx (sherpa-onnx-dep-*)
   share/svp-runtime/
     ffmpeg-buildconf.txt         `ffmpeg -buildconf` of the built binary
     components/*.json            per-component build records
@@ -107,9 +108,9 @@ All other FFmpeg-internal components (decoders, encoders, parsers, demuxers, mux
 
 ## Licensing and redistribution obligations
 
-- **FFmpeg (LGPL-2.1-or-later).** `ffmpeg` and `ffprobe` are FFmpeg's own programs, built from unmodified upstream source. Anyone who redistributes them must provide the complete corresponding source: the FFmpeg and dav1d archives plus the scripts and configure flags in this directory. `--with-source` copies the verified archives into `source/` for that purpose. The LGPL relinking requirement applies to an application statically linked with the library. SVP does not link FFmpeg. It runs the programs as separate processes, and the programs are built entirely from FFmpeg and dav1d sources, so a user can rebuild or replace them with these scripts. The LGPL text is shipped in `licenses/FFmpeg-COPYING.LGPLv2.1`, together with FFmpeg's `LICENSE.md`.
+- **FFmpeg (LGPL-2.1-or-later).** `ffmpeg` and `ffprobe` are FFmpeg's own programs, built from unmodified upstream source. Anyone who redistributes them must provide the complete corresponding source: the FFmpeg and dav1d archives plus the scripts and configure flags in this directory. `--with-source` copies the verified archives into `source/` for that purpose; an SVP release publishes them instead as `svp-<version>-third-party-source.tar.gz` (`docs/releasing.md`). The LGPL relinking requirement applies to an application statically linked with the library. SVP does not link FFmpeg. It runs the programs as separate processes, and the programs are built entirely from FFmpeg and dav1d sources, so a user can rebuild or replace them with these scripts. The LGPL text is shipped in `licenses/FFmpeg-COPYING.LGPLv2.1`, together with FFmpeg's `LICENSE.md`.
 - **dav1d (BSD-2-Clause).** Redistributions must keep the copyright notice and license: `licenses/dav1d-COPYING`.
-- **sherpa-onnx (Apache-2.0).** Ship `licenses/sherpa-onnx-LICENSE`. The build statically links sherpa-onnx's fetched dependencies into the dylib: kaldi-native-fbank, kaldi-decoder, kaldifst, openfst, simple-sentencepiece, kissfft, eigen (header-only), hclust-cpp, and nlohmann-json (header-only). They are listed in `share/svp-runtime/components/sherpa-onnx.json`. Their notices must be added to `THIRD_PARTY_NOTICES.md` before a runtime bundle is published.
+- **sherpa-onnx (Apache-2.0).** Ship `licenses/sherpa-onnx-LICENSE`. The build statically links sherpa-onnx's fetched dependencies into the dylib: kaldi-native-fbank, kaldi-decoder, kaldifst, openfst, simple-sentencepiece, kissfft, eigen (header-only), hclust-cpp, and nlohmann-json (header-only). They are listed in `share/svp-runtime/components/sherpa-onnx.json`, and their license and notice files ship as `licenses/sherpa-onnx-dep-<name>-<file>`; the build fails if one has none.
 - **ONNX Runtime (MIT).** Ship `licenses/onnxruntime-LICENSE` and `licenses/onnxruntime-ThirdPartyNotices.txt`.
 
 ## Verification
