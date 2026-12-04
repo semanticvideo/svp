@@ -46,9 +46,9 @@ class Waiter {
       sigaddset(&set, SIGTERM);
       sigaddset(&set, SIGUSR1);
       pthread_sigmask(SIG_BLOCK, &set, nullptr);
-      if (setup.ignore_sigint) {
-        ::signal(SIGINT, SIG_IGN);
-      }
+      // Set either way: a test run started in the background by a shell
+      // without job control inherits SIGINT ignored.
+      ::signal(SIGINT, setup.ignore_sigint ? SIG_IGN : SIG_DFL);
       if (setup.pending_before_wait) {
         ::raise(SIGUSR1);
       }
@@ -65,14 +65,13 @@ class Waiter {
     }
     ::close(fds[1]);
     reports_ = fds[0];
-    expect(next_report() == 0, "the waiter is ready");
+    if (next_report() != 0) {
+      // The destructor does not run when the constructor throws.
+      end();
+      expect(false, "the waiter is ready");
+    }
   }
-  ~Waiter() {
-    ::kill(pid_, SIGKILL);
-    int status = 0;
-    ::waitpid(pid_, &status, 0);
-    ::close(reports_);
-  }
+  ~Waiter() { end(); }
 
   pid_t pid() const { return pid_; }
 
@@ -96,6 +95,13 @@ class Waiter {
   }
 
  private:
+  void end() {
+    ::kill(pid_, SIGKILL);
+    int status = 0;
+    ::waitpid(pid_, &status, 0);
+    ::close(reports_);
+  }
+
   pid_t pid_ = -1;
   int reports_ = -1;
 };
