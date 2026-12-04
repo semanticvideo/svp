@@ -43,11 +43,12 @@ std::vector<std::byte> raw_frame(std::string_view header, std::string_view paylo
 }
 
 void test_message_type_names() {
-  expect(kAllMessageTypes.size() == 29,
+  expect(kAllMessageTypes.size() == 30,
          "plan §4.3 defines 17 message types; worker protocol 1.1 adds BLOB_GET, 1.2 "
          "BLOB_RELEASE, and the fleet join listener JOIN_OFFER, JOIN_CHALLENGE, JOIN_ACCEPT, "
          "and JOIN_DONE, and FLEET_MEMBER on proven pairing sessions; 1.3 adds the source "
-         "relay's RELAY_ACCEPT, RELAY_FORWARD, RELAY_WAIT, RELAY_OPEN, and RELAY_DONE");
+         "relay's RELAY_ACCEPT, RELAY_FORWARD, RELAY_WAIT, RELAY_OPEN, and RELAY_DONE, and 1.4 "
+         "WORKING");
   for (const MessageType type : kAllMessageTypes) {
     expect(parse_message_type(message_type_name(type)) == type,
            "message type name round trip");

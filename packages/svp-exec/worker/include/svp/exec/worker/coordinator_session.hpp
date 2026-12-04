@@ -46,14 +46,19 @@ class WorkerSessionClient {
   WorkerSessionClient(FrameReader& reader, FrameWriter& writer, FrameLimits limits = {});
 
   // Times every read and write of this client by `guard` from now on
-  // (stall_guard.hpp, stall_limits.hpp), except the waits for the worker's
-  // own work: confirming a blob it verified and stored, a runtime or model
-  // bundle it installed. Null: nothing is timed. `guard` outlives its use.
+  // (stall_guard.hpp, stall_limits.hpp). The waits for the worker's own work
+  // (confirming a blob it verified and stored, a runtime or model bundle it
+  // installed) are timed between its WORKING reports when it speaks
+  // protocol 1.4 (speaks_work_reports), and not timed when it is older.
+  // Null: nothing is timed. `guard` outlives its use.
   void bound_by(StallGuard* guard) noexcept { stall_ = guard; }
 
   // Sends HELLO and returns the worker's HELLO_ACK. Throws
   // WorkerError(refused) with the worker's reason when it refused.
   WorkerHelloAck hello(const CoordinatorHello& hello);
+  // For a client on a session another client already greeted: what the
+  // worker's HELLO_ACK says it speaks (WORKING, speaks_work_reports).
+  void greeted(const WorkerHelloAck& ack) noexcept;
 
   [[nodiscard]] bool runtime_present(const Blake3Digest& runtime_id);
   // Pushes the runtime unless the worker already has it, then confirms the
@@ -110,6 +115,8 @@ class WorkerSessionClient {
   void send(const Frame& frame);
   // The answer to a request the worker answers only after its own work.
   Frame expect_after_work(MessageType type);
+  // Whether the worker's HELLO_ACK speaks WORKING (speaks_work_reports).
+  bool reports_work_ = false;
 
   FrameReader& reader_;
   FrameWriter& writer_;

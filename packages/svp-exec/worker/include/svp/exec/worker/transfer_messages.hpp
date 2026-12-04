@@ -39,6 +39,19 @@
 //               re-checking whenever a session ends; a session that
 //               declares the blob again (BLOB_HAVE) before then keeps it.
 //
+// WORKING       {}                                             (protocol 1.4)
+//               Worker -> coordinator, every kProgressReportInterval
+//               (stall_limits.hpp) while the worker still handles a
+//               BLOB_PUT or RUNTIME_PUT: verifying and storing a blob whose
+//               last chunk arrived, passing it on to the next worker of a
+//               source relay, installing a runtime or model bundle. Sent
+//               from a thread of its own (work_reports.hpp), so a worker
+//               whose process freezes stops sending it, and only in a
+//               session whose coordinator's HELLO speaks 1.4
+//               (speaks_work_reports). Every WORKING comes before the
+//               answer to the coordinator's next query, which reads past
+//               it: the coordinator times that work like every other wait.
+//
 // BlobRef = {"blake3":"<hex>","bytes":n}. All bodies are strict: unknown
 // members are rejected.
 
@@ -139,5 +152,9 @@ using BlobPut = std::variant<BlobChunk, ModelBundlePut>;
 // BLOB_RELEASE
 [[nodiscard]] Frame make_blob_release_frame(const std::vector<BlobRef>& blobs);
 [[nodiscard]] std::vector<BlobRef> blob_release_from_frame(const Frame& frame);
+
+// WORKING
+[[nodiscard]] Frame make_working_frame();
+void working_from_frame(const Frame& frame);
 
 }  // namespace svp::exec::worker

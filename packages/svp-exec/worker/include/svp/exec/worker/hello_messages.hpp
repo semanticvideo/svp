@@ -112,13 +112,21 @@ struct ProtocolVersion {
 // and RELAY_WAIT, sent only to a worker whose HELLO_ACK says it understands
 // them (worker_accepts_source_relay); an older worker is sent its copy
 // directly, as before.
-inline constexpr ProtocolVersion kWorkerProtocolVersion{1, 3};
+// 1.4: WORKING (transfer_messages.hpp), a worker reporting that it is still
+// at its own work on a put, so the coordinator times that work like every
+// other wait (stall_limits.hpp). Each side sends or expects it only when the
+// other speaks 1.4 (speaks_work_reports); with an older peer that work stays
+// untimed, as before.
+inline constexpr ProtocolVersion kWorkerProtocolVersion{1, 4};
 
 // The first minor of major 1 whose workers understand BLOB_RELEASE.
 inline constexpr std::uint32_t kBlobReleaseMinorVersion = 2;
 
 // The first minor of major 1 whose workers take part in a source relay.
 inline constexpr std::uint32_t kSourceRelayMinorVersion = 3;
+
+// The first minor of major 1 whose peers send and understand WORKING.
+inline constexpr std::uint32_t kWorkReportsMinorVersion = 4;
 
 [[nodiscard]] bool protocol_compatible(ProtocolVersion local, ProtocolVersion peer) noexcept;
 
@@ -129,6 +137,10 @@ inline constexpr std::uint32_t kSourceRelayMinorVersion = 3;
 // Whether a worker that answered HELLO with `worker` takes part in a source
 // relay (relay_messages.hpp).
 [[nodiscard]] bool worker_accepts_source_relay(ProtocolVersion worker) noexcept;
+
+// Whether a peer (a worker's HELLO_ACK, or a coordinator's HELLO) that
+// speaks `peer` sends and understands WORKING.
+[[nodiscard]] bool speaks_work_reports(ProtocolVersion peer) noexcept;
 
 // How the coordinator's runtime was assembled (plan §3.2): a full bundle
 // (svp-builder plus the pinned ffmpeg, ffprobe, and sherpa-onnx), or only

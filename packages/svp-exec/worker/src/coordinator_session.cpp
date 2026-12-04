@@ -40,7 +40,9 @@ void WorkerSessionClient::send(const Frame& frame) {
 }
 
 Frame WorkerSessionClient::expect_after_work(MessageType type) {
-  if (stall_ == nullptr) {
+  // A worker that reports WORKING is timed between its reports (expect);
+  // an older one's work is not timed.
+  if (stall_ == nullptr || reports_work_) {
     return expect(type);
   }
   const StallGuard::Pause pause(*stall_);
@@ -49,6 +51,12 @@ Frame WorkerSessionClient::expect_after_work(MessageType type) {
 
 Frame WorkerSessionClient::expect(MessageType type) {
   std::optional<Frame> frame = stall_ != nullptr ? stall_->read(reader_) : reader_.read();
+  // The worker is still at its own work: each report restarts the timed
+  // wait for the answer.
+  while (reports_work_ && frame && frame->type == MessageType::working) {
+    working_from_frame(*frame);
+    frame = stall_ != nullptr ? stall_->read(reader_) : reader_.read();
+  }
   if (!frame) {
     throw WorkerError(WorkerErrorCode::protocol,
                       "the worker closed the session while " +
@@ -87,7 +95,12 @@ WorkerHelloAck WorkerSessionClient::hello(const CoordinatorHello& hello) {
     throw WorkerError(WorkerErrorCode::refused, "worker speaks protocol major " +
                                                     std::to_string(ack.protocol.major));
   }
+  greeted(ack);
   return ack;
+}
+
+void WorkerSessionClient::greeted(const WorkerHelloAck& ack) noexcept {
+  reports_work_ = speaks_work_reports(ack.protocol);
 }
 
 void WorkerSessionClient::issue_member_key(const std::string& join_id,
