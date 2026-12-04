@@ -174,7 +174,9 @@ bool serve(Shared& shared, const CoordinatorPairingRecord& record) {
     }
     std::unique_ptr<WorkerConnection> connection = connect_to_worker(record.key);
     const WorkerHelloAck ack =
-        supply_worker_session(*connection->reader, *connection->writer, *shared.supplies).ack;
+        supply_worker_session(*connection->reader, *connection->writer, *shared.supplies,
+                              [&connection] { connection->connection.stream->cancel(); })
+            .ack;
     switch_watch->observed(ack);
     WorkerSessionClient client(*connection->reader, *connection->writer);
     std::uint64_t leases = 0;

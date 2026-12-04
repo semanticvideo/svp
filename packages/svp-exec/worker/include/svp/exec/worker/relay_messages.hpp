@@ -34,9 +34,12 @@
 // RELAY_WAIT    {}
 //               Answered with RELAY_WAIT reports while this session's ticket
 //               receives: {"kind":"progress","received":n} (bytes stored or
-//               being stored), then {"kind":"end","complete":bool,
-//               "received":n,"reason":"..."}, sent once the relay into this
-//               worker ended and so did its own forward, if any. A session
+//               being stored) every kRelayProgressInterval, also when no
+//               byte arrived (source_relays.hpp), then {"kind":"end",
+//               "complete":bool,"received":n,"reason":"..."}, sent once the
+//               relay into this worker ended and so did its own forward, if
+//               any. A hop that stops moving ends within kRelayStallLimit
+//               (stall_limits.hpp). A session
 //               whose ticket no relay connection claimed ends at once,
 //               incomplete: none arrived yet, or the session's own BLOB_PUT
 //               took the relay's place.

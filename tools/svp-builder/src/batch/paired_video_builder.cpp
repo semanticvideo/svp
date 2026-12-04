@@ -214,8 +214,9 @@ RemoteVideoOutcome PairedVideoBuilder::build(const RemoteVideoRequest& request) 
     }
     WorkerHelloAck ack;
     try {
-      ack = svp::builder::workers::supply_worker_session(*connection->reader,
-                                                         *connection->writer, supplies)
+      ack = svp::builder::workers::supply_worker_session(
+                *connection->reader, *connection->writer, supplies,
+                [&connection] { connection->connection.stream->cancel(); })
                 .ack;
     } catch (const std::exception& error) {
       return unavailable(std::string("cannot prepare it: ") + error.what());

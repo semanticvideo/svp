@@ -31,8 +31,24 @@ WorkerSessionClient::WorkerSessionClient(FrameReader& reader, FrameWriter& write
                                          FrameLimits limits)
     : reader_(reader), writer_(writer), limits_(limits) {}
 
+void WorkerSessionClient::send(const Frame& frame) {
+  if (stall_ != nullptr) {
+    stall_->write(writer_, frame);
+  } else {
+    writer_.write(frame);
+  }
+}
+
+Frame WorkerSessionClient::expect_after_work(MessageType type) {
+  if (stall_ == nullptr) {
+    return expect(type);
+  }
+  const StallGuard::Pause pause(*stall_);
+  return expect(type);
+}
+
 Frame WorkerSessionClient::expect(MessageType type) {
-  std::optional<Frame> frame = reader_.read();
+  std::optional<Frame> frame = stall_ != nullptr ? stall_->read(reader_) : reader_.read();
   if (!frame) {
     throw WorkerError(WorkerErrorCode::protocol,
                       "the worker closed the session while " +
@@ -59,7 +75,7 @@ Frame WorkerSessionClient::expect(MessageType type) {
 }
 
 WorkerHelloAck WorkerSessionClient::hello(const CoordinatorHello& hello) {
-  writer_.write(make_hello_frame(hello));
+  send(make_hello_frame(hello));
   WorkerHelloAck ack = hello_ack_from_frame(expect(MessageType::hello_ack));
   if (!ack.accepted()) {
     throw WorkerError(WorkerErrorCode::refused,
@@ -76,7 +92,7 @@ WorkerHelloAck WorkerSessionClient::hello(const CoordinatorHello& hello) {
 
 void WorkerSessionClient::issue_member_key(const std::string& join_id,
                                            const std::vector<std::byte>& member_key) {
-  writer_.write(make_member_key_issue_frame(MemberKeyIssue{.join_id = join_id,
+  send(make_member_key_issue_frame(MemberKeyIssue{.join_id = join_id,
                                                            .member_key = member_key}));
   const MemberKeyAnswer answer =
       member_key_answer_from_frame(expect(MessageType::fleet_member));
@@ -87,7 +103,7 @@ void WorkerSessionClient::issue_member_key(const std::string& join_id,
 }
 
 bool WorkerSessionClient::runtime_present(const Blake3Digest& runtime_id) {
-  writer_.write(make_runtime_query_frame(runtime_id));
+  send(make_runtime_query_frame(runtime_id));
   const RuntimeAnswer answer = runtime_answer_from_frame(expect(MessageType::runtime_have));
   if (answer.runtime_id != runtime_id) {
     throw WorkerError(WorkerErrorCode::protocol, "RUNTIME_HAVE answered for another runtime");
@@ -107,7 +123,7 @@ void WorkerSessionClient::send_blobs(const std::vector<BlobSource>& blobs, Trans
   for (const BlobSource& blob : unique) {
     query.blobs.push_back(blob.ref);
   }
-  writer_.write(make_blob_query_frame(query));
+  send(make_blob_query_frame(query));
   const BlobQuery missing = blob_answer_from_frame(expect(MessageType::blob_have));
   const std::set<BlobRef> wanted(missing.blobs.begin(), missing.blobs.end());
   stats.blobs_already_present += unique.size() - wanted.size();
@@ -129,42 +145,41 @@ void WorkerSessionClient::send_blobs(const std::vector<BlobSource>& blobs, Trans
         throw WorkerError(WorkerErrorCode::io,
                           blob.file.string() + " changed while it was being sent");
       }
-      writer_.write(make_blob_chunk_frame(BlobChunk{.blob = blob.ref, .offset = offset},
+      send(make_blob_chunk_frame(BlobChunk{.blob = blob.ref, .offset = offset},
                                           std::move(chunk)));
       offset += size;
       stats.bytes_sent += size;
     }
-    ++stats.blobs_sent;
-  }
-  if (!wanted.empty()) {
-    writer_.write(make_blob_query_frame(query));
-    const BlobQuery still_missing = blob_answer_from_frame(expect(MessageType::blob_have));
-    if (!still_missing.blobs.empty()) {
+    // The worker verifies and stores the blob before it answers: its own
+    // work, which grows with the blob.
+    send(make_blob_query_frame(BlobQuery{.blobs = {blob.ref}}));
+    if (!blob_answer_from_frame(expect_after_work(MessageType::blob_have)).blobs.empty()) {
       throw WorkerError(WorkerErrorCode::verification,
-                        "worker still lacks blob " + blake3_hex(still_missing.blobs.front().blake3) +
+                        "worker still lacks blob " + blake3_hex(blob.ref.blake3) +
                             " after it was sent");
     }
+    ++stats.blobs_sent;
   }
 }
 
 std::vector<BlobRef> WorkerSessionClient::missing_blobs(const std::vector<BlobRef>& blobs) {
-  writer_.write(make_blob_query_frame(BlobQuery{.blobs = blobs}));
+  send(make_blob_query_frame(BlobQuery{.blobs = blobs}));
   return blob_answer_from_frame(expect(MessageType::blob_have)).blobs;
 }
 
 RelayAcceptAnswer WorkerSessionClient::relay_accept(const RelayAccept& accept) {
-  writer_.write(make_relay_accept_frame(accept));
+  send(make_relay_accept_frame(accept));
   return relay_accept_answer_from_frame(expect(MessageType::relay_accept));
 }
 
 RelayForwardAnswer WorkerSessionClient::relay_forward(const RelayForwardRequest& forward) {
-  writer_.write(make_relay_forward_frame(forward));
+  send(make_relay_forward_frame(forward));
   return relay_forward_answer_from_frame(expect(MessageType::relay_forward));
 }
 
 RelayWaitReport WorkerSessionClient::relay_wait(
     const std::function<void(std::uint64_t)>& progress) {
-  writer_.write(make_relay_wait_frame());
+  send(make_relay_wait_frame());
   while (true) {
     RelayWaitReport report = relay_wait_report_from_frame(expect(MessageType::relay_wait));
     if (report.ended) {
@@ -178,7 +193,7 @@ RelayWaitReport WorkerSessionClient::relay_wait(
 
 void WorkerSessionClient::fetch_blob(const BlobRef& blob,
                                      const std::filesystem::path& destination) {
-  writer_.write(make_blob_get_frame(blob));
+  send(make_blob_get_frame(blob));
   if (!blob_answer_from_frame(expect(MessageType::blob_have)).blobs.empty()) {
     throw WorkerError(WorkerErrorCode::configuration,
                       "the worker does not hold blob " + blake3_hex(blob.blake3));
@@ -250,9 +265,17 @@ void WorkerSessionClient::ensure_runtime(const CoordinatorRuntime& runtime, Tran
                                       reinterpret_cast<const std::byte*>(bytes.data()) +
                                           bytes.size());
     const BlobRef ref = blob_ref_for(data);
-    writer_.write(make_blob_query_frame(BlobQuery{.blobs = {ref}}));
+    send(make_blob_query_frame(BlobQuery{.blobs = {ref}}));
     if (!blob_answer_from_frame(expect(MessageType::blob_have)).blobs.empty()) {
-      writer_.write(make_blob_chunk_frame(BlobChunk{.blob = ref, .offset = 0}, data));
+      send(make_blob_chunk_frame(BlobChunk{.blob = ref, .offset = 0}, data));
+      // Confirmed before the next request, as send_blobs confirms each blob:
+      // the worker verifies and stores it first, its own work.
+      send(make_blob_query_frame(BlobQuery{.blobs = {ref}}));
+      if (!blob_answer_from_frame(expect_after_work(MessageType::blob_have)).blobs.empty()) {
+        throw WorkerError(WorkerErrorCode::verification,
+                          "worker still lacks blob " + blake3_hex(ref.blake3) +
+                              " after it was sent");
+      }
       ++stats.blobs_sent;
       stats.bytes_sent += data.size();
     }
@@ -264,8 +287,15 @@ void WorkerSessionClient::ensure_runtime(const CoordinatorRuntime& runtime, Tran
   if (runtime.components_bytes) {
     put.components = send_bytes(*runtime.components_bytes);
   }
-  writer_.write(make_runtime_put_frame(put));
-  if (!runtime_present(runtime.runtime_id)) {
+  send(make_runtime_put_frame(put));
+  // The worker installs the runtime before it answers: its own work.
+  send(make_runtime_query_frame(runtime.runtime_id));
+  const RuntimeAnswer installed =
+      runtime_answer_from_frame(expect_after_work(MessageType::runtime_have));
+  if (installed.runtime_id != runtime.runtime_id) {
+    throw WorkerError(WorkerErrorCode::protocol, "RUNTIME_HAVE answered for another runtime");
+  }
+  if (!installed.present) {
     throw WorkerError(WorkerErrorCode::verification,
                       "worker did not install runtime " + blake3_prefixed(runtime.runtime_id));
   }
@@ -274,7 +304,7 @@ void WorkerSessionClient::ensure_runtime(const CoordinatorRuntime& runtime, Tran
 
 std::vector<Blake3Digest> WorkerSessionClient::missing_model_bundles(
     const std::vector<Blake3Digest>& bundles) {
-  writer_.write(make_model_bundle_query_frame(ModelBundleQuery{.bundles = bundles}));
+  send(make_model_bundle_query_frame(ModelBundleQuery{.bundles = bundles}));
   return model_bundle_answer_from_frame(expect(MessageType::blob_have)).bundles;
 }
 
@@ -292,9 +322,12 @@ void WorkerSessionClient::ensure_model_bundles(const std::vector<ModelBundleSour
     std::vector<BlobSource> blobs = bundle.files;
     blobs.push_back(bundle.manifest);
     send_blobs(blobs, stats);
-    writer_.write(make_model_bundle_put_frame(
+    send(make_model_bundle_put_frame(
         ModelBundlePut{.lock = bundle.lock, .manifest = bundle.manifest.ref}));
-    if (!missing_model_bundles({bundle.bundle_blake3}).empty()) {
+    // The worker installs the bundle before it answers: its own work.
+    send(make_model_bundle_query_frame(ModelBundleQuery{.bundles = {bundle.bundle_blake3}}));
+    if (!model_bundle_answer_from_frame(expect_after_work(MessageType::blob_have))
+             .bundles.empty()) {
       throw WorkerError(WorkerErrorCode::verification,
                         "worker did not install model bundle " + bundle.model_bundle_id);
     }
@@ -303,9 +336,9 @@ void WorkerSessionClient::ensure_model_bundles(const std::vector<ModelBundleSour
 }
 
 void WorkerSessionClient::release_blobs(const std::vector<BlobRef>& blobs) {
-  writer_.write(make_blob_release_frame(blobs));
+  send(make_blob_release_frame(blobs));
 }
 
-void WorkerSessionClient::shutdown() { writer_.write(make_shutdown_frame()); }
+void WorkerSessionClient::shutdown() { send(make_shutdown_frame()); }
 
 }  // namespace svp::exec::worker

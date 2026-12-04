@@ -419,3 +419,14 @@ cannot reach the next, a link that breaks part way, an older worker) is
 sent by this Mac directly, as without a relay, so the output never depends
 on it. The build log names the chain once, and each worker's line says what
 it received by relay or why it was sent directly.
+
+A worker that stops moving while its connection stays open (a hung process,
+which the Mac still answers for) holds nothing up for good. A relay hop
+where no chunk arrives, or the next worker takes none or does not confirm
+the source, for a minute ends, and the workers after it are sent their
+copies directly; when it is the next worker that stopped, the hops before it
+may end the same way. A worker that takes nothing from this Mac and sends no
+answer for two minutes is cut off and left out of the build, like one that
+cannot be reached. This Mac does not time a worker's own work, such as
+verifying and storing a finished source or installing a runtime or model,
+because it grows with the data.

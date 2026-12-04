@@ -22,7 +22,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -85,24 +84,23 @@ worker::BlobSource write_blob(const std::filesystem::path& file, std::size_t siz
                             .file = file};
 }
 
-// A worker that lacks every blob it is asked about, then holds them all.
+// A worker that lacks every blob it is first asked about, then holds each
+// one it is asked to confirm.
 class LackingThenHoldingWorker final : public exec::FrameReader {
  public:
-  explicit LackingThenHoldingWorker(std::vector<worker::BlobRef> blobs) {
-    answers_.push_back(worker::make_blob_answer_frame(worker::BlobQuery{.blobs = blobs}));
-    answers_.push_back(worker::make_blob_answer_frame(worker::BlobQuery{}));
-  }
+  explicit LackingThenHoldingWorker(std::vector<worker::BlobRef> blobs)
+      : lacking_(std::move(blobs)) {}
   std::optional<exec::Frame> read() override {
-    if (answers_.empty()) {
-      return std::nullopt;
+    if (!asked_) {
+      asked_ = true;
+      return worker::make_blob_answer_frame(worker::BlobQuery{.blobs = lacking_});
     }
-    exec::Frame frame = std::move(answers_.front());
-    answers_.pop_front();
-    return frame;
+    return worker::make_blob_answer_frame(worker::BlobQuery{});
   }
 
  private:
-  std::deque<exec::Frame> answers_;
+  std::vector<worker::BlobRef> lacking_;
+  bool asked_ = false;
 };
 
 class RecordingWriter final : public exec::FrameWriter {

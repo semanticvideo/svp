@@ -12,8 +12,8 @@ namespace svp::exec::worker {
 namespace {
 
 // The other worker's ERROR, or its frame of `expected` type.
-Frame expect_answer(FrameReader& reader, MessageType expected) {
-  std::optional<Frame> frame = reader.read();
+Frame expect_answer(StallGuard& stall, FrameReader& reader, MessageType expected) {
+  std::optional<Frame> frame = stall.read(reader);
   if (!frame) {
     throw WorkerError(WorkerErrorCode::refused, "the next worker closed the relay connection");
   }
@@ -35,11 +35,13 @@ Frame expect_answer(FrameReader& reader, MessageType expected) {
 }  // namespace
 
 RelayForward::RelayForward(RelayLink link, const remote::PairingKey& ticket,
-                           std::vector<BlobRef> blobs)
-    : link_(std::move(link)), blobs_(std::move(blobs)) {
+                           std::vector<BlobRef> blobs, std::chrono::milliseconds stall_limit)
+    : link_(std::move(link)),
+      blobs_(std::move(blobs)),
+      stall_(stall_limit, [this] { close(); }, "the next worker") {
   try {
-    link_.writer->write(make_relay_open_frame(make_pairing_proof(ticket, link_.exporter)));
-    relay_open_answer_from_frame(expect_answer(*link_.reader, MessageType::relay_open));
+    stall_.write(*link_.writer, make_relay_open_frame(make_pairing_proof(ticket, link_.exporter)));
+    relay_open_answer_from_frame(expect_answer(stall_, *link_.reader, MessageType::relay_open));
   } catch (...) {
     close();
     throw;
@@ -73,6 +75,12 @@ bool RelayForward::carries(const BlobRef& blob) const {
   return std::find(blobs_.begin(), blobs_.end(), blob) != blobs_.end();
 }
 
+bool RelayForward::still_to_pass(const BlobRef& blob) const {
+  const auto found = std::find(blobs_.begin(), blobs_.end(), blob);
+  return found != blobs_.end() &&
+         static_cast<std::size_t>(found - blobs_.begin()) >= next_blob_;
+}
+
 bool RelayForward::all_passed() const { return next_blob_ == blobs_.size(); }
 
 void RelayForward::pass(const BlobChunk& chunk, std::span<const std::byte> bytes) {
@@ -84,8 +92,8 @@ void RelayForward::pass(const BlobChunk& chunk, std::span<const std::byte> bytes
     return;
   }
   try {
-    link_.writer->write(
-        make_blob_chunk_frame(chunk, std::vector<std::byte>(bytes.begin(), bytes.end())));
+    stall_.write(*link_.writer,
+                 make_blob_chunk_frame(chunk, std::vector<std::byte>(bytes.begin(), bytes.end())));
   } catch (const std::exception& error) {
     fail(std::string("passing a chunk on failed: ") + error.what());
     return;
@@ -108,7 +116,8 @@ std::string RelayForward::finish() {
     finish_result_ = "the forward ended before every blob was passed on";
   } else {
     try {
-      const RelayDone done = relay_done_from_frame(expect_answer(*link_.reader, MessageType::relay_done));
+      const RelayDone done =
+          relay_done_from_frame(expect_answer(stall_, *link_.reader, MessageType::relay_done));
       if (!done.complete) {
         finish_result_ = "the next worker did not store the blobs: " + done.reason;
       }

@@ -8,6 +8,7 @@
 #include "svp/exec/worker/relay_messages.hpp"
 #include "svp/exec/worker/relay_session.hpp"
 #include "svp/exec/worker/source_relays.hpp"
+#include "svp/exec/worker/stall_guard.hpp"
 #include "relay_test_agents.hpp"
 
 #include <atomic>
@@ -273,6 +274,141 @@ void test_a_worker_that_already_holds_the_blob_ends_its_forward() {
          "and the coordinator sends the tail its copy");
 }
 
+void test_a_chain_passes_several_blobs() {
+  Agents agents;
+  Agent& a = agents.add("a");
+  Agent& b = agents.add("b");
+  const SourceFile first(kBlobBytes, 7);
+  const SourceFile second(3 * kChunkBytes + 5, 11);
+  const std::vector<BlobRef> blobs{first.source.ref, second.source.ref};
+  Session head(a);
+  Session tail(b);
+  const remote::PairingKey ticket = make_relay_ticket();
+  const RelayAcceptAnswer accepted = tail.client().relay_accept({ticket, blobs});
+  expect(head.client().relay_forward({ticket, blobs, accepted.endpoint}).connected,
+         "the head connects");
+  RelayWaitReport tail_end;
+  std::thread tail_wait([&] { tail_end = tail.client().relay_wait({}); });
+  // The coordinator confirms each blob with the head before the next: the
+  // head keeps passing on the rest.
+  TransferStats stats;
+  head.client().send_blobs({first.source, second.source}, stats);
+  tail_wait.join();
+  expect(tail_end.complete && b.holds(first.source.ref) && b.holds(second.source.ref),
+         "the tail receives every blob by relay: " + tail_end.reason);
+}
+
+void test_a_stalled_next_worker_is_cut_off() {
+  Agents agents;
+  Agent& b = agents.add("b");
+  Agent& c = agents.add("c");
+  agents.stalled.insert("c");
+  const SourceFile file(kBlobBytes);
+  const std::vector<BlobRef> blobs{file.source.ref};
+  Session head(b);
+  Session tail(c);
+  const remote::PairingKey ticket = make_relay_ticket();
+  const RelayAcceptAnswer accepted = tail.client().relay_accept({ticket, blobs});
+  expect(head.client().relay_forward({ticket, blobs, accepted.endpoint}).connected,
+         "the next worker takes the connection");
+  // It then reads nothing: the head gives its forward up after the stall
+  // limit and still stores its own copy.
+  const auto start = std::chrono::steady_clock::now();
+  TransferStats stats;
+  head.client().send_blobs({file.source}, stats);
+  expect(b.holds(file.source.ref), "the head stores its copy");
+  expect(std::chrono::steady_clock::now() - start >= kTestRelayStallLimit,
+         "after waiting out the stall limit");
+}
+
+void test_a_silent_sender_ends_the_relay() {
+  Agents agents;
+  Agent& a = agents.add("a");
+  Agent& b = agents.add("b");
+  const std::vector<BlobRef> blobs{SourceFile(kBlobBytes).source.ref};
+  Session head(a);
+  Session middle(b);
+  const remote::PairingKey ticket = make_relay_ticket();
+  const RelayAcceptAnswer accepted = middle.client().relay_accept({ticket, blobs});
+  expect(head.client().relay_forward({ticket, blobs, accepted.endpoint}).connected,
+         "the head connects");
+  // The coordinator never feeds the head, which keeps its connection open.
+  const RelayWaitReport end = middle.client().relay_wait({});
+  expect(!end.complete && end.reason.find("stalled") != std::string::npos,
+         "the relay ends incomplete once nothing moved: " + end.reason);
+}
+
+void test_a_waiting_worker_is_not_taken_for_a_stalled_one() {
+  Agents agents;
+  Agent& a = agents.add("a");
+  Agent& b = agents.add("b");
+  const SourceFile file(kBlobBytes);
+  const std::vector<BlobRef> blobs{file.source.ref};
+  Session head(a);
+  Session middle(b);
+  const remote::PairingKey ticket = make_relay_ticket();
+  const RelayAcceptAnswer accepted = middle.client().relay_accept({ticket, blobs});
+  expect(head.client().relay_forward({ticket, blobs, accepted.endpoint}).connected,
+         "the head connects");
+  // The coordinator times the middle's session at twice the progress
+  // interval, and feeds the head only after twice that: only the regular
+  // progress reports keep the middle (its relay waits kTestRelayStallLimit).
+  constexpr std::chrono::milliseconds kCoordinatorLimit = 2 * kRelayProgressInterval;
+  StallGuard stall(kCoordinatorLimit, [&middle] { middle.cut_off(); }, "the worker");
+  middle.client().bound_by(&stall);
+  // The head is fed only once the timed wait has had its first report, and
+  // twice the coordinator's limit after that.
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool waiting = false;
+  bool abandoned = false;
+  std::thread feed([&] {
+    {
+      std::unique_lock lock(mutex);
+      changed.wait(lock, [&] { return waiting || abandoned; });
+      if (abandoned) {
+        return;
+      }
+    }
+    std::this_thread::sleep_for(2 * kCoordinatorLimit);
+    try {
+      TransferStats stats;
+      head.client().send_blobs({file.source}, stats);
+    } catch (const std::exception&) {
+      // The middle's checks below report what did not arrive.
+    }
+  });
+  // However the wait ends, the feed is released, then joined.
+  struct ReleaseAndJoin {
+    std::mutex& mutex;
+    std::condition_variable& changed;
+    bool& abandoned;
+    std::thread& thread;
+    ~ReleaseAndJoin() {
+      {
+        const std::lock_guard lock(mutex);
+        abandoned = true;
+      }
+      changed.notify_all();
+      thread.join();
+    }
+  } const release{mutex, changed, abandoned, feed};
+  const auto start = std::chrono::steady_clock::now();
+  const RelayWaitReport end = middle.client().relay_wait([&](std::uint64_t) {
+    {
+      const std::lock_guard lock(mutex);
+      waiting = true;
+    }
+    changed.notify_all();
+  });
+  const auto waited = std::chrono::steady_clock::now() - start;
+  middle.client().bound_by(nullptr);
+  expect(waited > 2 * kCoordinatorLimit, "the timed wait outlasted the coordinator's limit");
+  expect(end.complete && b.holds(file.source.ref),
+         "the middle receives by relay: " + end.reason);
+  expect(!stall.stalled(), "and was never cut off");
+}
+
 void test_a_forward_after_the_relay_ended_is_refused() {
   Agents agents;
   Agent& a = agents.add("a");
@@ -438,5 +574,10 @@ int main() {
           {"a forward after the relay ended is refused",
            test_a_forward_after_the_relay_ended_is_refused},
           {"a released connection is never cut off", test_a_released_connection_is_never_cut_off},
+          {"a chain passes several blobs", test_a_chain_passes_several_blobs},
+          {"a stalled next worker is cut off", test_a_stalled_next_worker_is_cut_off},
+          {"a silent sender ends the relay", test_a_silent_sender_ends_the_relay},
+          {"a waiting worker is not taken for a stalled one",
+           test_a_waiting_worker_is_not_taken_for_a_stalled_one},
       });
 }

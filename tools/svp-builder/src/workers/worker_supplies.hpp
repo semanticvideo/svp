@@ -17,6 +17,7 @@
 #include "svp/exec/worker/runtime_source.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -42,10 +43,13 @@ struct SuppliedSession {
 // On an open session: HELLO, then the runtime, models, and blobs. With a
 // `seat` in a build's source relay (source_relay.hpp), the worker takes its
 // part before the blobs, and only what the relay did not deliver is sent.
+// A worker that takes no frame or sends no answer within kSupplyStallLimit
+// (stall_limits.hpp) is cut off (`cut` cancels the session's stream).
 // Throws WorkerError (refused, protocol, verification, io).
 SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
                                       const WorkerSupplies& supplies,
+                                      const std::function<void()>& cut,
                                       SourceRelaySeat* seat = nullptr);
 
 // `supplies` whose HELLO declares `slots` of `task_type` (M6 slot sharing,

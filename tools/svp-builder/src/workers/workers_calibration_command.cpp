@@ -104,7 +104,9 @@ bool calibrate_for_workers_command(const svp::exec::worker::CoordinatorPairingRe
       const std::unique_ptr<svp::exec::worker::WorkerConnection> connection =
           svp::exec::worker::connect_to_worker(record.key);
       svp::exec::worker::WorkerSessionClient client(*connection->reader, *connection->writer);
-      ack = supply_worker_session(*connection->reader, *connection->writer, supplies).ack;
+      ack = supply_worker_session(*connection->reader, *connection->writer, supplies,
+                                  [&connection] { connection->connection.stream->cancel(); })
+                .ack;
       client.shutdown();
     }
     if (const std::optional<svp::exec::worker::WorkerHelloAck> restarted =

@@ -314,10 +314,11 @@ class AgentSession {
     }
   }
 
-  // A blob answered present here is not sent by the coordinator, so the
-  // forward this session feeds from its own BLOB_PUT never passes it: that
-  // forward ends now, and the worker after this one is sent its copy
-  // another way instead of waiting for it.
+  // A blob answered present here that the forward this session feeds from
+  // its own BLOB_PUT has still to pass is not sent by the coordinator, so the
+  // forward never passes it: that forward ends now, and the worker after
+  // this one is sent its copy another way instead of waiting for it. A blob
+  // already passed on (the coordinator confirming it) changes nothing.
   void end_forward_of_present(const std::vector<BlobRef>& present) {
     if (present.empty()) {
       return;
@@ -332,7 +333,8 @@ class AgentSession {
         return;
       }
     }
-    if (std::ranges::any_of(present, [this](const BlobRef& blob) { return forward_->carries(blob); })) {
+    if (std::ranges::any_of(present,
+                            [this](const BlobRef& blob) { return forward_->still_to_pass(blob); })) {
       forward_->close();
       forward_.reset();
     }
@@ -357,7 +359,7 @@ class AgentSession {
     try {
       auto forward = std::make_shared<RelayForward>(
           core_.relays().dial(request.to, request.ticket, core_.options().frame_limits),
-          request.ticket, request.blobs);
+          request.ticket, request.blobs, core_.relays().stall_limit());
       if (!ticket) {
         forward_ = std::move(forward);
         answer.connected = true;
