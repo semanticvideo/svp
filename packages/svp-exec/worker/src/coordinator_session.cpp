@@ -268,6 +268,14 @@ void WorkerSessionClient::ensure_runtime(const CoordinatorRuntime& runtime, Tran
     send(make_blob_query_frame(BlobQuery{.blobs = {ref}}));
     if (!blob_answer_from_frame(expect(MessageType::blob_have)).blobs.empty()) {
       send(make_blob_chunk_frame(BlobChunk{.blob = ref, .offset = 0}, data));
+      // Confirmed before the next request, as send_blobs confirms each blob:
+      // the worker verifies and stores it first, its own work.
+      send(make_blob_query_frame(BlobQuery{.blobs = {ref}}));
+      if (!blob_answer_from_frame(expect_after_work(MessageType::blob_have)).blobs.empty()) {
+        throw WorkerError(WorkerErrorCode::verification,
+                          "worker still lacks blob " + blake3_hex(ref.blake3) +
+                              " after it was sent");
+      }
       ++stats.blobs_sent;
       stats.bytes_sent += data.size();
     }

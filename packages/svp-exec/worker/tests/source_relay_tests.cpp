@@ -356,14 +356,52 @@ void test_a_waiting_worker_is_not_taken_for_a_stalled_one() {
   constexpr std::chrono::milliseconds kCoordinatorLimit = 2 * kRelayProgressInterval;
   StallGuard stall(kCoordinatorLimit, [&middle] { middle.cut_off(); }, "the worker");
   middle.client().bound_by(&stall);
-  std::thread feed([&] {
+  // The head is fed only once the timed wait has had its first report, and
+  // twice the coordinator's limit after that.
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool waiting = false;
+  bool abandoned = false;
+  std::jthread feed([&] {
+    {
+      std::unique_lock lock(mutex);
+      changed.wait(lock, [&] { return waiting || abandoned; });
+      if (abandoned) {
+        return;
+      }
+    }
     std::this_thread::sleep_for(2 * kCoordinatorLimit);
-    TransferStats stats;
-    head.client().send_blobs({file.source}, stats);
+    try {
+      TransferStats stats;
+      head.client().send_blobs({file.source}, stats);
+    } catch (const std::exception&) {
+      // The middle's checks below report what did not arrive.
+    }
   });
-  const RelayWaitReport end = middle.client().relay_wait({});
-  feed.join();
+  // However the wait ends, the feed is released before it is joined.
+  struct Release {
+    std::mutex& mutex;
+    std::condition_variable& changed;
+    bool& abandoned;
+    ~Release() {
+      {
+        const std::lock_guard lock(mutex);
+        abandoned = true;
+      }
+      changed.notify_all();
+    }
+  } const release{mutex, changed, abandoned};
+  const auto start = std::chrono::steady_clock::now();
+  const RelayWaitReport end = middle.client().relay_wait([&](std::uint64_t) {
+    {
+      const std::lock_guard lock(mutex);
+      waiting = true;
+    }
+    changed.notify_all();
+  });
+  const auto waited = std::chrono::steady_clock::now() - start;
   middle.client().bound_by(nullptr);
+  expect(waited > 2 * kCoordinatorLimit, "the timed wait outlasted the coordinator's limit");
   expect(end.complete && b.holds(file.source.ref),
          "the middle receives by relay: " + end.reason);
   expect(!stall.stalled(), "and was never cut off");
