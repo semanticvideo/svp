@@ -30,6 +30,20 @@ using namespace svp::exec::worker::test;
 // in one limit, so a loaded machine never misses enough of them to be cut.
 constexpr std::chrono::milliseconds kInterval{100};
 constexpr std::chrono::milliseconds kLimit = 10 * kInterval;
+// How long a test waits for a report it needs before it fails.
+constexpr std::chrono::milliseconds kReportWait = 10 * kLimit;
+
+// Polls `done` until it holds or `kReportWait` passed; whether it held.
+bool eventually(const std::function<bool()>& done) {
+  const auto give_up = std::chrono::steady_clock::now() + kReportWait;
+  while (!done()) {
+    if (std::chrono::steady_clock::now() >= give_up) {
+      return false;
+    }
+    std::this_thread::sleep_for(kInterval / 10);
+  }
+  return true;
+}
 
 class RecordingWriter final : public FrameWriter {
  public:
@@ -52,6 +66,20 @@ class RecordingWriter final : public FrameWriter {
   std::vector<MessageType> types_;
 };
 
+// Counts the frames it passes on to `out`.
+class CountingWriter final : public FrameWriter {
+ public:
+  explicit CountingWriter(FrameWriter& out) : out_(out) {}
+  void write(const Frame& frame) override {
+    out_.write(frame);
+    ++written;
+  }
+  std::atomic<int> written{0};
+
+ private:
+  FrameWriter& out_;
+};
+
 class FailingWriter final : public FrameWriter {
  public:
   void write(const Frame&) override {
@@ -66,10 +94,10 @@ void test_work_is_reported_every_interval() {
   WorkReports reports(writer, kInterval);
   {
     const WorkReports::Scope working(&reports);
-    std::this_thread::sleep_for(5 * kInterval);
+    expect(eventually([&] { return writer.count() >= 2; }), "work is reported every interval");
   }
   const std::size_t reported = writer.count();
-  expect(reported >= 2 && writer.all_working(), "work is reported as WORKING");
+  expect(writer.all_working(), "work is reported as WORKING");
   std::this_thread::sleep_for(3 * kInterval);
   expect(writer.count() == reported, "nothing is reported after the work ended");
 }
@@ -88,7 +116,8 @@ void test_a_gone_coordinator_ends_the_reports() {
   {
     WorkReports reports(writer, kInterval);
     const WorkReports::Scope working(&reports);
-    std::this_thread::sleep_for(5 * kInterval);
+    expect(eventually([&] { return writer.writes >= 1; }), "work is reported");
+    std::this_thread::sleep_for(3 * kInterval);
   }
   expect(writer.writes == 1, "reports end at the first failed write");
 }
@@ -183,14 +212,21 @@ void test_a_reporting_worker_is_kept_however_long_it_works() {
 
 void test_a_second_client_reads_past_reports() {
   TimedCoordinator coordinator;
+  std::atomic<int> reported{0};
   {
-    const ScriptedWorker worker(coordinator.channel, kWorkerProtocolVersion, [](FrameWriter& out) {
-      WorkReports reports(out, kInterval);
-      const WorkReports::Scope working(&reports);
-      std::this_thread::sleep_for(3 * kInterval);
-    });
+    const ScriptedWorker worker(coordinator.channel, kWorkerProtocolVersion,
+                                [&reported](FrameWriter& out) {
+                                  CountingWriter counted(out);
+                                  {
+                                    WorkReports reports(counted, kInterval);
+                                    const WorkReports::Scope working(&reports);
+                                    (void)eventually([&] { return counted.written >= 1; });
+                                  }
+                                  reported = counted.written.load();
+                                });
     coordinator.send(true);
   }
+  expect(reported >= 1, "the worker reported before it answered");
   expect(coordinator.cuts == 0, "a client on a greeted session reads past WORKING");
 }
 
