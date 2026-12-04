@@ -32,6 +32,7 @@
 #include "svp/exec/cas_task_artifact_access.hpp"
 #include "svp/exec/fd_frame_io.hpp"
 #include "svp/exec/frame_stream.hpp"
+#include "svp/exec/signal_wait.hpp"
 #include "svp/exec/worker_loop.hpp"
 #include "toy_tasks.hpp"
 #include "transit_fault_writer.hpp"
@@ -131,12 +132,14 @@ int serve_listener(const std::map<std::string, std::string>& flags, WorkerRuntim
     std::cerr << "svp-exec-test-worker: --listen needs --psk-file and --pairing-id\n";
     return 2;
   }
-  // Signals are taken synchronously by sigwait below, on this thread only.
+  // Signals are taken synchronously by `stop` below (signal_wait.hpp), on
+  // this thread only.
   sigset_t stop_signals;
   sigemptyset(&stop_signals);
   sigaddset(&stop_signals, SIGINT);
   sigaddset(&stop_signals, SIGTERM);
   pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr);
+  SignalWait stop({SIGINT, SIGTERM});
 
   remote::RemoteListenerOptions options;
   options.pairing =
@@ -158,8 +161,7 @@ int serve_listener(const std::map<std::string, std::string>& flags, WorkerRuntim
   listener.start();
   std::cout << "listening service=" << listener.advertised_name()
             << " port=" << listener.port() << std::endl;
-  int signal_number = 0;
-  sigwait(&stop_signals, &signal_number);
+  (void)stop.next();
   listener.stop();
   return 0;
 }

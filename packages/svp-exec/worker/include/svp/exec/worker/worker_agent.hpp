@@ -42,7 +42,8 @@ namespace svp::exec::worker {
 inline constexpr std::uint16_t kDefaultWorkerSessionPort = 7461;
 inline constexpr std::uint16_t kDefaultWorkerJoinPort = 7462;
 
-// The agent's main thread only waits for signals (sigwait). Other threads
+// The agent's main thread only waits for signals (svp/exec/signal_wait.hpp),
+// so a stop and resume of the process is never taken for one. Other threads
 // wake it with this signal to restart after a self-update or to start the
 // listeners a fleet join added; sent from outside it changes nothing.
 inline constexpr int kAgentWakeSignal = SIGUSR1;

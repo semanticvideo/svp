@@ -62,7 +62,7 @@ class ListeningWorkerProcess {
     posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
     posix_spawn_file_actions_addinherit_np(&actions, STDERR_FILENO);
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
-    // The worker takes SIGINT/SIGTERM with sigwait; start it with them
+    // The worker waits for SIGINT/SIGTERM itself; start it with them
     // unblocked and at their defaults whatever this process did.
     sigset_t none;
     sigemptyset(&none);
