@@ -4,7 +4,7 @@ include(cmake/SvpVersion.cmake)
 
 project(
   svp
-  VERSION ${SVP_PROJECT_VERSION}
+  VERSION ${SVP_TOOL_VERSION_NUMBER}
   DESCRIPTION "Semantic Video Package reference tools"
   LANGUAGES CXX
 )
