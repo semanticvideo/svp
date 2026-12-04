@@ -1,0 +1,434 @@
+# Release: builds and publishes the SVP tools for macOS on Apple Silicon.
+#
+# A tag v<version> on main publishes a GitHub Release (docs/releasing.md):
+#   svp-<version>-darwin-arm64.tar.gz          one top-level folder, svp/: the
+#       `cmake --install` tree with the runtime bundle (libexec/svp/runtime),
+#       REV (the commit), LICENSE, NOTICE, LICENSES.md, THIRD_PARTY_NOTICES.txt
+#   svp-<version>-third-party-source.tar.gz    the runtime bundle's source
+#   SHA256SUMS                                 both tarballs
+#   provenance.json                            the build's record (below)
+# with the CHANGELOG.md section of that version as its notes, and a signed
+# build provenance attestation for both tarballs (docs/releasing.md,
+# "Verifying a release").
+#
+# The tag must equal v<SVP_TOOL_VERSION> (cmake/SvpVersion.cmake), its commit
+# must be on main, and CHANGELOG.md must have a dated section for it; any
+# miss stops the release before anything is built. An existing release is
+# never replaced.
+#
+# Pull requests that change the release path, and workflow_dispatch on any
+# ref, run the same checks and build as a dry run: artifacts named
+# svp-dry-<commit>-*, provenance "kind": "dry", nothing published.
+#
+# The Mach-O files are ad-hoc signed, not Developer ID signed or notarized.
+# The vcpkg binary cache is restored as in ci.yml (GitHub scopes caches, so
+# a tag or main run never reads one a pull request wrote) and is never saved
+# here. Tests run in ci.yml, on main and every pull request.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - distribution/runtime-bundle/**
+      - cmake/SvpInstall.cmake
+      - cmake/SvpVersion.cmake
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to build as a dry run (nothing is published)
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+# One run per tag or ref; a release in progress is never cancelled, a
+# superseded pull-request dry run is.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && format('dry-{0}', inputs.ref) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: check version, tag and changelog
+    runs-on: ubuntu-24.04
+    outputs:
+      kind: ${{ steps.check.outputs.kind }}
+      version: ${{ steps.check.outputs.version }}
+      label: ${{ steps.check.outputs.label }}
+      rev: ${{ steps.check.outputs.rev }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - name: Check out SVP
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          rev="$(git rev-parse HEAD)"
+          version="$(scripts/release/tool-version.sh)"
+          if [ "$EVENT" = push ]; then
+            kind=release
+            scripts/release/check-release-tag.sh "$TAG"
+            [ "$rev" = "$GITHUB_SHA" ] || { echo "::error::checked-out HEAD $rev is not the tagged commit $GITHUB_SHA"; exit 1; }
+            git merge-base --is-ancestor "$rev" refs/remotes/origin/main \
+              || { echo "::error::tag $TAG ($rev) is not on main"; exit 1; }
+            label="$version"
+          else
+            kind=dry
+            label="dry-${rev:0:12}"
+          fi
+          # A dry run checks the changelog too, so a release never finds it
+          # missing.
+          scripts/release/release-notes.sh "$version" > "$RUNNER_TEMP/release-notes.md"
+          case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
+          {
+            echo "kind=$kind"
+            echo "version=$version"
+            echo "label=$label"
+            echo "rev=$rev"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "$kind build of $version ($label) at $rev"
+
+      - name: Keep the release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes-${{ steps.check.outputs.label }}
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    name: build release (macos-15)
+    needs: check
+    runs-on: macos-15
+    # A cold vcpkg and runtime-bundle build on the hosted runner can take
+    # most of this.
+    timeout-minutes: 240
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
+      VCPKG_FEATURE_FLAGS: manifests,binarycaching,versions
+      # Bounded, as in ci.yml: an unbounded `--parallel` can exhaust the
+      # hosted runner's memory with Unix Makefiles.
+      SVP_CI_BUILD_PARALLELISM: 2
+      SVP_BUNDLE_JOBS: 3
+      SVP_PRESET: macos-arm64-release
+      # What cmake/SvpInstall.cmake installs, plus the tool its install(CODE)
+      # step runs.
+      SVP_INSTALL_TARGETS: svp-builder svp-validator svp-inspector svp-models-tool svp-runtime-manifest
+      VERSION: ${{ needs.check.outputs.version }}
+      LABEL: ${{ needs.check.outputs.label }}
+      REV: ${{ needs.check.outputs.rev }}
+      KIND: ${{ needs.check.outputs.kind }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ANALYTICS: 1
+    steps:
+      - name: Check out SVP
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ needs.check.outputs.rev }}
+          persist-credentials: false
+
+      - name: Put BSD tools first on PATH
+        # The runtime-bundle scripts need BSD `stat -f` and `mv -h`; cmake,
+        # meson, ninja and pkgconf stay reachable after these folders.
+        run: echo "PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH" >> "$GITHUB_ENV"
+
+      - name: Record the build host
+        run: |
+          sw_vers
+          xcodebuild -version
+          clang --version | sed -n 1p
+          cmake --version | sed -n 1p
+          test -x /usr/bin/jq || { echo "::error::/usr/bin/jq missing (the runtime-bundle scripts call it by path)"; exit 1; }
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Install runtime-bundle host tools
+        # Used only to build dav1d (distribution/runtime-bundle/README.md).
+        run: |
+          brew install meson ninja pkgconf
+          for t in cmake meson ninja pkgconf; do
+            command -v "$t" >/dev/null || { echo "::error::$t not on PATH"; exit 1; }
+          done
+          [ "$(command -v stat)" = /usr/bin/stat ] && [ "$(command -v mv)" = /bin/mv ] \
+            || { echo "::error::BSD stat/mv are not first on PATH"; exit 1; }
+
+      - name: Check out pinned vcpkg
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: microsoft/vcpkg
+          ref: a0b1c8d3a477c1cb4813d8e127a56961707ca42b
+          path: .vcpkg
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore vcpkg packages
+        id: vcpkg-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ env.VCPKG_ROOT }}/downloads
+            ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-ports/**') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Bootstrap vcpkg
+        run: |
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-binary-cache" >> "$GITHUB_ENV"
+          cmake -E make_directory "$RUNNER_TEMP/vcpkg-binary-cache"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Configure
+        # Drop each port's build tree and package folder once installed, to
+        # keep the runner's disk free on a cold cache.
+        run: cmake --preset "$SVP_PRESET" "-DVCPKG_INSTALL_OPTIONS=--clean-buildtrees-after-build;--clean-packages-after-build"
+
+      - name: Build
+        run: |
+          # shellcheck disable=SC2086 # the target list is meant to split
+          cmake --build --preset "$SVP_PRESET" --parallel "$SVP_CI_BUILD_PARALLELISM" \
+            --target $SVP_INSTALL_TARGETS
+
+      - name: Build the runtime bundle
+        run: |
+          work="$RUNNER_TEMP/runtime-bundle-work"
+          distribution/runtime-bundle/build-ffmpeg.sh --jobs "$SVP_BUNDLE_JOBS" --work-dir "$work"
+          distribution/runtime-bundle/build-sherpa-onnx.sh --jobs "$SVP_BUNDLE_JOBS" --work-dir "$work"
+          distribution/runtime-bundle/write-components-manifest.sh --work-dir "$work" \
+            --hash-tool "build/$SVP_PRESET/tools/svp-models-tool/svp-models-tool"
+          test -s dist/runtime/components.json
+
+      - name: Install with the runtime bundle
+        run: |
+          cmake --preset "$SVP_PRESET" -DSVP_RUNTIME_BUNDLE_DIR="$GITHUB_WORKSPACE/dist/runtime"
+          # shellcheck disable=SC2086 # the target list is meant to split
+          cmake --build --preset "$SVP_PRESET" --parallel "$SVP_CI_BUILD_PARALLELISM" \
+            --target $SVP_INSTALL_TARGETS
+          prefix="$RUNNER_TEMP/install/svp"
+          rm -rf "$RUNNER_TEMP/install"
+          cmake --install "build/$SVP_PRESET" --prefix "$prefix"
+          [ "$(git rev-parse HEAD)" = "$REV" ] || { echo "::error::HEAD moved during the build"; exit 1; }
+          printf '%s\n' "$REV" > "$prefix/REV"
+          cp LICENSE NOTICE LICENSES.md "$prefix/"
+          scripts/release/third-party-notices.sh --version "$VERSION" \
+            --vcpkg-installed "build/$SVP_PRESET/vcpkg_installed" --triplet arm64-osx \
+            --runtime dist/runtime > "$prefix/THIRD_PARTY_NOTICES.txt"
+          for f in REV LICENSE NOTICE LICENSES.md THIRD_PARTY_NOTICES.txt \
+                   bin/svp-builder bin/svp-validator bin/svp-inspector bin/svp-models-tool \
+                   libexec/svp/runtime/components.json libexec/svp/runtime/manifest.json \
+                   libexec/svp/runtime/release.json share/svp/schemas share/svp/registries; do
+            [ -e "$prefix/$f" ] || { echo "::error::install tree lacks $f"; exit 1; }
+          done
+
+      - name: Smoke check (version, links only system libraries)
+        run: |
+          prefix="$RUNNER_TEMP/install/svp"
+          for tool in svp-builder svp-validator svp-inspector; do
+            reported="$("$prefix/bin/$tool" --version)"
+            echo "$reported"
+            case "$reported" in
+              "$tool $VERSION ("*) ;;
+              *) echo "::error::$tool reports '$reported', not version $VERSION"; exit 1 ;;
+            esac
+          done
+          bad=0
+          while IFS= read -r -d '' f; do
+            case "$(/usr/bin/file -b "$f")" in *Mach-O*) ;; *) continue ;; esac
+            echo "== ${f#"$prefix"/}"
+            self="$(/usr/bin/otool -D "$f" | tail -n +2)"
+            dir="$(dirname "$f")"
+            while IFS= read -r dep; do
+              [ -n "$self" ] && [ "$dep" = "$self" ] && continue
+              case "$dep" in
+                /usr/lib/*|/System/Library/*) ;;
+                # Bundled runtime dylibs load each other from their folder;
+                # the tools load ONNX Runtime from libexec/svp/runtime/lib.
+                @rpath/*|@loader_path/*)
+                  [ -f "$dir/${dep##*/}" ] || [ -f "$prefix/libexec/svp/runtime/lib/${dep##*/}" ] \
+                    || { echo "::error::${f#"$prefix"/} needs $dep, which is not shipped"; bad=1; } ;;
+                *) echo "::error::${f#"$prefix"/} links a non-system library: $dep"; bad=1 ;;
+              esac
+            done < <(/usr/bin/otool -L "$f" | tail -n +2 | awk '{print $1}')
+            # Only relative rpaths: an absolute one points into the build host.
+            while IFS= read -r rp; do
+              [ -n "$rp" ] || continue
+              case "$rp" in
+                @loader_path*|@executable_path*) ;;
+                *) echo "::error::${f#"$prefix"/} has rpath $rp"; bad=1 ;;
+              esac
+            done < <(/usr/bin/otool -l "$f" | awk '/cmd LC_RPATH/{getline; getline; print $2}')
+          done < <(find "$prefix/bin" "$prefix/libexec" -type f -print0)
+          [ "$bad" = 0 ]
+
+      - name: Package
+        id: package
+        env:
+          EVENT: ${{ github.event_name }}
+          CACHE_KEY: ${{ steps.vcpkg-cache.outputs.cache-matched-key }}
+        run: |
+          name="svp-$LABEL-darwin-arm64"
+          tarball="$name.tar.gz"
+          source_tarball="svp-$LABEL-third-party-source.tar.gz"
+          out="$RUNNER_TEMP/dist"
+          rm -rf "$out" && mkdir -p "$out"
+          # One top-level folder, svp/, with no AppleDouble (._*) entries or
+          # extended attributes.
+          COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata --no-xattrs \
+            -czf "$out/$tarball" -C "$RUNNER_TEMP/install" svp
+          tops="$(/usr/bin/tar -tzf "$out/$tarball" | sed 's|^\./||; s|/.*||' | sort -u)"
+          [ "$tops" = svp ] || { echo "::error::tarball top level is not exactly svp/:"; echo "$tops"; exit 1; }
+          scripts/release/third-party-source.sh --work-dir "$RUNNER_TEMP/runtime-bundle-work" \
+            --out "$out/$source_tarball"
+          (cd "$out" && /usr/bin/shasum -a 256 "$tarball" "$source_tarball" > SHA256SUMS \
+            && /usr/bin/shasum -a 256 -c SHA256SUMS)
+          sha256="$(awk -v f="$tarball" '$2 == f {print $1}' "$out/SHA256SUMS")"
+          source_sha256="$(awk -v f="$source_tarball" '$2 == f {print $1}' "$out/SHA256SUMS")"
+          minos="$(/usr/bin/otool -l "$RUNNER_TEMP/install/svp/bin/svp-builder" | awk '/cmd LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          [ -n "$minos" ] || { echo "::error::no LC_BUILD_VERSION minos in svp-builder"; exit 1; }
+          /usr/bin/jq -n \
+            --arg kind "$KIND" \
+            --arg version "$VERSION" \
+            --arg event_name "$EVENT" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg github_ref "$GITHUB_REF" \
+            --arg commit "$REV" \
+            --arg committer_date "$(git show -s --format=%cI "$REV")" \
+            --argjson run_id "$GITHUB_RUN_ID" \
+            --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+            --arg image_os "${ImageOS:-}" \
+            --arg image_version "${ImageVersion:-}" \
+            --arg macos_version "$(sw_vers -productVersion)" \
+            --arg xcode "$(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')" \
+            --arg sdk_version "$(xcrun --sdk macosx --show-sdk-version)" \
+            --arg clang "$(clang --version | sed -n 1p)" \
+            --arg cmake "$(cmake --version | sed -n 1p)" \
+            --arg minos "$minos" \
+            --arg vcpkg_cache_key "${CACHE_KEY:-cold}" \
+            --arg tarball "$tarball" \
+            --arg sha256 "$sha256" \
+            --argjson size_bytes "$(/usr/bin/stat -f %z "$out/$tarball")" \
+            --arg source_tarball "$source_tarball" \
+            --arg source_sha256 "$source_sha256" \
+            '{
+               kind: $kind,
+               version: $version,
+               event_name: $event_name,
+               repository: $repository,
+               github_ref: $github_ref,
+               commit: $commit,
+               committer_date: $committer_date,
+               run_id: $run_id,
+               run_attempt: $run_attempt,
+               run_url: $run_url,
+               workflow_ref: $workflow_ref,
+               runner_image: {os: $image_os, version: $image_version},
+               macos_version: $macos_version,
+               vcpkg_cache_key: $vcpkg_cache_key,
+               toolchain: {xcode: $xcode, sdk_version: $sdk_version, clang: $clang, cmake: $cmake},
+               svp_builder_minos: $minos,
+               tarball: $tarball,
+               sha256: $sha256,
+               size_bytes: $size_bytes,
+               source_tarball: $source_tarball,
+               source_sha256: $source_sha256
+             }' > "$out/provenance.json"
+          cat "$out/provenance.json"
+          {
+            echo "### SVP $VERSION ($KIND)"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| commit | \`$REV\` |"
+            echo "| $tarball | \`$sha256\` |"
+            echo "| $source_tarball | \`$source_sha256\` |"
+            echo "| svp-builder minos | $minos |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: svp-${{ env.LABEL }}-release
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: publish release
+    needs: [check, build]
+    if: needs.check.outputs.kind == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      LABEL: ${{ needs.check.outputs.label }}
+      REV: ${{ needs.check.outputs.rev }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: svp-${{ needs.check.outputs.label }}-release
+          path: dist
+
+      - name: Download the release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes-${{ needs.check.outputs.label }}
+          path: notes
+
+      - name: Verify the build
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          [ "$(jq -r .kind provenance.json)" = release ] || { echo "::error::not a release build"; exit 1; }
+          [ "$(jq -r .commit provenance.json)" = "$REV" ] || { echo "::error::built from another commit"; exit 1; }
+          [ "$(jq -r .version provenance.json)" = "$VERSION" ] || { echo "::error::built another version"; exit 1; }
+          test -s ../notes/release-notes.md
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/svp-${{ needs.check.outputs.label }}-darwin-arm64.tar.gz
+            dist/svp-${{ needs.check.outputs.label }}-third-party-source.tar.gz
+
+      - name: Publish
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; a release is never replaced"
+            exit 1
+          fi
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SVP $VERSION" --notes-file notes/release-notes.md "${flags[@]}" \
+            "dist/svp-$LABEL-darwin-arm64.tar.gz" \
+            "dist/svp-$LABEL-third-party-source.tar.gz" \
+            dist/SHA256SUMS dist/provenance.json

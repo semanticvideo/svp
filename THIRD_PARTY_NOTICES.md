@@ -21,6 +21,11 @@ Before publishing an SVP binary, the release process must:
 7. Fail the release if a redistributed component lacks an identified license
    or required attribution text.
 
+The release workflow (`docs/releasing.md`) does this with
+`scripts/release/third-party-notices.sh`: it writes the release's
+`THIRD_PARTY_NOTICES.txt` from the vcpkg install tree and the runtime bundle
+the binaries were built with, and fails on a component without a license.
+
 For a normal manifest-mode build, vcpkg installs port attribution files below:
 
 ```text
@@ -43,9 +48,10 @@ components are documented in
 so a Mac needs nothing installed besides macOS. Building and using it
 internally has no extra obligation. Publishing a built bundle redistributes
 the components below: the release notice must include each component's
-license text, and FFmpeg's corresponding source must be offered
-(`build-ffmpeg.sh --with-source` copies the verified source archives into the
-bundle).
+license text, and FFmpeg's corresponding source must be offered. A release
+publishes that source as `svp-<version>-third-party-source.tar.gz`
+(`scripts/release/third-party-source.sh`); `build-ffmpeg.sh --with-source`
+also copies the verified source archives into a bundle.
 
 | Component | Version | License | Shipped as |
 | --- | --- | --- | --- |
@@ -55,7 +61,8 @@ bundle).
 | ONNX Runtime (Microsoft's prebuilt NuGet package) | 1.27.1 | MIT | `libonnxruntime.1.dylib`, linked by the SVP tools and sherpa-onnx |
 
 Compiled into the sherpa-onnx library, at the versions pinned by sherpa-onnx
-1.13.5:
+1.13.5 (their license files ship in the bundle as
+`licenses/sherpa-onnx-dep-*`):
 
 | Component | License |
 | --- | --- |

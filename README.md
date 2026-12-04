@@ -273,10 +273,39 @@ checkout, configuration stops because the preset's toolchain file cannot be
 loaded. Re-export the variable instead of substituting a machine-specific
 absolute path.
 
+## Install a release
+
+Each release on the [releases page](https://github.com/semanticvideo/svp/releases)
+has a ready-built package for macOS on Apple Silicon,
+`svp-<version>-darwin-arm64.tar.gz`. It holds one folder, `svp/`, with the
+CLI tools, the runtime bundle (FFmpeg, sherpa-onnx, ONNX Runtime), the
+registries and schemas, and the license and third-party notice files. Check
+it, unpack it, and put its `bin` folder on `PATH`:
+
+```bash
+shasum -a 256 -c SHA256SUMS --ignore-missing
+gh attestation verify svp-<version>-darwin-arm64.tar.gz -R semanticvideo/svp \
+  --signer-workflow semanticvideo/svp/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
+mkdir -p "$HOME/.local/opt"
+tar -xzf svp-<version>-darwin-arm64.tar.gz -C "$HOME/.local/opt"
+export PATH="$HOME/.local/opt/svp/bin:$PATH"
+svp-builder --version
+```
+
+`gh attestation verify` confirms the package was built by this repository's
+release workflow for that release tag. The binaries are ad-hoc signed, not
+notarized; a download from a browser may need its quarantine attribute
+removed (`xattr -dr com.apple.quarantine svp`). The runtime bundle's source,
+which FFmpeg's license requires, is published with each release as
+`svp-<version>-third-party-source.tar.gz`. Releases are cut as described in
+[`docs/releasing.md`](docs/releasing.md).
+
 ## Install the CLI tools
 
-From the repository root, configure a Release build and install the four public
-CLI tools into the current user's local application prefix:
+To build the tools from source instead, configure a Release build from the
+repository root and install the four public CLI tools into the current user's
+local application prefix:
 
 ```bash
 cmake --preset macos-arm64-release -DCMAKE_INSTALL_PREFIX="$HOME/.local"
