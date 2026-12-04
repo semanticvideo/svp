@@ -427,6 +427,8 @@ the source, for a minute ends, and the workers after it are sent their
 copies directly; when it is the next worker that stopped, the hops before it
 may end the same way. A worker that takes nothing from this Mac and sends no
 answer for two minutes is cut off and left out of the build, like one that
-cannot be reached. This Mac does not time a worker's own work, such as
-verifying and storing a finished source or installing a runtime or model,
-because it grows with the data.
+cannot be reached. A worker's own work, such as verifying and storing a
+finished source or installing a runtime or model, grows with the data, so
+the worker reports twice a second that it is still at it, and is cut off
+only when those reports stop for two minutes. Workers from before these
+reports are not timed at that work.
