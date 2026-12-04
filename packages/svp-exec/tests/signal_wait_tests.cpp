@@ -1,6 +1,6 @@
 // SignalWait (signal_wait.hpp): reports each signal sent, once, and never a
-// stop and resume of the process, which macOS's sigwait takes for one, or a
-// signal the process ignores.
+// stop and resume of the process, which macOS's sigwait takes for one, or,
+// on macOS, a signal the process ignores.
 
 #include "exec_test_support.hpp"
 #include "svp/exec/signal_wait.hpp"
@@ -129,12 +129,16 @@ void test_a_stop_and_resume_is_not_a_signal() {
   expect(waiter.send(SIGTERM) == SIGTERM, "the waiter still takes signals");
 }
 
+#if defined(__APPLE__)
+// macOS only: Linux's sigwait reports a blocked signal the process ignores,
+// and SignalWait keeps that there.
 void test_an_ignored_signal_is_not_reported() {
   Waiter waiter({.ignore_sigint = true});
   ::kill(waiter.pid(), SIGINT);
   expect(waiter.send(SIGUSR1) == SIGUSR1, "the ignored SIGINT is not reported");
   expect(waiter.send(SIGTERM) == SIGTERM, "the waiter still takes signals");
 }
+#endif
 
 }  // namespace
 
@@ -146,6 +150,8 @@ int main() {
           {"a signal pending before the wait is reported",
            test_a_signal_pending_before_the_wait_is_reported},
           {"a stop and resume is not a signal", test_a_stop_and_resume_is_not_a_signal},
+#if defined(__APPLE__)
           {"an ignored signal is not reported", test_an_ignored_signal_is_not_reported},
+#endif
       });
 }

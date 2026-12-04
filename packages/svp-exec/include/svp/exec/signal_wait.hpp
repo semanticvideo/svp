@@ -1,8 +1,9 @@
 #pragma once
 
 // Waits on one thread for signals sent to this process, such as SIGINT or
-// SIGTERM, and reports each one that was sent, except a signal the process
-// ignores (SIG_IGN). The caller blocks the signals in every thread
+// SIGTERM, and reports each one that was sent. A signal the process ignores
+// (SIG_IGN) is reported only where sigwait reports it: on Linux, not on
+// macOS. The caller blocks the signals in every thread
 // (pthread_sigmask) before any other thread starts, then constructs this,
 // so no signal goes to a handler or default action. One per process: every
 // waiter in a process is told of every signal.
