@@ -8,6 +8,7 @@
 #include <chrono>
 #include <csignal>
 #include <optional>
+#include <stdexcept>
 #include <poll.h>
 #include <sys/wait.h>
 #include <thread>
@@ -38,6 +39,12 @@ class Waiter {
       throw std::runtime_error("pipe failed");
     }
     pid_ = ::fork();
+    if (pid_ < 0) {
+      // end() must never run with no child: kill(-1) signals every process.
+      ::close(fds[0]);
+      ::close(fds[1]);
+      throw std::runtime_error("fork failed");
+    }
     if (pid_ == 0) {
       ::close(fds[0]);
       sigset_t set;
