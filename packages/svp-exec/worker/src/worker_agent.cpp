@@ -2,6 +2,7 @@
 
 #include "svp/exec/exec_error.hpp"
 #include "svp/exec/frame_stream.hpp"
+#include "svp/exec/signal_wait.hpp"
 #include "svp/exec/remote/remote_listener.hpp"
 #include "svp/exec/worker/advertised_records.hpp"
 #include "svp/exec/worker/fleet_join.hpp"
@@ -341,14 +342,16 @@ class PairingsWatch {
 }  // namespace
 
 int run_worker_agent(const WorkerAgentOptions& options) {
-  // Signals are taken synchronously by sigwait below; block them before any
-  // thread (listener, session) starts so none of those threads takes them.
+  // Signals are taken synchronously by `signals` below (signal_wait.hpp);
+  // block them before any thread (listener, session) starts so none of
+  // those threads takes them.
   sigset_t wait_signals;
   sigemptyset(&wait_signals);
   sigaddset(&wait_signals, SIGINT);
   sigaddset(&wait_signals, SIGTERM);
   sigaddset(&wait_signals, kAgentWakeSignal);
   pthread_sigmask(SIG_BLOCK, &wait_signals, nullptr);
+  svp::exec::SignalWait signals({SIGINT, SIGTERM, kAgentWakeSignal});
   std::signal(SIGPIPE, SIG_IGN);
 
   const WorkerLayout layout{.root = options.root};
@@ -458,8 +461,7 @@ int run_worker_agent(const WorkerAgentOptions& options) {
 
   int exit_code = 0;
   while (true) {
-    int signal_number = 0;
-    sigwait(&wait_signals, &signal_number);
+    const int signal_number = signals.next();
     if (signal_number != kAgentWakeSignal) {
       log_line("stopping on signal " + std::to_string(signal_number));
       break;

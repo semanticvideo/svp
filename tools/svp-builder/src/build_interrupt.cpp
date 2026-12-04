@@ -2,11 +2,13 @@
 
 #include "staging_cleanup.hpp"
 #include "svp/exec/cancellation_token.hpp"
+#include "svp/exec/signal_wait.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <exception>
 #include <mutex>
 #include <pthread.h>
 #include <thread>
@@ -40,9 +42,11 @@ void write_stderr(const char* message) {
   std::_Exit(kSignalExitStatusBase + signal_number);
 }
 
-void handle_signals(sigset_t signals) {
+void handle_signals(svp::exec::SignalWait& signals) {
   int signal_number = 0;
-  if (sigwait(&signals, &signal_number) != 0) {
+  try {
+    signal_number = signals.next();
+  } catch (const std::exception&) {
     return;
   }
   InterruptRegistry& state = registry();
@@ -65,11 +69,13 @@ void handle_signals(sigset_t signals) {
     exit_now(signal_number);
   }).detach();
 
-  int second_signal = 0;
-  if (sigwait(&signals, &second_signal) == 0) {
-    write_stderr("svp-builder: stopping now; the recovery journal is kept for --resume\n");
-    exit_now(signal_number);
+  try {
+    (void)signals.next();
+  } catch (const std::exception&) {
+    return;
   }
+  write_stderr("svp-builder: stopping now; the recovery journal is kept for --resume\n");
+  exit_now(signal_number);
 }
 
 }  // namespace
@@ -84,7 +90,16 @@ void install_build_interrupt_handling() {
     if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0) {
       return true;
     }
-    std::thread([signals] { handle_signals(signals); }).detach();
+    // Lives for the process, as the detached thread waiting on it does.
+    svp::exec::SignalWait* wait = nullptr;
+    try {
+      wait = new svp::exec::SignalWait({SIGINT, SIGTERM});
+    } catch (const std::exception&) {
+      // Interrupts keep their default action rather than going unheard.
+      pthread_sigmask(SIG_UNBLOCK, &signals, nullptr);
+      return true;
+    }
+    std::thread([wait] { handle_signals(*wait); }).detach();
     return true;
   }();
   static_cast<void>(installed);
