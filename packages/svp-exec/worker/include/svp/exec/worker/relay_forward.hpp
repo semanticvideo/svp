@@ -9,8 +9,10 @@
 
 #include "svp/exec/remote/pairing_key.hpp"
 #include "svp/exec/worker/relay_link.hpp"
+#include "svp/exec/worker/stall_guard.hpp"
 #include "svp/exec/worker/transfer_messages.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -24,9 +26,11 @@ class RelayForward {
  public:
   // Sends RELAY_OPEN with the ticket's proof over `link` and waits for the
   // other worker to take the connection. Throws WorkerError(refused) when it
-  // does not, ExecError when the link fails.
+  // does not, ExecError when the link fails. Every write to the other worker
+  // and every answer from it waits at most `stall_limit`
+  // (stall_limits.hpp); past it the link is cut and the forward fails.
   RelayForward(RelayLink link, const svp::exec::remote::PairingKey& ticket,
-               std::vector<BlobRef> blobs);
+               std::vector<BlobRef> blobs, std::chrono::milliseconds stall_limit);
   // Closes the link.
   ~RelayForward();
   RelayForward(const RelayForward&) = delete;
@@ -40,6 +44,8 @@ class RelayForward {
 
   // `blob` is one of the blobs this forward passes on.
   [[nodiscard]] bool carries(const BlobRef& blob) const;
+  // `blob` is one of them, and not every chunk of it was passed on yet.
+  [[nodiscard]] bool still_to_pass(const BlobRef& blob) const;
 
   // Every chunk of every blob was passed on.
   [[nodiscard]] bool all_passed() const;
@@ -69,6 +75,8 @@ class RelayForward {
   std::string failure_;
   bool finished_ = false;
   std::string finish_result_;
+  // Last, so it stops before the link it cuts goes away.
+  StallGuard stall_;
 };
 
 }  // namespace svp::exec::worker

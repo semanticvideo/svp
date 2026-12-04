@@ -47,6 +47,7 @@ add_library(svp-exec-worker
   src/session_process.cpp
   src/slot_sharing.cpp
   src/source_relays.cpp
+  src/stall_guard.cpp
   src/stay_awake.cpp
   src/transfer_messages.cpp
   src/worker_agent.cpp
@@ -102,6 +103,7 @@ if(BUILD_TESTING)
     advertised_records
     runtime_source
     source_relay
+    stall_guard
   )
   foreach(SVP_EXEC_TEST IN LISTS SVP_EXEC_WORKER_TESTS)
     string(REPLACE "_" "-" SVP_EXEC_TEST_NAME "${SVP_EXEC_TEST}")

@@ -13,6 +13,7 @@
 #include "svp/exec/worker/model_bundles.hpp"
 #include "svp/exec/worker/relay_messages.hpp"
 #include "svp/exec/worker/runtime_source.hpp"
+#include "svp/exec/worker/stall_guard.hpp"
 #include "svp/models/thread_plan.hpp"
 
 #include <cstdint>
@@ -44,6 +45,12 @@ class WorkerSessionClient {
  public:
   WorkerSessionClient(FrameReader& reader, FrameWriter& writer, FrameLimits limits = {});
 
+  // Times every read and write of this client by `guard` from now on
+  // (stall_guard.hpp, stall_limits.hpp), except the waits for the worker's
+  // own work: confirming a blob it verified and stored, a runtime or model
+  // bundle it installed. Null: nothing is timed. `guard` outlives its use.
+  void bound_by(StallGuard* guard) noexcept { stall_ = guard; }
+
   // Sends HELLO and returns the worker's HELLO_ACK. Throws
   // WorkerError(refused) with the worker's reason when it refused.
   WorkerHelloAck hello(const CoordinatorHello& hello);
@@ -61,7 +68,8 @@ class WorkerSessionClient {
                             TransferStats& stats);
 
   // Sends the blobs the worker lacks, in chunks of at most the frame
-  // payload limit, and confirms it now holds all of them.
+  // payload limit, and confirms it holds each one before sending the next,
+  // so every chunk is sent while the worker only stores chunks.
   void send_blobs(const std::vector<BlobSource>& blobs, TransferStats& stats);
 
   // Which of `blobs` the worker lacks, in order (BLOB_HAVE: the worker pins
@@ -99,10 +107,14 @@ class WorkerSessionClient {
 
  private:
   Frame expect(MessageType type);
+  void send(const Frame& frame);
+  // The answer to a request the worker answers only after its own work.
+  Frame expect_after_work(MessageType type);
 
   FrameReader& reader_;
   FrameWriter& writer_;
   FrameLimits limits_;
+  StallGuard* stall_ = nullptr;
 };
 
 }  // namespace svp::exec::worker

@@ -4,6 +4,7 @@
 #include "svp/exec/worker/blob_receiver.hpp"
 #include "svp/exec/worker/relay_messages.hpp"
 #include "svp/exec/worker/source_relays.hpp"
+#include "svp/exec/worker/stall_guard.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 
 #include <filesystem>
@@ -25,15 +26,17 @@ void send_error(FrameWriter& output, std::string_view code, std::string_view mes
 // Receives the ticket's blobs in order; returns once every one is stored.
 // The ticket's forward is taken with the first chunk: the coordinator sets
 // every forward of a chain before any blob flows, while relay connections
-// may open before their own worker's forward is set. Throws WorkerError or
+// may open before their own worker's forward is set. Each chunk is waited
+// for at most the relay's stall limit (`stall`). Throws WorkerError or
 // ExecError naming why it could not.
-void receive_blobs(RelayTicket& ticket, FrameReader& input, BlobReceiver& receiver,
-                   std::shared_ptr<RelayForward>& forward, std::uint64_t& received) {
+void receive_blobs(RelayTicket& ticket, StallGuard& stall, FrameReader& input,
+                   BlobReceiver& receiver, std::shared_ptr<RelayForward>& forward,
+                   std::uint64_t& received) {
   std::size_t next_blob = 0;
   std::uint64_t next_offset = 0;
   const std::vector<BlobRef>& blobs = ticket.blobs();
   while (next_blob < blobs.size()) {
-    const std::optional<Frame> frame = input.read();
+    const std::optional<Frame> frame = stall.read(input);
     if (!frame) {
       throw WorkerError(WorkerErrorCode::io,
                         "the sending worker closed the relay before every blob arrived");
@@ -119,8 +122,11 @@ RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, Fram
   const std::filesystem::path scratch = core.layout().sessions() / session_id;
   try {
     {
+      // Stopped before this returns, so it never cuts a connection the
+      // caller has freed.
+      StallGuard stall(core.relays().stall_limit(), close_connection, "the sending worker");
       BlobReceiver receiver(scratch / "incoming", core.cas());
-      receive_blobs(*ticket, input, receiver, forward, outcome.received);
+      receive_blobs(*ticket, stall, input, receiver, forward, outcome.received);
     }
     outcome.complete = true;
   } catch (const std::exception& error) {

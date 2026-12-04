@@ -21,6 +21,7 @@
 #include "svp/exec/worker/relay_forward.hpp"
 #include "svp/exec/worker/relay_link.hpp"
 #include "svp/exec/worker/relay_messages.hpp"
+#include "svp/exec/worker/stall_limits.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -34,9 +35,11 @@
 
 namespace svp::exec::worker {
 
-// How often RELAY_WAIT reports progress while bytes arrive: often enough for
-// a coordinator's supply progress, which reports at most twice a second, to
-// move smoothly; one small frame each time.
+// How often RELAY_WAIT reports progress: often enough for a coordinator's
+// supply progress, which reports at most twice a second, to move smoothly,
+// and far inside the coordinator's stall limit (stall_limits.hpp), so a
+// worker waiting on its relay is never taken for a stalled one; one small
+// frame each time.
 inline constexpr std::chrono::milliseconds kRelayProgressInterval{500};
 
 struct SourceRelaysOptions {
@@ -52,6 +55,10 @@ struct SourceRelaysOptions {
   // it while the other worker cannot be reached (no_route), within the
   // reconnect window (remote_executor.hpp).
   RelayDialer dialer;
+  // How long one hop waits on the worker at its other end
+  // (stall_limits.hpp): a relay connection for its next chunk, a forward
+  // for the next worker to take a chunk or confirm.
+  std::chrono::milliseconds stall_limit = kRelayStallLimit;
 };
 
 // One accepted ticket.
@@ -85,8 +92,8 @@ class RelayTicket {
   void end(bool complete, std::string reason);
 
   // Blocks until the ticket ends, calling `progress` with the bytes received
-  // at most every kRelayProgressInterval while they grow. A ticket no relay
-  // connection claimed ends at once, incomplete.
+  // so far every kRelayProgressInterval. A ticket no relay connection
+  // claimed ends at once, incomplete.
   [[nodiscard]] RelayWaitReport wait(const std::function<void(std::uint64_t)>& progress);
 
  private:
@@ -139,6 +146,11 @@ class SourceRelays {
 
   // Tickets held now.
   [[nodiscard]] std::size_t ticket_count() const;
+
+  // SourceRelaysOptions::stall_limit.
+  [[nodiscard]] std::chrono::milliseconds stall_limit() const noexcept {
+    return options_.stall_limit;
+  }
 
  private:
   // Caller holds mutex_.

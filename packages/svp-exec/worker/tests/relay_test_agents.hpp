@@ -16,6 +16,8 @@
 #include "worker_test_support.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -32,6 +34,10 @@ namespace relay_remote = svp::exec::remote;
 // Small chunks, so every blob crosses each hop in many of them.
 inline constexpr std::uint64_t kChunkBytes = 64 * 1024;
 inline constexpr std::uint64_t kBlobBytes = 10 * kChunkBytes + 123;
+// Every hop's stall limit here (stall_limits.hpp): long enough for a loaded
+// test machine to move every chunk of a healthy chain, short enough for the
+// stall tests to wait it out.
+inline constexpr std::chrono::milliseconds kTestRelayStallLimit{4'000};
 
 inline CoordinatorHello test_hello() {
   CoordinatorRuntime runtime;
@@ -72,6 +78,18 @@ struct Agent {
 // The agents of one test, reachable by name as a relay endpoint address.
 class Agents {
  public:
+  Agents() = default;
+  Agents(const Agents&) = delete;
+  Agents& operator=(const Agents&) = delete;
+  // Releases the stalled agents' connections before the agents join them.
+  ~Agents() {
+    {
+      const std::lock_guard lock(stall_mutex_);
+      released_ = true;
+    }
+    stall_released_.notify_all();
+  }
+
   Agent& add(const std::string& name) {
     agents_.push_back(std::make_unique<Agent>(name, *this));
     return *agents_.back();
@@ -95,10 +113,20 @@ class Agents {
     const int connection = ++connections_;
     auto channel = std::make_unique<FrameChannel>();
     FrameChannel* raw = channel.get();
+    const bool stalls = stalled.contains(to.addresses.front());
     {
       const std::lock_guard lock(target->mutex);
       target->relay_channels.push_back(std::move(channel));
-      target->relay_threads.emplace_back([target, raw, connection] {
+      target->relay_threads.emplace_back([this, target, raw, connection, stalls] {
+        if (stalls) {
+          // Takes the connection, then never reads again: a hung worker
+          // whose Mac still answers.
+          (void)raw->right_reader->read();
+          raw->right_writer->write(make_relay_open_answer_frame());
+          std::unique_lock lock(stall_mutex_);
+          stall_released_.wait(lock, [this] { return released_; });
+          return;
+        }
         const std::optional<Frame> open = raw->right_reader->read();
         if (!open) {
           return;
@@ -120,9 +148,15 @@ class Agents {
   }
 
   std::set<std::string> unreachable;
+  // Agents that take a relay connection and then stop reading.
+  std::set<std::string> stalled;
   bool forged_exporter = false;
 
  private:
+  // Before agents_, so they outlive the agents' threads.
+  std::mutex stall_mutex_;
+  std::condition_variable stall_released_;
+  bool released_ = false;
   std::vector<std::unique_ptr<Agent>> agents_;
   std::atomic<int> connections_{0};
 };
@@ -151,7 +185,8 @@ inline Agent::Agent(std::string agent_name, Agents& agents)
           .dialer = [&agents](const RelayEndpoint& to, const relay_remote::PairingKey& ticket,
                               const FrameLimits& limits) {
             return agents.dial(to, ticket, limits);
-          }}});
+          },
+          .stall_limit = kTestRelayStallLimit}});
 }
 
 // A coordinator session with `agent`, proven as `coordinator` ("" for an
@@ -172,6 +207,8 @@ class Session {
   ~Session() { end(); }
   WorkerSessionClient& client() { return *client_; }
   FrameWriter& writer() { return *channel_.left_writer; }
+  // Cuts the coordinator's end, as a StallGuard's cut does.
+  void cut_off() { ::shutdown(channel_.fds[0], SHUT_RDWR); }
   const WorkerHelloAck& ack() const { return ack_; }
   void end() {
     if (thread_.joinable()) {
