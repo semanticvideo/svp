@@ -226,9 +226,11 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
         // With progress, the copy is reported as it goes (supply_progress.hpp);
         // the frames sent are the same.
         session = supply_reporting_progress(
-            [&seat](svp::exec::FrameReader& reader, svp::exec::FrameWriter& writer,
-                    const WorkerSupplies& with) {
-              return supply_worker_session(reader, writer, with, &seat);
+            [&seat, &connection](svp::exec::FrameReader& reader, svp::exec::FrameWriter& writer,
+                                 const WorkerSupplies& with) {
+              return supply_worker_session(
+                  reader, writer, with, [&connection] { connection->connection.stream->cancel(); },
+                  &seat);
             },
             *connection->reader, *connection->writer, supplies, progress, progress_index);
       } catch (const WorkerError& error) {

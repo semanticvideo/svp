@@ -3,14 +3,19 @@
 #include "worker_restart.hpp"
 
 #include "svp/exec/worker/pairing_proof.hpp"
+#include "svp/exec/worker/stall_guard.hpp"
+#include "svp/exec/worker/stall_limits.hpp"
 #include "svp/exec/worker/worker_id_book.hpp"
 
 namespace svp::builder::workers {
 
 SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
-                                      const WorkerSupplies& supplies, SourceRelaySeat* seat) {
+                                      const WorkerSupplies& supplies,
+                                      const std::function<void()>& cut, SourceRelaySeat* seat) {
+  svp::exec::worker::StallGuard stall(svp::exec::worker::kSupplyStallLimit, cut, "the worker");
   svp::exec::worker::WorkerSessionClient client(reader, writer);
+  client.bound_by(&stall);
   SuppliedSession session;
   session.ack = client.hello(supplies.hello);
   client.ensure_runtime(supplies.runtime, session.stats);
@@ -52,7 +57,8 @@ svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
         reader, [&key](const svp::exec::worker::WorkerHelloAck& ack) {
           svp::exec::worker::default_worker_id_book().learn(key.pairing_id, ack.worker_id);
         });
-    watch->observed(supply_worker_session(learning, proving, *supplies).ack);
+    watch->observed(
+        supply_worker_session(learning, proving, *supplies, [&stream] { stream.cancel(); }).ack);
   };
   options.before_connect = [supplies, watch, key](const std::function<bool()>& stop_requested) {
     if (const std::optional<svp::exec::worker::WorkerHelloAck> due = watch->take_due()) {
