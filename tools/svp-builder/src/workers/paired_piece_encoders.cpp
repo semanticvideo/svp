@@ -179,6 +179,7 @@ bool serve(Shared& shared, const CoordinatorPairingRecord& record) {
             .ack;
     switch_watch->observed(ack);
     WorkerSessionClient client(*connection->reader, *connection->writer);
+    client.greeted(ack);
     std::uint64_t leases = 0;
     std::size_t encoded = 0;
     while (!shared.stopping() && (job = shared.queue.take())) {
