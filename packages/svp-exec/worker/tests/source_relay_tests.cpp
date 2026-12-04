@@ -362,7 +362,7 @@ void test_a_waiting_worker_is_not_taken_for_a_stalled_one() {
   std::condition_variable changed;
   bool waiting = false;
   bool abandoned = false;
-  std::jthread feed([&] {
+  std::thread feed([&] {
     {
       std::unique_lock lock(mutex);
       changed.wait(lock, [&] { return waiting || abandoned; });
@@ -378,19 +378,21 @@ void test_a_waiting_worker_is_not_taken_for_a_stalled_one() {
       // The middle's checks below report what did not arrive.
     }
   });
-  // However the wait ends, the feed is released before it is joined.
-  struct Release {
+  // However the wait ends, the feed is released, then joined.
+  struct ReleaseAndJoin {
     std::mutex& mutex;
     std::condition_variable& changed;
     bool& abandoned;
-    ~Release() {
+    std::thread& thread;
+    ~ReleaseAndJoin() {
       {
         const std::lock_guard lock(mutex);
         abandoned = true;
       }
       changed.notify_all();
+      thread.join();
     }
-  } const release{mutex, changed, abandoned};
+  } const release{mutex, changed, abandoned, feed};
   const auto start = std::chrono::steady_clock::now();
   const RelayWaitReport end = middle.client().relay_wait([&](std::uint64_t) {
     {
