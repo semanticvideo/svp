@@ -12,7 +12,7 @@
 #          in its cmake/*.cmake files.
 # Outputs: OUT_DIR/lib/libsherpa-onnx-c-api.dylib and the @rpath dylibs it
 #          needs (including libonnxruntime.1.dylib),
-#          OUT_DIR/licenses/{sherpa-onnx-LICENSE,onnxruntime-*},
+#          OUT_DIR/licenses/{sherpa-onnx-LICENSE,onnxruntime-*,sherpa-onnx-dep-*},
 #          OUT_DIR/share/svp-runtime/components/sherpa-onnx.json
 #
 # The script fails unless the shipped dylibs depend only on OS libraries and
@@ -208,6 +208,19 @@ copy_license "$sherpa_src/LICENSE" "sherpa-onnx-LICENSE"
 copy_license "$ort_root/LICENSE" "onnxruntime-LICENSE"
 copy_license "$ort_root/ThirdPartyNotices.txt" "onnxruntime-ThirdPartyNotices.txt"
 copy_source_archive "$sherpa_archive"
+# The build dependencies sherpa-onnx fetched are compiled into its library,
+# so their license and notice files ship too. One without any fails the
+# build: it could not be redistributed with its terms.
+while IFS= read -r dep_src; do
+  dep="$(basename "$dep_src" -src)"
+  found=0
+  while IFS= read -r notice; do
+    copy_license "$notice" "sherpa-onnx-dep-$dep-$(basename "$notice")"
+    found=1
+  done < <(find "$dep_src" -mindepth 1 -maxdepth 1 -type f \
+    \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | LC_ALL=C sort)
+  [ "$found" = 1 ] || die "sherpa-onnx build dependency $dep has no license file in $dep_src"
+done < <(find "$sherpa_build/_deps" -mindepth 1 -maxdepth 1 -type d -name '*-src' | LC_ALL=C sort)
 
 files_json="$(printf 'lib/%s\n' "${shipped[@]}" | /usr/bin/jq -R . | /usr/bin/jq -s .)"
 flags_json="$(printf '%s\n' "${SHERPA_CMAKE_FLAGS[@]}" \
