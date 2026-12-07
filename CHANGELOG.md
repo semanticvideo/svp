@@ -12,7 +12,7 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-04
+## [0.1.0] - 2026-12-07
 
 The first versioned release of the SVP reference tools. It implements the
 SVP v1.0 RC2 specification.
