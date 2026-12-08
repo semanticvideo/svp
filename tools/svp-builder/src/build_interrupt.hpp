@@ -3,9 +3,10 @@
 // Ctrl-C and SIGTERM for builds (plan §4.4 cancellation, §7.3: "cancel all
 // leases, stop sessions, keep journal").
 //
-// install_build_interrupt_handling() runs once in main, before any other
-// thread starts. It blocks SIGINT and SIGTERM in every thread and handles them
-// on one dedicated thread:
+// install_build_interrupt_handling() runs once in main, after the command
+// line is parsed and before any other thread starts, for every command but
+// `worker serve`, whose agent handles its own signals. It blocks SIGINT and
+// SIGTERM in every thread and handles them on one dedicated thread:
 //   * While builds are registered (BuildInterruptScope), the first signal
 //     cancels every registered build: each stops leasing tasks, records its
 //     journal as interrupted, and returns BuildPipelineFailure::cancelled with

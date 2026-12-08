@@ -167,6 +167,7 @@ target_sources(svp-exec
     src/scheduler_names.cpp
     src/scheduler_policy.cpp
     src/scheduler_run.cpp
+    src/signal_wait.cpp
     src/task_attempt_runner.cpp
     src/task_graph.cpp
     src/task_type_restricted_executor.cpp
@@ -211,6 +212,7 @@ if(BUILD_TESTING)
     scheduler
     worker_loop
     loopback_executor
+    signal_wait
   )
   foreach(SVP_EXEC_TEST IN LISTS SVP_EXEC_SCHEDULER_TESTS)
     string(REPLACE "_" "-" SVP_EXEC_TEST_NAME "${SVP_EXEC_TEST}")
