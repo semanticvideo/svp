@@ -44,8 +44,14 @@ enum class ProgressStageId {
   batch_item,
   identity,
   // A distributed build sending its paired workers the source
-  // (workers/supply_progress.hpp). Last, so no other stage's value moves.
+  // (workers/supply_progress.hpp).
   worker_supply,
+  // A distributed build waiting for its supplied workers to be ready: a
+  // worker's restart on a runtime it was sent, and the capacity calibration
+  // of a worker this coordinator has no measurement for at that runtime
+  // (workers/calibration_progress.hpp). Last, so no other stage's value
+  // moves.
+  worker_calibration,
 };
 
 std::string_view progress_stage_id(ProgressStageId stage);
