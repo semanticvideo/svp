@@ -12,6 +12,18 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
+### Changed
+
+- Worker protocol 1.4: a worker reports that it is still working while it
+  verifies, stores, or installs what the coordinator sent. Each side uses
+  the reports only when the other speaks 1.4.
+
+### Fixed
+
+- A worker that freezes while it verifies, stores, or installs what the
+  coordinator sent is cut off at the supply stall limit, as at every other
+  wait. Before, the coordinator waited for that work with no limit.
+
 ## [0.1.0] - 2026-12-07
 
 The first versioned release of the SVP reference tools. It implements the
