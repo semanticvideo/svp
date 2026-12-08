@@ -437,6 +437,10 @@ void test_new_stage_ids_have_labels() {
       svp::builder::ProgressStageId::worker_supply) == "worker_supply");
   assert(svp::builder::progress_stage_label(
       svp::builder::ProgressStageId::worker_supply) == "Worker Supply");
+  assert(svp::builder::progress_stage_id(
+      svp::builder::ProgressStageId::worker_calibration) == "worker_calibration");
+  assert(svp::builder::progress_stage_label(
+      svp::builder::ProgressStageId::worker_calibration) == "Worker Calibration");
 }
 
 void test_artifact_written_suppressed_in_plain() {

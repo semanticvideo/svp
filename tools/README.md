@@ -386,6 +386,22 @@ worker that later turned out not to be ready) is not reported. The stage
 appears only in a distributed build with paired workers to supply, and
 carries counts only, never a worker's name or address.
 
+Once a worker has been supplied, the build reports it in a
+`worker_calibration` stage ("Worker Calibration") until its preparation
+ends, ready or not: it waits for the worker to restart on a runtime it was
+just sent, then measures the worker's capacity when this Mac has no
+measurement for it at that runtime. A new worker, or every worker on the
+first build after a runtime update, is measured here, which takes minutes;
+a worker measured before passes through at once. A worker whose supply
+failed, or that could not be reached, is not counted. The stage starts when
+the first worker has been supplied, so it can overlap `worker_supply`. Its `stage_progress` lines
+count `"workers"`: `current` is the workers whose preparation has ended and
+`total` the workers that have reached this stage so far (the total grows as
+more workers are supplied, so the percentage done can drop). It completes once no worker
+will start any more and every worker counted has ended, saying how many are
+ready, and fails when none is or the build was cancelled. Like
+`worker_supply`, it carries counts only.
+
 `--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
 build supplies and uses. Workers are prepared in pairing id order, at most
 `n` at a time; one that turns out not to be ready (it cannot be reached, or

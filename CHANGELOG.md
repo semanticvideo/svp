@@ -23,6 +23,10 @@ protocol, or output details; a patch version only fixes defects.
 - A worker that freezes while it verifies, stores, or installs what the
   coordinator sent is cut off at the supply stall limit, as at every other
   wait. Before, the coordinator waited for that work with no limit.
+- A distributed build reports a `worker_calibration` progress stage while
+  its supplied workers restart on a new runtime and are calibrated. Before,
+  progress went silent for minutes after `worker_supply` on the first build
+  after a runtime update, or with a new worker.
 
 ## [0.1.0] - 2026-12-07
 

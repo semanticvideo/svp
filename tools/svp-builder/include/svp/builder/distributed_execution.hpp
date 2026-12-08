@@ -115,8 +115,9 @@ struct DistributedOcrWork {
   std::optional<DistributedTrackingWork> tracking;
   // The audio stage work the build may also dispatch (M5).
   DistributedAudioWork audio;
-  // Where the worker_supply stage is reported while workers are supplied
-  // (the build's progress sink); none when null.
+  // Where the worker_supply and worker_calibration stages are reported while
+  // workers are supplied and made ready (the build's progress sink); none
+  // when null.
   std::shared_ptr<BuildProgressSink> progress_sink;
 };
 

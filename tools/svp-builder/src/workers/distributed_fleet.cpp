@@ -1,6 +1,7 @@
 #include "distributed_fleet.hpp"
 
 #include "audio_calibration_runs.hpp"
+#include "calibration_progress.hpp"
 #include "build_blob_release.hpp"
 #include "coordinator_context.hpp"
 #include "dispatched_calibration_runs.hpp"
@@ -189,6 +190,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
                              CalibrationClipFile& clip, const CalibrationStore& store,
                              const svp::exec::CancellationToken& cancellation,
                              BuildBlobRelease& release, WorkerSupplyProgress* progress,
+                             WorkerCalibrationProgress* calibration_progress,
                              std::size_t progress_index, SourceRelay* relay) {
   WorkerOutcome outcome{.record = std::move(record)};
   const auto start = std::chrono::steady_clock::now();
@@ -247,6 +249,11 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       stats = session.stats;
       relay_note = session.relay_note;
       client.shutdown();
+    }
+    // Supplied: from here until its preparation ends (prepare() ends it),
+    // the worker is reported in the worker_calibration stage.
+    if (calibration_progress != nullptr) {
+      calibration_progress->begin(progress_index);
     }
     // A runtime this worker's service will move to (pushed now, or by
     // another coordinator) restarts it once this session has ended; wait for
@@ -379,6 +386,9 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   // (supply_progress.hpp). Declared before anything that waits for the
   // workers, so it outlives every report they make.
   std::optional<WorkerSupplyProgress> supply_progress;
+  // The worker_calibration stage while supplied workers restart and are
+  // calibrated (calibration_progress.hpp), declared here for the same reason.
+  std::optional<WorkerCalibrationProgress> calibration_progress;
   const auto log = [this](const std::string& line) {
     if (!options_.quiet) {
       std::cerr << "svp-builder: " << line << "\n";
@@ -547,8 +557,14 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
           return cancellation.requested();
         }});
     supply_progress->start();
+    calibration_progress.emplace(*work.progress_sink, records.size(),
+                                 WorkerCalibrationProgress::Hooks{.cancelled = [&cancellation] {
+                                   return cancellation.requested();
+                                 }});
   }
   WorkerSupplyProgress* const progress = supply_progress ? &*supply_progress : nullptr;
+  WorkerCalibrationProgress* const calibrating =
+      calibration_progress ? &*calibration_progress : nullptr;
 
   // The workers started first pass the source along a chain, so this Mac
   // sends it once (source_relay.hpp); a replacement is sent its own copy.
@@ -573,17 +589,23 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       // waiting for a replacement closes then.
       struct NoMoreWorkersOnExit {
         WorkerSupplyProgress* progress;
+        WorkerCalibrationProgress* calibrating;
         ~NoMoreWorkersOnExit() {
-          if (progress == nullptr) {
-            return;
+          try {
+            if (progress != nullptr) {
+              progress->no_more_workers();
+            }
+          } catch (...) {
           }
           try {
-            progress->no_more_workers();
+            if (calibrating != nullptr) {
+              calibrating->no_more_workers();
+            }
           } catch (...) {
           }
         }
       };
-      const NoMoreWorkersOnExit no_more_workers{progress};
+      const NoMoreWorkersOnExit no_more_workers{progress, calibrating};
       return prepare_paired_workers(records, options_.max_workers, [&](std::size_t index) {
         // A replacement scheduled as the build was cancelled is not
         // connected or supplied. True only stops the fill: the worker is
@@ -605,17 +627,24 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
         // returns; one whose supply ended is not counted twice. Progress
         // never fails a worker.
         const SupplyEndedOnExit supply_ended(progress, index);
+        // Likewise its calibration, once begun; a worker that ends ready is
+        // ended as such below.
+        const CalibrationEndedOnExit calibration_ended(calibrating, index);
         // Whatever prepare_worker throws leaves this worker not used, never
         // an empty entry (worker_cap.hpp).
         prepared[index] = outcome_or_problem<WorkerOutcome>(
             [&] {
               return prepare_worker(records[index], *supplies, setup, dispatched,
                                     tracking ? &*tracking : nullptr, audio, clip, store,
-                                    cancellation, *release_, progress, index, &relay);
+                                    cancellation, *release_, progress, calibrating, index,
+                                    &relay);
             },
             [&](const std::string& why) {
               return WorkerOutcome{.record = records[index], .problem = why};
             });
+        if (calibrating != nullptr) {
+          calibrating->end(index, prepared[index]->ready);
+        }
         // A cancelled build starts no more workers.
         return prepared[index]->ready || cancellation.requested();
       }, [&relay](std::size_t index) {
@@ -628,6 +657,9 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     // No worker will report: the stage cannot finish on its own.
     if (progress != nullptr) {
       progress->abandon("could not start preparing the workers");
+    }
+    if (calibrating != nullptr) {
+      calibrating->abandon("could not start preparing the workers");
     }
     throw;
   }

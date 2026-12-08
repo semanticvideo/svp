@@ -193,6 +193,7 @@ if(APPLE)
     src/workers/ssh_session.cpp
     src/workers/source_relay.cpp
     src/workers/supply_progress.cpp
+    src/workers/calibration_progress.cpp
     src/workers/worker_commands.cpp
     src/workers/worker_install.cpp
     src/workers/worker_model_view.cpp
@@ -758,6 +759,19 @@ if(BUILD_TESTING)
       PRIVATE svp::builder svp::exec svp::exec_worker svp::exec_remote)
     add_test(NAME svp-builder-supply-progress-tests
              COMMAND svp-builder-supply-progress-tests)
+
+    # The worker_calibration progress stage (workers/calibration_progress.hpp).
+    add_executable(svp-builder-calibration-progress-tests
+      tests/calibration_progress_tests.cpp
+      src/workers/calibration_progress.cpp
+    )
+    target_include_directories(svp-builder-calibration-progress-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-calibration-progress-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-calibration-progress-tests PRIVATE svp::builder)
+    add_test(NAME svp-builder-calibration-progress-tests
+             COMMAND svp-builder-calibration-progress-tests)
 
     # The source relay (workers/source_relay.hpp): members supplying their
     # workers on their own threads, against worker sessions in this process.
