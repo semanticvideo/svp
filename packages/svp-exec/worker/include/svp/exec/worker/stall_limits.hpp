@@ -5,13 +5,15 @@
 // reading or sending, such as a hung process, which TCP keepalive
 // (transport_policy.hpp) does not detect because the Mac still answers.
 //
-// The coordinator times only waits for a worker to take or send the next
-// piece of a copy: a frame written, an answer read. A worker's own work on
-// what it already received (verifying and storing a finished blob,
-// installing a runtime or model bundle) grows with the data, so the
-// coordinator's waits for it are not timed (coordinator_session.hpp): the
-// coordinator leaves a worker out of the build only when it stopped taking
-// part in the copy itself.
+// The coordinator times every wait for a worker of protocol 1.4 or later: a
+// frame written, an answer read. A worker's own work on what it received
+// (verifying and storing a finished blob, installing a runtime or model
+// bundle) grows with the data, so such a worker reports WORKING every
+// kProgressReportInterval while it works (transfer_messages.hpp), from a
+// thread of its own, and the coordinator times each wait between two
+// reports: a worker that freezes during that work stops reporting and is
+// cut off. For an older worker, which does not report, the coordinator's
+// waits for that work stay untimed (coordinator_session.hpp).
 //
 // A relay hop times every wait, also the next worker finishing a blob: the
 // sender has just verified and stored the same blob itself, so it waits only
@@ -48,5 +50,13 @@ inline constexpr std::chrono::milliseconds kRelayStallLimit =
 // window, a handshake, and the next worker's answer within the relay's
 // limit), always arrives within it.
 inline constexpr std::chrono::milliseconds kSupplyStallLimit = 2 * kRelayStallLimit;
+
+// How often a worker reports to a coordinator that waits on it: RELAY_WAIT
+// progress while its relay receives (relay_messages.hpp), WORKING while it
+// works on a put (transfer_messages.hpp). Often enough for a coordinator's
+// supply progress, which reports at most twice a second, to move smoothly,
+// and far inside kSupplyStallLimit, so a worker that reports is never taken
+// for a stalled one; one small frame each time.
+inline constexpr std::chrono::milliseconds kProgressReportInterval{500};
 
 }  // namespace svp::exec::worker

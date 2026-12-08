@@ -62,6 +62,8 @@ std::string_view message_type_name(MessageType type) noexcept {
       return "RELAY_OPEN";
     case MessageType::relay_done:
       return "RELAY_DONE";
+    case MessageType::working:
+      return "WORKING";
   }
   return "UNKNOWN";
 }

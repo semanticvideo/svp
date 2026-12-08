@@ -7,8 +7,10 @@
 #include "svp/exec/worker/blob_receiver.hpp"
 #include "svp/exec/worker/fleet_member_messages.hpp"
 #include "svp/exec/worker/relay_messages.hpp"
+#include "svp/exec/worker/stall_limits.hpp"
 #include "svp/exec/worker/stay_awake.hpp"
 #include "svp/exec/worker/transfer_messages.hpp"
+#include "svp/exec/worker/work_reports.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 
 #include <dispatch/dispatch.h>
@@ -99,6 +101,9 @@ class AgentSession {
     if (refusal) {
       return AgentSessionEnd::refused;
     }
+    if (speaks_work_reports(hello_.protocol)) {
+      work_reports_.emplace(output_, kProgressReportInterval);
+    }
 
     while (true) {
       std::optional<Frame> frame;
@@ -180,6 +185,7 @@ class AgentSession {
       }
       case MessageType::runtime_put: {
         const RuntimePut put = runtime_put_from_frame(frame);
+        const WorkReports::Scope working(work_reports());
         core_.runtimes().install_from_cas(put.runtime_id, put.manifest, put.components, cas_);
         if (core_.options().runtime_installed) {
           core_.options().runtime_installed();
@@ -217,6 +223,13 @@ class AgentSession {
       case MessageType::blob_put: {
         const BlobPut put = blob_put_from_frame(frame);
         if (const auto* chunk = std::get_if<BlobChunk>(&put)) {
+          // The coordinator waits on the chunk that completes a blob: the
+          // blob is verified, stored, and passed on before the next frame
+          // is read. Before it, the coordinator is still sending and reads
+          // no report.
+          const bool completes_blob =
+              chunk->offset + frame.payloads.front().size() >= chunk->blob.bytes;
+          const WorkReports::Scope working(completes_blob ? work_reports() : nullptr);
           // A session whose ticket no relay connection claimed is sent the
           // blobs by the coordinator instead, and feeds its ticket's
           // forward itself.
@@ -239,6 +252,7 @@ class AgentSession {
           }
         } else {
           const ModelBundlePut& bundle = std::get<ModelBundlePut>(put);
+          const WorkReports::Scope working(work_reports());
           core_.models().install_from_cas(bundle.lock, bundle.manifest, cas_);
         }
         return;
@@ -574,6 +588,9 @@ class AgentSession {
     return lost_;
   }
 
+  // This session's WORKING reports; null for a coordinator older than 1.4.
+  WorkReports* work_reports() { return work_reports_ ? &*work_reports_ : nullptr; }
+
   void send_error(std::string_view code, std::string_view message) {
     try {
       output_.write(error_frame(code, message));
@@ -596,6 +613,7 @@ class AgentSession {
   // The forward this session's own BLOB_PUT chunks feed (RELAY_FORWARD
   // without RELAY_ACCEPT); reset once it finished.
   std::shared_ptr<RelayForward> forward_;
+  std::optional<WorkReports> work_reports_;
   // The blobs this session declared (pin()) or is sending (hold());
   // released in finish().
   std::optional<CasPinSet> pins_;
