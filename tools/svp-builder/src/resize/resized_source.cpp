@@ -5,9 +5,9 @@
 #include "resize/cancellable_command.hpp"
 #include "resize/resize_check.hpp"
 #include "resize/resize_encoder.hpp"
-#include "staging_cleanup.hpp"
 
 #include "svp/builder/build_pipeline.hpp"
+#include "svp/exec/exit_cleanup.hpp"
 #include "svp/media/media_ingest_plan.hpp"
 
 #include <chrono>
@@ -33,12 +33,12 @@ class ScratchDirectory {
                                std::filesystem::temp_directory_path().string());
     }
     path_ = pattern;
-    staging_cleanup_internal::register_auto_staging(path_);
+    svp::exec::register_exit_cleanup(path_);
   }
   ~ScratchDirectory() {
     std::error_code ignored;
     std::filesystem::remove_all(path_, ignored);
-    staging_cleanup_internal::unregister_auto_staging(path_);
+    svp::exec::unregister_exit_cleanup(path_);
   }
   ScratchDirectory(const ScratchDirectory&) = delete;
   ScratchDirectory& operator=(const ScratchDirectory&) = delete;

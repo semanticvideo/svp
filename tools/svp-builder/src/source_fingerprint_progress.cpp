@@ -11,34 +11,33 @@ constexpr const char* kBytesUnit = "bytes";
 }  // namespace
 
 SourceFingerprintProgress::SourceFingerprintProgress(BuildProgressSink* sink,
-                                                     std::uint64_t total_bytes, Hooks hooks)
-    : hooks_(std::move(hooks)),
-      stage_(sink, ProgressStageId::source_fingerprint, hooks_.cancelled),
+                                                     std::uint64_t total_bytes,
+                                                     const svp::exec::CancellationToken* cancellation,
+                                                     std::function<Clock::time_point()> clock)
+    : clock_(std::move(clock)),
+      stage_(sink, ProgressStageId::source_fingerprint, cancellation),
       total_(total_bytes) {}
 
 void SourceFingerprintProgress::start() {
-  const std::lock_guard<std::mutex> lock(mutex_);
   if (stage_.is_open()) {
     return;
   }
   stage_.open();
-  emit_progress_locked(now_locked());
+  emit_progress(read_clock());
 }
 
 void SourceFingerprintProgress::hashed(std::uint64_t bytes) {
-  const std::lock_guard<std::mutex> lock(mutex_);
   current_ += bytes;
   total_ = std::max(total_, current_);
-  const Clock::time_point now = now_locked();
+  const Clock::time_point now = read_clock();
   if (now - last_emitted_at_ >= kSourceFingerprintProgressInterval) {
-    emit_progress_locked(now);
+    emit_progress(now);
   }
 }
 
 void SourceFingerprintProgress::complete() {
-  const std::lock_guard<std::mutex> lock(mutex_);
   if (current_ != last_emitted_) {
-    emit_progress_locked(now_locked());
+    emit_progress(read_clock());
   }
   stage_.complete();
 }
@@ -47,18 +46,18 @@ void SourceFingerprintProgress::fail(const std::string& why) {
   stage_.fail(why);
 }
 
-void SourceFingerprintProgress::emit_progress_locked(Clock::time_point now) {
+void SourceFingerprintProgress::emit_progress(Clock::time_point now) {
   stage_.progress(current_, total_, kBytesUnit);
   last_emitted_ = current_;
   last_emitted_at_ = now;
 }
 
-SourceFingerprintProgress::Clock::time_point SourceFingerprintProgress::now_locked() {
-  if (!hooks_.now) {
+SourceFingerprintProgress::Clock::time_point SourceFingerprintProgress::read_clock() {
+  if (!clock_) {
     return Clock::now();
   }
   try {
-    return hooks_.now();
+    return clock_();
   } catch (...) {
     return last_emitted_at_;
   }

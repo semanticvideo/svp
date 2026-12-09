@@ -4,7 +4,8 @@
 #include "resize/piece_plan.hpp"
 #include "resize/resize_check.hpp"
 #include "resize/source_packets.hpp"
-#include "staging_cleanup.hpp"
+
+#include "svp/exec/exit_cleanup.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -37,12 +38,12 @@ class PiecesDirectory {
       throw std::runtime_error("cannot create a directory beside " + output.string());
     }
     path_ = pattern;
-    staging_cleanup_internal::register_auto_staging(path_);
+    svp::exec::register_exit_cleanup(path_);
   }
   ~PiecesDirectory() {
     std::error_code ignored;
     std::filesystem::remove_all(path_, ignored);
-    staging_cleanup_internal::unregister_auto_staging(path_);
+    svp::exec::unregister_exit_cleanup(path_);
   }
   PiecesDirectory(const PiecesDirectory&) = delete;
   PiecesDirectory& operator=(const PiecesDirectory&) = delete;

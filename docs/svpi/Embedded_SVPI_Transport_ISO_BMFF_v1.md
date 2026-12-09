@@ -220,7 +220,12 @@ under the process umask, the same as `.svp` and `.svpi` outputs.
 in `<output>-journal/` from its start until the output is written, and builds
 the SVPI it embeds, with that SVPI build's own journal, in
 `<output>-embedding/`, so an interrupted build resumes with `--resume`; both
-are removed once the output is written and validated. Before any analysis,
+are removed once the output is written and validated. If the inner SVPI
+build already completed, `--resume` runs only the embedding and rechecks the
+SVPI's media binding against the source. The outer journal stores no original
+build options, so this path skips the build-option comparison performed when
+resuming the inner SVPI build. A build refuses an existing embedding work
+path unless a matching journal establishes ownership. Before any analysis,
 it refuses with exit status 2 a source container that cannot carry an
 embedding or an output suffix of another container family.
 

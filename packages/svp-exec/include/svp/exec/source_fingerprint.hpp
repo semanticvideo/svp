@@ -14,15 +14,11 @@ namespace svp::exec {
 using SourceHashedBytes = std::function<void(std::uint64_t bytes)>;
 
 // Streams `path` through BLAKE3 and records its size and modification time.
-// Throws JournalError(io_error) when the file cannot be read.
-[[nodiscard]] SourceFingerprintRecord fingerprint_source(std::string source_id,
-                                                         const std::filesystem::path& path);
-
-// As above, telling `on_hashed` (when set) each run of bytes as it is
-// hashed, so a caller can report how far a long hash has come. What
-// `on_hashed` throws ends the hash and reaches the caller.
+// Throws JournalError(io_error) when the file cannot be read. When set,
+// `on_hashed` is called after each run of bytes. Exceptions from the
+// observer end the hash and reach the caller.
 [[nodiscard]] SourceFingerprintRecord fingerprint_source(std::string source_id,
                                                          const std::filesystem::path& path,
-                                                         const SourceHashedBytes& on_hashed);
+                                                         const SourceHashedBytes& on_hashed = {});
 
 }  // namespace svp::exec

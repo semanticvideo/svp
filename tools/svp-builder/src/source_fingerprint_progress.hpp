@@ -13,7 +13,6 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <mutex>
 #include <string>
 
 namespace svp::builder {
@@ -35,21 +34,15 @@ inline constexpr std::chrono::milliseconds kSourceFingerprintProgressInterval{50
 //     was cancelled;
 //   - fail(why): stage_failed;
 //   - the destructor fails a stage still open (the hash threw).
-// Thread-safe. Nothing here passes on what the sink or a hook throws, so
-// reporting never fails the hash.
+// Use each scope from one thread. Exceptions from the sink or clock are ignored.
 class SourceFingerprintProgress {
  public:
   using Clock = std::chrono::steady_clock;
 
-  struct Hooks {
-    // Whether the build was cancelled; when it was, the stage fails.
-    std::function<bool()> cancelled;
-    // Clock::now when unset.
-    std::function<Clock::time_point()> now;
-  };
-
+  // Uses Clock::now when no clock is supplied.
   SourceFingerprintProgress(BuildProgressSink* sink, std::uint64_t total_bytes,
-                            Hooks hooks = {});
+                            const svp::exec::CancellationToken* cancellation = nullptr,
+                            std::function<Clock::time_point()> clock = {});
 
   void start();
   void hashed(std::uint64_t bytes);
@@ -57,12 +50,11 @@ class SourceFingerprintProgress {
   void fail(const std::string& why);
 
  private:
-  void emit_progress_locked(Clock::time_point now);
-  [[nodiscard]] Clock::time_point now_locked();
+  void emit_progress(Clock::time_point now);
+  [[nodiscard]] Clock::time_point read_clock();
 
-  Hooks hooks_;
+  std::function<Clock::time_point()> clock_;
   ProgressStageScope stage_;
-  std::mutex mutex_;
   std::uint64_t total_;
   std::uint64_t current_ = 0;
   std::uint64_t last_emitted_ = 0;

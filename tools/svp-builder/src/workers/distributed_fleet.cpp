@@ -399,13 +399,12 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   const svp::exec::CancellationToken never_cancelled;
   const svp::exec::CancellationToken& cancellation =
       work.cancellation != nullptr ? *work.cancellation : never_cancelled;
-  const auto build_cancelled = [&cancellation] { return cancellation.requested(); };
   // The worker_preparation stage from here until the workers' supply starts
   // (or the build goes on without workers): this Mac's runtime, pairing the
   // fleet's joinable workers, and the model bundles the workers are sent.
   // It fails if preparing ends any other way.
   ProgressStageScope preparation(work.progress_sink.get(), ProgressStageId::worker_preparation,
-                                 build_cancelled);
+                                 &cancellation);
   preparation.open();
   // From now until the build ends this Mac is coordinating (M6).
   const std::shared_ptr<LocalTaskLoad> local_load = std::make_shared<RecordedLocalLoad>();
@@ -533,9 +532,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     }
   }
   audio.clip = std::make_shared<CalibrationClipFile>(
-      work.ffmpeg_path, [](const std::filesystem::path& ffmpeg, const std::filesystem::path& dir) {
-        return calibration::write_speech_calibration_clip(ffmpeg, dir);
-      });
+      work.ffmpeg_path, calibration::write_speech_calibration_clip);
   const CalibrationStore store;
   const std::string runtime_id = svp::exec::blake3_prefixed(supplies->runtime.runtime_id);
 
@@ -557,10 +554,10 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   // nothing. It closes when the measurement ends, failed when it throws or
   // the build was cancelled. Returns what `ensure` returns and rethrows what
   // it throws.
-  const auto calibrating_this_mac = [&work, &build_cancelled](std::string_view type,
+  const auto calibrating_this_mac = [&work, &cancellation](std::string_view type,
                                                                const auto& ensure) {
     ProgressStageScope stage(work.progress_sink.get(), ProgressStageId::coordinator_calibration,
-                             build_cancelled);
+                             &cancellation);
     const std::string name(type);
     try {
       auto outcome = ensure(std::function<void()>([&stage, &name] { stage.open(name); }));

@@ -9,9 +9,8 @@ This recording was made for SVP's capacity calibration and is included with
 permission. It is licensed under the Apache License 2.0, like the rest of
 SVP's implementation (`LICENSES.md`).
 
-It is one speaker reading the passage in `kSpeechCalibrationPassage`
-(`tools/svp-builder/src/calibration/speech_calibration_clip.hpp`) at an even
-pace, about 30 seconds long. It was converted with FFmpeg to SVP's analysis
+One speaker reads the transcript below at an even pace, about 30 seconds long.
+It was converted with FFmpeg to SVP's analysis
 audio format: 16 kHz mono PCM16 (s16le) WAV, written bitexact with no
 metadata.
 
@@ -22,3 +21,11 @@ workers; a runtime sent from an install without a bundle holds only the
 tools. svp-builder copies it for each calibration.
 When the file is missing, the audio calibration fails and names the path
 it searched; no other clip stands in for it.
+
+## Transcript
+
+This recording measures how quickly a computer can turn speech into text.
+It reads a short passage at an even pace, with ordinary words and a few numbers, such as twelve, forty seven, and three hundred.
+Each sentence is long enough to give the recognizer real work, and the pauses between them are short.
+The same words are read every time, so every machine hears exactly the same sound.
+When the passage ends, the measurement is complete, and the result decides how much work each machine is given.

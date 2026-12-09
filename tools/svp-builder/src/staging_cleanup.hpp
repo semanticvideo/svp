@@ -24,14 +24,6 @@ inline void remove_staging_path(const std::filesystem::path& path) noexcept {
   }
 }
 
-inline void register_auto_staging(const std::filesystem::path& path) {
-  svp::exec::register_exit_cleanup(path);
-}
-
-inline void unregister_auto_staging(const std::filesystem::path& path) {
-  svp::exec::unregister_exit_cleanup(path);
-}
-
 inline void cleanup_registered_auto_staging() noexcept {
   try {
     for (const auto& [path, error] : svp::exec::remove_registered_exit_cleanup()) {
@@ -50,7 +42,7 @@ class StagingCleanupGuard {
   StagingCleanupGuard(const std::filesystem::path& path, bool user_supplied)
       : path_(path), user_supplied_(user_supplied) {
     if (!user_supplied_) {
-      staging_cleanup_internal::register_auto_staging(path_);
+      svp::exec::register_exit_cleanup(path_);
     }
   }
 
@@ -70,7 +62,7 @@ class StagingCleanupGuard {
 
   void release() {
     if (!user_supplied_) {
-      staging_cleanup_internal::unregister_auto_staging(path_);
+      svp::exec::unregister_exit_cleanup(path_);
     }
     cleaned_up_ = true;
   }
@@ -80,7 +72,7 @@ class StagingCleanupGuard {
     if (cleaned_up_) return;
     cleaned_up_ = true;
     if (user_supplied_) return;
-    staging_cleanup_internal::unregister_auto_staging(path_);
+    svp::exec::unregister_exit_cleanup(path_);
     staging_cleanup_internal::remove_staging_path(path_);
   }
 
