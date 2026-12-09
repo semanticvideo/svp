@@ -45,14 +45,19 @@ std::string describe_route(const RouteCandidate& route) {
   if (!route.static_peer) {
     return route.interface_name + " (" + std::string(route_medium_name(route.medium)) + ")";
   }
+  return route_address(route) + " (static)";
+}
+
+std::string route_address(const RouteCandidate& route) {
   // address is "<host> port <port>" (numeric_text).
-  const std::size_t split = route.address.find(" port ");
+  constexpr std::string_view kPortSeparator = " port ";
+  const std::size_t split = route.address.find(kPortSeparator);
   if (split == std::string::npos) {
-    return route.address + " (static)";
+    return route.address;
   }
   const std::string host = route.address.substr(0, split);
   return (host.find(':') == std::string::npos ? host : "[" + host + "]") + ":" +
-         route.address.substr(split + 6) + " (static)";
+         route.address.substr(split + kPortSeparator.size());
 }
 
 void validate_route_policy(const RoutePolicy& policy) {
