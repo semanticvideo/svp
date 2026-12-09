@@ -64,6 +64,7 @@ enum class ProgressStageId {
   // (named in the message); opened only while it measures, never when a
   // stored measurement still holds (workers/distributed_fleet.cpp).
   coordinator_calibration,
+  model_cache_preflight,
 };
 
 std::string_view progress_stage_id(ProgressStageId stage);

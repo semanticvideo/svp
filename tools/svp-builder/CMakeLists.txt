@@ -12,7 +12,6 @@ add_library(svp-builder-lib
   src/build_progress_catalog.cpp
   src/build_outputs.cpp
   src/build_participation.cpp
-  src/build_participation_sink.cpp
   src/build_run_report_json.cpp
   src/build_run_report_recorder.cpp
   src/build_stage_metadata.cpp

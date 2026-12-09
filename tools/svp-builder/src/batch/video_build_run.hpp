@@ -42,6 +42,7 @@ struct VideoBuildRunOptions {
   bool use_parameter_thread_plan = false;
   std::shared_ptr<DistributedExecution> distributed;
   std::shared_ptr<BuildProgressSink> progress_sink;
+  std::shared_ptr<BuildParticipation> participation;
   bool quiet = false;
   bool verbose = false;
 };

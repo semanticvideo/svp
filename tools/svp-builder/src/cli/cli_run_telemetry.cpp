@@ -1,6 +1,5 @@
 #include "cli_run_telemetry.hpp"
 
-#include "svp/builder/build_participation_sink.hpp"
 #include "svp/builder/build_pipeline.hpp"
 
 #include <exception>
@@ -21,13 +20,9 @@ CliRunTelemetry::CliRunTelemetry(
   if (!run_report_path_.empty()) {
     recorder_ = std::make_shared<svp::builder::BuildRunReportRecorder>();
     downstream.push_back(recorder_);
+    participation_ = std::make_shared<svp::builder::BuildParticipation>();
   }
   timeline_ = svp::builder::make_timestamped_progress_sink(std::move(downstream));
-  sink_ = timeline_;
-  if (recorder_) {
-    participation_ = std::make_shared<svp::builder::BuildParticipation>();
-    sink_ = std::make_shared<svp::builder::ParticipationCarryingSink>(timeline_, participation_);
-  }
 }
 
 CliRunTelemetry::~CliRunTelemetry() {
@@ -36,7 +31,7 @@ CliRunTelemetry::~CliRunTelemetry() {
 
 std::shared_ptr<svp::builder::BuildProgressSink>
 CliRunTelemetry::progress_sink() const {
-  return sink_;
+  return timeline_;
 }
 
 void CliRunTelemetry::record_thread_plan(

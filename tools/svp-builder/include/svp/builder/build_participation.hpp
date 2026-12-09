@@ -20,6 +20,8 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -90,17 +92,20 @@ class BuildParticipation {
   // Attempts on `executor_id` count for this worker.
   void worker_executor(std::string_view executor_id, std::string_view pairing_id);
 
-  // One scheduler attempt event; `task_type` is its task's type (ignored for
-  // executor_quarantined, which has no task). A quarantined worker that was
-  // used is cut off.
-  void observe(const svp::exec::AttemptEvent& event, std::string_view task_type);
+  // Lease IDs and executor quarantine are local to a scheduler run.
+  using SchedulerId = std::uint64_t;
+  [[nodiscard]] SchedulerId new_scheduler();
+  void scheduler_executor(SchedulerId scheduler, std::string_view executor_id);
+  void observe(SchedulerId scheduler, const svp::exec::AttemptEvent& event,
+               std::string_view task_type);
 
   // This Mac first, then the workers in the order they were considered.
+  // Outstanding leases count through the snapshot time.
   [[nodiscard]] std::vector<MacParticipation> macs() const;
 
  private:
   MacParticipation& worker_locked(std::string_view pairing_id);
-  MacParticipation& mac_of_executor_locked(std::string_view executor_id);
+  using ScopedId = std::pair<SchedulerId, std::string>;
 
   struct OpenLease {
     std::string executor_id;
@@ -112,7 +117,12 @@ class BuildParticipation {
   MacParticipation this_mac_;
   std::vector<MacParticipation> workers_;
   std::map<std::string, std::string, std::less<>> executor_pairing_;
-  std::map<std::string, OpenLease, std::less<>> open_leases_;
+  SchedulerId next_scheduler_ = 0;
+  // Under each pairing, the executors actually handed to schedulers and
+  // their quarantine reasons, if any.
+  std::map<std::string, std::map<ScopedId, std::optional<std::string>>, std::less<>>
+      scheduler_executors_;
+  std::map<ScopedId, OpenLease> open_leases_;
 };
 
 }  // namespace svp::builder

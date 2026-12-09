@@ -13,6 +13,8 @@
 
 namespace svp::builder {
 
+class BuildParticipation;
+
 struct InterlaceCreateOptions {
   std::string source_path;
   // Where capture metadata is read (BuildPipelineOptions::capture_source_path),
@@ -42,6 +44,7 @@ struct InterlaceCreateOptions {
   // error, exactly as an .svp build (BuildPipelineOptions::quiet).
   bool quiet = false;
   std::shared_ptr<BuildProgressSink> progress_sink;
+  std::shared_ptr<BuildParticipation> participation;
   // --distributed: the paired workers the package build may use
   // (distributed_execution.hpp), exactly as for an .svp build. Null builds
   // on this Mac alone.

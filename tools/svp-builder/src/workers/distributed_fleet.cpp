@@ -17,7 +17,7 @@
 #include "calibration/ocr_capacity_calibration.hpp"
 #include "progress_stage_scope.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
-#include "svp/builder/build_participation_sink.hpp"
+#include "svp/builder/build_participation.hpp"
 #include "svp/exec/remote/remote_error.hpp"
 #include "svp/exec/remote/route_policy.hpp"
 #include "svp/exec/worker/admission.hpp"
@@ -45,6 +45,8 @@ namespace {
 
 using namespace svp::exec::worker;
 namespace remote = svp::exec::remote;
+
+constexpr auto kPreparationCancelled = "the build was cancelled";
 
 struct WorkerOutcome {
   CoordinatorPairingRecord record;
@@ -259,7 +261,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       // Connecting can take the whole reconnect window; a build cancelled
       // meanwhile sends this worker nothing.
       if (cancellation.requested()) {
-        outcome.problem = "the build was cancelled";
+        outcome.problem = kPreparationCancelled;
         return outcome;
       }
       route = remote::describe_route(connection->connection.route.route);
@@ -466,8 +468,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       work.cancellation != nullptr ? *work.cancellation : never_cancelled;
   // The run report's record of the workers this build considers and what
   // each did; null when no report was asked for.
-  const std::shared_ptr<BuildParticipation> participation =
-      build_participation_of(work.progress_sink);
+  const auto& participation = work.participation;
   // Every paired worker is considered; one this Mac cannot use at all is
   // not ready for `why`.
   const auto none_ready = [&participation](const std::vector<CoordinatorPairingRecord>& all,
@@ -478,12 +479,11 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       }
     }
   };
-  // The worker_preparation stage from here until the workers' supply starts
-  // (or the build goes on without workers): this Mac's runtime, pairing the
-  // fleet's joinable workers, and the model bundles the workers are sent.
-  // It fails if preparing ends any other way.
-  ProgressStageScope preparation(work.progress_sink.get(), ProgressStageId::worker_preparation,
-                                 &cancellation);
+  // The pipeline already opened worker_preparation before split planning.
+  // Keep standalone callers able to report preparation too.
+  ProgressStageScope standalone_preparation(work.progress_sink.get(),
+                                             ProgressStageId::worker_preparation, &cancellation);
+  auto& preparation = work.preparation ? *work.preparation : standalone_preparation;
   preparation.open();
   // From now until the build ends this Mac is coordinating (M6).
   const std::shared_ptr<LocalTaskLoad> local_load = std::make_shared<RecordedLocalLoad>();
@@ -768,7 +768,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
         // A worker whose preparation never starts takes no part in the
         // source relay either.
         relay.leave(index);
-      });
+      }, &cancellation);
     });
   } catch (...) {
     // No worker will report: the stage cannot finish on its own.
@@ -993,12 +993,14 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     for (const WorkerOutcome& outcome : outcomes) {
       record_worker_outcome(*participation, outcome);
     }
-    // A pairing the fill never started: --max-workers was reached first.
+    // Cancellation also stops the fill before every pairing is tried.
+    const MacOutcome skipped = chosen.cancelled ? MacOutcome::not_ready : MacOutcome::over_cap;
+    const std::string detail = chosen.cancelled ? kPreparationCancelled
+                                               : chosen.left_out.value_or(std::string());
     for (std::size_t index = 0; index < records.size(); ++index) {
       if (std::find(chosen.prepared.begin(), chosen.prepared.end(), index) ==
           chosen.prepared.end()) {
-        participation->worker_outcome(records[index].key.pairing_id, MacOutcome::over_cap,
-                                      chosen.left_out.value_or(std::string()));
+        participation->worker_outcome(records[index].key.pairing_id, skipped, detail);
       }
     }
   }

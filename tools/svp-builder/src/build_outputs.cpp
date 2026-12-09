@@ -3,21 +3,10 @@
 #include "svp/builder/build_pipeline.hpp"
 #include "svp/builder/video_build_parameters.hpp"
 
-#include <algorithm>
 #include <set>
 #include <system_error>
 
 namespace svp::builder {
-namespace {
-
-std::filesystem::path normal_absolute(const std::filesystem::path& path) {
-  std::error_code ignored;
-  const std::filesystem::path absolute = std::filesystem::absolute(path, ignored);
-  return (absolute.empty() ? path : absolute).lexically_normal();
-}
-
-}  // namespace
-
 std::string_view build_output_role_name(BuildOutputRole role) noexcept {
   switch (role) {
     case BuildOutputRole::package:
@@ -50,16 +39,17 @@ std::vector<BuildOutput> collect_build_outputs(const std::vector<BuildOutputCand
                                                const std::vector<std::filesystem::path>& written) {
   std::set<std::filesystem::path> written_paths;
   for (const std::filesystem::path& path : written) {
-    written_paths.insert(normal_absolute(path));
+    std::error_code error;
+    const auto resolved = std::filesystem::canonical(path, error);
+    if (!error) {
+      written_paths.insert(resolved);
+    }
   }
   std::vector<BuildOutput> outputs;
   for (const BuildOutputCandidate& candidate : candidates) {
-    const std::filesystem::path path = normal_absolute(candidate.path);
-    const bool listed = std::any_of(outputs.begin(), outputs.end(),
-                                    [&path](const BuildOutput& output) { return output.path == path; });
     std::error_code error;
-    if (listed || !written_paths.contains(path) ||
-        !std::filesystem::is_regular_file(path, error)) {
+    const auto path = std::filesystem::canonical(candidate.path, error);
+    if (error || !written_paths.erase(path) || !std::filesystem::is_regular_file(path, error)) {
       continue;
     }
     const std::uintmax_t bytes = std::filesystem::file_size(path, error);

@@ -186,9 +186,11 @@ StageStates run_ocr_task(const StageTaskEnvironment& environment) {
 StageStates run_text_embeddings_task(const StageTaskEnvironment& environment) {
   StageTaskContext task(environment);
   VisionStageProgress progress(task.context());
+  const auto report = progress.callback();
+  // Model verification and loading run before the generator knows its item total.
+  report("text_embeddings", 0, 0, "");
   const svp::package::VisionTextEmbeddingStageResult embeddings =
-      svp::package::run_vision_text_embedding_stage(vision_settings(environment),
-                                                    progress.callback());
+      svp::package::run_vision_text_embedding_stage(vision_settings(environment), report);
   progress.finish();
   StageStates states;
   states[vision_state::kTextEmbeddings] =

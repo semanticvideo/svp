@@ -233,6 +233,7 @@ svp::exec::TaskResult execute(const svp::exec::TaskSpec& spec,
         .use_parameter_thread_plan = true,
         .distributed = distributed,
         .progress_sink = telemetry.progress_sink(),
+        .participation = telemetry.participation(),
         .quiet = false,
         .verbose = false});
     telemetry.record_thread_plan(run.thread_plan);

@@ -675,7 +675,9 @@ svp-builder build "$SVP_VIDEO_PATH" \
   need and verify them by BLAKE3 before use.
 - Output does not depend on how many Macs ran a build or which ones. Compare
   two outputs with `svp-validator validate --equivalent <a> <b>`.
-- `--run-report <path>` writes per-stage wall time and resource use.
+- `--run-report <path>` writes a JSON report with per-stage wall time and
+  resource use, worker participation, and the files the build wrote.
+  See the [run-report schema](tools/README.md#run-report---run-report).
 
 ### Capacity calibration
 

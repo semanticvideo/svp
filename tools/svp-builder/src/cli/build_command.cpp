@@ -1,6 +1,7 @@
 #include "cli_context.hpp"
 #include "cli_completion.hpp"
 #include "build_selected_output.hpp"
+#include "transport/embedded_output_preflight.hpp"
 #include "cli_run_telemetry.hpp"
 
 #include "svp/builder/build_outputs.hpp"
@@ -119,6 +120,16 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
     }
   };
 
+  // Check the media after any resize, before building it here or handing it off.
+  if (options.output_format == "embedded-svpi" &&
+      *parsed_stage == svp::builder::BuildStage::package_skeleton) {
+    if (const auto refusal = svp::builder::detail::embedded_output_refusal(
+            options.source_path, options.output_path)) {
+      std::cerr << "--output-format embedded-svpi: " << *refusal << "\n";
+      return telemetry.finish(2);
+    }
+  }
+
   // --coordinators (batch/video_placement.hpp): while another build on this
   // Mac coordinates a video, this one goes to the first free Mac listed, still
   // distributed, and its output and run report come back here.
@@ -225,7 +236,8 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   const std::shared_ptr<svp::builder::DistributedExecution>& distributed = *fleet;
   if (options.output_format != "svp") {
     const int build_exit_code =
-        run_selected_output_build(options, requested.source_path, progress_sink, distributed);
+        run_selected_output_build(options, requested.source_path, progress_sink,
+                                  telemetry.participation(), distributed);
     finish_resized(build_exit_code == 0);
     const int exit_code = telemetry.finish(build_exit_code);
     if (exit_code == 0) {
@@ -257,6 +269,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   pipeline_options.journal_mode =
       journal_mode_from_flags(options.resume, options.fresh);
   pipeline_options.progress_sink = progress_sink;
+  pipeline_options.participation = telemetry.participation();
   pipeline_options.runtime_tools = options.runtime_tools;
   pipeline_options.quiet = options.quiet;
   pipeline_options.verbose = options.verbose;

@@ -19,8 +19,7 @@
 // finish(); if the command unwinds by exception first, the destructor writes a
 // failed report instead.
 //
-// With a report path, progress_sink() also carries the build's participation
-// record (build_participation_sink.hpp), so the report lists this Mac and the
+// With a report path, the participation record lists this Mac and the
 // workers the build considered (`workers`); the files the build left
 // (`outputs`) are listed when the command names them (expect_outputs).
 class CliRunTelemetry {
@@ -37,6 +36,9 @@ class CliRunTelemetry {
 
   [[nodiscard]] std::shared_ptr<svp::builder::BuildProgressSink>
   progress_sink() const;
+
+  [[nodiscard]] const std::shared_ptr<svp::builder::BuildParticipation>&
+  participation() const noexcept { return participation_; }
 
   // Records the build's resolved thread plan in the run report.
   void record_thread_plan(
@@ -67,8 +69,6 @@ class CliRunTelemetry {
   std::shared_ptr<svp::builder::BuildRunReportRecorder> recorder_;
   std::shared_ptr<svp::builder::TimestampedProgressSink> timeline_;
   std::shared_ptr<svp::builder::BuildParticipation> participation_;
-  // timeline_, carrying participation_ when there is one.
-  std::shared_ptr<svp::builder::BuildProgressSink> sink_;
   std::optional<svp::models::ThreadPlanResolution> thread_plan_;
   std::optional<std::vector<svp::builder::BuildOutputCandidate>> expected_outputs_;
   bool finished_ = false;

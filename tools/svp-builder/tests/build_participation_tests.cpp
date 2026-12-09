@@ -61,6 +61,7 @@ const MacParticipation& worker(const std::vector<MacParticipation>& macs,
 void test_attempts_count_for_the_mac_whose_executor_ran_them() {
   ManualClock clock;
   BuildParticipation participation(clock.reader());
+  const auto scheduler = participation.new_scheduler();
   const std::string ocr_type = "type.a";
   const std::string window_type = "type.b";
   participation.consider_worker("w1");
@@ -70,9 +71,9 @@ void test_attempts_count_for_the_mac_whose_executor_ran_them() {
 
   const auto run = [&](const std::string& executor, const std::string& lease,
                        AttemptEventKind end, const std::string& type, std::int64_t lasts) {
-    participation.observe(attempt(AttemptEventKind::leased, executor, lease), type);
+    participation.observe(scheduler, attempt(AttemptEventKind::leased, executor, lease), type);
     *clock.now += lasts;
-    participation.observe(attempt(end, executor, lease), type);
+    participation.observe(scheduler, attempt(end, executor, lease), type);
   };
   run("remote-1", "l1", AttemptEventKind::committed, ocr_type, 20);
   run("remote-1", "l2", AttemptEventKind::committed, ocr_type, 30);
@@ -108,23 +109,57 @@ void test_attempts_count_for_the_mac_whose_executor_ran_them() {
 void test_a_quarantined_worker_is_cut_off_and_its_open_leases_end() {
   ManualClock clock;
   BuildParticipation participation(clock.reader());
+  const auto scheduler = participation.new_scheduler();
   participation.worker_executor("remote-1", "w1");
+  participation.worker_executor("remote-1-windows", "w1");
+  participation.scheduler_executor(scheduler, "remote-1");
+  participation.scheduler_executor(scheduler, "remote-1-windows");
   participation.worker_outcome("w1", MacOutcome::used, "ready");
-  participation.observe(attempt(AttemptEventKind::leased, "remote-1", "l1"), "type.a");
+  participation.observe(scheduler, attempt(AttemptEventKind::leased, "remote-1", "l1"), "type.a");
   *clock.now += 40;
   participation.observe(
-      AttemptEvent{.kind = AttemptEventKind::executor_quarantined, .executor_id = "remote-1",
-                   .detail = "lost"},
+      scheduler,
+      AttemptEvent{.kind = AttemptEventKind::executor_quarantined, .executor_id = "remote-1"},
+      {});
+  require(worker(participation.macs(), "w1").outcome == MacOutcome::used,
+          "quarantining one executor leaves a worker's other executors usable");
+  participation.observe(
+      scheduler,
+      AttemptEvent{.kind = AttemptEventKind::executor_quarantined,
+                   .executor_id = "remote-1-windows"},
       {});
   // This process's own executor is never cut off.
   participation.observe(
+      scheduler,
       AttemptEvent{.kind = AttemptEventKind::executor_quarantined, .executor_id = "local"}, {});
   const std::vector<MacParticipation> macs = participation.macs();
   const MacParticipation& w1 = worker(macs, "w1");
   require(w1.outcome == MacOutcome::cut_off, "a used worker the scheduler quarantined is cut off");
-  require(w1.outcome_detail == "lost", "with the scheduler's reason");
   require(w1.busy_ms == 40, "its abandoned lease ends when it is quarantined");
   require(macs.front().outcome == MacOutcome::used, "this Mac stays used");
+}
+
+void test_scheduler_leases_are_independent() {
+  ManualClock clock;
+  BuildParticipation participation(clock.reader());
+  const auto outer = participation.new_scheduler();
+  const auto nested = participation.new_scheduler();
+
+  const auto leased = attempt(AttemptEventKind::leased, "local", "lease_1");
+  participation.observe(outer, leased, "type.a");
+  *clock.now = 10;
+  participation.observe(nested, leased, "type.b");
+  *clock.now = 30;
+  participation.observe(nested, attempt(AttemptEventKind::committed, "local", "lease_1"),
+                        "type.b");
+  *clock.now = 40;
+  require(participation.macs().front().busy_ms == 40 + 20,
+          "nested and outer leases are timed separately, including the still-open outer lease");
+  *clock.now = 50;
+  participation.observe(outer, attempt(AttemptEventKind::committed, "local", "lease_1"),
+                        "type.a");
+  require(participation.macs().front().busy_ms == 50 + 20,
+          "a snapshot does not end or double-count an open lease");
 }
 
 void test_outcomes_order_and_transfers() {
@@ -177,8 +212,9 @@ void test_outputs_are_the_candidates_written_and_still_there() {
   const fs::path dir = fs::temp_directory_path() /
                        ("svp-build-outputs-" + std::to_string(::getpid()));
   fs::remove_all(dir);
-  fs::create_directories(dir / "sub");
-  const fs::path written = dir / "out.svpi";
+  fs::create_directories(dir / "real" / "sub");
+  fs::create_directory_symlink(dir / "real" / "sub", dir / "link");
+  const fs::path written = dir / "real" / "out.svpi";
   const fs::path resized = dir / "out.resized.mov";
   const fs::path stale = dir / "stale.svp";
   const fs::path removed = dir / "gone.mp4";
@@ -191,14 +227,14 @@ void test_outputs_are_the_candidates_written_and_still_there() {
        {.path = stale, .role = BuildOutputRole::package},
        {.path = removed, .role = BuildOutputRole::embedded},
        {.path = resized, .role = BuildOutputRole::resized_media},
-       {.path = written, .role = BuildOutputRole::svpi}},
+       {.path = dir / "link" / ".." / "out.svpi", .role = BuildOutputRole::svpi}},
       // Named however the build named it: the same file through another path.
-      {dir / "sub" / ".." / "out.svpi", removed, resized});
+      {dir / "link" / ".." / "out.svpi", removed, resized});
   require(outputs.size() == 2, "a file the build did not write, or that is gone, is no output");
-  require(outputs[0].path == written && outputs[0].bytes == 7 &&
+  require(outputs[0].path == fs::canonical(written) && outputs[0].bytes == 7 &&
               outputs[0].role == BuildOutputRole::svpi,
           "the written output, with its size and role, listed once");
-  require(outputs[1].path == resized && outputs[1].bytes == 3 &&
+  require(outputs[1].path == fs::canonical(resized) && outputs[1].bytes == 3 &&
               outputs[1].role == BuildOutputRole::resized_media,
           "the resized media left beside it");
   fs::remove_all(dir);
@@ -228,6 +264,7 @@ void test_the_primary_output_follows_the_output_format() {
 int main() {
   test_attempts_count_for_the_mac_whose_executor_ran_them();
   test_a_quarantined_worker_is_cut_off_and_its_open_leases_end();
+  test_scheduler_leases_are_independent();
   test_outcomes_order_and_transfers();
   test_outputs_are_the_candidates_written_and_still_there();
   test_the_primary_output_follows_the_output_format();
