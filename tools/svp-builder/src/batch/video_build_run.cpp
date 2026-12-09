@@ -36,6 +36,7 @@ InterlaceCreateOptions interlace_options(const VideoBuildRunOptions& options,
   create.force_single_speaker = parameters.force_single_speaker;
   create.serial_pipeline = parameters.serial_pipeline;
   create.progress_sink = options.progress_sink;
+  create.quiet = options.quiet;
   create.distributed = options.distributed;
   create.thread_plan = given_plan(options);
   return create;
@@ -108,10 +109,11 @@ VideoBuildRunResult run_video_build(const VideoBuildRunOptions& options) {
       build.output_path = options.output_path;
       build.overwrite_output = options.overwrite_output;
       const EmbeddedTransportBuildResult result = build_embedded_svpi_transport(build);
-      return VideoBuildRunResult{.success = result.success,
-                                 .error_message = result.error_message,
-                                 .cancelled = false,
-                                 .thread_plan = std::nullopt};
+      return VideoBuildRunResult{
+          .success = result.success,
+          .error_message = result.error_message,
+          .cancelled = result.pipeline_failure == BuildPipelineFailure::cancelled,
+          .thread_plan = std::nullopt};
     }
   }
   return VideoBuildRunResult{.success = false, .error_message = "unknown output format"};
