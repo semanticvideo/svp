@@ -10,6 +10,7 @@ add_library(svp-exec
   src/cancellation_token.cpp
   src/canonical_json.cpp
   src/exec_error.cpp
+  src/exit_cleanup.cpp
   src/frame_decoder.cpp
   src/frame_encoder.cpp
   src/frame_header.cpp
@@ -51,6 +52,7 @@ if(BUILD_TESTING)
     canonical_json
     records
     digests
+    exit_cleanup
     framing
     task_registry
   )
