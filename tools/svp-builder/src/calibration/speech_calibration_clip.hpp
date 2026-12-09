@@ -14,19 +14,6 @@
 
 namespace svp::builder::calibration {
 
-// What the clip says: one speaker reading this passage at an even pace.
-// About half a minute of plain English, so it spans several ASR chunks of
-// the fixed grid and stays inside one diarization window.
-inline constexpr std::string_view kSpeechCalibrationPassage =
-    "This recording measures how quickly a computer can turn speech into text. "
-    "It reads a short passage at an even pace, with ordinary words and a few numbers, "
-    "such as twelve, forty seven, and three hundred. "
-    "Each sentence is long enough to give the recognizer real work, "
-    "and the pauses between them are short. "
-    "The same words are read every time, so every machine hears exactly the same sound. "
-    "When the passage ends, the measurement is complete, "
-    "and the result decides how much work each machine is given.";
-
 // The installed layout: svp-builder in <prefix>/bin, SVP's data in
 // <prefix>/share/svp. A single-configuration build tree stages the clip at
 // the same place relative to svp-builder (cmake/SvpRuntimeResources.cmake).

@@ -2,16 +2,11 @@
 
 #include "engine/build_journal_session.hpp"
 
-#include "svp/core/version.hpp"
 #include "svp/exec/journal_error.hpp"
 #include "svp/exec/journal_layout.hpp"
 #include "svp/exec/journal_records.hpp"
 
-#include <chrono>
-#include <ctime>
-#include <iomanip>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -58,13 +53,6 @@ bool journal_directory_exists(const fs::path& root) {
       directory.string() + "; move it aside or choose a different output");
 }
 
-std::string utc_now() {
-  const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-  std::ostringstream out;
-  out << std::put_time(std::gmtime(&now), "%Y-%m-%dT%H:%M:%SZ");
-  return out.str();
-}
-
 bool records_only_the_embed_step(const svp::exec::RecoveryJournal& journal) {
   const std::vector<std::pair<std::string, std::string>> tasks = journal.recorded_tasks();
   return tasks.size() == 1 && tasks.front().first == kEmbedStepTaskId &&
@@ -94,28 +82,14 @@ EmbedStepJournal EmbedStepJournal::begin(const std::filesystem::path& output_pat
   }
 
   engine::BuildJournalSession new_journal(RecoveryJournalMode::require_new, output_path);
-  const std::string session_id = new_journal.prepare();
+  (void)new_journal.prepare();
   if (entry_type(work_directory) != fs::file_type::not_found) {
     refuse_unowned_directory(work_directory);
   }
 
-  const svp::exec::BuildSessionRecord session{
-      .id = session_id,
-      .started_utc = utc_now(),
-      .svp_version = svp::core::spec_version_label(),
-      .builder_version = svp::core::tool_version_label("svp-builder"),
-      .status = svp::exec::BuildSessionStatus::active};
-  // Outputs get their missing parent directories created (output path
-  // policy); the journal beside the output follows the same rule.
-  const std::filesystem::path parent = root.parent_path();
-  std::error_code parent_error;
-  if (!parent.empty()) {
-    std::filesystem::create_directories(parent, parent_error);
-  }
   // The SVPI build records and checks the source in its own journal; the
   // embedding checks the SVPI's media binding against the source again.
-  svp::exec::RecoveryJournal journal =
-      svp::exec::RecoveryJournal::create(output_path, session, {});
+  svp::exec::RecoveryJournal journal = new_journal.create_new({});
   journal.record_task(svp::exec::JournalTaskRecord{.task_id = std::string(kEmbedStepTaskId),
                                                    .task_type = std::string(kEmbedStepTaskType),
                                                    .cache_key = std::nullopt,

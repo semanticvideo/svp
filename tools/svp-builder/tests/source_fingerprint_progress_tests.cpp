@@ -10,8 +10,8 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -33,7 +33,6 @@ void require(bool condition, const std::string& message) {
 class RecordingSink final : public builder::BuildProgressSink {
  public:
   void emit(const builder::ProgressEvent& event) override {
-    const std::lock_guard<std::mutex> lock(mutex_);
     require(event.stage_id == ProgressStageId::source_fingerprint, "the stage");
     events.push_back(event);
   }
@@ -47,18 +46,12 @@ class RecordingSink final : public builder::BuildProgressSink {
     return result;
   }
   std::vector<builder::ProgressEvent> events;
-
- private:
-  std::mutex mutex_;
 };
 
 // A clock the test moves by hand.
 struct FakeClock {
   Clock::time_point now = Clock::time_point{} + std::chrono::hours(1);
-  SourceFingerprintProgress::Hooks hooks() {
-    return SourceFingerprintProgress::Hooks{
-        .cancelled = {}, .now = [this] { return now; }};
-  }
+  Clock::time_point operator()() const { return now; }
 };
 
 void test_progress_is_rate_bounded_and_ends_at_total() {
@@ -70,7 +63,7 @@ void test_progress_is_rate_bounded_and_ends_at_total() {
   constexpr std::uint64_t kChunkBytes = 1000;
   const auto step = builder::kSourceFingerprintProgressInterval / 10;
   {
-    SourceFingerprintProgress progress(&sink, kChunks * kChunkBytes, clock.hooks());
+    SourceFingerprintProgress progress(&sink, kChunks * kChunkBytes, nullptr, std::ref(clock));
     progress.start();
     for (std::uint64_t i = 0; i < kChunks; ++i) {
       clock.now += step;
@@ -104,7 +97,7 @@ void test_no_repeat_when_last_count_already_reported() {
   RecordingSink sink;
   FakeClock clock;
   {
-    SourceFingerprintProgress progress(&sink, 10, clock.hooks());
+    SourceFingerprintProgress progress(&sink, 10, nullptr, std::ref(clock));
     progress.start();
     clock.now += builder::kSourceFingerprintProgressInterval;
     progress.hashed(10);
@@ -118,7 +111,7 @@ void test_total_never_below_current() {
   RecordingSink sink;
   FakeClock clock;
   {
-    SourceFingerprintProgress progress(&sink, 5, clock.hooks());
+    SourceFingerprintProgress progress(&sink, 5, nullptr, std::ref(clock));
     progress.start();
     progress.hashed(8);
     progress.complete();

@@ -29,10 +29,7 @@ class CalibrationClips {
   explicit CalibrationClips(const DefaultBuildCalibration& work)
       : work_(work),
         ocr_(work.ocr.ffmpeg_path),
-        speech_(work.ocr.ffmpeg_path,
-                [](const std::filesystem::path& ffmpeg, const std::filesystem::path& directory) {
-                  return calibration::write_speech_calibration_clip(ffmpeg, directory);
-                }) {}
+        speech_(work.ocr.ffmpeg_path, calibration::write_speech_calibration_clip) {}
 
   CalibrationClipFile& ocr() { return ocr_; }
   CalibrationClipFile& speech() { return speech_; }

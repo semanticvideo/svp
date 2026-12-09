@@ -24,6 +24,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -51,6 +52,10 @@ class BuildJournalSession {
 
   // Throws RecoveryJournalBlocked.
   [[nodiscard]] std::string prepare();
+
+  // Creates and locks a new journal after prepare() in require_new or fresh mode.
+  [[nodiscard]] svp::exec::RecoveryJournal create_new(
+      std::span<const svp::exec::SourceFingerprintRecord> sources) const;
 
   // Throws RecoveryJournalBlocked; other journal failures (I/O, database)
   // propagate.

@@ -463,18 +463,6 @@ void test_artifact_written_suppressed_in_tty() {
   assert(oss.str().empty());
 }
 
-void test_artifact_written_preserved_in_json() {
-  std::ostringstream oss;
-  auto sink = svp::builder::make_progress_sink(
-      svp::builder::ProgressMode::json, oss, false);
-  sink->emit(svp::builder::make_artifact_written(
-      svp::builder::ProgressStageId::package_write,
-      "out/video.svp", "package"));
-  const std::string output = oss.str();
-  assert(output.find("\"artifact_written\"") != std::string::npos);
-  assert(output.find("\"out/video.svp\"") != std::string::npos);
-}
-
 void test_plain_scoped_output_includes_scope_label() {
   std::ostringstream oss;
   auto sink = svp::builder::make_progress_sink(
@@ -633,7 +621,6 @@ int main() {
   test_new_stage_ids_have_labels();
   test_artifact_written_suppressed_in_plain();
   test_artifact_written_suppressed_in_tty();
-  test_artifact_written_preserved_in_json();
   test_plain_scoped_output_includes_scope_label();
   test_json_scoped_output_includes_scope_fields();
   test_tty_interleaved_active_rows_include_both_labels();

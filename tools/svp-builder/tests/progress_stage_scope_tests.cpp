@@ -2,21 +2,17 @@
 // reports only while it is open, complete() completes it (or fails it when
 // the build was cancelled), fail() fails it, and leaving the scope fails a
 // stage still open. Nothing before open() or after the stage closed, nothing
-// with a null sink, and a sink or hook that throws never reaches the caller.
-// Threads closing it at once close it once.
+// with a null sink, and a sink that throws never reaches the caller.
 
 #include "progress_stage_scope.hpp"
 
 #include "svp/builder/build_progress.hpp"
 
-#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
-#include <mutex>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -39,13 +35,9 @@ void require(bool condition, const std::string& message) {
 class RecordingSink final : public builder::BuildProgressSink {
  public:
   void emit(const builder::ProgressEvent& event) override {
-    const std::lock_guard<std::mutex> lock(mutex_);
     events.push_back(event);
   }
   std::vector<builder::ProgressEvent> events;
-
- private:
-  std::mutex mutex_;
 };
 
 class ThrowingSink final : public builder::BuildProgressSink {
@@ -132,11 +124,11 @@ void test_never_opened_emits_nothing() {
 
 void test_cancelled_complete_fails() {
   RecordingSink sink;
-  bool cancelled = false;
+  svp::exec::CancellationToken cancellation;
   {
-    ProgressStageScope stage(&sink, kStage, [&cancelled] { return cancelled; });
+    ProgressStageScope stage(&sink, kStage, &cancellation);
     stage.open();
-    cancelled = true;
+    cancellation.request();
     stage.complete();
   }
   require(kinds(sink) == std::vector<ProgressEventKind>{ProgressEventKind::stage_started,
@@ -144,7 +136,7 @@ void test_cancelled_complete_fails() {
           "completing a cancelled build's stage fails it");
   sink.events.clear();
   {
-    ProgressStageScope stage(&sink, kStage, [] { return true; });
+    ProgressStageScope stage(&sink, kStage, &cancellation);
     stage.open();
   }
   require(kinds(sink) == std::vector<ProgressEventKind>{ProgressEventKind::stage_started,
@@ -152,7 +144,7 @@ void test_cancelled_complete_fails() {
           "a cancelled build's stage left open fails");
 }
 
-void test_null_sink_and_throwing_sink_and_hook() {
+void test_null_sink_and_throwing_sink() {
   {
     ProgressStageScope stage(nullptr, kStage);
     stage.open();
@@ -162,55 +154,16 @@ void test_null_sink_and_throwing_sink_and_hook() {
   }
   ThrowingSink throwing;
   {
-    ProgressStageScope stage(&throwing, kStage,
-                             []() -> bool { throw std::runtime_error("hook failed"); });
+    ProgressStageScope stage(&throwing, kStage);
     stage.open();
     stage.progress(1, 1, "items");
     stage.complete();
-    require(!stage.is_open(), "a throwing sink and hook still close the stage");
+    require(!stage.is_open(), "a throwing sink still closes the stage");
   }
   {
     ProgressStageScope stage(&throwing, kStage);
     stage.open();
   }
-}
-
-void test_threads_close_once() {
-  RecordingSink sink;
-  {
-    ProgressStageScope stage(&sink, kStage);
-    stage.open();
-    std::atomic<bool> go{false};
-    std::vector<std::thread> threads;
-    for (int i = 0; i < 8; ++i) {
-      threads.emplace_back([&stage, &go, i] {
-        while (!go.load()) {
-        }
-        stage.progress(static_cast<std::uint64_t>(i), 8, "items");
-        if (i % 2 == 0) {
-          stage.complete();
-        } else {
-          stage.fail("thread");
-        }
-      });
-    }
-    go = true;
-    for (std::thread& thread : threads) {
-      thread.join();
-    }
-  }
-  std::size_t closes = 0;
-  bool closed = false;
-  for (const builder::ProgressEvent& event : sink.events) {
-    const bool closing = event.kind == ProgressEventKind::stage_completed ||
-                         event.kind == ProgressEventKind::stage_failed;
-    require(!closed || !closing, "nothing closes the stage twice");
-    require(!closed || event.kind != ProgressEventKind::stage_progress,
-            "no progress after the stage closed");
-    closes += closing ? 1 : 0;
-    closed = closed || closing;
-  }
-  require(closes == 1, "threads closing at once close the stage once");
 }
 
 }  // namespace
@@ -221,8 +174,7 @@ int main() {
   test_left_open_fails();
   test_never_opened_emits_nothing();
   test_cancelled_complete_fails();
-  test_null_sink_and_throwing_sink_and_hook();
-  test_threads_close_once();
+  test_null_sink_and_throwing_sink();
   std::cout << "progress_stage_scope_tests: all passed\n";
   return 0;
 }

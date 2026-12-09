@@ -105,24 +105,29 @@ std::vector<std::string> BuildJournalSession::recorded_task_ids() const {
   return ids;
 }
 
+svp::exec::RecoveryJournal BuildJournalSession::create_new(
+    std::span<const svp::exec::SourceFingerprintRecord> sources) const {
+  const svp::exec::BuildSessionRecord session{
+      .id = session_id_,
+      .started_utc = utc_now(),
+      .svp_version = svp::core::spec_version_label(),
+      .builder_version = svp::core::tool_version_label("svp-builder"),
+      .status = svp::exec::BuildSessionStatus::active};
+  // Outputs get their missing parent directories created (output path
+  // policy); the journal beside the output follows the same rule.
+  std::error_code parent_error;
+  if (!journal_root_.parent_path().empty()) {
+    fs::create_directories(journal_root_.parent_path(), parent_error);
+  }
+  return svp::exec::RecoveryJournal::create(journal_output_path_, session, sources);
+}
+
 StartedJournal BuildJournalSession::start(const svp::exec::TaskGraph& graph,
                                           const svp::exec::SourceFingerprintRecord& source) {
   const std::array<svp::exec::SourceFingerprintRecord, 1> sources{source};
   if (mode_ != RecoveryJournalMode::resume) {
-    const svp::exec::BuildSessionRecord session{
-        .id = session_id_,
-        .started_utc = utc_now(),
-        .svp_version = svp::core::spec_version_label(),
-        .builder_version = svp::core::tool_version_label("svp-builder"),
-        .status = svp::exec::BuildSessionStatus::active};
-    // Outputs get their missing parent directories created (output path
-    // policy); the journal beside the output follows the same rule.
-    std::error_code parent_error;
-    if (!journal_root_.parent_path().empty()) {
-      fs::create_directories(journal_root_.parent_path(), parent_error);
-    }
     StartedJournal started{
-        .journal = svp::exec::RecoveryJournal::create(journal_output_path_, session, sources),
+        .journal = create_new(sources),
         .committed = {},
         .resume_report = std::nullopt};
     svp::exec::record_task_graph(started.journal, graph);

@@ -28,32 +28,29 @@
 #include "svp/exec/journal_records.hpp"
 #include "svp/exec/recovery_journal.hpp"
 
+#include "builder_command_test_support.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "pipeline_input_fixture.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <array>
-#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #include <unistd.h>
-
-extern char** environ;
 
 namespace {
 
 namespace fs = std::filesystem;
+
+using svp::builder::test::CommandResult;
+using svp::builder::test::read_file;
 
 // Exit status of a command line the builder refuses before doing any work.
 constexpr int kUsageExitCode = 2;
@@ -73,11 +70,6 @@ fs::path make_root() {
   return root;
 }
 
-std::string read_file(const fs::path& path) {
-  std::ifstream input(path, std::ios::binary);
-  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
 // An ISO BMFF file holding only an `ftyp` box whose major and compatible
 // brand is `isom`, the brand of the plain MP4 family.
 fs::path write_iso_bmff_mp4(const fs::path& path) {
@@ -89,41 +81,9 @@ fs::path write_iso_bmff_mp4(const fs::path& path) {
   return path;
 }
 
-struct CommandResult {
-  int exit_code = -1;
-  std::string out;
-  std::string err;
-};
-
 CommandResult run_builder(const fs::path& builder, const std::vector<std::string>& args,
                           const fs::path& capture_dir) {
-  fs::create_directories(capture_dir);
-  const fs::path out_path = capture_dir / "stdout.txt";
-  const fs::path err_path = capture_dir / "stderr.txt";
-  std::vector<std::string> storage{builder.string()};
-  storage.insert(storage.end(), args.begin(), args.end());
-  std::vector<char*> argv;
-  for (auto& arg : storage) argv.push_back(arg.data());
-  argv.push_back(nullptr);
-
-  posix_spawn_file_actions_t actions;
-  posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, out_path.c_str(),
-                                   O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, err_path.c_str(),
-                                   O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  pid_t pid = 0;
-  const int spawn_error =
-      posix_spawn(&pid, builder.c_str(), &actions, nullptr, argv.data(), environ);
-  posix_spawn_file_actions_destroy(&actions);
-  require(spawn_error == 0, "spawn the builder");
-  int status = 0;
-  while (::waitpid(pid, &status, 0) < 0) {
-    require(errno == EINTR, "wait for the builder");
-  }
-  return CommandResult{.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1,
-                       .out = read_file(out_path),
-                       .err = read_file(err_path)};
+  return svp::builder::test::run_builder(builder, args, capture_dir, require);
 }
 
 void report_and_fail(const std::string& what, const CommandResult& result) {

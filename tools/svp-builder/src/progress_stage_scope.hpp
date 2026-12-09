@@ -6,10 +6,9 @@
 // once, and it never stays open: leaving the scope fails a stage still open.
 
 #include "svp/builder/build_progress.hpp"
+#include "svp/exec/cancellation_token.hpp"
 
 #include <cstdint>
-#include <functional>
-#include <mutex>
 #include <string>
 
 namespace svp::builder {
@@ -18,19 +17,18 @@ namespace svp::builder {
 //   - open(message): stage_started, the first time only;
 //   - progress(current, total, unit): stage_progress while open;
 //   - complete(message): stage_completed while open, or stage_failed when
-//     the `cancelled` hook says the build was cancelled;
+//     the cancellation token is requested;
 //   - fail(why): stage_failed while open;
 //   - the destructor: stage_failed for a stage still open (the work threw,
 //     or returned without closing it), naming cancellation when the build
 //     was cancelled.
 // Nothing is emitted before open() or after the stage has closed, and a
-// null `sink` emits nothing at all. Thread-safe: each event is emitted under
-// one lock, so they reach `sink` in order. Nothing here passes on what the
-// sink or the hook throws.
+// null `sink` emits nothing at all. Use each scope from one thread.
+// Exceptions from the sink are ignored.
 class ProgressStageScope {
  public:
   ProgressStageScope(BuildProgressSink* sink, ProgressStageId stage,
-                     std::function<bool()> cancelled = {});
+                     const svp::exec::CancellationToken* cancellation = nullptr);
   ~ProgressStageScope();
   ProgressStageScope(const ProgressStageScope&) = delete;
   ProgressStageScope& operator=(const ProgressStageScope&) = delete;
@@ -42,14 +40,13 @@ class ProgressStageScope {
   [[nodiscard]] bool is_open() const;
 
  private:
-  void emit_locked(const ProgressEvent& event);
-  void close_locked(const ProgressEvent& last);
-  [[nodiscard]] bool cancelled_locked();
+  void emit(const ProgressEvent& event);
+  void close(const ProgressEvent& last);
+  [[nodiscard]] bool cancelled() const noexcept;
 
   BuildProgressSink* sink_;
   ProgressStageId stage_;
-  std::function<bool()> cancelled_;
-  mutable std::mutex mutex_;
+  const svp::exec::CancellationToken* cancellation_;
   bool opened_ = false;
   bool closed_ = false;
 };

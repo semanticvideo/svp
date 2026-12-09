@@ -93,9 +93,7 @@ svp::exec::SourceFingerprintRecord fingerprint_build_source(
   if (std::filesystem::is_regular_file(source_path, error)) {
     const std::uintmax_t size = std::filesystem::file_size(source_path, error);
     SourceFingerprintProgress progress(
-        &sink, error ? 0 : static_cast<std::uint64_t>(size),
-        SourceFingerprintProgress::Hooks{
-            .cancelled = [&cancellation] { return cancellation.requested(); }, .now = {}});
+        &sink, error ? 0 : static_cast<std::uint64_t>(size), &cancellation);
     progress.start();
     try {
       svp::exec::SourceFingerprintRecord record = svp::exec::fingerprint_source(
