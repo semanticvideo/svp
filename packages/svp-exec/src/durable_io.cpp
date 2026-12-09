@@ -60,7 +60,7 @@ std::error_code open_fd(const std::filesystem::path& path, int flags, UniqueFd& 
 // Streams `input` into BLAKE3 and, when `output` is a valid fd, copies it.
 // `on_hashed`, when set, is told each chunk's size once it is hashed.
 std::error_code stream_fd(int input, int output, FileDigest& digest,
-                          const HashedBytesObserver& on_hashed = {}) {
+                          const SourceHashedBytes& on_hashed = {}) {
   std::vector<std::byte> buffer(kFileStreamChunkBytes);
   Blake3Stream hasher;
   std::uint64_t total = 0;
@@ -145,7 +145,7 @@ std::error_code sync_directory(const std::filesystem::path& directory) noexcept 
 }
 
 std::error_code hash_file(const std::filesystem::path& path, FileDigest& out,
-                          const HashedBytesObserver& on_hashed) {
+                          const SourceHashedBytes& on_hashed) {
   UniqueFd fd;
   if (const auto error = open_fd(path, O_RDONLY, fd)) {
     return error;

@@ -28,11 +28,6 @@ std::optional<std::int64_t> mtime_ns(const std::filesystem::path& path) {
 }  // namespace
 
 SourceFingerprintRecord fingerprint_source(std::string source_id,
-                                           const std::filesystem::path& path) {
-  return fingerprint_source(std::move(source_id), path, {});
-}
-
-SourceFingerprintRecord fingerprint_source(std::string source_id,
                                            const std::filesystem::path& path,
                                            const SourceHashedBytes& on_hashed) {
   detail::FileDigest digest;
