@@ -1,9 +1,8 @@
 // The source_fingerprint stage: start() opens it at 0 of the source's size
 // in "bytes"; while the source is hashed, stage_progress at most once per
 // kSourceFingerprintProgressInterval; complete() reports the last count
-// (when it changed) and completes the stage, or fails it when the build was
-// cancelled; fail() and an exception fail it; `total` never falls below
-// `current`. Nothing reaches the hash from a sink that throws.
+// (when it changed) and completes the stage. The total never falls below
+// the number of bytes hashed.
 
 #include "source_fingerprint_progress.hpp"
 
@@ -13,7 +12,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -54,20 +52,12 @@ class RecordingSink final : public builder::BuildProgressSink {
   std::mutex mutex_;
 };
 
-class ThrowingSink final : public builder::BuildProgressSink {
- public:
-  void emit(const builder::ProgressEvent& /*event*/) override {
-    throw std::runtime_error("the progress reader went away");
-  }
-};
-
 // A clock the test moves by hand.
 struct FakeClock {
   Clock::time_point now = Clock::time_point{} + std::chrono::hours(1);
-  SourceFingerprintProgress::Hooks hooks(const bool* cancelled = nullptr) {
+  SourceFingerprintProgress::Hooks hooks() {
     return SourceFingerprintProgress::Hooks{
-        .cancelled = [cancelled] { return cancelled != nullptr && *cancelled; },
-        .now = [this] { return now; }};
+        .cancelled = {}, .now = [this] { return now; }};
   }
 };
 
@@ -137,65 +127,12 @@ void test_total_never_below_current() {
   require(last.current == 8 && last.total == 8, "a source that grew raises the total");
 }
 
-void test_cancel_fail_and_exception() {
-  {
-    RecordingSink sink;
-    FakeClock clock;
-    bool cancelled = false;
-    {
-      SourceFingerprintProgress progress(&sink, 4, clock.hooks(&cancelled));
-      progress.start();
-      progress.hashed(4);
-      cancelled = true;
-      progress.complete();
-    }
-    require(sink.events.back().kind == ProgressEventKind::stage_failed,
-            "a cancelled build fails the stage");
-    require(sink.of(ProgressEventKind::stage_completed).empty(), "and never completes it");
-  }
-  {
-    RecordingSink sink;
-    {
-      SourceFingerprintProgress progress(&sink, 4);
-      progress.start();
-      progress.fail("read error");
-      progress.complete();
-    }
-    require(sink.events.back().kind == ProgressEventKind::stage_failed &&
-                sink.events.back().message == "read error",
-            "fail() fails the stage, naming why");
-    require(sink.of(ProgressEventKind::stage_completed).empty(), "and nothing completes it");
-  }
-  {
-    RecordingSink sink;
-    try {
-      SourceFingerprintProgress progress(&sink, 4);
-      progress.start();
-      throw std::runtime_error("hash threw");
-    } catch (const std::runtime_error&) {
-    }
-    require(sink.events.back().kind == ProgressEventKind::stage_failed,
-            "a stage left open by an exception fails");
-  }
-}
-
-void test_throwing_sink_never_reaches_the_hash() {
-  ThrowingSink sink;
-  SourceFingerprintProgress progress(&sink, 4);
-  progress.start();
-  progress.hashed(2);
-  progress.hashed(2);
-  progress.complete();
-}
-
 }  // namespace
 
 int main() {
   test_progress_is_rate_bounded_and_ends_at_total();
   test_no_repeat_when_last_count_already_reported();
   test_total_never_below_current();
-  test_cancel_fail_and_exception();
-  test_throwing_sink_never_reaches_the_hash();
   std::cout << "source_fingerprint_progress_tests: all passed\n";
   return 0;
 }

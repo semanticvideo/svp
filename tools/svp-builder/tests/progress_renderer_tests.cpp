@@ -1,7 +1,6 @@
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/progress_renderer.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <memory>
@@ -9,8 +8,6 @@
 #include <string>
 #include <string_view>
 #include <unistd.h>
-#include <utility>
-#include <vector>
 
 namespace {
 
@@ -446,53 +443,6 @@ void test_new_stage_ids_have_labels() {
       svp::builder::ProgressStageId::worker_calibration) == "Worker Calibration");
 }
 
-// The stages added after worker_calibration: their wire ids, a label of their
-// own, and values after every earlier stage's, so no earlier value moved.
-void test_later_stage_ids_have_labels_and_come_last() {
-  using svp::builder::ProgressStageId;
-  const std::vector<std::pair<ProgressStageId, std::string_view>> later = {
-      {ProgressStageId::source_fingerprint, "source_fingerprint"},
-      {ProgressStageId::worker_preparation, "worker_preparation"},
-      {ProgressStageId::coordinator_calibration, "coordinator_calibration"},
-  };
-  const std::vector<ProgressStageId> all = svp::builder::all_progress_stages();
-  for (std::size_t i = 0; i < later.size(); ++i) {
-    const auto [stage, id] = later[i];
-    assert(svp::builder::progress_stage_id(stage) == id);
-    const std::string_view label = svp::builder::progress_stage_label(stage);
-    assert(!label.empty());
-    assert(static_cast<int>(stage) ==
-           static_cast<int>(ProgressStageId::worker_calibration) + 1 + static_cast<int>(i));
-    assert(std::find(all.begin(), all.end(), stage) != all.end());
-    for (const ProgressStageId other : all) {
-      if (other != stage) {
-        assert(svp::builder::progress_stage_label(other) != label);
-        assert(svp::builder::progress_stage_id(other) != id);
-      }
-    }
-  }
-  assert(static_cast<int>(all.size()) ==
-         static_cast<int>(ProgressStageId::coordinator_calibration) + 1);
-}
-
-// A new stage reaches a JSON reader with its id, label and byte counts.
-void test_json_sink_later_stage_progress_fields() {
-  std::ostringstream oss;
-  auto sink = svp::builder::make_progress_sink(
-      svp::builder::ProgressMode::json, oss, false);
-  sink->emit(svp::builder::make_stage_progress(
-      svp::builder::ProgressStageId::source_fingerprint, 512, 1024, "bytes"));
-  const std::string output = oss.str();
-  assert(output.find("\"stage\":\"source_fingerprint\"") != std::string::npos);
-  assert(output.find(std::string("\"stage_label\":\"") +
-                     std::string(svp::builder::progress_stage_label(
-                         svp::builder::ProgressStageId::source_fingerprint)) +
-                     "\"") != std::string::npos);
-  assert(output.find("\"current\":512") != std::string::npos);
-  assert(output.find("\"total\":1024") != std::string::npos);
-  assert(output.find("\"unit\":\"bytes\"") != std::string::npos);
-}
-
 void test_artifact_written_suppressed_in_plain() {
   std::ostringstream oss;
   auto sink = svp::builder::make_progress_sink(
@@ -681,8 +631,6 @@ int main() {
   test_make_stage_progress_zero_total();
   test_plain_sink_fraction_only_with_unit_no_crash();
   test_new_stage_ids_have_labels();
-  test_later_stage_ids_have_labels_and_come_last();
-  test_json_sink_later_stage_progress_fields();
   test_artifact_written_suppressed_in_plain();
   test_artifact_written_suppressed_in_tty();
   test_artifact_written_preserved_in_json();

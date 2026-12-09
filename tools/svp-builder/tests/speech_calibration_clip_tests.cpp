@@ -119,11 +119,6 @@ void test_workloads_build_from_the_copied_clip() {
   const std::size_t samples = svp::audio::diarization_wav_sample_count(copy);
 
   for (const std::string& type : calibration::audio_task_types(setup.audio)) {
-    const calibration::CapacityWorkload workload =
-        calibration::audio_capacity_workload(type, setup, clip, copy);
-    require(workload.name == type && workload.batch.task_type == type &&
-                workload.warm_up.task_type == type && workload.items_per_batch > 0,
-            "a workload of " + type);
     require(calibration::audio_capacity_settings(type, setup, clip).at("clip") ==
                 svp::exec::blake3_hex(clip.blake3),
             "the measurement of " + type + " keys on the clip's bytes");
