@@ -12,6 +12,8 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Changed
 
 - Worker protocol 1.4: a worker reports that it is still working while it
@@ -53,5 +55,6 @@ SVP v1.0 RC2 specification.
   bundle of FFmpeg, sherpa-onnx, and ONNX Runtime, their third-party notices
   and source, checksums, and a signed build provenance attestation.
 
-[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/semanticvideo/svp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/semanticvideo/svp/releases/tag/v0.1.0
