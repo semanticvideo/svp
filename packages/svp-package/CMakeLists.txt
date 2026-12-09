@@ -16,7 +16,6 @@ add_library(svp-package
   src/isobmff_top_level.cpp
   src/iso_bmff_container.cpp
   src/embedded_svpi_box.cpp
-  src/created_file_mode.cpp
   src/embedded_file_io.cpp
   src/embedded_isobmff_copy.cpp
   src/embedded_svpi_reader.cpp
