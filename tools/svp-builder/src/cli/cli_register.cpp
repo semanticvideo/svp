@@ -133,7 +133,8 @@ void register_cli(CLI::App& app, CliContext& context) {
                     "Progress output mode: auto, plain, json, none")
       ->check(CLI::IsMember({"auto", "plain", "json", "none"}));
   build->add_option("--run-report", build_opts.run_report_path,
-                    "Write a JSON per-stage timing and resource report to this path "
+                    "Write a JSON report of per-stage timing and resources, the Macs "
+                    "that took part, and the files the build left to this path "
                     "(written even when the build fails)");
   build->add_flag("--quiet", build_opts.quiet,
                   "Suppress progress output; print only final success/failure");
@@ -185,8 +186,9 @@ void register_cli(CLI::App& app, CliContext& context) {
                         batch_opts.max_workers);
   add_coordinators_option(*build_batch, batch_opts.coordinators);
   build_batch->add_flag("--run-report", batch_opts.run_report,
-                        "Write each video's JSON per-stage timing and resource report beside "
-                        "its output (<output>.run-report.json)");
+                        "Write each video's JSON report of per-stage timing and resources "
+                        "and the Macs that took part beside its output "
+                        "(<output>.run-report.json)");
   build_batch->add_option("--progress", batch_opts.progress_mode,
                           "Progress output mode: auto, plain, json, none")
       ->check(CLI::IsMember({"auto", "plain", "json", "none"}));
@@ -270,8 +272,8 @@ void register_cli(CLI::App& app, CliContext& context) {
       "Progress output mode: auto, plain, json, none")
       ->check(CLI::IsMember({"auto", "plain", "json", "none"}));
   ic_create->add_option("--run-report", opts.ic_run_report_path,
-      "Write a JSON per-stage timing and resource report to this path "
-      "(written even when creation fails)");
+      "Write a JSON report of per-stage timing and resources and the Macs that "
+      "took part to this path (written even when creation fails)");
   ic_create->add_flag("--quiet", opts.ic_quiet,
       "Suppress progress output; print only final success/failure");
   context.ic_create = ic_create;

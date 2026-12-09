@@ -1,5 +1,6 @@
 #include "cli_run_telemetry.hpp"
 
+#include "svp/builder/build_participation_sink.hpp"
 #include "svp/builder/build_pipeline.hpp"
 
 #include <exception>
@@ -22,6 +23,11 @@ CliRunTelemetry::CliRunTelemetry(
     downstream.push_back(recorder_);
   }
   timeline_ = svp::builder::make_timestamped_progress_sink(std::move(downstream));
+  sink_ = timeline_;
+  if (recorder_) {
+    participation_ = std::make_shared<svp::builder::BuildParticipation>();
+    sink_ = std::make_shared<svp::builder::ParticipationCarryingSink>(timeline_, participation_);
+  }
 }
 
 CliRunTelemetry::~CliRunTelemetry() {
@@ -30,12 +36,17 @@ CliRunTelemetry::~CliRunTelemetry() {
 
 std::shared_ptr<svp::builder::BuildProgressSink>
 CliRunTelemetry::progress_sink() const {
-  return timeline_;
+  return sink_;
 }
 
 void CliRunTelemetry::record_thread_plan(
     std::optional<svp::models::ThreadPlanResolution> thread_plan) {
   thread_plan_ = std::move(thread_plan);
+}
+
+void CliRunTelemetry::expect_outputs(
+    std::vector<svp::builder::BuildOutputCandidate> candidates) {
+  expected_outputs_ = std::move(candidates);
 }
 
 int CliRunTelemetry::finish(int exit_code) {
@@ -58,7 +69,14 @@ bool CliRunTelemetry::write_report(std::optional<int> exit_code) noexcept {
         .final_resources = svp::builder::sample_process_resources(),
         .thread_plan = thread_plan_,
         .runtime_tools = runtime_tools_,
+        .workers = participation_ ? participation_->macs()
+                                  : std::vector<svp::builder::MacParticipation>{},
+        .outputs = std::nullopt,
     };
+    if (expected_outputs_) {
+      summary.outputs = svp::builder::collect_build_outputs(*expected_outputs_,
+                                                            recorder_->written_artifacts());
+    }
     svp::builder::write_build_run_report(run_report_path_, *recorder_, summary);
     return true;
   } catch (const std::exception& error) {

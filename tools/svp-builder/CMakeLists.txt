@@ -10,6 +10,9 @@ add_library(svp-builder-lib
   src/build_pipeline_io.cpp
   src/build_progress.cpp
   src/build_progress_catalog.cpp
+  src/build_outputs.cpp
+  src/build_participation.cpp
+  src/build_participation_sink.cpp
   src/build_run_report_json.cpp
   src/build_run_report_recorder.cpp
   src/build_stage_metadata.cpp
@@ -289,6 +292,13 @@ if(BUILD_TESTING)
   target_compile_features(svp-builder-cli-run-telemetry-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-builder-cli-run-telemetry-tests PRIVATE svp::builder)
   add_test(NAME svp-builder-cli-run-telemetry-tests COMMAND svp-builder-cli-run-telemetry-tests)
+
+  add_executable(svp-builder-run-participation-tests
+    tests/build_participation_tests.cpp
+  )
+  target_compile_features(svp-builder-run-participation-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-run-participation-tests PRIVATE svp::builder)
+  add_test(NAME svp-builder-run-participation-tests COMMAND svp-builder-run-participation-tests)
 
   add_executable(svp-builder-video-placement-tests
     tests/video_placement_tests.cpp

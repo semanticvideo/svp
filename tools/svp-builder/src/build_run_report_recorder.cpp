@@ -16,6 +16,11 @@ BuildRunReportRecorder::BuildRunReportRecorder(ProcessResourceSampler sampler)
     : sampler_(std::move(sampler)) {}
 
 void BuildRunReportRecorder::emit(const ProgressEvent& event) {
+  if (event.kind == ProgressEventKind::artifact_written) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    written_artifacts_.push_back(event.artifact_path);
+    return;
+  }
   if (!event.t_ms) return;
   const bool starts = event.kind == ProgressEventKind::stage_started;
   const bool ends = event.kind == ProgressEventKind::stage_completed ||
@@ -57,6 +62,11 @@ std::vector<StageSpan> BuildRunReportRecorder::spans() const {
 std::uint64_t BuildRunReportRecorder::unmatched_terminal_events() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return unmatched_terminal_events_;
+}
+
+std::vector<std::filesystem::path> BuildRunReportRecorder::written_artifacts() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return written_artifacts_;
 }
 
 }  // namespace svp::builder

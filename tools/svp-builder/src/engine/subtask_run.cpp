@@ -159,8 +159,12 @@ std::vector<svp::exec::CommittedResult> run_subtasks(const SubtaskRunRequest& re
   const svp::exec::TaskGraph graph(request.nodes);
   OrderedSink sink(request);
   SubtaskReport report(request, setup.report);
-  const svp::exec::AttemptObserver observer = [&report](const svp::exec::AttemptEvent& event) {
+  const svp::exec::AttemptObserver observer = [&report, &setup,
+                                                &request](const svp::exec::AttemptEvent& event) {
     report.observe(event);
+    if (setup.participation) {
+      setup.participation->observe(event, request.task_type);
+    }
   };
   const svp::exec::CancellationToken never_cancelled;
   const svp::exec::CancellationToken& cancellation =

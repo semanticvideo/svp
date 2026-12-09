@@ -17,7 +17,9 @@
 #include "calibration/ocr_capacity_calibration.hpp"
 #include "progress_stage_scope.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
+#include "svp/builder/build_participation_sink.hpp"
 #include "svp/exec/remote/remote_error.hpp"
+#include "svp/exec/remote/route_policy.hpp"
 #include "svp/exec/worker/admission.hpp"
 #include "svp/exec/worker/fleet_store.hpp"
 #include "svp/exec/worker/host_facts.hpp"
@@ -29,6 +31,7 @@
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -57,7 +60,39 @@ struct WorkerOutcome {
   bool ocr_ready = false;
   bool tracking_ready = false;
   std::string detail;
+  // For the run report (build_participation.hpp): where this Mac reached it,
+  // what its preparation's supply sent, and whether that supply was cut
+  // off because the worker stopped moving (stall_limits.hpp).
+  std::string address;
+  WorkerTransfer transfer;
+  bool cut_off = false;
 };
+
+WorkerTransfer worker_transfer_of(const TransferStats& stats) {
+  return WorkerTransfer{.bytes_received = stats.bytes_sent,
+                        .bytes_relayed = stats.bytes_relayed,
+                        .runtime_pushed = stats.runtime_pushed,
+                        .model_bundles_pushed = stats.model_bundles_pushed};
+}
+
+// `options` supplied like every worker session (with_supplied_sessions),
+// with each session's supply and every attempt on the executor recorded for
+// that worker in `participation` when there is one.
+svp::exec::remote::RemoteExecutorOptions recorded_supplied_sessions(
+    svp::exec::remote::RemoteExecutorOptions options,
+    std::shared_ptr<const WorkerSupplies> supplies,
+    const std::shared_ptr<BuildParticipation>& participation) {
+  if (!participation) {
+    return with_supplied_sessions(std::move(options), std::move(supplies));
+  }
+  const std::string pairing_id = options.connector.pairing.pairing_id;
+  participation->worker_executor(options.executor_id, pairing_id);
+  return with_supplied_sessions(
+      std::move(options), std::move(supplies),
+      [participation, pairing_id](const TransferStats& stats) {
+        participation->worker_supplied(pairing_id, worker_transfer_of(stats));
+      });
+}
 
 // The tracking calibration setup and clip when the build splits tracking.
 struct TrackingCalibration {
@@ -93,10 +128,12 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
 
   FleetDispatchedExecutors(std::vector<Worker> workers,
                            std::shared_ptr<const WorkerSupplies> supplies,
-                           std::shared_ptr<BuildBlobRelease> release)
+                           std::shared_ptr<BuildBlobRelease> release,
+                           std::shared_ptr<BuildParticipation> participation)
       : workers_(std::move(workers)),
         supplies_(std::move(supplies)),
-        release_(std::move(release)) {}
+        release_(std::move(release)),
+        participation_(std::move(participation)) {}
 
   std::vector<std::unique_ptr<svp::exec::Executor>> make(std::string_view task_type) override {
     return make(task_type, {});
@@ -126,12 +163,12 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
       }
       const std::size_t slots = worker.slots.find(task_type)->second;
       executors.push_back(std::make_unique<svp::exec::remote::RemoteExecutor>(
-          with_supplied_sessions(
+          recorded_supplied_sessions(
               svp::exec::remote::RemoteExecutorOptions{
                   .executor_id = "worker." + worker.key.pairing_id,
                   .connector = {.pairing = worker.key},
                   .slots = slots},
-              declaring_capacity(supplies, task_type, slots))));
+              declaring_capacity(supplies, task_type, slots), participation_)));
     }
     return executors;
   }
@@ -150,6 +187,7 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
   std::vector<Worker> workers_;
   std::shared_ptr<const WorkerSupplies> supplies_;
   std::shared_ptr<BuildBlobRelease> release_;
+  std::shared_ptr<BuildParticipation> participation_;
 };
 
 std::string seconds_since(std::chrono::steady_clock::time_point start) {
@@ -196,6 +234,9 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
                              std::size_t progress_index, SourceRelay* relay) {
   WorkerOutcome outcome{.record = std::move(record)};
   const auto start = std::chrono::steady_clock::now();
+  // Set from the supply's stall guard thread, which has ended by the time
+  // the supply returns or throws.
+  std::atomic<bool> supply_cut{false};
   // Left however this worker's supply ends, so the relay never waits for it
   // (source_relay.hpp); a replacement begun later takes no part.
   std::uint64_t relayed_so_far = 0;
@@ -222,6 +263,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
         return outcome;
       }
       route = remote::describe_route(connection->connection.route.route);
+      outcome.address = remote::route_address(connection->connection.route.route);
       WorkerSessionClient client(*connection->reader, *connection->writer);
       // A worker that accepted HELLO may hold this build's source, also
       // when a transfer failed part way; one that refused holds nothing.
@@ -230,10 +272,15 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
         // With progress, the copy is reported as it goes (supply_progress.hpp);
         // the frames sent are the same.
         session = supply_reporting_progress(
-            [&seat, &connection](svp::exec::FrameReader& reader, svp::exec::FrameWriter& writer,
-                                 const WorkerSupplies& with) {
+            [&seat, &connection, &supply_cut](svp::exec::FrameReader& reader,
+                                              svp::exec::FrameWriter& writer,
+                                              const WorkerSupplies& with) {
               return supply_worker_session(
-                  reader, writer, with, [&connection] { connection->connection.stream->cancel(); },
+                  reader, writer, with,
+                  [&connection, &supply_cut] {
+                    supply_cut = true;
+                    connection->connection.stream->cancel();
+                  },
                   &seat);
             },
             *connection->reader, *connection->writer, supplies, progress, progress_index);
@@ -249,6 +296,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       release.add_worker(outcome.record);
       ack = session.ack;
       stats = session.stats;
+      outcome.transfer = worker_transfer_of(stats);
       relay_note = session.relay_note;
       client.shutdown();
     }
@@ -342,8 +390,25 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
     outcome.detail = detail.str();
   } catch (const std::exception& error) {
     outcome.problem = error.what();
+    outcome.cut_off = supply_cut;
   }
   return outcome;
+}
+
+// How `outcome`'s worker took part, for the run report.
+void record_worker_outcome(BuildParticipation& participation, const WorkerOutcome& outcome) {
+  const std::string& pairing_id = outcome.record.key.pairing_id;
+  if (!outcome.address.empty()) {
+    participation.worker_reached(pairing_id, outcome.address);
+  }
+  participation.worker_supplied(pairing_id, outcome.transfer);
+  if (outcome.ready) {
+    participation.worker_outcome(pairing_id, MacOutcome::used, outcome.detail);
+  } else {
+    participation.worker_outcome(
+        pairing_id, outcome.cut_off ? MacOutcome::cut_off : MacOutcome::not_ready,
+        outcome.problem);
+  }
 }
 
 // This build's in-process tasks, in this user's LocalLoad record (M6,
@@ -399,6 +464,20 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   const svp::exec::CancellationToken never_cancelled;
   const svp::exec::CancellationToken& cancellation =
       work.cancellation != nullptr ? *work.cancellation : never_cancelled;
+  // The run report's record of the workers this build considers and what
+  // each did; null when no report was asked for.
+  const std::shared_ptr<BuildParticipation> participation =
+      build_participation_of(work.progress_sink);
+  // Every paired worker is considered; one this Mac cannot use at all is
+  // not ready for `why`.
+  const auto none_ready = [&participation](const std::vector<CoordinatorPairingRecord>& all,
+                                           const std::string& why) {
+    if (participation) {
+      for (const CoordinatorPairingRecord& record : all) {
+        participation->worker_outcome(record.key.pairing_id, MacOutcome::not_ready, why);
+      }
+    }
+  };
   // The worker_preparation stage from here until the workers' supply starts
   // (or the build goes on without workers): this Mac's runtime, pairing the
   // fleet's joinable workers, and the model bundles the workers are sent.
@@ -449,6 +528,11 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
                                              model_set_summary(work.model_cache_root));
     pair_fleet_workers(pairings, supplies->runtime, supplies->hello);
     records = load_coordinator_pairings(pairings);
+    if (participation) {
+      for (const CoordinatorPairingRecord& record : records) {
+        participation->consider_worker(record.key.pairing_id);
+      }
+    }
     std::vector<std::string> model_ids;
     for (const svp::exec::TaskModelRef& ref : work.model_refs) {
       model_ids.push_back(ref.model_id);
@@ -487,6 +571,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     release_->add_blob(supplies->blobs.front().ref);
   } catch (const std::exception& error) {
     preparation.fail(error.what());
+    none_ready(records, std::string("cannot prepare workers: ") + error.what());
     if (options_.require_workers > 0) {
       throw DistributedPreparationError("--require-workers " +
                                         std::to_string(options_.require_workers) +
@@ -543,6 +628,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     // Every worker would refuse it (plan §3.5); say why once.
     log("warning: --distributed: this build's thread plan leaves a thread count to each "
         "Mac, so its output could depend on which Mac ran a task; OCR runs on this Mac only");
+    none_ready(records, "this build's thread plan leaves a thread count to each Mac");
     records.clear();
   }
   preparation.complete(std::to_string(records.size()) + " worker(s) to supply");
@@ -903,6 +989,19 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       outcomes.push_back(WorkerOutcome{.record = records[index], .problem = "not prepared"});
     }
   }
+  if (participation) {
+    for (const WorkerOutcome& outcome : outcomes) {
+      record_worker_outcome(*participation, outcome);
+    }
+    // A pairing the fill never started: --max-workers was reached first.
+    for (std::size_t index = 0; index < records.size(); ++index) {
+      if (std::find(chosen.prepared.begin(), chosen.prepared.end(), index) ==
+          chosen.prepared.end()) {
+        participation->worker_outcome(records[index].key.pairing_id, MacOutcome::over_cap,
+                                      chosen.left_out.value_or(std::string()));
+      }
+    }
+  }
   if (chosen.left_out && !cancellation.requested()) {
     log("--distributed: " + *chosen.left_out);
   }
@@ -945,16 +1044,17 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   // frame batches, tracking windows): its own session, restricted to that
   // type and sized by that type's measured capacity.
   std::vector<svp::exec::remote::RemoteExecutor*> ocr_remotes;
-  const auto add_executor = [this, &supplies](const WorkerOutcome& outcome,
-                                              const std::string& suffix, std::size_t slots,
-                                              std::string_view task_type,
-                                              std::vector<svp::exec::Executor*>& into) {
-    auto executor = std::make_unique<svp::exec::remote::RemoteExecutor>(with_supplied_sessions(
-        svp::exec::remote::RemoteExecutorOptions{
-            .executor_id = "worker." + outcome.record.key.pairing_id + suffix,
-            .connector = {.pairing = outcome.record.key},
-            .slots = slots},
-        declaring_capacity(supplies, task_type, slots)));
+  const auto add_executor = [this, &supplies, &participation](
+                                  const WorkerOutcome& outcome, const std::string& suffix,
+                                  std::size_t slots, std::string_view task_type,
+                                  std::vector<svp::exec::Executor*>& into) {
+    auto executor =
+        std::make_unique<svp::exec::remote::RemoteExecutor>(recorded_supplied_sessions(
+            svp::exec::remote::RemoteExecutorOptions{
+                .executor_id = "worker." + outcome.record.key.pairing_id + suffix,
+                .connector = {.pairing = outcome.record.key},
+                .slots = slots},
+            declaring_capacity(supplies, task_type, slots), participation));
     auto restricted = std::make_unique<svp::exec::TaskTypeRestrictedExecutor>(
         *executor, std::set<std::string, std::less<>>{std::string(task_type)});
     into.push_back(restricted.get());
@@ -991,9 +1091,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     };
   }
   if (!dispatched_workers.empty()) {
-    fleet.dispatched_workers =
-        std::make_shared<FleetDispatchedExecutors>(std::move(dispatched_workers), supplies,
-                                                   release_);
+    fleet.dispatched_workers = std::make_shared<FleetDispatchedExecutors>(
+        std::move(dispatched_workers), supplies, release_, participation);
   }
   return fleet;
 }

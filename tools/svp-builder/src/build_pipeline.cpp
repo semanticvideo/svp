@@ -1,4 +1,5 @@
 #include "svp/builder/build_pipeline.hpp"
+#include "svp/builder/build_participation_sink.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/build_thread_plan.hpp"
 #include "svp/builder/model_cache_preflight.hpp"
@@ -368,6 +369,10 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
   if (!sink) {
     sink = default_progress_sink();
   }
+  // Where the run report's `workers` are recorded, when one was asked for
+  // (build_participation_sink.hpp); null otherwise.
+  const std::shared_ptr<BuildParticipation> participation =
+      build_participation_of(options.progress_sink);
   std::optional<svp::models::ThreadPlanResolution> resolved_thread_plan;
   const auto with_plan = [&resolved_thread_plan](BuildPipelineResult result) {
     result.thread_plan = resolved_thread_plan;
@@ -557,7 +562,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .cancellation = &cancellation,
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
-                    .local_load = ocr_execution.local_load}});
+                    .local_load = ocr_execution.local_load,
+                    .participation = participation}});
     }
     // --distributed: the audio transcription stage hands its ASR chunks and
     // diarization windows to tasks on this Mac's measured slots and the
@@ -579,7 +585,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .cancellation = &cancellation,
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
-                    .local_load = ocr_execution.local_load},
+                    .local_load = ocr_execution.local_load,
+                    .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
     const engine::StageTaskEnvironment environment{
@@ -709,10 +716,16 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                            ocr_execution.release_ocr_workers);
     }
     svp::exec::AttemptObserver observer;
-    if (ocr_observer || tracking_progress) {
-      observer = [&ocr_observer, &tracking_progress](const svp::exec::AttemptEvent& event) {
+    if (ocr_observer || tracking_progress || participation) {
+      observer = [&ocr_observer, &tracking_progress, &participation,
+                  &graph](const svp::exec::AttemptEvent& event) {
         if (ocr_observer) ocr_observer->observe(event);
         if (tracking_progress) tracking_progress->observe(event);
+        if (participation) {
+          const std::optional<std::size_t> node = graph.find(event.task_id);
+          participation->observe(event, node ? std::string_view(graph.node(*node).spec.task_type)
+                                             : std::string_view());
+        }
       };
     }
     const svp::exec::BuildOutcome outcome =
@@ -769,6 +782,12 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     package_result.json_output_path = options.output_path;
     if (stage_plan.run_package_skeleton) {
       package_result = engine::committed_package_result(results, effective_options);
+      // The package is this build's output unless it publishes an SVPI,
+      // whose package is internal.
+      if (package_result.package_written && !effective_options.svpi) {
+        sink->emit(make_artifact_written(ProgressStageId::package_write,
+                                         package_result.package_path));
+      }
     }
     BuildPipelineContext context{effective_options, stage_plan, plan, staging_dir,
                                  thread_plan, model_runtime_available, output,
