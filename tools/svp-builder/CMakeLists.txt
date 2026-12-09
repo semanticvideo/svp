@@ -29,6 +29,7 @@ add_library(svp-builder-lib
   src/calibration/dispatched_capacity_workloads.cpp
   src/calibration/ocr_capacity_calibration.cpp
   src/calibration/sherpa_library_naming.cpp
+  src/calibration/speech_calibration_clip.cpp
   src/calibration/track_window_capacity_calibration.cpp
   src/engine/audio_work_dispatch.cpp
   src/engine/build_assembly.cpp
@@ -499,6 +500,26 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
+
+  add_executable(svp-builder-speech-calibration-clip-tests
+    tests/speech_calibration_clip_tests.cpp
+  )
+  target_include_directories(svp-builder-speech-calibration-clip-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-speech-calibration-clip-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-speech-calibration-clip-tests
+    PRIVATE
+      svp::builder
+      svp::audio
+      svp::audio_tasks
+      svp::core
+      svp::exec
+      svp::models
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-speech-calibration-clip-tests
+           COMMAND svp-builder-speech-calibration-clip-tests)
 
   add_executable(svp-builder-tracking-window-plan-tests
     tests/tracking_window_plan_tests.cpp

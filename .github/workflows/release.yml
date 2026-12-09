@@ -236,7 +236,8 @@ jobs:
           for f in REV LICENSE NOTICE LICENSES.md THIRD_PARTY_NOTICES.txt \
                    bin/svp-builder bin/svp-validator bin/svp-inspector bin/svp-models-tool \
                    libexec/svp/runtime/components.json libexec/svp/runtime/manifest.json \
-                   libexec/svp/runtime/release.json share/svp/schemas share/svp/registries; do
+                   libexec/svp/runtime/release.json share/svp/schemas share/svp/registries \
+                   share/svp/calibration/speech-calibration.wav; do
             [ -e "$prefix/$f" ] || { echo "::error::install tree lacks $f"; exit 1; }
           done
 

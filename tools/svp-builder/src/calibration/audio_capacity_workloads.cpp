@@ -8,9 +8,7 @@
 #include "svp/exec/blake3_digest.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 
-#include <cstdlib>
 #include <stdexcept>
-#include <sys/wait.h>
 
 namespace svp::builder::calibration {
 namespace {
@@ -22,41 +20,10 @@ constexpr const char* kCalibrationSession = "bs_audio_calibration";
 // lease policy's floors (30 s, renewed by heartbeats; 10 min hard deadline),
 // which bound one calibration batch on any Mac.
 constexpr std::uint64_t kCalibrationEstimatedSeconds = 1;
-// The analysis audio format the clip is converted to (and every audio task
-// reads): 16 kHz mono.
+// The analysis audio format of the clip (and of every audio task's input):
+// 16 kHz mono.
 constexpr std::int64_t kAnalysisSampleRate = 16000;
 constexpr std::int64_t kMicrosecondsPerSecond = 1000000;
-
-// About half a minute of plain English when spoken at the synthesizer's
-// default rate: several ASR chunks, one diarization window.
-constexpr const char* kCalibrationPassage =
-    "This recording measures how quickly a computer can turn speech into text. "
-    "It reads a short passage at an even pace, with ordinary words and a few numbers, "
-    "such as twelve, forty seven, and three hundred. "
-    "Each sentence is long enough to give the recognizer real work, "
-    "and the pauses between them are short. "
-    "The same words are read every time, so every machine hears exactly the same sound. "
-    "When the passage ends, the measurement is complete, "
-    "and the result decides how much work each machine is given.";
-
-std::string shell_quoted(const std::string& text) {
-  std::string quoted = "'";
-  for (const char character : text) {
-    if (character == '\'') {
-      quoted += "'\\''";
-    } else {
-      quoted += character;
-    }
-  }
-  return quoted + "'";
-}
-
-void run(const std::string& command, const std::string& what) {
-  const int status = std::system(command.c_str());
-  if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    throw std::runtime_error("could not " + what + " for the speech calibration clip");
-  }
-}
 
 std::size_t clip_samples(const std::filesystem::path& clip_file) {
   const std::size_t samples = svp::audio::diarization_wav_sample_count(clip_file);
@@ -76,25 +43,6 @@ svp::audio::WhisperRuntimeThreads asr_threads(const svp::models::ThreadPlan& pla
 }
 
 }  // namespace
-
-std::filesystem::path write_speech_calibration_clip(const std::filesystem::path& ffmpeg,
-                                                    const std::filesystem::path& directory) {
-  std::filesystem::create_directories(directory);
-  const std::filesystem::path spoken = directory / "speech-calibration.aiff";
-  const std::filesystem::path clip = directory / "speech-calibration.wav";
-  run("/usr/bin/say -o " + shell_quoted(spoken.string()) + " " +
-          shell_quoted(kCalibrationPassage),
-      "render speech with /usr/bin/say");
-  run(shell_quoted(ffmpeg.string()) + " -v error -nostdin -y -i " +
-          shell_quoted(spoken.string()) +
-          " -map_metadata -1 -ac 1 -ar " + std::to_string(kAnalysisSampleRate) +
-          " -c:a pcm_s16le -fflags +bitexact -flags:a +bitexact " +
-          shell_quoted(clip.string()),
-      "convert speech with ffmpeg");
-  std::error_code error;
-  std::filesystem::remove(spoken, error);
-  return clip;
-}
 
 std::vector<std::string> audio_task_types(const DistributedAudioWork& audio) {
   std::vector<std::string> types;

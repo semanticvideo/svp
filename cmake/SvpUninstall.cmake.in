@@ -40,7 +40,8 @@ foreach(manifest_entry IN LISTS manifest_entries)
   cmake_path(GET manifest_entry PARENT_PATH manifest_parent)
   cmake_path(GET manifest_parent FILENAME manifest_parent_name)
   if(manifest_parent_name STREQUAL "registries" OR
-     manifest_parent_name STREQUAL "schemas")
+     manifest_parent_name STREQUAL "schemas" OR
+     manifest_parent_name STREQUAL "@SVP_SPEECH_CALIBRATION_CLIP_DATA_DIR@")
     cmake_path(GET manifest_parent PARENT_PATH manifest_svp_directory)
     cmake_path(GET manifest_svp_directory FILENAME manifest_svp_name)
     if(manifest_svp_name STREQUAL "svp")
