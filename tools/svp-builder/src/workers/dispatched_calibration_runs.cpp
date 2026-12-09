@@ -99,11 +99,15 @@ CapacityOutcome ensure_coordinator_capacity(std::string_view task_type,
                                             const CalibrationStore& store,
                                             const std::filesystem::path& model_cache,
                                             const std::filesystem::path& ffmpeg,
-                                            const svp::exec::CancellationToken& cancellation) {
+                                            const svp::exec::CancellationToken& cancellation,
+                                            const std::function<void()>& on_measure) {
   const svp::exec::worker::HostFacts host = svp::exec::worker::detect_host_facts();
   return stored_or_measured_capacity(
       std::string(kCoordinatorCalibrationName), task_type,
       capacity_conditions(task_type, setup, runtime_id, host), store, [&] {
+        if (on_measure) {
+          on_measure();
+        }
         const svp::exec::worker::BlobSource source = clip.blob();
         const CalibrationTemporaryDirectory cas_root("svp-dispatch-calibration-cas");
         const CalibrationTemporaryDirectory scratch("svp-dispatch-calibration-scratch");

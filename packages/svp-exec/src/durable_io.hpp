@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <system_error>
 
@@ -50,8 +51,14 @@ struct FileDigest {
 // Persists a rename or unlink inside `directory`.
 [[nodiscard]] std::error_code sync_directory(const std::filesystem::path& directory) noexcept;
 
-// Streams `path` through BLAKE3.
-[[nodiscard]] std::error_code hash_file(const std::filesystem::path& path, FileDigest& out);
+// Called on the hashing thread with the size of each run of bytes just
+// hashed, so a caller can report how far a long hash has come.
+using HashedBytesObserver = std::function<void(std::uint64_t bytes)>;
+
+// Streams `path` through BLAKE3. `on_hashed`, when set, is told each run of
+// bytes as it is hashed; what it throws ends the hash and reaches the caller.
+[[nodiscard]] std::error_code hash_file(const std::filesystem::path& path, FileDigest& out,
+                                        const HashedBytesObserver& on_hashed = {});
 
 // Creates `path` exclusively (fails if it exists), writes `bytes`, syncs.
 [[nodiscard]] std::error_code write_new_file_synced(const std::filesystem::path& path,

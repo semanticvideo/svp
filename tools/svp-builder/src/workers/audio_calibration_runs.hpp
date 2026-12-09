@@ -22,6 +22,7 @@
 #include "svp/exec/remote/pairing_key.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -29,11 +30,14 @@ namespace svp::builder::workers {
 
 // This Mac, in this process, with its own model cache. An asr.chunk_batch
 // measurement releases the Whisper and aligner models it loaded.
+// `on_measure`, when set, is called on this thread just before this Mac is
+// measured, never when a stored record still holds.
 [[nodiscard]] CapacityOutcome ensure_coordinator_audio_capacity(
     std::string_view task_type, const calibration::AudioCalibrationSetup& setup,
     const std::string& runtime_id, CalibrationClipFile& clip, const CalibrationStore& store,
     const std::filesystem::path& model_cache,
-    const svp::exec::CancellationToken& cancellation);
+    const svp::exec::CancellationToken& cancellation,
+    const std::function<void()>& on_measure = {});
 
 // A paired worker, over its own sessions: `supplies` plus the clip.
 [[nodiscard]] CapacityOutcome ensure_worker_audio_capacity(

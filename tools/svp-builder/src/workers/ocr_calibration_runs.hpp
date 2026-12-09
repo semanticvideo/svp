@@ -83,9 +83,12 @@ struct CalibrationOutcome {
 };
 
 // This Mac, in this process.
+// `on_measure`, when set, is called on this thread just before this Mac is
+// measured, never when a stored record still holds.
 [[nodiscard]] CalibrationOutcome ensure_coordinator_calibration(
     const OcrCalibrationSetup& setup, const std::string& runtime_id, CalibrationClipFile& clip,
-    const CalibrationStore& store, const svp::exec::CancellationToken& cancellation);
+    const CalibrationStore& store, const svp::exec::CancellationToken& cancellation,
+    const std::function<void()>& on_measure = {});
 
 // A paired worker, over its own sessions: `supplies` (HELLO, runtime,
 // models) plus the clip; `ack` is the worker's HELLO_ACK from this run.

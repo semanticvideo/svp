@@ -49,9 +49,21 @@ enum class ProgressStageId {
   // A distributed build waiting for its supplied workers to be ready: a
   // worker's restart on a runtime it was sent, and the capacity calibration
   // of a worker this coordinator has no measurement for at that runtime
-  // (workers/calibration_progress.hpp). Last, so no other stage's value
-  // moves.
+  // (workers/calibration_progress.hpp).
   worker_calibration,
+  // The stages below were added after worker_calibration and stay last, in
+  // this order, so no other stage's value moves.
+  // Hashing the whole source for the recovery journal, in "bytes"
+  // (source_fingerprint_progress.hpp).
+  source_fingerprint,
+  // A distributed build getting ready to use workers, before worker_supply:
+  // this Mac's runtime, pairing the fleet's joinable workers, and the model
+  // bundles the workers are sent (workers/distributed_fleet.cpp).
+  worker_preparation,
+  // A distributed build measuring this Mac's own capacity for one task type
+  // (named in the message); opened only while it measures, never when a
+  // stored measurement still holds (workers/distributed_fleet.cpp).
+  coordinator_calibration,
 };
 
 std::string_view progress_stage_id(ProgressStageId stage);

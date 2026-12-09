@@ -67,13 +67,17 @@ CapacityOutcome ensure_coordinator_audio_capacity(std::string_view task_type,
                                                   CalibrationClipFile& clip,
                                                   const CalibrationStore& store,
                                                   const std::filesystem::path& model_cache,
-                                                  const svp::exec::CancellationToken& cancellation) {
+                                                  const svp::exec::CancellationToken& cancellation,
+                                                  const std::function<void()>& on_measure) {
   const svp::exec::worker::HostFacts host = svp::exec::worker::detect_host_facts();
   const svp::exec::worker::BlobSource source = clip.blob();
   const svp::exec::ArtifactRef ref = clip_ref(source.ref);
   return stored_or_measured_capacity(
       std::string(kCoordinatorCalibrationName), task_type,
       audio_conditions(task_type, setup, ref, runtime_id, host), store, [&] {
+        if (on_measure) {
+          on_measure();
+        }
         const CalibrationTemporaryDirectory cas_root("svp-audio-calibration-cas");
         const CalibrationTemporaryDirectory scratch("svp-audio-calibration-scratch");
         svp::exec::CacheResult<svp::exec::CasStore> cas = svp::exec::CasStore::at(cas_root.path());

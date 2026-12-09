@@ -133,6 +133,77 @@ Common options:
 | `--max-resolution <n>` | Build from the video resized so its displayed short side is `n` (at least 640) when it is longer; the resized video is written beside the output and the package describes it, never the source. Also on `interlace create`. See [Build at a lower resolution](../README.md#build-at-a-lower-resolution---max-resolution) |
 | `--coordinators <macs\|all>` | While another `build --coordinators` on this Mac coordinates a video, hand this one to the first free listed Mac (or any paired Mac with `all`); it stays distributed over that Mac's workers and the output comes back to `--out`. See [One video at a time per coordinator](../README.md#one-video-at-a-time-per-coordinator-build---coordinators) |
 
+### Progress output (`--progress`)
+
+`build`, `build-batch`, and `interlace create`, `validate`, `extract`,
+`recombine`, `create-batch`, `validate-batch`, `complete-identity`, and
+`complete-identity-batch` report progress on stderr. `--progress auto` (the
+default) draws a live display on a terminal and writes plain lines otherwise;
+`plain` always writes lines; `json` writes one JSON object per line (JSONL);
+`none` writes nothing. `--quiet` turns progress off unless `--progress json` is also given
+explicitly, so `--progress json --quiet` leaves stderr to JSON progress and
+errors.
+
+Each JSON line is one event:
+
+| Field | Present | Meaning |
+|-------|---------|---------|
+| `kind` | always | `stage_started`, `stage_progress`, `stage_completed`, `stage_failed`, `warning`, or `artifact_written` |
+| `stage` | always | The stage id (below) |
+| `stage_label` | always | The stage's display name; for people, not for matching |
+| `message` | when not empty | Detail, such as a failure's reason or a count of workers |
+| `current`, `total` | `stage_progress` | How far the stage has come, in `unit`; `total` can grow during a stage, so the fraction done can drop |
+| `fraction` | `stage_progress` with `total` above 0 | `current / total` |
+| `unit` | `stage_progress` | What `current` and `total` count: `bytes`, `frames`, `chunks`, `steps`, `items`, `windows`, or `workers` |
+| `scope_id`, `scope_label` | events of one item of a batch | Which item (`build-batch`, `interlace create-batch`) the event belongs to |
+| `t_ms` | always | Milliseconds since the command set up its progress output, on a steady clock |
+| `seq` | always | 1, 2, 3, ... in the order events were written |
+| `artifact_path` | `artifact_written` | The file just written |
+
+Events are written in `seq` order with `t_ms` never decreasing, even when
+stages run at the same time, so several stages can be open at once. A
+`stage_completed` or `stage_failed` closes the `stage_started` of the same
+stage (and `scope_id`). A stage can run more than once in a build
+(`validate` runs twice in a `.svp` build, and `coordinator_calibration` once
+per task type measured), and not every build emits every stage.
+
+| Stage id | What it covers |
+|----------|----------------|
+| `media_probe` | Reading the source's container and streams |
+| `source_fingerprint` | Hashing the whole source for the recovery journal; `stage_progress` counts `bytes` (`current` hashed of `total`): one at the start, then at most one per half second while hashing, and a last one at the end |
+| `resize` | `--max-resolution`: writing the resized video the build describes |
+| `worker_preparation` | `--distributed`: getting ready to use workers before `worker_supply`: this Mac's runtime, pairing the fleet's joinable workers, and the model bundles the workers are sent. Completes with the number of workers to supply; fails when workers cannot be prepared (the build then runs on this Mac alone, unless `--require-workers` fails it) |
+| `worker_supply` | `--distributed`: sending paired workers the source (see [Worker Macs](#worker-macs-macos)) |
+| `worker_calibration` | `--distributed`: supplied workers restarting on a runtime they were sent and being measured (see [Worker Macs](#worker-macs-macos)) |
+| `coordinator_calibration` | `--distributed`: this Mac measuring its own capacity for one task type, named in `message`. Opened only while a measurement runs: when this Mac has a current measurement it is not emitted. It can overlap `worker_supply` and `worker_calibration`. `diarize.window` is the exception: it is measured during the build's diarization work, not in this stage |
+| `audio_extract` | Extracting the analysis audio |
+| `asr` | Speech recognition |
+| `diarization` | Speaker diarization |
+| `vision_plan` | Planning the vision stages' work |
+| `color` | Color observations |
+| `ocr` | Text recognition on frames |
+| `ocr_evidence_crops` | Writing the image crops OCR evidence points to |
+| `depth` | Depth observations |
+| `text_embeddings` | Embeddings of recognized text and of keyframes |
+| `visual_tracking` | Tracking objects across frames |
+| `entities` | Building entities |
+| `relationships` | Building relationships |
+| `index` | Writing the package index |
+| `package_write` | Writing the package |
+| `validate` | Validating the package or SVPI written |
+| `validation_report` | Storing the validation report for the final package |
+| `repackage` | Writing the final package with its validation report |
+| `media_binding` | SVPI: binding the sidecar to its media, or checking that binding |
+| `svpi_write` | SVPI: writing the sidecar |
+| `transport_embed` | Embedded SVPI: checking the SVPI and its binding to the container again, then embedding it |
+| `embedded_validate` | Embedded SVPI: validating the media with the embedded SVPI |
+| `extract` | `interlace extract`: taking the media and SVPI out of a package |
+| `recombine` | `interlace recombine`: making a package from media and its SVPI |
+| `batch_scan` | `interlace` batch commands: finding the files to process |
+| `batch_item` | `interlace` batch commands: one file |
+| `identity` | `interlace complete-identity`: completing an SVPI's pending full-file BLAKE3 identity |
+| `embeddings`, `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
+
 ### SVPI interlace commands
 
 SVPI is the sidecar/interlace format for semantic observations bound to source
@@ -402,6 +473,14 @@ more workers are supplied, so the percentage done can drop). It completes once n
 will start any more and every worker counted has ended, saying how many are
 ready, and fails when none is or the build was cancelled. Like
 `worker_supply`, it carries counts only.
+
+Before `worker_supply`, a distributed build reports a `worker_preparation`
+stage while it gets ready to use workers (this Mac's runtime, pairing the
+fleet's joinable workers, and the model bundles the workers are sent), also
+when there are no workers to supply. This Mac measures its own capacity
+alongside the workers' preparation; each task type it measures there is a
+`coordinator_calibration` stage naming the type, and a type with a current
+measurement reports nothing. See [Progress output](#progress-output---progress).
 
 `--max-workers <n>` (or `SVP_MAX_WORKERS`) caps how many paired workers the
 build supplies and uses. Workers are prepared in pairing id order, at most

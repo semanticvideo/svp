@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <csignal>
+#include <fstream>
+#include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -225,6 +227,46 @@ void test_fingerprint_source() {
                        "missing source");
 }
 
+// The hashed-bytes observer sees every byte once, in runs it can report,
+// without changing the fingerprint; what it throws ends the hash.
+void test_fingerprint_source_reports_hashed_bytes() {
+  JournalFixture fixture(kSuite);
+  // Several streaming chunks' worth, and not a whole number of them.
+  const std::filesystem::path large = fixture.scratch.path / "large.mov";
+  {
+    std::ofstream out(large, std::ios::binary);
+    const std::string block(64U * 1024U, 'v');
+    for (int i = 0; i < 40; ++i) {
+      out << block;
+    }
+    out << "tail";
+  }
+  const std::uint64_t size = std::filesystem::file_size(large);
+  std::uint64_t reported = 0;
+  std::size_t reports = 0;
+  bool every_run_positive = true;
+  const SourceFingerprintRecord observed =
+      fingerprint_source("source_000", large, [&](std::uint64_t bytes) {
+        every_run_positive = every_run_positive && bytes > 0;
+        reported += bytes;
+        ++reports;
+      });
+  const SourceFingerprintRecord plain = fingerprint_source("source_000", large);
+  expect(reported == size, "observer is told every byte hashed");
+  expect(reports > 0 && every_run_positive, "observer is told runs of bytes");
+  expect(observed.blake3 == plain.blake3, "observer leaves the fingerprint unchanged");
+  expect(observed.size_bytes == size, "observed fingerprint records size");
+
+  bool stopped = false;
+  try {
+    (void)fingerprint_source("source_000", large,
+                             [](std::uint64_t) { throw std::runtime_error("stop"); });
+  } catch (const std::runtime_error&) {
+    stopped = true;
+  }
+  expect(stopped, "observer's exception ends the hash and reaches the caller");
+}
+
 }  // namespace
 
 int main() {
@@ -233,5 +275,7 @@ int main() {
                                {"tampered_artifact_demoted", test_tampered_artifact_demoted},
                                {"source_mismatch_rejected", test_source_mismatch_rejected},
                                {"fingerprint_source", test_fingerprint_source},
+                               {"fingerprint_source_reports_hashed_bytes",
+                                test_fingerprint_source_reports_hashed_bytes},
                            });
 }

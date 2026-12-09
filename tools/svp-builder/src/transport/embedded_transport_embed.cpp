@@ -7,6 +7,7 @@
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/svpi_validator.hpp"
 
+#include "progress_stage_scope.hpp"
 #include "replacement_binding_media.hpp"
 #include "transport_output_policy.hpp"
 
@@ -36,6 +37,11 @@ EmbeddedTransportEmbedResult embed_svpi_transport(
     return result;
   }
 
+  // The transport_embed stage opens before the SVPI and its binding to the
+  // container are checked again, and closes failed on any way out before it
+  // completes.
+  ProgressStageScope stage(sink.get(), ProgressStageId::transport_embed);
+  stage.open();
   svp::validation::SvpiValidatorOptions svpi_options;
   svpi_options.validation_codes_path = options.validation_codes_path;
   const auto standalone_report =
@@ -43,6 +49,7 @@ EmbeddedTransportEmbedResult embed_svpi_transport(
   if (svp::validation::exit_code(standalone_report) != 0) {
     result.validation_report = standalone_report;
     result.error_message = "Input SVPI package validation failed.";
+    stage.fail(result.error_message);
     return result;
   }
 
@@ -50,6 +57,7 @@ EmbeddedTransportEmbedResult embed_svpi_transport(
       options.container_path, options.replace_existing);
   if (!binding_media.success) {
     result.error_message = binding_media.error_message;
+    stage.fail(result.error_message);
     return result;
   }
 
@@ -65,13 +73,13 @@ EmbeddedTransportEmbedResult embed_svpi_transport(
     result.error_message = binding.error_message.empty()
         ? "SVPI media binding does not match the input ISO BMFF container."
         : binding.error_message;
+    stage.fail(result.error_message);
     return result;
   }
 
   svp::package::EmbeddedSvpiWriteOptions write_options;
   write_options.replace_existing = options.replace_existing;
   write_options.overwrite_output = options.overwrite_output;
-  sink->emit(make_stage_started(ProgressStageId::transport_embed));
   const auto embedded = svp::package::embed_svpi_in_iso_bmff(
       options.container_path, options.svpi_path, options.output_path,
       write_options);
@@ -92,13 +100,12 @@ EmbeddedTransportEmbedResult embed_svpi_transport(
     } catch (const std::exception&) {
       // The primary operation error remains authoritative if registry loading fails.
     }
-    sink->emit(make_stage_failed(
-        ProgressStageId::transport_embed, result.error_message));
+    stage.fail(result.error_message);
     return result;
   }
   sink->emit(make_artifact_written(
       ProgressStageId::transport_embed, options.output_path));
-  sink->emit(make_stage_completed(ProgressStageId::transport_embed));
+  stage.complete();
 
   sink->emit(make_stage_started(ProgressStageId::embedded_validate));
   svp::validation::EmbeddedSvpiTransportValidatorOptions validator_options;
