@@ -16,7 +16,9 @@ audio format: 16 kHz mono PCM16 (s16le) WAV, written bitexact with no
 metadata.
 
 It ships with SVP's runtime data at `share/svp/calibration/` beside the
-installed tools (`cmake/SvpInstall.cmake`), and a coordinator's runtime
-carries it to its workers. svp-builder copies it for each calibration.
+installed tools (`cmake/SvpInstall.cmake`). A coordinator installed with a
+runtime bundle (as releases are) also carries it in the runtime it sends its
+workers; a runtime sent from an install without a bundle holds only the
+tools. svp-builder copies it for each calibration.
 When the file is missing, the audio calibration fails and names the path
 it searched; no other clip stands in for it.
