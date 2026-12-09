@@ -1,5 +1,6 @@
 #include "track_window_calibration_runs.hpp"
 
+#include "capacity_record_support.hpp"
 #include "calibration/track_window_capacity_calibration.hpp"
 #include "svp/exec/blake3_digest.hpp"
 #include "svp/exec/cas_store.hpp"
@@ -144,20 +145,8 @@ CapacityOutcome ensure_coordinator_track_window_calibration(
           on_measure();
         }
         const svp::exec::worker::BlobSource source = clip.blob();
-        std::string cas_pattern =
-            (std::filesystem::temp_directory_path() / "svp-track-calibration-cas-XXXXXX")
-                .string();
-        if (::mkdtemp(cas_pattern.data()) == nullptr) {
-          throw WorkerError(WorkerErrorCode::io, "cannot create a calibration cache");
-        }
-        const std::filesystem::path cas_root = cas_pattern;
-        struct Remove {
-          std::filesystem::path path;
-          ~Remove() {
-            std::error_code error;
-            std::filesystem::remove_all(path, error);
-          }
-        } remove{cas_root};
+        const CalibrationTemporaryDirectory cas_directory("svp-track-calibration-cas");
+        const std::filesystem::path& cas_root = cas_directory.path();
         svp::exec::CacheResult<svp::exec::CasStore> cas = svp::exec::CasStore::at(cas_root);
         if (!cas) {
           throw WorkerError(WorkerErrorCode::io, "calibration cache: " + cas.error().message);

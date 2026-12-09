@@ -636,11 +636,9 @@ pressing Ctrl-C a second time stops it immediately, which is equally safe to
 resume. Either way the build exits with 128 plus the signal number (130 for
 Ctrl-C, 143 for SIGTERM), for every output format, and first removes the
 temporary files and folders it made under `$TMPDIR` and the embedded SVPI
-writer's hidden temporary file beside the output. An embedded SVPI build
-interrupted before its embedding starts stops there. An immediate stop can
-still leave one kind of scratch in `$TMPDIR`: the OCR and visual tracking
-calibration folders of a distributed build (`--distributed` or
-`--require-workers`) that is measuring its workers.
+writer's hidden temporary file beside the output, also during a distributed
+build's worker calibration. An embedded SVPI build interrupted before its
+embedding starts stops there.
 
 ## Distributed Builds Across Macs
 

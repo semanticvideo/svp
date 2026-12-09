@@ -1,5 +1,6 @@
 #include "ocr_calibration_runs.hpp"
 
+#include "capacity_record_support.hpp"
 #include "coordinator_context.hpp"
 
 #include "svp/builder/build_thread_plan.hpp"
@@ -127,23 +128,13 @@ CalibrationClipFile::CalibrationClipFile(std::filesystem::path ffmpeg)
 CalibrationClipFile::CalibrationClipFile(std::filesystem::path ffmpeg, Writer writer)
     : ffmpeg_(std::move(ffmpeg)), writer_(std::move(writer)) {}
 
-CalibrationClipFile::~CalibrationClipFile() {
-  if (!directory_.empty()) {
-    std::error_code error;
-    std::filesystem::remove_all(directory_, error);
-  }
-}
+CalibrationClipFile::~CalibrationClipFile() = default;
 
 svp::exec::worker::BlobSource CalibrationClipFile::blob() {
   const std::lock_guard lock(mutex_);
   if (!blob_) {
-    std::string pattern =
-        (std::filesystem::temp_directory_path() / "svp-ocr-calibration-XXXXXX").string();
-    if (::mkdtemp(pattern.data()) == nullptr) {
-      throw WorkerError(WorkerErrorCode::io, "cannot create a calibration directory");
-    }
-    directory_ = pattern;
-    blob_ = svp::exec::worker::describe_blob_file(writer_(ffmpeg_, directory_));
+    directory_ = std::make_unique<CalibrationTemporaryDirectory>("svp-ocr-calibration");
+    blob_ = svp::exec::worker::describe_blob_file(writer_(ffmpeg_, directory_->path()));
   }
   return *blob_;
 }
@@ -185,19 +176,8 @@ CalibrationOutcome ensure_coordinator_calibration(const OcrCalibrationSetup& set
           on_measure();
         }
         const svp::exec::worker::BlobSource source = clip.blob();
-        std::string cas_pattern =
-            (std::filesystem::temp_directory_path() / "svp-ocr-calibration-cas-XXXXXX").string();
-        if (::mkdtemp(cas_pattern.data()) == nullptr) {
-          throw WorkerError(WorkerErrorCode::io, "cannot create a calibration cache");
-        }
-        const std::filesystem::path cas_root = cas_pattern;
-        struct Remove {
-          std::filesystem::path path;
-          ~Remove() {
-            std::error_code error;
-            std::filesystem::remove_all(path, error);
-          }
-        } remove{cas_root};
+        const CalibrationTemporaryDirectory cas_directory("svp-ocr-calibration-cas");
+        const std::filesystem::path& cas_root = cas_directory.path();
         svp::exec::CacheResult<svp::exec::CasStore> cas = svp::exec::CasStore::at(cas_root);
         if (!cas) {
           throw WorkerError(WorkerErrorCode::io, "calibration cache: " + cas.error().message);

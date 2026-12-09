@@ -804,6 +804,22 @@ if(BUILD_TESTING)
     add_test(NAME svp-builder-supply-progress-tests
              COMMAND svp-builder-supply-progress-tests)
 
+    # Calibration scratch folders and the exit cleanup registry
+    # (workers/capacity_record_support.hpp, svp/exec/exit_cleanup.hpp).
+    add_executable(svp-builder-calibration-scratch-tests
+      tests/calibration_scratch_tests.cpp
+      src/workers/capacity_record_support.cpp
+      src/workers/calibration_store.cpp
+    )
+    target_include_directories(svp-builder-calibration-scratch-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-calibration-scratch-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-calibration-scratch-tests
+      PRIVATE svp::builder svp::exec svp::exec_worker svp::exec_remote svp::vision_tasks)
+    add_test(NAME svp-builder-calibration-scratch-tests
+             COMMAND svp-builder-calibration-scratch-tests)
+
     # The worker_calibration progress stage (workers/calibration_progress.hpp).
     add_executable(svp-builder-calibration-progress-tests
       tests/calibration_progress_tests.cpp
