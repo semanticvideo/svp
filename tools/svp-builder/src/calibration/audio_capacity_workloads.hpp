@@ -5,21 +5,20 @@
 // type"), run on one speech clip every Mac decodes the same way, so
 // measurements of different Macs compare like for like.
 //
-// The clip is synthesized speech: the coordinator renders a fixed English
-// passage with macOS's speech synthesizer (/usr/bin/say, part of every macOS
-// install) and converts it with its ffmpeg to the 16 kHz mono PCM16 analysis
-// format; workers receive the coordinator's clip bytes, never render their
-// own. The passage lasts about half a minute, so it spans several ASR chunks
+// The clip is the speech recording that ships with SVP
+// (speech_calibration_clip.hpp), already in the 16 kHz mono PCM16 analysis
+// format; the coordinator copies it and workers receive the coordinator's
+// clip bytes. It lasts about half a minute, so it spans several ASR chunks
 // of the fixed grid and stays inside one diarization window:
 //   * asr.chunk_batch: every chunk of the clip's chunk plan (one item each);
 //   * diarize.window: the clip's single window, one item per whole second of
 //     audio, so seconds per item is seconds per second of window audio (what
 //     a window's lease estimate scales).
-// The clip's bytes are part of each type's calibration conditions (the
-// rendering depends on the synthesizer's voice), so another clip is measured
-// again.
+// The clip's bytes are part of each type's calibration conditions, so
+// another clip is measured again.
 
 #include "calibration/capacity_sweep.hpp"
+#include "calibration/speech_calibration_clip.hpp"
 
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/exec/artifact_ref.hpp"
@@ -35,14 +34,9 @@
 
 namespace svp::builder::calibration {
 
-// Bumped whenever the passage, its rendering, or a workload below changes.
+// Bumped whenever a workload below changes. Another clip needs no bump:
+// its bytes are already a condition (audio_capacity_settings).
 inline constexpr std::uint32_t kAudioCalibrationRecipeVersion = 1;
-
-// Renders the passage with `say` and converts it with `ffmpeg` into
-// `directory/speech-calibration.wav`. Throws std::runtime_error when either
-// fails.
-[[nodiscard]] std::filesystem::path write_speech_calibration_clip(
-    const std::filesystem::path& ffmpeg, const std::filesystem::path& directory);
 
 struct AudioCalibrationSetup {
   DistributedAudioWork audio;

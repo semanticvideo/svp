@@ -86,6 +86,14 @@ foreach(relative_path IN LISTS SVP_INSTALL_SCHEMA_RELATIVE_FILES)
   )
 endforeach()
 
+# The speech calibration clip (cmake/SvpRuntimeResources.cmake), where
+# svp-builder looks for it: share/svp beside the installed bin/.
+set(SVP_INSTALL_SPEECH_CALIBRATION_CLIP
+  "${CMAKE_INSTALL_DATADIR}/svp/${SVP_SPEECH_CALIBRATION_CLIP_DATA_PATH}")
+install(FILES "${SVP_SPEECH_CALIBRATION_CLIP}"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/svp/${SVP_SPEECH_CALIBRATION_CLIP_DATA_DIR}"
+)
+
 # --- Optional runtime bundle ----------------------------------------------------
 # A runtime bundle built by distribution/runtime-bundle (pinned ffmpeg, ffprobe,
 # sherpa-onnx, and ONNX Runtime) is installed only when this variable names
@@ -200,8 +208,10 @@ if(NOT SVP_RUNTIME_BUNDLE_DIR STREQUAL "")
 
   # A worker that coordinates a whole video (build-batch) runs the full build,
   # including strict validation, which needs the registries and schemas, so
-  # they are part of the runtime a coordinator sends its workers.
-  set(svp_runtime_data_arguments "")
+  # they are part of the runtime a coordinator sends its workers, as is the
+  # speech calibration clip, so a worker's svp-builder finds it as an
+  # installed one does.
+  set(svp_runtime_data_arguments --add "svp-data=${SVP_INSTALL_SPEECH_CALIBRATION_CLIP}")
   foreach(relative_path IN LISTS SVP_INSTALL_REGISTRY_RELATIVE_FILES)
     list(APPEND svp_runtime_data_arguments --add
          "svp-data=${CMAKE_INSTALL_DATADIR}/svp/registries/${relative_path}")

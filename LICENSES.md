@@ -6,6 +6,7 @@ the license of its source material; packaging does not relicense a file.
 | Material | License |
 | --- | --- |
 | Reference implementation, build files, scripts, implementation documentation, and repository-authored synthetic test fixtures | Apache License 2.0 ([`LICENSE`](LICENSE)) |
+| `tools/svp-builder/resources/calibration/speech-calibration.wav`, the speech recording made for SVP's capacity calibration and shipped in its releases | Apache License 2.0 ([`LICENSE`](LICENSE)) |
 | Everything under `spec/`, including specifications, companion specifications, schemas, registries, review material, and generated DOCX/PDF forms | CC0 1.0 Universal ([`LICENSES/CC0-1.0.txt`](LICENSES/CC0-1.0.txt)) |
 | `docs/svpi/SVPI_v0.1_Draft_Specification.md` and `docs/svpi/Embedded_SVPI_Transport_ISO_BMFF_v1.md` | CC0 1.0 Universal |
 | Verbatim or generated copies of `spec/` material inside `releases/` or `distribution/` | CC0 1.0 Universal |

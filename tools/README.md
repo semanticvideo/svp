@@ -321,7 +321,8 @@ a worker paired through its fleet; `--forget` removes this Mac's record.
 worker, for every kind of work a default distributed build sends: OCR, each
 kind of vision work (evidence crops, text and keyframe embeddings, depth),
 tracking windows at the default tracking quality, and ASR chunks and
-diarization windows (on a synthesized speech clip): a short synthetic slice runs at
+diarization windows (on a half-minute speech recording that ships with SVP in
+`share/svp/calibration`): a short synthetic slice runs at
 1, 2, ... concurrent tasks until another slot adds less than 10% throughput
 (or memory and CPUs admit no more). The results are kept beside the pairings
 (`.../SVP/Calibration/`) and measured again whenever the runtime, macOS,

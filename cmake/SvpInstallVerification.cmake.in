@@ -6,6 +6,8 @@ set(executable_suffix "@CMAKE_EXECUTABLE_SUFFIX@")
 set(is_macos "@APPLE@")
 set(expected_registry_files "@SVP_INSTALL_REGISTRY_RELATIVE_FILES@")
 set(expected_schema_files "@SVP_INSTALL_SCHEMA_RELATIVE_FILES@")
+set(speech_calibration_clip "@SVP_SPEECH_CALIBRATION_CLIP@")
+set(speech_calibration_clip_install_path "@SVP_INSTALL_SPEECH_CALIBRATION_CLIP@")
 # Set only when the build was configured with SVP_RUNTIME_BUNDLE_DIR.
 set(runtime_bundle_directory "@SVP_RUNTIME_BUNDLE_DIR@")
 set(runtime_install_directory "@SVP_RUNTIME_INSTALL_DIR@")
@@ -211,6 +213,19 @@ assert_inventory(
   "schema"
 )
 
+execute_process(
+  COMMAND "@CMAKE_COMMAND@" -E compare_files
+          "${speech_calibration_clip}"
+          "${install_prefix}/${speech_calibration_clip_install_path}"
+  RESULT_VARIABLE compare_result
+)
+if(NOT compare_result EQUAL 0)
+  fail_verification(
+    "Installed speech calibration clip is missing or differs: "
+    "${speech_calibration_clip_install_path}"
+  )
+endif()
+
 if(NOT onnxruntime_library_install_path STREQUAL "")
   execute_process(
     COMMAND "@CMAKE_COMMAND@" -E compare_files
@@ -314,7 +329,8 @@ file(STRINGS "${manifest_path}" manifest_entries)
 list(LENGTH manifest_entries manifest_entry_count)
 list(LENGTH expected_registry_files registry_count)
 list(LENGTH expected_schema_files schema_count)
-math(EXPR expected_manifest_count "4 + ${registry_count} + ${schema_count}")
+# The four tools, the registries and schemas, and the speech calibration clip.
+math(EXPR expected_manifest_count "4 + ${registry_count} + ${schema_count} + 1")
 if(NOT runtime_install_directory STREQUAL "")
   # The bundle files plus the release.json and manifest.json written at
   # install time.
@@ -367,6 +383,11 @@ assert_absent(
 assert_absent(
   "${install_prefix}/${data_directory_name}/svp/schemas"
   "SVP schemas directory"
+)
+cmake_path(GET speech_calibration_clip_install_path PARENT_PATH speech_calibration_clip_directory)
+assert_absent(
+  "${install_prefix}/${speech_calibration_clip_directory}"
+  "SVP calibration directory"
 )
 assert_absent(
   "${install_prefix}/${data_directory_name}/svp" "empty SVP data directory"

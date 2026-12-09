@@ -322,6 +322,7 @@ This installs:
 ~/.local/bin/svp-models-tool
 ~/.local/share/svp/registries/*.json
 ~/.local/share/svp/schemas/*.json
+~/.local/share/svp/calibration/speech-calibration.wav
 ~/.local/libexec/svp/runtime/lib/libonnxruntime.1.dylib
 ```
 
