@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -329,6 +330,76 @@ void test_pipeline_with_capturing_sink_emits_ordered_events() {
   }
   assert(!found_package_write);
   assert(!found_validate);
+
+  // The source file is absent: it is fingerprinted as zero bytes, with no
+  // source_fingerprint stage.
+  for (const auto& event : events) {
+    assert(event.stage_id != svp::builder::ProgressStageId::source_fingerprint);
+  }
+
+  std::filesystem::remove_all(tmp_dir);
+}
+
+// A source file is hashed as the source_fingerprint stage, after the media
+// probe: started, byte progress ending at the source's size, completed, and
+// no other stage started meanwhile.
+void test_pipeline_reports_source_fingerprint_stage() {
+  const std::filesystem::path tmp_dir =
+      std::filesystem::temp_directory_path() / "svp_source_fingerprint_progress_test";
+  std::filesystem::remove_all(tmp_dir);
+  std::filesystem::create_directories(tmp_dir);
+  const std::filesystem::path probe_path = write_minimal_probe_json(tmp_dir);
+  const std::filesystem::path media_path =
+      svp::builder::test::write_mock_media_file(tmp_dir);
+  const std::uint64_t source_bytes = std::filesystem::file_size(media_path);
+
+  auto capturing_sink = std::make_shared<CapturingProgressSink>();
+  svp::builder::BuildPipelineOptions options;
+  options.source_path = media_path.string();
+  options.probe_json_path = probe_path.string();
+  options.output_path = tmp_dir / "output.json";
+  options.staging_dir = tmp_dir / "staging";
+  options.stop_after = svp::builder::BuildStage::media_ingest;
+  options.progress_sink = capturing_sink;
+
+  svp::builder::BuildPipeline pipeline;
+  const svp::builder::BuildPipelineResult result = pipeline.run(options);
+  assert(result.exit_code == 0);
+
+  const auto& events = capturing_sink->events;
+  std::optional<std::size_t> probe_completed;
+  std::optional<std::size_t> started;
+  std::optional<std::size_t> completed;
+  std::optional<svp::builder::ProgressEvent> last_progress;
+  for (std::size_t i = 0; i < events.size(); ++i) {
+    const auto& event = events[i];
+    if (event.stage_id == svp::builder::ProgressStageId::media_probe &&
+        event.kind == svp::builder::ProgressEventKind::stage_completed) {
+      probe_completed = i;
+    }
+    if (event.stage_id != svp::builder::ProgressStageId::source_fingerprint) {
+      // Nothing else starts while the source is hashed.
+      assert(!started || completed || event.kind != svp::builder::ProgressEventKind::stage_started);
+      continue;
+    }
+    assert(event.kind != svp::builder::ProgressEventKind::stage_failed);
+    if (event.kind == svp::builder::ProgressEventKind::stage_started) {
+      assert(!started);
+      started = i;
+    } else if (event.kind == svp::builder::ProgressEventKind::stage_completed) {
+      assert(!completed);
+      completed = i;
+    } else if (event.kind == svp::builder::ProgressEventKind::stage_progress) {
+      assert(started && !completed);
+      assert(event.unit == "bytes");
+      assert(event.total == source_bytes);
+      assert(!last_progress || *event.current >= *last_progress->current);
+      last_progress = event;
+    }
+  }
+  assert(probe_completed && started && completed);
+  assert(*probe_completed < *started && *started < *completed);
+  assert(last_progress && last_progress->current == source_bytes);
 
   std::filesystem::remove_all(tmp_dir);
 }
@@ -1228,6 +1299,7 @@ int main() {
   test_null_sink_is_no_op();
   test_default_progress_sink_returns_null();
   test_pipeline_with_capturing_sink_emits_ordered_events();
+  test_pipeline_reports_source_fingerprint_stage();
   test_pipeline_with_default_sink_preserves_behavior();
   test_inventory_writes_capture_provenance();
   test_pipeline_package_write_failure_emits_stage_failed_no_validate();

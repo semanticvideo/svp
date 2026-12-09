@@ -25,6 +25,7 @@
 #include "svp/vision/visual_entity_pipeline.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -48,9 +49,12 @@ struct TrackWindowCalibrationSetup {
     const svp::exec::worker::HostFacts& host);
 
 // This Mac, in this process.
+// `on_measure`, when set, is called on this thread just before this Mac is
+// measured, never when a stored record still holds.
 [[nodiscard]] CapacityOutcome ensure_coordinator_track_window_calibration(
     const TrackWindowCalibrationSetup& setup, const std::string& runtime_id,
-    CalibrationClipFile& clip, const svp::exec::CancellationToken& cancellation);
+    CalibrationClipFile& clip, const svp::exec::CancellationToken& cancellation,
+    const std::function<void()>& on_measure = {});
 
 // A paired worker, over its own sessions: `supplies` (HELLO, runtime,
 // models) plus the clip; `ack` is the worker's HELLO_ACK from this run.

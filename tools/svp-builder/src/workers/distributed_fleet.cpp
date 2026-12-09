@@ -15,6 +15,7 @@
 
 #include "calibration/audio_capacity_workloads.hpp"
 #include "calibration/ocr_capacity_calibration.hpp"
+#include "progress_stage_scope.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
 #include "svp/exec/remote/remote_error.hpp"
 #include "svp/exec/worker/admission.hpp"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <map>
 #include <iostream>
@@ -397,6 +399,14 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   const svp::exec::CancellationToken never_cancelled;
   const svp::exec::CancellationToken& cancellation =
       work.cancellation != nullptr ? *work.cancellation : never_cancelled;
+  const auto build_cancelled = [&cancellation] { return cancellation.requested(); };
+  // The worker_preparation stage from here until the workers' supply starts
+  // (or the build goes on without workers): this Mac's runtime, pairing the
+  // fleet's joinable workers, and the model bundles the workers are sent.
+  // It fails if preparing ends any other way.
+  ProgressStageScope preparation(work.progress_sink.get(), ProgressStageId::worker_preparation,
+                                 build_cancelled);
+  preparation.open();
   // From now until the build ends this Mac is coordinating (M6).
   const std::shared_ptr<LocalTaskLoad> local_load = std::make_shared<RecordedLocalLoad>();
 
@@ -477,6 +487,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     release_->set_hello(supplies->hello);
     release_->add_blob(supplies->blobs.front().ref);
   } catch (const std::exception& error) {
+    preparation.fail(error.what());
     if (options_.require_workers > 0) {
       throw DistributedPreparationError("--require-workers " +
                                         std::to_string(options_.require_workers) +
@@ -537,6 +548,29 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
         "Mac, so its output could depend on which Mac ran a task; OCR runs on this Mac only");
     records.clear();
   }
+  preparation.complete(std::to_string(records.size()) + " worker(s) to supply");
+
+  // This Mac's own measurement of one task type, through `ensure` (one of
+  // the ensure_coordinator_* calls, given the hook it calls just before
+  // measuring): the coordinator_calibration stage, named by the type, opens
+  // only once a measurement starts, so a stored measurement reports
+  // nothing. It closes when the measurement ends, failed when it throws or
+  // the build was cancelled. Returns what `ensure` returns and rethrows what
+  // it throws.
+  const auto calibrating_this_mac = [&work, &build_cancelled](std::string_view type,
+                                                               const auto& ensure) {
+    ProgressStageScope stage(work.progress_sink.get(), ProgressStageId::coordinator_calibration,
+                             build_cancelled);
+    const std::string name(type);
+    try {
+      auto outcome = ensure(std::function<void()>([&stage, &name] { stage.open(name); }));
+      stage.complete(name);
+      return outcome;
+    } catch (const std::exception& error) {
+      stage.fail(name + ": " + error.what());
+      throw;
+    }
+  };
 
   // The workers' copies are reported as the worker_supply stage, which
   // closes when the supply of the last worker started has ended. Under
@@ -667,8 +701,12 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   DistributedFleet fleet;
   fleet.local_load = local_load;
   try {
-    const CalibrationOutcome local =
-        ensure_coordinator_calibration(setup, runtime_id, clip, store, cancellation);
+    const CalibrationOutcome local = calibrating_this_mac(
+        svp::vision::tasks::kOcrFrameBatchTaskType,
+        [&](const std::function<void()>& on_measure) {
+          return ensure_coordinator_calibration(setup, runtime_id, clip, store, cancellation,
+                                                on_measure);
+        });
     // The record was measured on an otherwise idle Mac, possibly long ago:
     // never run more slots than the memory free right now admits (the same
     // bound the sweep used).
@@ -696,8 +734,11 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     try {
       const auto type_start = std::chrono::steady_clock::now();
       const CapacityOutcome capacity =
-          ensure_coordinator_capacity(type, dispatched, runtime_id, clip, store,
-                                      work.model_cache_root, work.ffmpeg_path, cancellation);
+          calibrating_this_mac(type, [&](const std::function<void()>& on_measure) {
+            return ensure_coordinator_capacity(type, dispatched, runtime_id, clip, store,
+                                               work.model_cache_root, work.ffmpeg_path,
+                                               cancellation, on_measure);
+          });
       // As for OCR: never more slots than the memory free right now admits.
       const svp::exec::worker::HostFacts host = svp::exec::worker::detect_host_facts();
       const std::size_t admitted_now = calibration::capacity_max_slots(
@@ -738,8 +779,11 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     try {
       const auto type_start = std::chrono::steady_clock::now();
       const CapacityOutcome capacity =
-          ensure_coordinator_audio_capacity(type, audio.setup, runtime_id, *audio.clip, store,
-                                            work.model_cache_root, cancellation);
+          calibrating_this_mac(type, [&](const std::function<void()>& on_measure) {
+            return ensure_coordinator_audio_capacity(type, audio.setup, runtime_id, *audio.clip,
+                                                     store, work.model_cache_root, cancellation,
+                                                     on_measure);
+          });
       fleet.dispatched_capacity[type] =
           DispatchedTypeCapacity{.coordinator_slots = admitted_audio_slots(type, capacity.capacity.slots),
                                  .seconds_per_item = capacity.capacity.seconds_per_item};
@@ -807,8 +851,12 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   if (tracking) {
     const auto tracking_start = std::chrono::steady_clock::now();
     try {
-      const CapacityOutcome local = ensure_coordinator_track_window_calibration(
-          tracking->setup, runtime_id, *tracking->clip, cancellation);
+      const CapacityOutcome local = calibrating_this_mac(
+          svp::vision::tasks::kTrackWindowTaskType,
+          [&](const std::function<void()>& on_measure) {
+            return ensure_coordinator_track_window_calibration(
+                tracking->setup, runtime_id, *tracking->clip, cancellation, on_measure);
+          });
       // This Mac's in-process windows have no admission check of their own:
       // run no more at once than the memory free now admits for the build's
       // largest window (workers check each lease against their memory).

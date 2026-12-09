@@ -32,11 +32,13 @@
 #include "engine/staging_capture_check.hpp"
 #include "engine/whole_stage_scheduler_policy.hpp"
 #include "runtime_tools_json.hpp"
+#include "source_fingerprint_progress.hpp"
 #include "staging_cleanup.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
 #include "svp/audio/whisper_model.hpp"
 #include "svp/core/memory_diagnostics.hpp"
 #include "svp/exec/blake3_digest.hpp"
+#include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/clock.hpp"
 #include "svp/exec/in_process_executor.hpp"
 #include "svp/exec/journal_error.hpp"
@@ -79,15 +81,32 @@ namespace {
 // The source every build reads, as the journal's source_fingerprint names it.
 constexpr const char* kPrimarySourceId = "source_000";
 
-// The journal's source fingerprint. A build may run from a probe JSON whose
+// The journal's source fingerprint, hashed as the source_fingerprint stage
+// (source_fingerprint_progress.hpp). A build may run from a probe JSON whose
 // source file is absent (stages that read the source then degrade as they
-// always have); such a source is fingerprinted as zero bytes, so a resume
-// still refuses a journal once the file appears or changes.
+// always have); such a source is fingerprinted as zero bytes, with no stage,
+// so a resume still refuses a journal once the file appears or changes.
 svp::exec::SourceFingerprintRecord fingerprint_build_source(
-    const std::filesystem::path& source_path) {
+    const std::filesystem::path& source_path, BuildProgressSink& sink,
+    const svp::exec::CancellationToken& cancellation) {
   std::error_code error;
   if (std::filesystem::is_regular_file(source_path, error)) {
-    return svp::exec::fingerprint_source(kPrimarySourceId, source_path);
+    const std::uintmax_t size = std::filesystem::file_size(source_path, error);
+    SourceFingerprintProgress progress(
+        &sink, error ? 0 : static_cast<std::uint64_t>(size),
+        SourceFingerprintProgress::Hooks{
+            .cancelled = [&cancellation] { return cancellation.requested(); }, .now = {}});
+    progress.start();
+    try {
+      svp::exec::SourceFingerprintRecord record = svp::exec::fingerprint_source(
+          kPrimarySourceId, source_path,
+          [&progress](std::uint64_t bytes) { progress.hashed(bytes); });
+      progress.complete();
+      return record;
+    } catch (const std::exception& failure) {
+      progress.fail(failure.what());
+      throw;
+    }
   }
   return svp::exec::SourceFingerprintRecord{
       .source_id = kPrimarySourceId,
@@ -454,7 +473,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         .svpi_publication = stage_plan.run_package_skeleton && effective_options.svpi.has_value(),
     });
     const svp::exec::SourceFingerprintRecord source =
-        fingerprint_build_source(std::filesystem::path(options.source_path));
+        fingerprint_build_source(std::filesystem::path(options.source_path), *sink, cancellation);
     const std::string build_inputs = engine::build_inputs_blake3(
         engine::describe_build_inputs(effective_options, source, plan_json, thread_plan));
 

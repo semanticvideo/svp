@@ -69,9 +69,11 @@ add_library(svp-builder-lib
   src/engine/whole_stage_scheduler_policy.cpp
   src/process_resources.cpp
   src/progress_renderer.cpp
+  src/progress_stage_scope.cpp
   src/progress_timeline.cpp
   src/runtime_tools.cpp
   src/runtime_tools_json.cpp
+  src/source_fingerprint_progress.cpp
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
   src/interlace/svpi_publication.cpp
@@ -857,6 +859,22 @@ if(BUILD_TESTING)
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
+
+  # A progress stage that never stays open (progress_stage_scope.hpp), and
+  # the source_fingerprint stage built on it (source_fingerprint_progress.hpp).
+  foreach(svp_progress_stage_test IN ITEMS progress_stage_scope source_fingerprint_progress)
+    string(REPLACE "_" "-" svp_progress_stage_test_name "${svp_progress_stage_test}")
+    add_executable(svp-builder-${svp_progress_stage_test_name}-tests
+      tests/${svp_progress_stage_test}_tests.cpp
+    )
+    target_include_directories(svp-builder-${svp_progress_stage_test_name}-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-${svp_progress_stage_test_name}-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-${svp_progress_stage_test_name}-tests PRIVATE svp::builder)
+    add_test(NAME svp-builder-${svp_progress_stage_test_name}-tests
+             COMMAND svp-builder-${svp_progress_stage_test_name}-tests)
+  endforeach()
   add_test(NAME svp-builder-run-report-tests COMMAND svp-builder-run-report-tests)
   add_test(NAME svp-builder-thread-plan-tests COMMAND svp-builder-thread-plan-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})

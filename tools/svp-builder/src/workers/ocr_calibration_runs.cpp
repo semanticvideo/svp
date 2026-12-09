@@ -175,11 +175,15 @@ CalibrationOutcome ensure_coordinator_calibration(const OcrCalibrationSetup& set
                                                   const std::string& runtime_id,
                                                   CalibrationClipFile& clip,
                                                   const CalibrationStore& store,
-                                                  const svp::exec::CancellationToken& cancellation) {
+                                                  const svp::exec::CancellationToken& cancellation,
+                                                  const std::function<void()>& on_measure) {
   const svp::exec::worker::HostFacts host = svp::exec::worker::detect_host_facts();
   return stored_or_measure(
       std::string(kCoordinatorCalibrationName), calibration_conditions(setup, runtime_id, host),
       store, [&] {
+        if (on_measure) {
+          on_measure();
+        }
         const svp::exec::worker::BlobSource source = clip.blob();
         std::string cas_pattern =
             (std::filesystem::temp_directory_path() / "svp-ocr-calibration-cas-XXXXXX").string();

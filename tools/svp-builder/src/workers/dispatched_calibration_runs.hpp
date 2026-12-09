@@ -18,6 +18,7 @@
 #include "svp/exec/remote/pairing_key.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -30,11 +31,14 @@ struct CapacityOutcome {
 };
 
 // This Mac, in this process, with its own model cache and ffmpeg.
+// `on_measure`, when set, is called on this thread just before this Mac is
+// measured, never when a stored record still holds.
 [[nodiscard]] CapacityOutcome ensure_coordinator_capacity(
     std::string_view task_type, const calibration::DispatchedCalibrationSetup& setup,
     const std::string& runtime_id, CalibrationClipFile& clip, const CalibrationStore& store,
     const std::filesystem::path& model_cache, const std::filesystem::path& ffmpeg,
-    const svp::exec::CancellationToken& cancellation);
+    const svp::exec::CancellationToken& cancellation,
+    const std::function<void()>& on_measure = {});
 
 // A paired worker, over its own sessions: `supplies` (HELLO, runtime,
 // models) plus the clip; `ack` is the worker's HELLO_ACK from this run.
