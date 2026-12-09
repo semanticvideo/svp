@@ -5,6 +5,8 @@
 
 #include <sys/stat.h>
 
+#include <utility>
+
 namespace svp::exec {
 namespace {
 
@@ -27,8 +29,14 @@ std::optional<std::int64_t> mtime_ns(const std::filesystem::path& path) {
 
 SourceFingerprintRecord fingerprint_source(std::string source_id,
                                            const std::filesystem::path& path) {
+  return fingerprint_source(std::move(source_id), path, {});
+}
+
+SourceFingerprintRecord fingerprint_source(std::string source_id,
+                                           const std::filesystem::path& path,
+                                           const SourceHashedBytes& on_hashed) {
   detail::FileDigest digest;
-  if (const auto error = detail::hash_file(path, digest)) {
+  if (const auto error = detail::hash_file(path, digest, on_hashed)) {
     throw JournalError(JournalErrorCode::io_error,
                        "fingerprint " + path.string() + ": " + error.message());
   }
