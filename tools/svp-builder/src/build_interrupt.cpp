@@ -1,6 +1,7 @@
 #include "build_interrupt.hpp"
 
 #include "staging_cleanup.hpp"
+#include "svp/builder/build_pipeline.hpp"
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/signal_wait.hpp"
 
@@ -123,5 +124,10 @@ BuildInterruptScope::~BuildInterruptScope() {
 }
 
 int build_interrupt_signal() noexcept { return registry().signal.load(); }
+
+int cancelled_build_exit_code() noexcept {
+  const int signal_number = build_interrupt_signal();
+  return signal_number == 0 ? kBuildFailedExitCode : kSignalExitStatusBase + signal_number;
+}
 
 }  // namespace svp::builder

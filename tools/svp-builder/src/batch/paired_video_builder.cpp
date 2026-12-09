@@ -7,6 +7,7 @@
 
 #include "svp/exec/canonical_json.hpp"
 #include "svp/exec/exec_error.hpp"
+#include "svp/exec/exit_cleanup.hpp"
 #include "svp/exec/lease_frames.hpp"
 #include "svp/exec/lease_policy.hpp"
 #include "svp/exec/task_frames.hpp"
@@ -89,12 +90,14 @@ class CaptureFile {
     blob_ = BlobSource{.ref = BlobRef{.blake3 = svp::exec::blake3_digest(text),
                                       .bytes = text.size()},
                        .file = path};
+    svp::exec::register_exit_cleanup(path);
   }
   CaptureFile(const CaptureFile&) = delete;
   CaptureFile& operator=(const CaptureFile&) = delete;
   ~CaptureFile() {
     std::error_code error;
     std::filesystem::remove(blob_.file, error);
+    svp::exec::unregister_exit_cleanup(blob_.file);
   }
 
   [[nodiscard]] const BlobSource& blob() const { return blob_; }

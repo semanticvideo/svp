@@ -82,6 +82,7 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     ic_opts.force_single_speaker = opts.ic_force_single;
     ic_opts.serial_pipeline = opts.ic_serial_pipeline;
     ic_opts.journal_mode = journal_mode_from_flags(opts.ic_resume, opts.ic_fresh);
+    ic_opts.quiet = opts.ic_quiet;
     ic_opts.progress_sink = sink;
     const std::optional<std::shared_ptr<svp::builder::DistributedExecution>> fleet =
         make_cli_distributed_execution(opts.ic_distributed, opts.ic_require_workers,
@@ -196,10 +197,14 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     const int svp_exit = svp::validation::exit_code(result.validation_report);
     std::cout << "SVP validation exit code: " << svp_exit << "\n";
     if (svp_exit != 0) {
-      std::cout << "Note: SVP validation reported issues (expected for skeleton/diagnostic packages).\n";
+      // The package is left as written, for inspection, but a package that
+      // fails strict validation is not a recombined .svp (RC2 section 20.5.1).
+      std::cerr << "interlace recombine failed: the package failed strict validation: "
+                << result.svp_path.string() << "\n";
       for (const auto& err : result.validation_report.errors) {
-        std::cout << "  " << err.code << ": " << err.message << "\n";
+        std::cerr << "  " << err.code << ": " << err.message << "\n";
       }
+      return svp::builder::kBuildFailedExitCode;
     }
     std::cout << format_cli_completion(
                      kSvpArtifactLabel, "created", result.svp_path,

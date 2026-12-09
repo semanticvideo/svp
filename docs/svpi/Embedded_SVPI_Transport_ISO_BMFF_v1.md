@@ -211,10 +211,21 @@ svp-builder transport embed source.mov package.svpi --out semantic.mov
 ```
 
 Use `--replace-existing` only to replace an existing embedding and
-`--overwrite` only to atomically replace an existing output path.
+`--overwrite` only to atomically replace an existing output path. Embedded
+and stripped outputs are written to a private hidden temporary file beside the
+output and renamed into place; they take the permissions any new file gets
+under the process umask, the same as `.svp` and `.svpi` outputs.
+
+`svp-builder build --output-format embedded-svpi` holds its recovery journal
+in `<output>-journal/` from its start until the output is written, and builds
+the SVPI it embeds, with that SVPI build's own journal, in
+`<output>-embedding/`, so an interrupted build resumes with `--resume`; both
+are removed once the output is written and validated. Before any analysis,
+it refuses with exit status 2 a source container that cannot carry an
+embedding or an output suffix of another container family.
 
 Build a directory of canonical embedded outputs without exposing intermediate
-sidecars:
+sidecars once each output is written:
 
 ```bash
 svp-builder interlace create-batch ./media \

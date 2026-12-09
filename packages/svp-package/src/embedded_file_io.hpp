@@ -10,6 +10,9 @@
 
 namespace svp::package::detail {
 
+// A private temporary file beside an output, renamed onto it when the
+// output is complete (committed) and removed otherwise, by this object or by
+// the process's exit cleanup (svp/exec/exit_cleanup.hpp) if it ends first.
 struct TemporaryOutput {
   std::filesystem::path path;
   bool committed = false;

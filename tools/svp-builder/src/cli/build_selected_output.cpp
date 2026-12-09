@@ -1,12 +1,15 @@
 #include "build_selected_output.hpp"
 
 #include "cli_context.hpp"
+#include "transport/embedded_output_preflight.hpp"
 
 #include "svp/builder/embedded_svpi_transport.hpp"
 #include "svp/builder/interlace.hpp"
 
 #include <filesystem>
 #include <iostream>
+#include <optional>
+#include <string>
 
 namespace {
 
@@ -31,6 +34,7 @@ svp::builder::InterlaceCreateOptions make_create_options(
   create.force_single_speaker = options.force_single_speaker;
   create.serial_pipeline = options.serial_pipeline;
   create.journal_mode = journal_mode_from_flags(options.resume, options.fresh);
+  create.quiet = options.quiet;
   create.progress_sink = progress_sink;
   create.distributed = distributed;
   return create;
@@ -47,7 +51,20 @@ int run_selected_output_build(
               << " requires the complete package stage\n";
     return 2;
   }
-  if (std::filesystem::exists(options.output_path) && !options.overwrite) {
+  if (options.output_format == "embedded-svpi") {
+    // Runs after any --max-resolution resize, on the media the build reads.
+    if (const std::optional<std::string> refusal = svp::builder::detail::embedded_output_refusal(
+            options.source_path, options.output_path)) {
+      std::cerr << "--output-format embedded-svpi: " << *refusal << "\n";
+      return 2;
+    }
+  }
+  // An embedded SVPI build checks this itself: a resumed embedding replaces
+  // the output its interrupted run may have left (embedded_svpi_transport.hpp).
+  const bool output_checked_by_build =
+      options.output_format == "embedded-svpi" && options.resume;
+  if (std::filesystem::exists(options.output_path) && !options.overwrite &&
+      !output_checked_by_build) {
     std::cerr << "output already exists; pass --overwrite to replace it\n";
     return 1;
   }
@@ -74,7 +91,9 @@ int run_selected_output_build(
   if (!result.success) {
     std::cerr << "embedded SVPI transport build failed: "
               << result.error_message << "\n";
-    return 1;
+    return result.pipeline_failure == svp::builder::BuildPipelineFailure::cancelled
+               ? result.pipeline_exit_code
+               : 1;
   }
   return 0;
 }

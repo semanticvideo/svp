@@ -15,7 +15,9 @@ inline constexpr std::string_view kAsrSliceWorkspacePrefix =
 // Owns a freshly created, uniquely named scratch directory for the short-lived
 // per-chunk WAV slices of one ASR boundary execution. The directory and any
 // slices left in it are removed when the workspace is destroyed, including
-// when inference throws.
+// when inference throws. While it exists it is registered for the process's
+// exit cleanup (svp/exec/exit_cleanup.hpp), so a process that ends without
+// destroying it (a forced exit) removes it too.
 class AsrSliceWorkspace {
  public:
   AsrSliceWorkspace();

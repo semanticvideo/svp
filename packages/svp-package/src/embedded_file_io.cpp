@@ -1,5 +1,8 @@
 #include "embedded_file_io.hpp"
 
+#include "created_file_mode.hpp"
+#include "svp/exec/exit_cleanup.hpp"
+
 #include <blake3.h>
 
 #include <algorithm>
@@ -9,6 +12,7 @@
 #include <system_error>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace svp::package::detail {
@@ -19,10 +23,14 @@ constexpr std::size_t kCopyBufferSize = 1024 * 1024;
 }  // namespace
 
 TemporaryOutput::~TemporaryOutput() {
-  if (!committed && !path.empty()) {
+  if (path.empty()) {
+    return;
+  }
+  if (!committed) {
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
   }
+  svp::exec::unregister_exit_cleanup(path);
 }
 
 bool make_temporary_output(const std::filesystem::path& output_path,
@@ -47,12 +55,22 @@ bool make_temporary_output(const std::filesystem::path& output_path,
   }
   close(descriptor);
   temporary.path = writable.data();
+  // A process that ends before this owner does still removes the file.
+  svp::exec::register_exit_cleanup(temporary.path);
   return true;
 }
 
 bool finalize_temporary_output(TemporaryOutput& temporary,
                                const std::filesystem::path& output_path,
                                std::string& error_message) {
+  // The temporary file stays private (mkstemp's 0600) while it is written; it
+  // takes the ordinary created-file mode only now, just before it is renamed.
+  const auto mode = created_file_mode_beside(temporary.path);
+  if (!mode || ::chmod(temporary.path.c_str(), *mode) != 0) {
+    error_message = "Unable to set the output's file mode: " +
+                    std::string(std::strerror(errno));
+    return false;
+  }
   std::error_code error;
   std::filesystem::rename(temporary.path, output_path, error);
   if (error) {

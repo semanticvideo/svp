@@ -13,11 +13,12 @@
 //     exit status 128 + signal. Stage code does not observe cancellation
 //     inside a stage, so if the process is still running kInterruptGracePeriod
 //     later, or a second signal arrives, it exits at once with the same status
-//     after removing default staging directories. Either way the recovery
+//     after removing every temporary path still registered for exit cleanup
+//     (svp/exec/exit_cleanup.hpp). Either way the recovery
 //     journal stays resumable: its commits are atomic and --resume discards
 //     whatever an unfinished task left behind.
-//   * With no build registered, a signal removes default staging directories
-//     and exits with 128 + signal, as before.
+//   * With no build registered, a signal removes every temporary path still
+//     registered for exit cleanup and exits with 128 + signal.
 
 #include <chrono>
 
@@ -50,5 +51,9 @@ class BuildInterruptScope {
 
 // The signal that cancelled registered builds; 0 when none did.
 [[nodiscard]] int build_interrupt_signal() noexcept;
+
+// The exit status of a cancelled build: 128 + the signal that cancelled it,
+// or kBuildFailedExitCode when no signal did.
+[[nodiscard]] int cancelled_build_exit_code() noexcept;
 
 }  // namespace svp::builder

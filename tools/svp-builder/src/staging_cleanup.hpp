@@ -1,26 +1,19 @@
 #pragma once
 
+// Default staging and the builder's other temporary paths are registered in
+// the process's one exit cleanup registry (svp/exec/exit_cleanup.hpp), which
+// the forced exit and atexit handler in build_interrupt.cpp empty.
+
+#include "svp/exec/exit_cleanup.hpp"
+
+#include <exception>
 #include <filesystem>
-#include <algorithm>
 #include <iostream>
-#include <mutex>
-#include <string>
-#include <vector>
 #include <system_error>
 
 namespace svp::builder {
 
 namespace staging_cleanup_internal {
-
-struct StagingRegistry {
-  std::mutex mutex;
-  std::vector<std::filesystem::path> paths;
-};
-
-inline StagingRegistry& registry() {
-  static StagingRegistry* instance = new StagingRegistry();
-  return *instance;
-}
 
 inline void remove_staging_path(const std::filesystem::path& path) noexcept {
   std::error_code ec;
@@ -32,28 +25,21 @@ inline void remove_staging_path(const std::filesystem::path& path) noexcept {
 }
 
 inline void register_auto_staging(const std::filesystem::path& path) {
-  StagingRegistry& staging_registry = registry();
-  std::lock_guard<std::mutex> lock(staging_registry.mutex);
-  staging_registry.paths.push_back(path);
+  svp::exec::register_exit_cleanup(path);
 }
 
 inline void unregister_auto_staging(const std::filesystem::path& path) {
-  StagingRegistry& staging_registry = registry();
-  std::lock_guard<std::mutex> lock(staging_registry.mutex);
-  auto& paths = staging_registry.paths;
-  paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
+  svp::exec::unregister_exit_cleanup(path);
 }
 
 inline void cleanup_registered_auto_staging() noexcept {
-  std::vector<std::filesystem::path> paths;
-  {
-    StagingRegistry& staging_registry = registry();
-    std::lock_guard<std::mutex> lock(staging_registry.mutex);
-    paths = staging_registry.paths;
-    staging_registry.paths.clear();
-  }
-  for (const auto& path : paths) {
-    remove_staging_path(path);
+  try {
+    for (const auto& [path, error] : svp::exec::remove_registered_exit_cleanup()) {
+      std::cerr << "svp-builder: warning: failed to remove " << path.string() << ": "
+                << error.message() << "\n";
+    }
+  } catch (const std::exception&) {
+    // Exiting anyway; nothing more can be done here.
   }
 }
 

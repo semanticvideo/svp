@@ -3,6 +3,7 @@
 #include "engine/package_task_states.hpp"
 #include "engine/stage_task_environment.hpp"
 #include "package_final_stages.hpp"
+#include "svpi_strict_validation_message.hpp"
 
 #include <filesystem>
 #include <system_error>
@@ -77,7 +78,7 @@ std::optional<std::string> unfinished_publication(
              (svpi->error_message.empty() ? std::string() : " (" + svpi->error_message + ")");
     }
     if (!svpi->validator_passed) {
-      return "the SVPI failed strict validation";
+      return std::string(kSvpiFailedStrictValidation);
     }
     return std::nullopt;
   }

@@ -282,10 +282,6 @@ void finish_resized_media(const ResizeOutcome& outcome, bool output_carries_medi
   std::filesystem::remove(outcome.media_path, ignored);
 }
 
-int resize_cancelled_exit_code() {
-  constexpr int kSignalExitStatusBase = 128;
-  const int signal_number = build_interrupt_signal();
-  return signal_number == 0 ? kBuildFailedExitCode : kSignalExitStatusBase + signal_number;
-}
+int resize_cancelled_exit_code() { return cancelled_build_exit_code(); }
 
 }  // namespace svp::builder::resize

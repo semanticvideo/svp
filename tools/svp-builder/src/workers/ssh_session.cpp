@@ -1,5 +1,6 @@
 #include "ssh_session.hpp"
 
+#include "svp/exec/exit_cleanup.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 #include "svp/exec/worker/worker_scripts.hpp"
 
@@ -106,6 +107,7 @@ SshSession::SshSession(SshTarget target) : target_(std::move(target)) {
     throw WorkerError(WorkerErrorCode::io, "cannot create a private ssh control directory");
   }
   control_dir_ = pattern;
+  svp::exec::register_exit_cleanup(control_dir_);
 }
 
 SshSession::~SshSession() {
@@ -123,6 +125,7 @@ SshSession::~SshSession() {
   }
   std::error_code error;
   std::filesystem::remove_all(control_dir_, error);
+  svp::exec::unregister_exit_cleanup(control_dir_);
 }
 
 std::vector<std::string> SshSession::ssh_arguments(bool terminal) const {

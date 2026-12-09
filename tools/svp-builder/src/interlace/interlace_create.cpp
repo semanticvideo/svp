@@ -5,6 +5,7 @@
 #include "default_staging.hpp"
 #include "staging_cleanup.hpp"
 #include "svpi_publication.hpp"
+#include "svpi_strict_outcome.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -73,6 +74,7 @@ InterlaceCreateResult interlace_create(const InterlaceCreateOptions& options) {
         "not_generated",
         "SVPI sidecar created in core-only diagnostic mode (semantic pipeline skipped)",
         staging_dir, *sink);
+    require_strictly_valid_svpi(result);
     if (result.success) staging_guard.cleanup_on_success();
     return result;
   }
@@ -101,6 +103,7 @@ InterlaceCreateResult interlace_create(const InterlaceCreateOptions& options) {
   pipeline_opts.thread_plan = options.thread_plan;
   pipeline_opts.reset_staging_before_stages = true;
   pipeline_opts.progress_sink = sink;
+  pipeline_opts.quiet = options.quiet;
   // Binding and the SVPI write are tasks of the same journaled build, and the
   // journal belongs to the .svpi the user asked for.
   pipeline_opts.journal_mode = options.journal_mode;
@@ -118,9 +121,11 @@ InterlaceCreateResult interlace_create(const InterlaceCreateOptions& options) {
 
   if (pipeline_result.svpi) {
     result.success = pipeline_result.svpi->success;
+    result.validator_passed = pipeline_result.svpi->validator_passed;
     result.error_message = pipeline_result.svpi->error_message;
     result.blake3_state = pipeline_result.svpi->blake3_state;
     result.binding_state = pipeline_result.svpi->binding_state;
+    require_strictly_valid_svpi(result);
     if (result.success) staging_guard.cleanup_on_success();
     return result;
   }

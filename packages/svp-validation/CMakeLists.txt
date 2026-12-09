@@ -70,6 +70,7 @@ target_link_libraries(svp-validation
     ${BLAKE3_LIBRARY}
     svp::blocks
     svp::core
+    svp::exec
     svp::package
 )
 
@@ -99,6 +100,20 @@ if(BUILD_TESTING)
   add_executable(svp-runtime-resource-tests
     tests/runtime_resource_tests.cpp
   )
+
+  add_executable(svp-validation-temporary-file-tests
+    tests/temporary_file_tests.cpp
+  )
+  target_compile_features(svp-validation-temporary-file-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-validation-temporary-file-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-validation-temporary-file-tests PRIVATE
+    svp::exec
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-validation-temporary-file-tests
+           COMMAND svp-validation-temporary-file-tests)
 
   add_executable(svp-package-equivalence-tests
     tests/package_equivalence_tests.cpp

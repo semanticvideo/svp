@@ -35,8 +35,12 @@ struct InterlaceCreateOptions {
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
   bool serial_pipeline = false;
-  // The recovery journal lives next to output_path (`<out>.svpi-journal/`).
+  // The recovery journal lives next to the output it belongs to
+  // (`<output>-journal/`, for example `clip.svpi-journal/`).
   RecoveryJournalMode journal_mode = RecoveryJournalMode::require_new;
+  // --quiet: the package build prints no per-stage summaries on standard
+  // error, exactly as an .svp build (BuildPipelineOptions::quiet).
+  bool quiet = false;
   std::shared_ptr<BuildProgressSink> progress_sink;
   // --distributed: the paired workers the package build may use
   // (distributed_execution.hpp), exactly as for an .svp build. Null builds
@@ -49,6 +53,7 @@ struct InterlaceCreateOptions {
 };
 
 struct InterlaceCreateResult {
+  // The SVPI was written and passed strict validation.
   bool success = false;
   std::filesystem::path svpi_path;
   std::string error_message;

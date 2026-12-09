@@ -599,10 +599,22 @@ package
 ### Interrupted builds: `--resume` and `--fresh`
 
 Every `build` and `interlace create` keeps a recovery journal next to its
-output (`intro.svp-journal/`, RC2 §20.4). Each finished stage is committed to
-it. The journal is deleted once the package (or SVPI) is written and passes
-strict validation (RC2 §20.5.1); if writing or validation fails, the builder
-says so and keeps the journal.
+output, named after it (`intro.svp-journal/`, `intro.svpi-journal/`, or for an
+embedded SVPI `intro.mov-journal/`; RC2 §20.4). While the build runs it holds
+the journal's lock, `locks/build.lock`, so a second build of the same output
+is refused. Each finished stage is committed to the journal. The journal is
+deleted once the output is written and passes strict validation
+(RC2 §20.5.1); if writing or validation fails, the builder says so, exits
+non-zero, and keeps the journal.
+
+An embedded SVPI build first builds the SVPI, then embeds it in a copy of the
+source. It holds `intro.mov-journal/` and its lock from its start until the
+output is written. The SVPI is built, with its own journal, in
+`intro.mov-embedding/` beside the output, so an interrupted build resumes
+from it: `--resume` continues the SVPI build, or, when only the embedding was
+left, runs only the embedding again. After a successful build only the output
+remains beside it. `interlace create-batch` starts each embedded item over,
+replacing any journal a failed run of that item kept.
 
 A build stopped by a failing stage (for example, diarization is required but
 the sherpa-onnx library is not found) writes no package or SVPI and exits
@@ -621,7 +633,14 @@ loss), a stage fails, or its output fails to publish, the journal stays:
 
 Ctrl-C or SIGTERM stops the build within a few seconds and keeps the journal;
 pressing Ctrl-C a second time stops it immediately, which is equally safe to
-resume.
+resume. Either way the build exits with 128 plus the signal number (130 for
+Ctrl-C, 143 for SIGTERM), for every output format, and first removes the
+temporary files and folders it made under `$TMPDIR` and the embedded SVPI
+writer's hidden temporary file beside the output. An embedded SVPI build
+interrupted before its embedding starts stops there. An immediate stop can
+still leave one kind of scratch in `$TMPDIR`: the OCR and visual tracking
+calibration folders of a distributed build (`--distributed` or
+`--require-workers`) that is measuring its workers.
 
 ## Distributed Builds Across Macs
 
@@ -786,6 +805,11 @@ svp-builder interlace recombine \
   --out /path/to/recombined.svp
 ```
 
+If the recombined package fails strict validation (for example, one
+recombined from a core-only SVPI, which has none of the Core sections), the
+command prints the findings and exits 1; the package is left in place for
+inspection.
+
 Build a complete Embedded SVPI Transport directly through the normal build
 command:
 
@@ -799,7 +823,18 @@ svp-builder build \
 ```
 
 The same command accepts `--output-format svp` (the default) and
-`--output-format svpi`.
+`--output-format svpi`. An SVPI or embedded SVPI build exits 1 if the SVPI it
+wrote fails strict validation ("the SVPI failed strict validation"), keeping
+the recovery journal. `--quiet` applies to every output format: with
+`--progress json`, standard error holds only JSON progress lines and errors.
+
+An embedded SVPI build checks its source and output before any analysis
+(after any `--max-resolution` resize, on the video it will embed into): a
+source that is not an ISO BMFF container family SVPI embedding supports, or an
+`--out` whose suffix does not match the source's family (`.mp4`, `.mov`,
+`.m4v`, or `.m4a`), is refused with exit status 2 and a message naming the
+required suffix or the reason. Build a sidecar with `--output-format svpi` for
+any other container.
 
 Embed an existing SVPI, extract it exactly, or reconstruct the clean container:
 
@@ -819,7 +854,10 @@ svp-builder transport strip \
 
 Existing embeddings require `--replace-existing`; existing output paths
 require explicit `--overwrite`. User-facing outputs must retain the suffix for
-the structurally detected family: `.mp4`, `.mov`, `.m4v`, or `.m4a`.
+the structurally detected family: `.mp4`, `.mov`, `.m4v`, or `.m4a`. Embedded
+and stripped outputs are written to a private hidden temporary file beside
+`--out` and renamed into place; they take the permissions any new file gets
+under your umask, the same as `.svp` and `.svpi` outputs.
 
 Batch workflows are also available:
 
