@@ -16,6 +16,7 @@ add_library(svp-package
   src/isobmff_top_level.cpp
   src/iso_bmff_container.cpp
   src/embedded_svpi_box.cpp
+  src/created_file_mode.cpp
   src/embedded_file_io.cpp
   src/embedded_isobmff_copy.cpp
   src/embedded_svpi_reader.cpp
@@ -76,6 +77,7 @@ target_link_libraries(svp-package
     svp::vision
   PRIVATE
     libzip::zip
+    svp::exec
     SQLite::SQLite3
     ${BLAKE3_LIBRARY}
     ${ZSTD_LIBRARY}
@@ -104,6 +106,7 @@ if(BUILD_TESTING)
     tests/embedded_svpi_test_support.cpp
     tests/embedded_svpi_reader_tests.cpp
     tests/embedded_svpi_writer_tests.cpp
+    tests/embedded_output_mode_tests.cpp
   )
 
   target_compile_features(svp-package-tests PRIVATE cxx_std_20)
@@ -142,7 +145,7 @@ if(BUILD_TESTING)
     svp::package
   )
 
-  target_link_libraries(svp-embedded-svpi-tests PRIVATE svp::package)
+  target_link_libraries(svp-embedded-svpi-tests PRIVATE svp::package svp::exec)
 
   add_executable(svp-vision-tracking-reduce-tests
     tests/vision_tracking_reduce_tests.cpp

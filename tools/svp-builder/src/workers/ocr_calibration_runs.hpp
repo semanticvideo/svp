@@ -47,8 +47,11 @@ struct OcrCalibrationSetup {
 [[nodiscard]] OcrCalibrationSetup default_ocr_calibration_setup(
     const std::filesystem::path& model_cache);
 
+class CalibrationTemporaryDirectory;  // capacity_record_support.hpp
+
 // A calibration clip, written on first use into a private temporary
-// directory removed with this object. Thread-safe.
+// directory (CalibrationTemporaryDirectory) removed with this object, or by
+// the process's exit cleanup if it ends first. Thread-safe.
 class CalibrationClipFile {
  public:
   // Writes the clip into the directory with ffmpeg and returns its path.
@@ -68,7 +71,7 @@ class CalibrationClipFile {
   std::filesystem::path ffmpeg_;
   Writer writer_;
   std::mutex mutex_;
-  std::filesystem::path directory_;
+  std::unique_ptr<CalibrationTemporaryDirectory> directory_;
   std::optional<svp::exec::worker::BlobSource> blob_;
 };
 

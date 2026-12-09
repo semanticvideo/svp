@@ -1,5 +1,7 @@
 #include "svp/audio/asr_slice_workspace.hpp"
 
+#include "svp/exec/exit_cleanup.hpp"
+
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -38,11 +40,14 @@ AsrSliceWorkspace::AsrSliceWorkspace()
     : AsrSliceWorkspace(std::filesystem::temp_directory_path()) {}
 
 AsrSliceWorkspace::AsrSliceWorkspace(const std::filesystem::path& parent_dir)
-    : path_(create_unique_directory(parent_dir)) {}
+    : path_(create_unique_directory(parent_dir)) {
+  svp::exec::register_exit_cleanup(path_);
+}
 
 AsrSliceWorkspace::~AsrSliceWorkspace() {
   std::error_code ignored;
   std::filesystem::remove_all(path_, ignored);
+  svp::exec::unregister_exit_cleanup(path_);
 }
 
 }  // namespace svp::audio

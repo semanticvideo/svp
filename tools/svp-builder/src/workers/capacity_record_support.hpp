@@ -28,7 +28,8 @@ namespace svp::builder::workers {
 // read.
 [[nodiscard]] std::vector<std::byte> read_calibration_clip(const std::filesystem::path& path);
 
-// A private temporary directory, removed with this object.
+// A private temporary directory, removed with this object, or by the
+// process's exit cleanup (svp/exec/exit_cleanup.hpp) if it ends first.
 class CalibrationTemporaryDirectory {
  public:
   explicit CalibrationTemporaryDirectory(const std::string& stem);

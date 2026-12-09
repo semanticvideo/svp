@@ -5,6 +5,7 @@
 #include "embedded_isobmff_copy.hpp"
 #include "isobmff_top_level.hpp"
 #include "svp/package/embedded_svpi_transport_profile.hpp"
+#include "svp/exec/exit_cleanup.hpp"
 
 #include <algorithm>
 #include <array>
@@ -221,9 +222,37 @@ void test_extended_uuid_box_full_lifecycle_with_synthetic_limit() {
   CHECK_EMBEDDED(read_bytes(stripped) == read_bytes(original));
 }
 
+// A process that ends before the writer's temporary output is renamed or
+// removed (a forced stop) still removes it: it is registered for exit cleanup
+// while its owner holds it, and no longer once the owner is gone.
+void test_temporary_output_is_removed_by_exit_cleanup() {
+  TempDirectory root;
+  const auto output = root.path / "output.mp4";
+  std::filesystem::path temporary_path;
+  {
+    detail::TemporaryOutput temporary;
+    std::string error;
+    CHECK_EMBEDDED(detail::make_temporary_output(output, temporary, error));
+    temporary_path = temporary.path;
+    CHECK_EMBEDDED(std::filesystem::exists(temporary_path));
+    (void)svp::exec::remove_registered_exit_cleanup();
+    CHECK_EMBEDDED(!std::filesystem::exists(temporary_path));
+  }
+  {
+    detail::TemporaryOutput temporary;
+    std::string error;
+    CHECK_EMBEDDED(detail::make_temporary_output(output, temporary, error));
+    temporary_path = temporary.path;
+  }
+  write_bytes(temporary_path, {0});
+  (void)svp::exec::remove_registered_exit_cleanup();
+  CHECK_EMBEDDED(std::filesystem::exists(temporary_path));
+}
+
 }  // namespace
 
 void run_embedded_svpi_writer_tests() {
+  test_temporary_output_is_removed_by_exit_cleanup();
   test_extract_and_strip_are_byte_exact();
   test_supported_container_families_embed_extract_and_strip_exactly();
   test_terminal_mfra_is_preserved_at_end();

@@ -1,5 +1,6 @@
 #include "capacity_record_support.hpp"
 
+#include "svp/exec/exit_cleanup.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
 #include "svp/exec/worker/worker_error.hpp"
 
@@ -49,11 +50,13 @@ CalibrationTemporaryDirectory::CalibrationTemporaryDirectory(const std::string& 
     throw WorkerError(WorkerErrorCode::io, "cannot create a calibration directory");
   }
   path_ = pattern;
+  svp::exec::register_exit_cleanup(path_);
 }
 
 CalibrationTemporaryDirectory::~CalibrationTemporaryDirectory() {
   std::error_code error;
   std::filesystem::remove_all(path_, error);
+  svp::exec::unregister_exit_cleanup(path_);
 }
 
 }  // namespace svp::builder::workers

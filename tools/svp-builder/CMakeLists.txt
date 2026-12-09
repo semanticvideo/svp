@@ -77,11 +77,15 @@ add_library(svp-builder-lib
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
   src/interlace/svpi_publication.cpp
+  src/interlace/svpi_strict_outcome.cpp
   src/interlace/interlace_validate.cpp
   src/interlace/interlace_inspect.cpp
   src/interlace/interlace_extract.cpp
   src/interlace/interlace_recombine.cpp
   src/transport/embedded_transport_embed.cpp
+  src/transport/embed_step_journal.cpp
+  src/transport/embedding_interrupt.cpp
+  src/transport/embedded_output_preflight.cpp
   src/transport/embedded_transport_build.cpp
   src/transport/embedded_transport_extract.cpp
   src/transport/embedded_transport_strip.cpp
@@ -629,6 +633,23 @@ if(BUILD_TESTING)
     tests/interlace_tests.cpp
   )
 
+  add_executable(svp-builder-output-format-tests
+    tests/output_format_build_tests.cpp
+  )
+  target_include_directories(svp-builder-output-format-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-output-format-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-builder-output-format-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-builder-output-format-tests
+    PRIVATE
+      svp::builder
+      svp::exec
+      svp::models
+      svp::package
+      svp::validation
+  )
+
   add_executable(svp-interlace-batch-tests
     tests/interlace_batch_tests.cpp
   )
@@ -783,6 +804,22 @@ if(BUILD_TESTING)
     add_test(NAME svp-builder-supply-progress-tests
              COMMAND svp-builder-supply-progress-tests)
 
+    # Calibration scratch folders and the exit cleanup registry
+    # (workers/capacity_record_support.hpp, svp/exec/exit_cleanup.hpp).
+    add_executable(svp-builder-calibration-scratch-tests
+      tests/calibration_scratch_tests.cpp
+      src/workers/capacity_record_support.cpp
+      src/workers/calibration_store.cpp
+    )
+    target_include_directories(svp-builder-calibration-scratch-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_features(svp-builder-calibration-scratch-tests PRIVATE cxx_std_20)
+    target_link_libraries(svp-builder-calibration-scratch-tests
+      PRIVATE svp::builder svp::exec svp::exec_worker svp::exec_remote svp::vision_tasks)
+    add_test(NAME svp-builder-calibration-scratch-tests
+             COMMAND svp-builder-calibration-scratch-tests)
+
     # The worker_calibration progress stage (workers/calibration_progress.hpp).
     add_executable(svp-builder-calibration-progress-tests
       tests/calibration_progress_tests.cpp
@@ -882,6 +919,9 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-cli-elapsed-tests COMMAND svp-builder-cli-elapsed-tests)
   add_test(NAME svp-transport-output-policy-tests
            COMMAND svp-transport-output-policy-tests)
+  add_test(NAME svp-builder-output-format-tests
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder>
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-interlace-batch-tests COMMAND svp-interlace-batch-tests

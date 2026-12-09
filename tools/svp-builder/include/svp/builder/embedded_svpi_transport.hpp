@@ -10,6 +10,17 @@
 
 namespace svp::builder {
 
+// Builds the SVPI and embeds it in a copy of the source container. The build
+// holds its recovery journal next to output_path (`<output>-journal/`, with
+// its build lock) from its start until the output is written, so no other
+// build of the output starts meanwhile; svpi_options.journal_mode is --resume
+// / --fresh. The SVPI it embeds is built, with its own journal, in
+// `<output>-embedding/`, so an interrupted build resumes without rerunning
+// finished stages; when only the embedding was left, --resume embeds again
+// and replaces any output the interrupted embedding wrote. Otherwise an
+// existing output needs overwrite_output. A cancel stops the build before the
+// embedding at the latest. The journal and the working folder are removed
+// once the output is written and validated, and kept otherwise.
 struct EmbeddedTransportBuildOptions {
   InterlaceCreateOptions svpi_options;
   std::filesystem::path output_path;
@@ -21,6 +32,10 @@ struct EmbeddedTransportBuildResult {
   std::filesystem::path output_path;
   svp::validation::ValidationReport validation_report;
   std::string error_message;
+  // Why the SVPI's package build did not complete, when it did not.
+  BuildPipelineFailure pipeline_failure = BuildPipelineFailure::none;
+  // Process exit status that failure calls for (0 when none does).
+  int pipeline_exit_code = 0;
 };
 
 [[nodiscard]] EmbeddedTransportBuildResult build_embedded_svpi_transport(

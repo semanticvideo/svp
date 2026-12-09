@@ -1,0 +1,407 @@
+// Builds of the SVPI and embedded SVPI output formats.
+//
+// 1. A build succeeds only with an SVPI that passed strict validation, and
+//    interlace recombine only with a package that passed it.
+// 2. An embedded SVPI build refuses, before any analysis and with exit
+//    status 2, a source container SVPI embedding does not support and an
+//    output suffix that does not match the source's container.
+// 3. An embedded SVPI build's recovery journal holds the build lock for the
+//    whole build, is resumed only when it is an embedded build's, and is
+//    deleted once the output is written. A cancel stops the build before the
+//    embedding, as a cancelled build that keeps the journal.
+// 4. --quiet with JSON progress leaves only JSON progress on standard error
+//    for an SVPI build.
+//
+// argv[1] is the svp-builder executable, used for the command-line checks.
+
+#include "interlace/svpi_strict_outcome.hpp"
+#include "transport/embed_step_journal.hpp"
+#include "transport/embedded_output_preflight.hpp"
+#include "transport/embedding_interrupt.hpp"
+#include "build_interrupt.hpp"
+
+#include "svp/builder/build_pipeline.hpp"
+#include "svp/builder/embedded_svpi_transport.hpp"
+#include "svp/exec/cancellation_token.hpp"
+#include "svp/builder/interlace.hpp"
+#include "svp/exec/journal_layout.hpp"
+#include "svp/exec/journal_records.hpp"
+#include "svp/exec/recovery_journal.hpp"
+
+#include "model_cache_test_fixture.hpp"
+#include "pipeline_input_fixture.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// Exit status of a command line the builder refuses before doing any work.
+constexpr int kUsageExitCode = 2;
+
+void require(bool condition, const std::string& what) {
+  if (!condition) {
+    std::cerr << "requirement failed: " << what << "\n";
+    std::abort();
+  }
+}
+
+fs::path make_root() {
+  const fs::path root = fs::temp_directory_path() /
+                        ("svp-output-format-tests-" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  fs::create_directories(root);
+  return root;
+}
+
+std::string read_file(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// An ISO BMFF file holding only an `ftyp` box whose major and compatible
+// brand is `isom`, the brand of the plain MP4 family.
+fs::path write_iso_bmff_mp4(const fs::path& path) {
+  const std::array<std::uint8_t, 20> ftyp = {
+      0x00, 0x00, 0x00, 0x14, 'f', 't', 'y', 'p', 'i', 's',
+      'o', 'm', 0x00, 0x00, 0x02, 0x00, 'i', 's', 'o', 'm'};
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(ftyp.data()), ftyp.size());
+  return path;
+}
+
+struct CommandResult {
+  int exit_code = -1;
+  std::string out;
+  std::string err;
+};
+
+CommandResult run_builder(const fs::path& builder, const std::vector<std::string>& args,
+                          const fs::path& capture_dir) {
+  fs::create_directories(capture_dir);
+  const fs::path out_path = capture_dir / "stdout.txt";
+  const fs::path err_path = capture_dir / "stderr.txt";
+  std::vector<std::string> storage{builder.string()};
+  storage.insert(storage.end(), args.begin(), args.end());
+  std::vector<char*> argv;
+  for (auto& arg : storage) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, out_path.c_str(),
+                                   O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, err_path.c_str(),
+                                   O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  pid_t pid = 0;
+  const int spawn_error =
+      posix_spawn(&pid, builder.c_str(), &actions, nullptr, argv.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  require(spawn_error == 0, "spawn the builder");
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0) {
+    require(errno == EINTR, "wait for the builder");
+  }
+  return CommandResult{.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+                       .out = read_file(out_path),
+                       .err = read_file(err_path)};
+}
+
+void report_and_fail(const std::string& what, const CommandResult& result) {
+  std::cerr << what << "\nexit=" << result.exit_code << "\nstdout:\n"
+            << result.out << "\nstderr:\n" << result.err << "\n";
+  std::abort();
+}
+
+struct PipelineInputs {
+  fs::path media;
+  fs::path probe;
+  fs::path model_cache;
+};
+
+PipelineInputs write_pipeline_inputs(const fs::path& root) {
+  const fs::path inputs = root / "inputs";
+  fs::create_directories(inputs);
+  return {.media = svp::builder::test::write_mock_media_file(inputs),
+          .probe = svp::builder::test::write_minimal_probe_json(inputs),
+          .model_cache = svp::builder::test::write_valid_model_cache(inputs / "model-cache")};
+}
+
+std::vector<std::string> build_args(const PipelineInputs& inputs, const fs::path& source,
+                                    const fs::path& output, const std::string& format) {
+  return {"build", source.string(),
+          "--output-format", format,
+          "--probe-json", inputs.probe.string(),
+          "--ffprobe", "/usr/bin/true",
+          "--ffmpeg", "/usr/bin/true",
+          "--model-cache", inputs.model_cache.string(),
+          "--force-single-speaker",
+          "--out", output.string()};
+}
+
+// --- 1. strict validation --------------------------------------------------
+
+void test_svpi_failing_strict_validation_fails_the_build() {
+  svp::builder::InterlaceCreateResult written_but_invalid;
+  written_but_invalid.success = true;
+  written_but_invalid.validator_passed = false;
+  svp::builder::require_strictly_valid_svpi(written_but_invalid);
+  require(!written_but_invalid.success, "an SVPI failing strict validation fails the build");
+  require(!written_but_invalid.error_message.empty(), "the failure says why");
+
+  svp::builder::InterlaceCreateResult valid;
+  valid.success = true;
+  valid.validator_passed = true;
+  svp::builder::require_strictly_valid_svpi(valid);
+  require(valid.success && valid.error_message.empty(), "a valid SVPI succeeds");
+
+  svp::builder::InterlaceCreateResult not_written;
+  not_written.error_message = "write failed";
+  const std::string original = not_written.error_message;
+  svp::builder::require_strictly_valid_svpi(not_written);
+  require(!not_written.success && not_written.error_message == original,
+          "an SVPI that was not written keeps its own failure");
+  std::cout << "  test_svpi_failing_strict_validation_fails_the_build passed\n";
+}
+
+// A core-only SVPI declares every section not generated, so the .svp
+// recombined from it lacks the Core entries RC2 requires and always fails
+// strict validation, whatever the media.
+void test_cli_recombine_fails_when_the_package_fails_validation(const fs::path& builder,
+                                                                const fs::path& root,
+                                                                const PipelineInputs& inputs) {
+  const fs::path dir = root / "cli-recombine";
+  fs::create_directories(dir);
+  const fs::path svpi = dir / "core-only.svpi";
+  svp::builder::InterlaceCreateOptions create;
+  create.source_path = inputs.media.string();
+  create.output_path = svpi.string();
+  create.ffprobe_path = "/usr/bin/true";
+  create.core_only_diagnostic = true;
+  require(svp::builder::interlace_create(create).success, "the core-only SVPI is written");
+
+  const fs::path package = dir / "recombined.svp";
+  const CommandResult result = run_builder(
+      builder,
+      {"interlace", "recombine", inputs.media.string(), svpi.string(),
+       "--ffprobe", "/usr/bin/true", "--progress", "none", "--out", package.string()},
+      dir / "capture");
+  if (result.exit_code != svp::builder::kBuildFailedExitCode || !fs::exists(package)) {
+    report_and_fail("a recombined package failing strict validation must fail the command "
+                    "and stay for inspection",
+                    result);
+  }
+  std::cout << "  test_cli_recombine_fails_when_the_package_fails_validation passed\n";
+}
+
+// --- 2. embedded output preflight ------------------------------------------
+
+void test_embedded_preflight_policy(const fs::path& root) {
+  const fs::path dir = root / "preflight";
+  fs::create_directories(dir);
+  const fs::path mp4 = write_iso_bmff_mp4(dir / "source.mp4");
+  const fs::path not_iso_bmff = dir / "source.mkv";
+  std::ofstream(not_iso_bmff, std::ios::binary) << "not an ISO BMFF container";
+
+  using svp::builder::detail::embedded_output_refusal;
+  require(!embedded_output_refusal(mp4, dir / "out.mp4"),
+          "an MP4 source with an .mp4 output is accepted");
+  require(embedded_output_refusal(mp4, dir / "out.mov").has_value(),
+          "an output suffix of another container family is refused");
+  require(embedded_output_refusal(not_iso_bmff, dir / "out.mp4").has_value(),
+          "a source that is not ISO BMFF is refused");
+  require(!embedded_output_refusal(dir / "missing.mp4", dir / "out.mp4"),
+          "a missing source is left for the build to report");
+  std::cout << "  test_embedded_preflight_policy passed\n";
+}
+
+void require_refused_before_analysis(const fs::path& builder, const PipelineInputs& inputs,
+                                     const fs::path& source, const fs::path& output,
+                                     const fs::path& capture, const std::string& what) {
+  const CommandResult result =
+      run_builder(builder, build_args(inputs, source, output, "embedded-svpi"), capture);
+  if (result.exit_code != kUsageExitCode || fs::exists(output) ||
+      fs::exists(svp::exec::journal_layout_for(output).root)) {
+    report_and_fail(what + ": must exit 2 before any build work", result);
+  }
+}
+
+void test_cli_embedded_build_refuses_before_analysis(const fs::path& builder,
+                                                     const fs::path& root,
+                                                     const PipelineInputs& inputs) {
+  const fs::path dir = root / "cli-preflight";
+  fs::create_directories(dir);
+  require_refused_before_analysis(builder, inputs, inputs.media, dir / "unsupported.mp4",
+                                  dir / "capture", "an unsupported container");
+  const fs::path mp4 = write_iso_bmff_mp4(dir / "source.mp4");
+  require_refused_before_analysis(builder, inputs, mp4, dir / "suffix.mov", dir / "capture",
+                                  "a mismatched output suffix");
+  std::cout << "  test_cli_embedded_build_refuses_before_analysis passed\n";
+}
+
+// --- 3. embed step journal -------------------------------------------------
+
+template <typename Action>
+bool refused(Action action) {
+  try {
+    action();
+  } catch (const std::exception&) {
+    return true;
+  }
+  return false;
+}
+
+void test_embed_step_journal_lifecycle(const fs::path& root) {
+  using svp::builder::detail::EmbedStepJournal;
+  using svp::builder::RecoveryJournalMode;
+  const fs::path output = root / "journal" / "clip.mp4";
+  const svp::exec::JournalLayout layout = svp::exec::journal_layout_for(output);
+
+  require(refused([&] { (void)EmbedStepJournal::resume(output); }),
+          "no journal: --resume is refused");
+  {
+    EmbedStepJournal step = EmbedStepJournal::begin(output, RecoveryJournalMode::require_new);
+    require(fs::exists(layout.lock_file), "the build holds the journal's build lock file");
+    require(refused([&] { (void)EmbedStepJournal::begin(output, RecoveryJournalMode::require_new); }),
+            "a second build of the same output is refused");
+    require(refused([&] { (void)EmbedStepJournal::begin(output, RecoveryJournalMode::fresh); }),
+            "--fresh does not discard a journal another build holds");
+    require(refused([&] { (void)EmbedStepJournal::resume(output); }),
+            "a journal in use is not taken over");
+    step.keep_failed();
+  }
+  require(fs::exists(layout.root), "a failed build keeps the journal");
+  require(refused([&] { (void)EmbedStepJournal::begin(output, RecoveryJournalMode::require_new); }),
+          "a kept journal stops a new build that did not pass --resume or --fresh");
+  EmbedStepJournal::resume(output).keep_interrupted();
+  require(fs::exists(layout.root), "an interrupted build keeps the journal");
+  EmbedStepJournal::resume(output).finish();
+  require(!fs::exists(layout.root), "a written output deletes the journal");
+  std::cout << "  test_embed_step_journal_lifecycle passed\n";
+}
+
+void test_fresh_replaces_a_kept_journal(const fs::path& root) {
+  using svp::builder::detail::EmbedStepJournal;
+  const fs::path output = root / "journal-fresh" / "clip.mp4";
+  EmbedStepJournal::begin(output, svp::builder::RecoveryJournalMode::require_new).keep_failed();
+  EmbedStepJournal::begin(output, svp::builder::RecoveryJournalMode::fresh).finish();
+  require(!fs::exists(svp::exec::journal_layout_for(output).root),
+          "--fresh replaced the kept journal with the new build's");
+  std::cout << "  test_fresh_replaces_a_kept_journal passed\n";
+}
+
+void test_resume_refuses_a_journal_of_another_build(const fs::path& root) {
+  const fs::path output = root / "package-journal" / "clip.mp4";
+  fs::create_directories(output.parent_path());
+  {
+    svp::exec::RecoveryJournal journal = svp::exec::RecoveryJournal::create(
+        output,
+        svp::exec::BuildSessionRecord{.id = "bs_test", .started_utc = "2026-01-01T00:00:00Z"},
+        {});
+    journal.record_task(svp::exec::JournalTaskRecord{.task_id = "svpi_write",
+                                                     .task_type = "svpi_write"});
+  }
+  require(refused([&] { (void)svp::builder::detail::EmbedStepJournal::resume(output); }),
+          "a journal that is not an embedded build's is not resumed as one");
+  require(fs::exists(svp::exec::journal_layout_for(output).root),
+          "that journal is left untouched");
+  std::cout << "  test_resume_refuses_a_journal_of_another_build passed\n";
+}
+
+// A cancel that lands while or after the SVPI is built stops the build
+// before the embedding, as a cancelled build with its journal kept.
+void test_cancel_stops_the_build_before_the_embedding(const fs::path& root) {
+  using svp::builder::detail::EmbedStepJournal;
+  using svp::builder::detail::stop_before_embedding;
+  const fs::path output = root / "cancel" / "clip.mp4";
+  svp::exec::CancellationToken cancellation;
+  svp::builder::EmbeddedTransportBuildResult result;
+  result.output_path = output;
+
+  EmbedStepJournal running =
+      EmbedStepJournal::begin(output, svp::builder::RecoveryJournalMode::require_new);
+  require(!stop_before_embedding(cancellation, running, result),
+          "without a cancel the build goes on to the embedding");
+  require(result.pipeline_failure == svp::builder::BuildPipelineFailure::none,
+          "without a cancel the result is untouched");
+
+  cancellation.request();
+  require(stop_before_embedding(cancellation, running, result),
+          "a cancel stops the build before the embedding");
+  require(!result.success &&
+              result.pipeline_failure == svp::builder::BuildPipelineFailure::cancelled &&
+              result.pipeline_exit_code == svp::builder::cancelled_build_exit_code(),
+          "the build ends cancelled, with the exit status of a cancelled build");
+  EmbedStepJournal::resume(output).finish();
+  std::cout << "  test_cancel_stops_the_build_before_the_embedding passed\n";
+}
+
+// --- 4. --quiet --------------------------------------------------------------
+
+void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder,
+                                                         const fs::path& root,
+                                                         const PipelineInputs& inputs) {
+  const fs::path dir = root / "cli-quiet";
+  fs::create_directories(dir);
+  std::vector<std::string> args = build_args(inputs, inputs.media, dir / "clip.svpi", "svpi");
+  args.insert(args.end(), {"--progress", "json", "--quiet"});
+  const CommandResult result = run_builder(builder, args, dir / "capture");
+  if (result.exit_code != 0) {
+    report_and_fail("the quiet SVPI build must succeed", result);
+  }
+  std::istringstream lines(result.err);
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (line.empty()) continue;
+    const nlohmann::json event = nlohmann::json::parse(line, nullptr, false);
+    if (event.is_discarded() || !event.is_object()) {
+      report_and_fail("--quiet stderr holds a line that is not JSON progress", result);
+    }
+  }
+  std::cout << "  test_cli_quiet_svpi_build_prints_only_json_progress passed\n";
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::cerr << "usage: svp-builder-output-format-tests <svp-builder>\n";
+    return 2;
+  }
+  const fs::path builder = fs::absolute(argv[1]);
+  const fs::path root = make_root();
+  const PipelineInputs inputs = write_pipeline_inputs(root);
+
+  std::cout << "Running output format build tests...\n";
+  test_svpi_failing_strict_validation_fails_the_build();
+  test_cli_recombine_fails_when_the_package_fails_validation(builder, root, inputs);
+  test_embedded_preflight_policy(root);
+  test_cli_embedded_build_refuses_before_analysis(builder, root, inputs);
+  test_embed_step_journal_lifecycle(root);
+  test_fresh_replaces_a_kept_journal(root);
+  test_resume_refuses_a_journal_of_another_build(root);
+  test_cancel_stops_the_build_before_the_embedding(root);
+  test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
+  fs::remove_all(root);
+  std::cout << "All output format build tests passed!\n";
+  return 0;
+}

@@ -96,6 +96,10 @@ bool create_embedded_batch_artifact(
   create.force_single_speaker = options.force_single_speaker;
   create.serial_pipeline = options.serial_pipeline;
   create.progress_sink = progress_sink;
+  // create-batch has no --resume or --fresh: each run builds every item from
+  // the start, replacing the journal a failed or interrupted run of the item
+  // kept, as build-batch does.
+  create.journal_mode = RecoveryJournalMode::fresh;
   if (options.make_distributed) create.distributed = options.make_distributed();
 
   EmbeddedTransportBuildOptions build;

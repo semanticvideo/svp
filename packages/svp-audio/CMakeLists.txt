@@ -100,6 +100,8 @@ target_link_libraries(svp-audio
     nlohmann_json::nlohmann_json
     svp::media
     svp::models
+  PRIVATE
+    svp::exec
 )
 
 if(BUILD_TESTING)

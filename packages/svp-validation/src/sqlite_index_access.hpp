@@ -1,5 +1,7 @@
 #pragma once
 
+#include "svp/exec/exit_cleanup.hpp"
+
 #include <sqlite3.h>
 
 #include <filesystem>
@@ -7,6 +9,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace svp::validation {
 
@@ -26,20 +29,27 @@ struct StatementDeleter {
   }
 };
 
-// A file removed when the owner goes out of scope.
+// A file removed when the owner goes out of scope, or by the process's exit
+// cleanup (svp/exec/exit_cleanup.hpp) if the process ends first. The path's
+// registration follows the path: a move hands both over, and a moved-from
+// owner holds no path, so it neither removes nor unregisters one.
 class TemporaryFile {
  public:
-  explicit TemporaryFile(std::filesystem::path path) : path_(std::move(path)) {}
+  explicit TemporaryFile(std::filesystem::path path) : path_(std::move(path)) {
+    if (!path_.empty()) {
+      svp::exec::register_exit_cleanup(path_);
+    }
+  }
 
   TemporaryFile(const TemporaryFile&) = delete;
   TemporaryFile& operator=(const TemporaryFile&) = delete;
 
-  TemporaryFile(TemporaryFile&& other) noexcept : path_(std::move(other.path_)) {}
+  TemporaryFile(TemporaryFile&& other) noexcept : path_(std::exchange(other.path_, {})) {}
 
   TemporaryFile& operator=(TemporaryFile&& other) noexcept {
     if (this != &other) {
       cleanup();
-      path_ = std::move(other.path_);
+      path_ = std::exchange(other.path_, {});
     }
     return *this;
   }
@@ -60,6 +70,7 @@ class TemporaryFile {
 
     std::error_code ignored;
     std::filesystem::remove(path_, ignored);
+    svp::exec::unregister_exit_cleanup(path_);
     path_.clear();
   }
 

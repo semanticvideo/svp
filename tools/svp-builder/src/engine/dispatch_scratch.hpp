@@ -4,7 +4,8 @@
 // before they are read back, svp/vision/tasks/dispatched_task_environment
 // .hpp): a private directory under the system temporary directory, never
 // inside staging (whose contents a stage task captures), removed with this
-// object.
+// object, or by the process's exit cleanup (svp/exec/exit_cleanup.hpp) if it
+// ends first.
 
 #include <filesystem>
 
