@@ -19,19 +19,8 @@ namespace svp::builder {
 
 namespace {
 
-// The SVPI an embedded build embeds lives beside the output, in
-// `<output>-embedding/`, not in the temporary directory, with the journal of
-// the build that writes it: a resumed build resumes that SVPI build, or embeds
-// the SVPI it finished. The name inside is the SVPI's own provenance name for
-// it.
-constexpr std::string_view kEmbeddingDirectorySuffix = "-embedding";
+// The SVPI basename is also its name in the embedded payload's provenance.
 constexpr std::string_view kEmbeddedSvpiFileName = "semantic-package.svpi";
-
-std::filesystem::path embedding_directory(const std::filesystem::path& output_path) {
-  std::filesystem::path directory = output_path;
-  directory += kEmbeddingDirectorySuffix;
-  return directory;
-}
 
 }  // namespace
 
@@ -47,8 +36,6 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
   svp::exec::CancellationToken cancellation;
   const BuildInterruptScope interrupt_scope(cancellation);
 
-  const std::filesystem::path work_directory = embedding_directory(options.output_path);
-  const std::filesystem::path svpi_path = work_directory / kEmbeddedSvpiFileName;
   auto create_options = options.svpi_options;
   const bool resuming = create_options.journal_mode == RecoveryJournalMode::resume;
 
@@ -74,11 +61,12 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
     result.error_message =
         std::string("cannot create the recovery journal: ") + journal_error.what();
     return result;
+  } catch (const std::filesystem::filesystem_error& filesystem_error) {
+    result.error_message = filesystem_error.what();
+    return result;
   }
-  if (!resuming) {
-    // A new build starts from nothing; this build now owns the folder.
-    std::filesystem::remove_all(work_directory, error);
-  }
+
+  const std::filesystem::path svpi_path = journal->work_directory() / kEmbeddedSvpiFileName;
 
   // The SVPI build journals beside the SVPI it writes and deletes that
   // journal once the SVPI passes strict validation, so a resumed build whose
@@ -129,10 +117,13 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
     return result;
   }
 
-  // The journal goes last, so the build holds its lock until nothing of it
-  // is left.
-  std::filesystem::remove_all(work_directory, error);
-  journal->finish();
+  try {
+    journal->finish();
+  } catch (const std::filesystem::filesystem_error& filesystem_error) {
+    journal->keep_failed();
+    result.error_message = filesystem_error.what();
+    return result;
+  }
   result.success = true;
   return result;
 }

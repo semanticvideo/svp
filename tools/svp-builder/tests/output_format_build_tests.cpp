@@ -215,23 +215,11 @@ void test_cli_recombine_fails_when_the_package_fails_validation(const fs::path& 
 
 // --- 2. embedded output preflight ------------------------------------------
 
-void test_embedded_preflight_policy(const fs::path& root) {
-  const fs::path dir = root / "preflight";
-  fs::create_directories(dir);
-  const fs::path mp4 = write_iso_bmff_mp4(dir / "source.mp4");
-  const fs::path not_iso_bmff = dir / "source.mkv";
-  std::ofstream(not_iso_bmff, std::ios::binary) << "not an ISO BMFF container";
-
+void test_embedded_preflight_defers_missing_source(const fs::path& root) {
   using svp::builder::detail::embedded_output_refusal;
-  require(!embedded_output_refusal(mp4, dir / "out.mp4"),
-          "an MP4 source with an .mp4 output is accepted");
-  require(embedded_output_refusal(mp4, dir / "out.mov").has_value(),
-          "an output suffix of another container family is refused");
-  require(embedded_output_refusal(not_iso_bmff, dir / "out.mp4").has_value(),
-          "a source that is not ISO BMFF is refused");
-  require(!embedded_output_refusal(dir / "missing.mp4", dir / "out.mp4"),
+  require(!embedded_output_refusal(root / "missing.mp4", root / "out.mp4"),
           "a missing source is left for the build to report");
-  std::cout << "  test_embedded_preflight_policy passed\n";
+  std::cout << "  test_embedded_preflight_defers_missing_source passed\n";
 }
 
 void require_refused_before_analysis(const fs::path& builder, const PipelineInputs& inputs,
@@ -268,6 +256,33 @@ bool refused(Action action) {
     return true;
   }
   return false;
+}
+
+void test_cli_embedded_build_protects_unowned_workspace(const fs::path& builder,
+                                                       const fs::path& root,
+                                                       const PipelineInputs& inputs) {
+  const fs::path dir = root / "unowned-workspace";
+  const fs::path output = dir / "clip.mp4";
+  const fs::path work = dir / "clip.mp4-embedding";
+  fs::create_directories(work);
+  const fs::path source = write_iso_bmff_mp4(work / "source.mp4");
+  const std::string original = read_file(source);
+
+  const auto args = build_args(inputs, source, output, "embedded-svpi");
+  for (const std::string flag : {"", "--fresh"}) {
+    auto command = args;
+    if (!flag.empty()) {
+      command.push_back(flag);
+    }
+    const CommandResult result = run_builder(builder, command, dir / "capture");
+    if (result.exit_code != svp::builder::kBuildFailedExitCode || fs::exists(output) ||
+        fs::exists(svp::exec::journal_layout_for(output).root) ||
+        !fs::is_regular_file(source) || read_file(source) != original) {
+      report_and_fail("a build without an owner journal must preserve an existing workspace",
+                      result);
+    }
+  }
+  std::cout << "  test_cli_embedded_build_protects_unowned_workspace passed\n";
 }
 
 void test_embed_step_journal_lifecycle(const fs::path& root) {
@@ -394,8 +409,9 @@ int main(int argc, char** argv) {
   std::cout << "Running output format build tests...\n";
   test_svpi_failing_strict_validation_fails_the_build();
   test_cli_recombine_fails_when_the_package_fails_validation(builder, root, inputs);
-  test_embedded_preflight_policy(root);
+  test_embedded_preflight_defers_missing_source(root);
   test_cli_embedded_build_refuses_before_analysis(builder, root, inputs);
+  test_cli_embedded_build_protects_unowned_workspace(builder, root, inputs);
   test_embed_step_journal_lifecycle(root);
   test_fresh_replaces_a_kept_journal(root);
   test_resume_refuses_a_journal_of_another_build(root);

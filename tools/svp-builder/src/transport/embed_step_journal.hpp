@@ -25,20 +25,19 @@ inline constexpr std::string_view kEmbedStepTaskType = "transport_embed";
 
 class EmbedStepJournal {
  public:
-  // A new build: creates the journal and holds its build lock. `mode` is
-  // require_new (refused while a journal exists) or fresh (an existing
-  // journal not in use is deleted first). Throws engine::RecoveryJournalBlocked
-  // when a journal blocks it and svp::exec::JournalError when it cannot be
-  // created.
+  // Creates the work directory after the journal takes its build lock.
+  // Fresh first removes any previous workspace under its owner journal's lock.
   [[nodiscard]] static EmbedStepJournal begin(const std::filesystem::path& output_path,
                                               RecoveryJournalMode mode);
 
-  // --resume: opens the journal and holds its build lock. Throws
-  // engine::RecoveryJournalBlocked when there is none, another build holds
-  // it, or it is not an embedded SVPI build's journal.
+  // Reopens the embedded build's journal and its workspace.
   [[nodiscard]] static EmbedStepJournal resume(const std::filesystem::path& output_path);
 
-  // The output was written and validated: deletes the journal.
+  [[nodiscard]] const std::filesystem::path& work_directory() const noexcept {
+    return work_directory_;
+  }
+
+  // The output was written and validated: removes the workspace, then the journal.
   void finish();
   // The build failed: marks the journal failed and keeps it for --resume.
   void keep_failed();
@@ -47,9 +46,10 @@ class EmbedStepJournal {
   void keep_interrupted();
 
  private:
-  explicit EmbedStepJournal(svp::exec::RecoveryJournal journal);
+  EmbedStepJournal(svp::exec::RecoveryJournal journal, std::filesystem::path work_directory);
 
   svp::exec::RecoveryJournal journal_;
+  std::filesystem::path work_directory_;
 };
 
 }  // namespace svp::builder::detail

@@ -612,9 +612,13 @@ source. It holds `intro.mov-journal/` and its lock from its start until the
 output is written. The SVPI is built, with its own journal, in
 `intro.mov-embedding/` beside the output, so an interrupted build resumes
 from it: `--resume` continues the SVPI build, or, when only the embedding was
-left, runs only the embedding again. After a successful build only the output
-remains beside it. `interlace create-batch` starts each embedded item over,
-replacing any journal a failed run of that item kept.
+left, runs only the embedding again. An embedding-only resume rechecks the
+completed SVPI's media binding against the source. The outer journal stores
+no original build options, so this path skips the build-option comparison
+described below. A build refuses an existing embedding work path unless a
+matching journal establishes ownership. After a successful build only the
+output remains beside it. `interlace create-batch` starts each embedded item
+over, replacing any journal a failed run of that item kept.
 
 A build stopped by a failing stage (for example, diarization is required but
 the sherpa-onnx library is not found) writes no package or SVPI and exits
