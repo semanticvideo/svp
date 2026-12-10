@@ -18,6 +18,8 @@
 
 namespace svp::builder {
 
+class BuildParticipation;
+
 enum class BuildStage {
   media_ingest,
   audio,
@@ -104,6 +106,7 @@ struct BuildPipelineOptions {
   // Empty: the build resolves its plan from the host once at start.
   std::optional<svp::models::ThreadPlan> thread_plan;
   std::shared_ptr<BuildProgressSink> progress_sink;
+  std::shared_ptr<BuildParticipation> participation;
   // Where ffmpeg/ffprobe/sherpa-onnx came from; recorded in the builder
   // foundation JSON (`builder_command.runtime_tools`) when set.
   std::optional<RuntimeToolSelection> runtime_tools;

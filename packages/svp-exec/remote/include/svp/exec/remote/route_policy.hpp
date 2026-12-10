@@ -38,6 +38,10 @@ struct RouteCandidate {
 // "en0 (wired)", or "192.168.1.5:7461 (static)" for a peers file route.
 [[nodiscard]] std::string describe_route(const RouteCandidate& route);
 
+// The address a route reaches: "192.168.1.5:7461", "[fe80::1%en0]:7461" for
+// an IPv6 host, or `address` as it is when it names no port.
+[[nodiscard]] std::string route_address(const RouteCandidate& route);
+
 enum class RouteProbeState {
   // Still connecting or measuring.
   pending,

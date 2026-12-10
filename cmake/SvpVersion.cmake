@@ -7,7 +7,7 @@
 #
 # SVP_SPEC_VERSION and SVP_RELEASE_STAGE identify the SVP specification the
 # tools implement (spec/), which is versioned on its own.
-set(SVP_TOOL_VERSION "0.2.0")
+set(SVP_TOOL_VERSION "0.3.0")
 set(SVP_SPEC_VERSION "1.0")
 set(SVP_RELEASE_STAGE "RC2")
 

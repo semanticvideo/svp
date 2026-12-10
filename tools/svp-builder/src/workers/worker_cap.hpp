@@ -19,6 +19,10 @@
 #include <string_view>
 #include <vector>
 
+namespace svp::exec {
+class CancellationToken;
+}
+
 namespace svp::exec::worker {
 struct CoordinatorPairingRecord;
 }
@@ -93,12 +97,15 @@ struct PreparedWorkers {
   // The indices of the records that were prepared, in order.
   std::vector<std::size_t> prepared;
   std::optional<std::string> left_out;
+  bool cancelled = false;
 };
-// `not_started` as for fill_workers.
+// `not_started` as for fill_workers. A cancelled fill reports cancellation
+// instead of a cap when the callback used its ready result to stop the fill.
 [[nodiscard]] PreparedWorkers prepare_paired_workers(
     const std::vector<svp::exec::worker::CoordinatorPairingRecord>& records,
     std::size_t max_workers, const std::function<bool(std::size_t)>& prepare,
-    const std::function<void(std::size_t)>& not_started = {});
+    const std::function<void(std::size_t)>& not_started = {},
+    const svp::exec::CancellationToken* cancellation = nullptr);
 
 // `prepare()`, or, when it throws anything, `failed(why)`: the exception's
 // what(), or "unknown error" for one that is not a std::exception. A worker

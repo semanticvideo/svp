@@ -79,6 +79,48 @@ nlohmann::json span_json(const StageSpan& span, const BuildRunSummary& summary) 
   return value;
 }
 
+// A string, or null when it is empty.
+nlohmann::json text_or_null(const std::string& text) {
+  return text.empty() ? nlohmann::json(nullptr) : nlohmann::json(text);
+}
+
+nlohmann::json workers_json(const std::vector<MacParticipation>& macs) {
+  nlohmann::json workers = nlohmann::json::array();
+  for (const MacParticipation& mac : macs) {
+    nlohmann::json tasks_by_type = nlohmann::json::object();
+    for (const auto& [type, tasks] : mac.tasks_by_type) {
+      tasks_by_type[type] = tasks;
+    }
+    workers.push_back({
+        {"this_mac", mac.this_mac},
+        {"pairing_id", text_or_null(mac.pairing_id)},
+        {"address", text_or_null(mac.address)},
+        {"outcome", std::string(mac_outcome_name(mac.outcome))},
+        {"outcome_detail", text_or_null(mac.outcome_detail)},
+        {"tasks_committed", mac.tasks_committed},
+        {"tasks_by_type", std::move(tasks_by_type)},
+        {"failed_attempts", mac.failed_attempts},
+        {"declined_leases", mac.declined_leases},
+        {"busy_ms", mac.busy_ms},
+        {"bytes_received", mac.transfer.bytes_received},
+        {"bytes_relayed", mac.transfer.bytes_relayed},
+        {"runtime_pushed", mac.transfer.runtime_pushed},
+        {"model_bundles_pushed", mac.transfer.model_bundles_pushed},
+    });
+  }
+  return workers;
+}
+
+nlohmann::json outputs_json(const std::vector<BuildOutput>& outputs) {
+  nlohmann::json listed = nlohmann::json::array();
+  for (const BuildOutput& output : outputs) {
+    listed.push_back({{"path", output.path.string()},
+                      {"bytes", output.bytes},
+                      {"role", std::string(build_output_role_name(output.role))}});
+  }
+  return listed;
+}
+
 nlohmann::json stages_json(const std::vector<StageSpan>& spans,
                            const BuildRunSummary& summary) {
   // One entry per stage id, in order of first start.
@@ -127,7 +169,11 @@ std::string render_build_run_report_json(const BuildRunReportRecorder& recorder,
       {"event_count", summary.event_count},
       {"unmatched_terminal_events", recorder.unmatched_terminal_events()},
       {"stages", stages_json(recorder.spans(), summary)},
+      {"workers", workers_json(summary.workers)},
   };
+  if (summary.outputs) {
+    report["outputs"] = outputs_json(*summary.outputs);
+  }
   if (summary.final_resources) {
     report["process"] = resources_json(*summary.final_resources);
   }

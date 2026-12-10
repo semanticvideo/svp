@@ -103,6 +103,7 @@ InterlaceCreateResult interlace_create(const InterlaceCreateOptions& options) {
   pipeline_opts.thread_plan = options.thread_plan;
   pipeline_opts.reset_staging_before_stages = true;
   pipeline_opts.progress_sink = sink;
+  pipeline_opts.participation = options.participation;
   pipeline_opts.quiet = options.quiet;
   // Binding and the SVPI write are tasks of the same journaled build, and the
   // journal belongs to the .svpi the user asked for.

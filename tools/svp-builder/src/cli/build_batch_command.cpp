@@ -116,6 +116,7 @@ int run_build_batch_command(const BuildBatchCliOptions& options, CLI::App* subco
     CliRunTelemetry telemetry("build", run.progress_sink, run_report_path, runtime_tools);
     svp::builder::batch::VideoBuildRunOptions reported = run;
     reported.progress_sink = telemetry.progress_sink();
+    reported.participation = telemetry.participation();
     svp::builder::batch::VideoBuildRunResult result =
         svp::builder::batch::run_video_build(reported);
     telemetry.record_thread_plan(result.thread_plan);

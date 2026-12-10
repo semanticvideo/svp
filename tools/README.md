@@ -160,6 +160,14 @@ Each JSON line is one event:
 | `seq` | always | 1, 2, 3, ... in the order events were written |
 | `artifact_path` | `artifact_written` | The file just written |
 
+`build` writes an `artifact_written` event for every file it leaves: the
+`.svp` package (stage `package_write`), the SVPI sidecar (`svpi_write`), the
+media with its SVPI embedded (`transport_embed`), and the resized video a
+`--max-resolution` build leaves beside its output (`resize`, written once the
+build has ended). Some files written along the way, such as the SVPI an
+embedded build embeds, also get one; the run report's `outputs` (below) lists
+only the files the build left.
+
 Events are written in `seq` order with `t_ms` never decreasing, even when
 stages run at the same time, so several stages can be open at once. A
 `stage_completed` or `stage_failed` closes the `stage_started` of the same
@@ -169,10 +177,11 @@ per task type measured), and not every build emits every stage.
 
 | Stage id | What it covers |
 |----------|----------------|
+| `model_cache_preflight` | Verifying the authoritative model cache before builds that schedule model-backed work, including resumed builds |
 | `media_probe` | Reading the source's container and streams |
 | `source_fingerprint` | Hashing the whole source for the recovery journal; `stage_progress` counts `bytes` (`current` hashed of `total`): one at the start, then at most one per half second while hashing, and a last one at the end |
 | `resize` | `--max-resolution`: writing the resized video the build describes |
-| `worker_preparation` | `--distributed`: getting ready to use workers before `worker_supply`: this Mac's runtime, pairing the fleet's joinable workers, and the model bundles the workers are sent. Completes with the number of workers to supply; fails when workers cannot be prepared (the build then runs on this Mac alone, unless `--require-workers` fails it) |
+| `worker_preparation` | `--distributed`: planning distributed work after `source_fingerprint` and preparing workers before `worker_supply`, including this Mac's runtime, the fleet's joinable pairings, and the model bundles. Completes with the number of workers to supply when fleet preparation runs. If workers cannot be prepared, the stage fails and the build runs on this Mac alone unless `--require-workers` fails it |
 | `worker_supply` | `--distributed`: sending paired workers the source (see [Worker Macs](#worker-macs-macos)) |
 | `worker_calibration` | `--distributed`: supplied workers restarting on a runtime they were sent and being measured (see [Worker Macs](#worker-macs-macos)) |
 | `coordinator_calibration` | `--distributed`: this Mac measuring its own capacity for one task type, named in `message`. Opened only while a measurement runs: when this Mac has a current measurement it is not emitted. It can overlap `worker_supply` and `worker_calibration`. `diarize.window` is the exception: it is measured during the build's diarization work, not in this stage |
@@ -184,7 +193,7 @@ per task type measured), and not every build emits every stage.
 | `ocr` | Text recognition on frames |
 | `ocr_evidence_crops` | Writing the image crops OCR evidence points to |
 | `depth` | Depth observations |
-| `text_embeddings` | Embeddings of recognized text and of keyframes |
+| `text_embeddings` | Preparing the embedding model and embedding recognized text and keyframes |
 | `visual_tracking` | Tracking objects across frames |
 | `entities` | Building entities |
 | `relationships` | Building relationships |
@@ -203,6 +212,63 @@ per task type measured), and not every build emits every stage.
 | `batch_item` | `interlace` batch commands: one file |
 | `identity` | `interlace complete-identity`: completing an SVPI's pending full-file BLAKE3 identity |
 | `embeddings`, `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
+
+### Run report (`--run-report`)
+
+`build --run-report <path>`, `interlace create --run-report <path>`, and
+`build-batch --run-report` (one `<output>.run-report.json` per video) write
+one JSON object when the command ends, also when it fails (and when it
+unwinds on an error, with `exit_code` null). It does not depend on
+`--quiet` or `--progress`. When `--coordinators` hands a build to another
+Mac that builds it, the report is the one that Mac wrote, about itself and
+its workers.
+
+`schema` is `svp.builder.run_report` and `schema_version` is 1. Fields are
+only ever added within a version; one that changes meaning or is removed
+bumps the version.
+
+| Field | Meaning |
+|-------|---------|
+| `command` | `build` or `interlace create` |
+| `status`, `exit_code` | `succeeded` when the exit code is 0, else `failed` |
+| `clock`, `cpu_scope` | What the times and CPU figures below are measured on |
+| `total_wall_ms`, `event_count` | The command's wall time and how many progress events it wrote |
+| `unmatched_terminal_events` | Stage ends that had no open start (0 in a healthy run) |
+| `stages[]` | One entry per stage id, in order of first start: `stage`, `stage_label`, `occurrence_count`, `wall_ms_sum`, and `spans[]` (`start_t_ms`, `end_t_ms`, `wall_ms`, `end`: `completed`, `failed`, or `unfinished`, `scope_id` for a batch item, and `cpu` with `peak_rss_bytes_at_end`). A span still open when the command ended ends at `total_wall_ms` |
+| `process` | This process's CPU time (its own and its finished children's, such as ffmpeg) and peak memory |
+| `thread_plan`, `runtime_tools` | The thread counts the build ran with and where ffmpeg, ffprobe, and sherpa-onnx came from, when the build got that far |
+| `workers[]` | The Macs the build considered (below) |
+| `outputs[]` | `build` only: the files it left (below) |
+
+`workers[]` has one entry for this Mac, first, and one for each paired worker
+a `--distributed` build considered, in pairing id order. A build that is not
+distributed, or has no paired worker, lists this Mac alone.
+
+| Field | Meaning |
+|-------|---------|
+| `this_mac` | `true` for the Mac that ran the command |
+| `pairing_id` | The worker's pairing id; null for this Mac |
+| `address` | Where this Mac reached the worker (`host:port`); null for this Mac and for a worker it never reached |
+| `outcome` | `used`: ready for the build's tasks (this Mac always is). `not_ready`: it could not be reached, refused the session, was not calibrated, or preparation was cancelled before it was tried. `cut_off`: supply stalled (see the stall limits above), or all its assigned executors were quarantined. `over_cap`: never prepared because ready workers filled `--max-workers` |
+| `outcome_detail` | For people, not for matching: what the build reported about it (a `used` worker's route, transfer, and calibration; why it was not ready or cut off); null when there is nothing |
+| `tasks_committed`, `tasks_by_type` | Tasks whose result the build kept from this Mac, in total and by task type (for example `ocr.frame_batch` or `asr.chunk_batch`; on this Mac also each whole stage's task). Tasks a `--resume` restored from the journal are not counted |
+| `failed_attempts` | Attempts that failed, expired, or ran past their deadline, including permanent failures that end the build |
+| `declined_leases` | Leases its admission turned away (for example, for memory or shared slots). A subsequent attempt can use the same worker after backoff |
+| `busy_ms` | Time from lease to end, summed across attempts. An outstanding lease counts through the report snapshot |
+| `bytes_received` | Bytes this Mac sent the worker directly for the build: the runtime, model bundles, the source, and files the build's tasks read (capacity measurements are not counted) |
+| `bytes_relayed` | Source bytes the worker received from another worker through the source relay |
+| `runtime_pushed` | Whether this Mac sent it its runtime |
+| `model_bundles_pushed[]` | The model bundles this Mac sent it |
+
+`outputs[]` lists each file the build wrote that is there when it ends, each
+with an `artifact_written` event: `path` (resolved absolute path), `bytes`, and `role`:
+`package` (the `.svp`), `svpi` (the sidecar), `embedded` (the media with its
+SVPI embedded), or `resized_media` (the `--max-resolution` video left beside
+the output: beside an SVPI after success, and after a failed build for
+`--resume`). A file that was already there and that this build did not
+write is not listed, nor are the recovery journal and the run report
+itself. The builder foundation JSON of `--verbose` or of `--stop-after`
+before `package` is not listed.
 
 ### SVPI interlace commands
 
@@ -232,6 +298,8 @@ svp-builder interlace validate <sidecar.svpi> [--media <source-media>] [--json]
 
 Validates SVPI structure. When `--media` is supplied, also verifies that the
 candidate media satisfies the sidecar's media binding.
+The media metadata checks use `--ffprobe <path>` when supplied, then
+`SVP_FFPROBE`, the installed runtime bundle, or `ffprobe` on `PATH`.
 
 ```
 svp-builder interlace extract <package.svp> --out-dir <dir>
@@ -475,9 +543,9 @@ ready, and fails when none is or the build was cancelled. Like
 `worker_supply`, it carries counts only.
 
 Before `worker_supply`, a distributed build reports a `worker_preparation`
-stage while it gets ready to use workers (this Mac's runtime, pairing the
-fleet's joinable workers, and the model bundles the workers are sent), also
-when there are no workers to supply. This Mac measures its own capacity
+stage while it plans distributed work and prepares workers (this Mac's
+runtime, the fleet's joinable pairings, and the model bundles), including
+builds with no workers to supply. This Mac measures its own capacity
 alongside the workers' preparation; each task type it measures there is a
 `coordinator_calibration` stage naming the type, and a type with a current
 measurement reports nothing. See [Progress output](#progress-output---progress).

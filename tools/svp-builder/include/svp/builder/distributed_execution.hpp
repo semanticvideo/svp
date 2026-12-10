@@ -42,6 +42,9 @@
 
 namespace svp::builder {
 
+class BuildParticipation;
+class ProgressStageScope;
+
 class DistributedPreparationError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
@@ -119,6 +122,9 @@ struct DistributedOcrWork {
   // workers are supplied and made ready (the build's progress sink); none
   // when null.
   std::shared_ptr<BuildProgressSink> progress_sink;
+  std::shared_ptr<BuildParticipation> participation;
+  // The caller's open worker_preparation stage, closed by prepare().
+  ProgressStageScope* preparation = nullptr;
 };
 
 // How one dispatched task type runs on this Mac, from its measured capacity

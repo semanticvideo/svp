@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace svp::builder {
 
@@ -21,6 +22,22 @@ namespace {
 
 // The SVPI basename is also its name in the embedded payload's provenance.
 constexpr std::string_view kEmbeddedSvpiFileName = "semantic-package.svpi";
+
+class EmbeddedSidecarProgressSink final : public BuildProgressSink {
+ public:
+  explicit EmbeddedSidecarProgressSink(std::shared_ptr<BuildProgressSink> sink)
+      : sink_(std::move(sink)) {}
+
+  void emit(const ProgressEvent& event) override {
+    if (event.kind != ProgressEventKind::artifact_written ||
+        event.stage_id != ProgressStageId::svpi_write) {
+      sink_->emit(event);
+    }
+  }
+
+ private:
+  std::shared_ptr<BuildProgressSink> sink_;
+};
 
 }  // namespace
 
@@ -80,6 +97,9 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
         resuming && std::filesystem::exists(svp::exec::journal_layout_for(svpi_path).root, error)
             ? RecoveryJournalMode::resume
             : RecoveryJournalMode::require_new;
+    // The SVPI is a journal file consumed by embedding, not a public output.
+    create_options.progress_sink = std::make_shared<EmbeddedSidecarProgressSink>(
+        create_options.progress_sink ? create_options.progress_sink : default_progress_sink());
     const auto svpi = interlace_create(create_options);
     if (!svpi.success) {
       result.error_message = "Canonical SVPI build failed: " + svpi.error_message;
@@ -105,7 +125,7 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
   // A resumed build continues one that checked the output when it started,
   // and replaces any output its interrupted embedding wrote.
   embed.overwrite_output = options.overwrite_output || resuming;
-  embed.progress_sink = create_options.progress_sink;
+  embed.progress_sink = options.svpi_options.progress_sink;
   const auto embedded = embed_svpi_transport(embed);
   result.validation_report = embedded.validation_report;
   if (!embedded.success) {

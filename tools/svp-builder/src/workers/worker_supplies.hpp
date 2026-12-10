@@ -65,9 +65,11 @@ SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
 // preamble), and which wait for the worker to restart when a previous
 // session's HELLO_ACK showed its service will switch to another runtime once
 // that session ended (before_connect, worker_restart.hpp; the watch is shared
-// by every executor of this process to that worker).
+// by every executor of this process to that worker). `on_supplied`, when
+// set, hears what each session's supply sent.
 [[nodiscard]] svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
     svp::exec::remote::RemoteExecutorOptions options,
-    std::shared_ptr<const WorkerSupplies> supplies);
+    std::shared_ptr<const WorkerSupplies> supplies,
+    std::function<void(const svp::exec::worker::TransferStats&)> on_supplied = {});
 
 }  // namespace svp::builder::workers

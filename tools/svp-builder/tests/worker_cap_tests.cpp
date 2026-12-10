@@ -8,6 +8,7 @@
 #include "workers/worker_cap.hpp"
 
 #include "svp/exec/blake3_digest.hpp"
+#include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/worker/host_facts.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
 #include "svp/exec/worker/worker_layout.hpp"
@@ -186,6 +187,23 @@ void test_paired_workers_from_a_pairing_store() {
           "without a cap every pairing is prepared and nothing is said");
 }
 
+void test_cancelled_fill_does_not_report_a_filled_cap() {
+  const std::vector<worker::CoordinatorPairingRecord> records(3);
+  constexpr std::size_t max_workers = 1;
+  svp::exec::CancellationToken cancellation;
+  const auto capped = workers::prepare_paired_workers(
+      records, max_workers, [](std::size_t) { return true; }, {}, &cancellation);
+  const auto cancelled = workers::prepare_paired_workers(
+      records, max_workers, [&](std::size_t) {
+        cancellation.request();
+        return true;  // Stop the fill, just as the fleet does on cancellation.
+      }, {}, &cancellation);
+  require(capped.prepared == cancelled.prepared && capped.prepared.size() == max_workers,
+          "the same number of candidates ran in both fills");
+  require(capped.left_out && !capped.cancelled && !cancelled.left_out && cancelled.cancelled,
+          "only the fill that reached the ready cap reports workers left out by the cap");
+}
+
 // As PairedWorkerFleet::prepare stores them: an outcome per prepared worker,
 // one that throws reported as not ready with why.
 struct Outcome {
@@ -253,6 +271,7 @@ int main() {
   test_a_worker_that_is_not_ready_is_replaced();
   test_replacements_keep_to_the_cap();
   test_paired_workers_from_a_pairing_store();
+  test_cancelled_fill_does_not_report_a_filled_cap();
   test_a_preparation_that_throws_leaves_a_worker_not_used();
   test_max_workers_from_the_environment_parses_strictly();
   test_require_workers_above_the_cap_is_refused();

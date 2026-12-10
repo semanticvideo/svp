@@ -15,6 +15,7 @@
 // A build that is not --distributed has no setup, and its stages never
 // dispatch anything.
 
+#include "svp/builder/build_participation.hpp"
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/exec/artifact_ref.hpp"
 #include "svp/exec/cancellation_token.hpp"
@@ -56,6 +57,9 @@ struct VisionDispatchSetup {
   // Where this Mac's slots report the tasks they run (M6); null when nothing
   // reads them.
   std::shared_ptr<LocalTaskLoad> local_load;
+  // Where every attempt is recorded for the run report's `workers`
+  // (build_participation.hpp); null when no report was asked for.
+  std::shared_ptr<BuildParticipation> participation;
 };
 
 }  // namespace svp::builder::engine

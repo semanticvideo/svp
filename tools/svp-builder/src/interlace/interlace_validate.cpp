@@ -72,7 +72,7 @@ InterlaceValidateResult interlace_validate(const InterlaceValidateOptions& optio
 
     auto binding_doc = svp::package::parse_media_binding_json(binding_entry.value());
     auto verification = svp::package::verify_media_binding(
-        options.media_path, binding_doc);
+        options.media_path, binding_doc, options.ffprobe_path);
 
     result.binding_state_label = verification.state_label;
     result.binding_passing_checks = verification.passing_checks;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "svp/builder/build_outputs.hpp"
+#include "svp/builder/build_participation.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/process_resources.hpp"
 #include "svp/models/thread_plan.hpp"
@@ -31,9 +33,10 @@ struct StageSpan {
 };
 
 // Collects stage spans from timeline-stamped progress events (see
-// progress_timeline.hpp). Events without `t_ms` are ignored. Spans are keyed
-// by (scope_id, stage); a terminal event closes the most recently opened span
-// with the same key.
+// progress_timeline.hpp), and the paths artifact_written events name.
+// Stage events without `t_ms` are ignored. Spans are keyed by (scope_id,
+// stage); a terminal event closes the most recently opened span with the
+// same key.
 class BuildRunReportRecorder final : public BuildProgressSink {
  public:
   explicit BuildRunReportRecorder(
@@ -45,6 +48,8 @@ class BuildRunReportRecorder final : public BuildProgressSink {
   [[nodiscard]] std::vector<StageSpan> spans() const;
   // Terminal events that had no matching open span.
   [[nodiscard]] std::uint64_t unmatched_terminal_events() const;
+  // Every artifact_written path, in event order.
+  [[nodiscard]] std::vector<std::filesystem::path> written_artifacts() const;
 
  private:
   using SpanKey = std::pair<std::string, ProgressStageId>;
@@ -54,6 +59,7 @@ class BuildRunReportRecorder final : public BuildProgressSink {
   std::vector<StageSpan> spans_;
   std::map<SpanKey, std::vector<std::size_t>> open_spans_;
   std::uint64_t unmatched_terminal_events_ = 0;
+  std::vector<std::filesystem::path> written_artifacts_;
 };
 
 struct BuildRunSummary {
@@ -67,6 +73,11 @@ struct BuildRunSummary {
   std::optional<svp::models::ThreadPlanResolution> thread_plan;
   // Where the command's external tools came from (`runtime_tools`).
   std::optional<RuntimeToolSelection> runtime_tools;
+  // This Mac and the workers the build considered (`workers`).
+  std::vector<MacParticipation> workers;
+  // The files the build left (`outputs`); unset when the command does not
+  // name its outputs, and the report then has no `outputs` list.
+  std::optional<std::vector<BuildOutput>> outputs;
 };
 
 std::string render_build_run_report_json(const BuildRunReportRecorder& recorder,

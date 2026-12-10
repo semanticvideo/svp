@@ -6,6 +6,7 @@
 struct BuildCliOptions;
 
 namespace svp::builder {
+class BuildParticipation;
 class BuildProgressSink;
 class DistributedExecution;
 }
@@ -15,4 +16,5 @@ class DistributedExecution;
 int run_selected_output_build(
     const BuildCliOptions& options, const std::string& capture_source_path,
     const std::shared_ptr<svp::builder::BuildProgressSink>& progress_sink,
+    const std::shared_ptr<svp::builder::BuildParticipation>& participation,
     const std::shared_ptr<svp::builder::DistributedExecution>& distributed);

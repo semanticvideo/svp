@@ -39,7 +39,8 @@ std::shared_ptr<const WorkerSupplies> declaring_capacity(
 
 svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
     svp::exec::remote::RemoteExecutorOptions options,
-    std::shared_ptr<const WorkerSupplies> supplies) {
+    std::shared_ptr<const WorkerSupplies> supplies,
+    std::function<void(const svp::exec::worker::TransferStats&)> on_supplied) {
   const svp::exec::remote::PairingKey key = options.connector.pairing;
   const std::shared_ptr<svp::exec::worker::RuntimeSwitchWatch> watch =
       runtime_switch_watch(key.pairing_id, supplies->runtime);
@@ -47,9 +48,9 @@ svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
       svp::exec::worker::default_worker_id_book().worker_id_of(key.pairing_id);
   svp::exec::worker::use_address_book(options.connector,
                                       svp::exec::worker::default_worker_id_book());
-  options.session_preamble = [supplies, watch, key](svp::exec::FrameReader& reader,
-                                                    svp::exec::FrameWriter& writer,
-                                                    svp::exec::remote::RemoteStream& stream) {
+  options.session_preamble = [supplies, watch, key, on_supplied = std::move(on_supplied)](
+                                svp::exec::FrameReader& reader, svp::exec::FrameWriter& writer,
+                                svp::exec::remote::RemoteStream& stream) {
     // HELLO carries this pairing's proof; HELLO_ACK's worker id is learned.
     svp::exec::worker::ProvingFrameWriter proving(writer,
                                                   svp::exec::worker::prove_pairing(stream, key));
@@ -57,8 +58,12 @@ svp::exec::remote::RemoteExecutorOptions with_supplied_sessions(
         reader, [&key](const svp::exec::worker::WorkerHelloAck& ack) {
           svp::exec::worker::default_worker_id_book().learn(key.pairing_id, ack.worker_id);
         });
-    watch->observed(
-        supply_worker_session(learning, proving, *supplies, [&stream] { stream.cancel(); }).ack);
+    const SuppliedSession session =
+        supply_worker_session(learning, proving, *supplies, [&stream] { stream.cancel(); });
+    watch->observed(session.ack);
+    if (on_supplied) {
+      on_supplied(session.stats);
+    }
   };
   options.before_connect = [supplies, watch, key](const std::function<bool()>& stop_requested) {
     if (const std::optional<svp::exec::worker::WorkerHelloAck> due = watch->take_due()) {

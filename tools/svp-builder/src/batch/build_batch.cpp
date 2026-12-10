@@ -62,7 +62,7 @@ std::optional<BuildBatchItemResult> settle_before_build(const BuildBatchOptions&
     case ExistingOutputs::resume: {
       std::string why;
       if (existing_output_is_complete(options.parameters.output_format, item.artifact_path,
-                                      item.source, why)) {
+                                      item.source, options.ffprobe_path, why)) {
         item.status = BuildBatchStatus::kept;
         return item;
       }

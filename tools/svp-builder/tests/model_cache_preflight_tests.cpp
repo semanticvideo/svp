@@ -231,6 +231,18 @@ void test_execution_plan_model_backed_boundary() {
          "package build did not require model-cache verification");
 }
 
+bool starts_and_ends_preflight(const CapturingProgressSink& sink,
+                              svp::builder::ProgressEventKind terminal) {
+  const auto& events = sink.events;
+  using svp::builder::ProgressEventKind;
+  using svp::builder::ProgressStageId;
+  return events.size() >= 2 &&
+         events[0].stage_id == ProgressStageId::model_cache_preflight &&
+         events[0].kind == ProgressEventKind::stage_started &&
+         events[1].stage_id == ProgressStageId::model_cache_preflight &&
+         events[1].kind == terminal;
+}
+
 void test_failure_precedes_media_probe_and_ffprobe() {
   TemporaryDirectory temporary;
   const fs::path cache_root = temporary.path / "cache";
@@ -264,8 +276,9 @@ void test_failure_precedes_media_probe_and_ffprobe() {
   expect(result.failure ==
              svp::builder::BuildPipelineFailure::model_cache_preflight,
          "pipeline did not classify the model-cache preflight failure");
-  expect(sink->events.empty(),
-         "media-processing progress was emitted before preflight failure");
+  expect(sink->events.size() == 2 &&
+             starts_and_ends_preflight(*sink, svp::builder::ProgressEventKind::stage_failed),
+         "only the preflight stage started and failed");
   expect(!fs::exists(marker), "ffprobe ran before preflight failure");
   expect(!fs::exists(options.output_path),
          "preflight failure left an output artifact");
@@ -297,13 +310,11 @@ void test_successful_preflight_continues_existing_build_path() {
   options.progress_sink = sink;
 
   static_cast<void>(svp::builder::BuildPipeline{}.run(options));
-  expect(!sink->events.empty(),
-         "valid preflight did not allow the build path to continue");
-  expect(sink->events.front().kind ==
-             svp::builder::ProgressEventKind::stage_started &&
-             sink->events.front().stage_id ==
-                 svp::builder::ProgressStageId::media_probe,
-         "successful preflight did not continue at media probing");
+  expect(starts_and_ends_preflight(*sink, svp::builder::ProgressEventKind::stage_completed) &&
+             sink->events.size() >= 3 &&
+             sink->events[2].kind == svp::builder::ProgressEventKind::stage_started &&
+             sink->events[2].stage_id == svp::builder::ProgressStageId::media_probe,
+         "preflight completed before probing began");
 }
 
 void test_default_cache_path_is_used() {
@@ -325,9 +336,7 @@ void test_default_cache_path_is_used() {
   options.progress_sink = sink;
 
   static_cast<void>(svp::builder::BuildPipeline{}.run(options));
-  expect(!sink->events.empty() &&
-             sink->events.front().stage_id ==
-                 svp::builder::ProgressStageId::media_probe,
+  expect(starts_and_ends_preflight(*sink, svp::builder::ProgressEventKind::stage_completed),
          "default model-cache path did not pass preflight");
 }
 
@@ -371,8 +380,9 @@ void test_interlace_preflight_failure_has_no_fallback_or_media_work() {
          "SVPI preflight failure left an output artifact");
   expect(!fs::exists(options.staging_dir),
          "SVPI preflight failure left a staging artifact");
-  expect(sink->events.empty(),
-         "SVPI preflight failure emitted media-processing progress");
+  expect(sink->events.size() == 2 &&
+             starts_and_ends_preflight(*sink, svp::builder::ProgressEventKind::stage_failed),
+         "SVPI preflight failure emitted only preflight progress");
 }
 
 void test_non_model_build_remains_cache_independent() {

@@ -1,4 +1,5 @@
 #include "svp/builder/build_pipeline.hpp"
+#include "svp/builder/build_participation.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/build_thread_plan.hpp"
 #include "svp/builder/model_cache_preflight.hpp"
@@ -31,6 +32,7 @@
 #include "engine/stage_tasks.hpp"
 #include "engine/staging_capture_check.hpp"
 #include "engine/whole_stage_scheduler_policy.hpp"
+#include "progress_stage_scope.hpp"
 #include "runtime_tools_json.hpp"
 #include "source_fingerprint_progress.hpp"
 #include "staging_cleanup.hpp"
@@ -240,7 +242,7 @@ PlannedSplitExecution plan_split_execution(
     const std::vector<engine::PlannedStageTask>& tasks, const std::string& build_session_id,
     const engine::BuildJournalSession& journal_session,
     const svp::vision::FrameCatalog& planned_catalog,
-    const svp::exec::CancellationToken& cancellation) {
+    const svp::exec::CancellationToken& cancellation, ProgressStageScope& preparation) {
   PlannedSplitExecution execution;
   std::optional<engine::OcrWorkPlan> work = engine::plan_ocr_work({
       .options = options,
@@ -292,6 +294,8 @@ PlannedSplitExecution plan_split_execution(
                              : std::nullopt,
         .audio = audio,
         .progress_sink = options.progress_sink,
+        .participation = options.participation,
+        .preparation = &preparation,
     });
     execution.workers = fleet.workers;
     execution.release_ocr_workers = fleet.release_ocr_workers;
@@ -355,12 +359,6 @@ void report_resume(const engine::StartedJournal& started, std::size_t task_count
   }
 }
 
-int cancelled_exit_code() {
-  constexpr int kSignalExitStatusBase = 128;
-  const int signal_number = build_interrupt_signal();
-  return signal_number == 0 ? kBuildFailedExitCode : kSignalExitStatusBase + signal_number;
-}
-
 }  // namespace
 
 BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) const {
@@ -368,6 +366,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
   if (!sink) {
     sink = default_progress_sink();
   }
+  const auto& participation = options.participation;
   std::optional<svp::models::ThreadPlanResolution> resolved_thread_plan;
   const auto with_plan = [&resolved_thread_plan](BuildPipelineResult result) {
     result.thread_plan = resolved_thread_plan;
@@ -377,7 +376,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
   svp::exec::CancellationToken cancellation;
   const BuildInterruptScope interrupt_scope(cancellation);
   const auto cancelled_result = [&with_plan]() {
-    return with_plan({.exit_code = cancelled_exit_code(),
+    return with_plan({.exit_code = cancelled_build_exit_code(),
                       .failure = BuildPipelineFailure::cancelled,
                       .error_message = "build interrupted"});
   };
@@ -408,7 +407,15 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         execution_plan_for_stage(effective_options.stop_after);
 
     if (schedules_model_backed_work(stage_plan)) {
-      verify_authoritative_model_cache(effective_options.model_cache_dir);
+      ProgressStageScope preflight(sink.get(), ProgressStageId::model_cache_preflight);
+      preflight.open();
+      try {
+        verify_authoritative_model_cache(effective_options.model_cache_dir);
+        preflight.complete();
+      } catch (const std::exception& error) {
+        preflight.fail(error.what());
+        throw;
+      }
     }
 
     // Every runtime thread count for this build is fixed here, once, and
@@ -472,6 +479,10 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     });
     const svp::exec::SourceFingerprintRecord source =
         fingerprint_build_source(std::filesystem::path(options.source_path), *sink, cancellation);
+    ProgressStageScope preparation(sink.get(), ProgressStageId::worker_preparation, &cancellation);
+    if (effective_options.distributed) {
+      preparation.open();
+    }
     const std::string build_inputs = engine::build_inputs_blake3(
         engine::describe_build_inputs(effective_options, source, plan_json, thread_plan));
 
@@ -482,7 +493,9 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const std::string build_session_id = journal_session.prepare();
     PlannedSplitExecution ocr_execution = plan_split_execution(
         effective_options, stage_plan, plan, plan_json, thread_plan, model_runtime_available,
-        source, tasks, build_session_id, journal_session, planned_catalog, cancellation);
+        source, tasks, build_session_id, journal_session, planned_catalog, cancellation, preparation);
+    // If no fleet was needed, planning alone completes the stage.
+    preparation.complete();
     const engine::OcrFrameBatchPlan* ocr_batches =
         ocr_execution.batches ? &*ocr_execution.batches : nullptr;
     const engine::TrackingWindowPlan* tracking_windows =
@@ -557,7 +570,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .cancellation = &cancellation,
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
-                    .local_load = ocr_execution.local_load}});
+                    .local_load = ocr_execution.local_load,
+                    .participation = participation}});
     }
     // --distributed: the audio transcription stage hands its ASR chunks and
     // diarization windows to tasks on this Mac's measured slots and the
@@ -579,7 +593,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .cancellation = &cancellation,
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
-                    .local_load = ocr_execution.local_load},
+                    .local_load = ocr_execution.local_load,
+                    .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
     const engine::StageTaskEnvironment environment{
@@ -708,11 +723,25 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       ocr_observer.emplace(*ocr_batches, *sink, clock, effective_options.quiet, resumed_ids,
                            ocr_execution.release_ocr_workers);
     }
+    BuildParticipation::SchedulerId scheduler_id{};
+    if (participation) {
+      scheduler_id = participation->new_scheduler();
+      for (const svp::exec::Executor* scheduled : executors) {
+        participation->scheduler_executor(scheduler_id, scheduled->id());
+      }
+    }
     svp::exec::AttemptObserver observer;
-    if (ocr_observer || tracking_progress) {
-      observer = [&ocr_observer, &tracking_progress](const svp::exec::AttemptEvent& event) {
+    if (ocr_observer || tracking_progress || participation) {
+      observer = [&ocr_observer, &tracking_progress, &participation,
+                  &graph, scheduler_id](const svp::exec::AttemptEvent& event) {
         if (ocr_observer) ocr_observer->observe(event);
         if (tracking_progress) tracking_progress->observe(event);
+        if (participation) {
+          const std::optional<std::size_t> node = graph.find(event.task_id);
+          participation->observe(scheduler_id, event,
+                                 node ? std::string_view(graph.node(*node).spec.task_type)
+                                      : std::string_view());
+        }
       };
     }
     const svp::exec::BuildOutcome outcome =
@@ -769,6 +798,12 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     package_result.json_output_path = options.output_path;
     if (stage_plan.run_package_skeleton) {
       package_result = engine::committed_package_result(results, effective_options);
+      // The package is this build's output unless it publishes an SVPI,
+      // whose package is internal.
+      if (package_result.package_written && !effective_options.svpi) {
+        sink->emit(make_artifact_written(ProgressStageId::package_write,
+                                         package_result.package_path));
+      }
     }
     BuildPipelineContext context{effective_options, stage_plan, plan, staging_dir,
                                  thread_plan, model_runtime_available, output,

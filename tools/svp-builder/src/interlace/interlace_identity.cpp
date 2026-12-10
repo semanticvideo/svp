@@ -89,7 +89,8 @@ CompleteIdentityResult interlace_complete_identity(const CompleteIdentityOptions
   result.previous_state = svp::package::to_string(
       binding_doc.bindings[0].identity.blake3_state);
 
-  auto verification = svp::package::verify_media_binding(media_path, binding_doc);
+  auto verification = svp::package::verify_media_binding(
+      media_path, binding_doc, options.ffprobe_path);
 
   if (binding_doc.bindings[0].identity.blake3_state == svp::package::Blake3State::pending) {
     if (verification.state == svp::package::BindingVerificationState::pending) {

@@ -36,6 +36,7 @@ InterlaceCreateOptions interlace_options(const VideoBuildRunOptions& options,
   create.force_single_speaker = parameters.force_single_speaker;
   create.serial_pipeline = parameters.serial_pipeline;
   create.progress_sink = options.progress_sink;
+  create.participation = options.participation;
   create.quiet = options.quiet;
   create.distributed = options.distributed;
   create.thread_plan = given_plan(options);
@@ -60,6 +61,7 @@ VideoBuildRunResult run_svp(const VideoBuildRunOptions& options) {
   pipeline.serial_pipeline = parameters.serial_pipeline;
   pipeline.thread_plan = given_plan(options);
   pipeline.progress_sink = options.progress_sink;
+  pipeline.participation = options.participation;
   pipeline.runtime_tools = options.runtime_tools;
   pipeline.quiet = options.quiet;
   pipeline.verbose = options.verbose;

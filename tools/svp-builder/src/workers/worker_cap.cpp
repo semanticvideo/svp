@@ -1,5 +1,6 @@
 #include "worker_cap.hpp"
 
+#include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
 
 #include <algorithm>
@@ -76,10 +77,12 @@ std::vector<std::size_t> fill_workers(std::size_t count, std::size_t max_workers
 PreparedWorkers prepare_paired_workers(
     const std::vector<svp::exec::worker::CoordinatorPairingRecord>& records,
     std::size_t max_workers, const std::function<bool(std::size_t)>& prepare,
-    const std::function<void(std::size_t)>& not_started) {
+    const std::function<void(std::size_t)>& not_started,
+    const svp::exec::CancellationToken* cancellation) {
   PreparedWorkers result{.prepared = fill_workers(records.size(), max_workers, prepare, not_started),
-                         .left_out = std::nullopt};
-  if (max_workers > 0 && result.prepared.size() < records.size()) {
+                         .left_out = std::nullopt,
+                         .cancelled = cancellation && cancellation->requested()};
+  if (!result.cancelled && max_workers > 0 && result.prepared.size() < records.size()) {
     result.left_out = "--max-workers " + std::to_string(max_workers) + ": " +
                       std::to_string(records.size() - result.prepared.size()) + " of " +
                       std::to_string(records.size()) + " paired worker(s) left out";

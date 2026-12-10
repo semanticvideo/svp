@@ -84,6 +84,7 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     ic_opts.journal_mode = journal_mode_from_flags(opts.ic_resume, opts.ic_fresh);
     ic_opts.quiet = opts.ic_quiet;
     ic_opts.progress_sink = sink;
+    ic_opts.participation = telemetry.participation();
     const std::optional<std::shared_ptr<svp::builder::DistributedExecution>> fleet =
         make_cli_distributed_execution(opts.ic_distributed, opts.ic_require_workers,
                                        *max_workers, opts.ic_quiet, "interlace create");

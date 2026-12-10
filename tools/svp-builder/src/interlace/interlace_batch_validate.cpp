@@ -92,7 +92,8 @@ BatchValidateResult interlace_validate_batch(const BatchValidateOptions& options
       result.valid_unbound_count++;
     } else {
       file_result.media_filename = found_media.filename().string();
-      auto verification = svp::package::verify_media_binding(found_media, binding_doc);
+      auto verification = svp::package::verify_media_binding(
+          found_media, binding_doc, options.ffprobe_path);
       if (verification.state == svp::package::BindingVerificationState::verified) {
         file_result.state = BatchValidationState::valid_bound;
         result.valid_bound_count++;

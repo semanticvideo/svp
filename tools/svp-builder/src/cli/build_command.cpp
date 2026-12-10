@@ -1,8 +1,10 @@
 #include "cli_context.hpp"
 #include "cli_completion.hpp"
 #include "build_selected_output.hpp"
+#include "transport/embedded_output_preflight.hpp"
 #include "cli_run_telemetry.hpp"
 
+#include "svp/builder/build_outputs.hpp"
 #include "svp/builder/build_pipeline.hpp"
 
 #include "distributed_cli.hpp"
@@ -26,7 +28,9 @@
 #include <memory>
 #include <iostream>
 #include <optional>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcommand) {
   const std::optional<svp::builder::BuildStage> parsed_stage =
@@ -84,14 +88,47 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
       options.probe_json_path.clear();
     }
   }
+  // The files this build may leave, for the run report's `outputs`
+  // (build_outputs.hpp): its output and, when it builds from resized media,
+  // that media. A build stopped before the package stage writes no output,
+  // only the builder foundation JSON, which is not one.
+  if (const std::optional<svp::builder::batch::VideoOutputFormat> format =
+          svp::builder::batch::parse_video_output_format(options.output_format)) {
+    std::vector<svp::builder::BuildOutputCandidate> outputs;
+    if (*parsed_stage == svp::builder::BuildStage::package_skeleton) {
+      outputs.push_back(svp::builder::primary_build_output(*format, options.output_path));
+    }
+    if (resized && resized->geometry) {
+      outputs.push_back({.path = resized->media_path,
+                         .role = svp::builder::BuildOutputRole::resized_media});
+    }
+    telemetry.expect_outputs(std::move(outputs));
+  }
   // An .svp package or an embedded SVPI carries the resized media, so its
-  // separate file is removed once that output is written.
-  const auto finish_resized = [&resized, &options](bool output_written) {
-    if (resized) {
-      svp::builder::resize::finish_resized_media(*resized, options.output_format != "svpi",
-                                                 output_written);
+  // separate file is removed once that output is written. Resized media
+  // still there is an output of the build (artifact_written).
+  const auto finish_resized = [&resized, &options, &progress_sink](bool output_written) {
+    if (!resized) {
+      return;
+    }
+    svp::builder::resize::finish_resized_media(*resized, options.output_format != "svpi",
+                                               output_written);
+    std::error_code ignored;
+    if (resized->geometry && std::filesystem::is_regular_file(resized->media_path, ignored)) {
+      progress_sink->emit(svp::builder::make_artifact_written(
+          svp::builder::ProgressStageId::resize, resized->media_path));
     }
   };
+
+  // Check the media after any resize, before building it here or handing it off.
+  if (options.output_format == "embedded-svpi" &&
+      *parsed_stage == svp::builder::BuildStage::package_skeleton) {
+    if (const auto refusal = svp::builder::detail::embedded_output_refusal(
+            options.source_path, options.output_path)) {
+      std::cerr << "--output-format embedded-svpi: " << *refusal << "\n";
+      return telemetry.finish(2);
+    }
+  }
 
   // --coordinators (batch/video_placement.hpp): while another build on this
   // Mac coordinates a video, this one goes to the first free Mac listed, still
@@ -198,10 +235,11 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   if (!fleet) return 2;
   const std::shared_ptr<svp::builder::DistributedExecution>& distributed = *fleet;
   if (options.output_format != "svp") {
-    const int exit_code =
-        telemetry.finish(run_selected_output_build(options, requested.source_path,
-                                                   progress_sink, distributed));
-    finish_resized(exit_code == 0);
+    const int build_exit_code =
+        run_selected_output_build(options, requested.source_path, progress_sink,
+                                  telemetry.participation(), distributed);
+    finish_resized(build_exit_code == 0);
+    const int exit_code = telemetry.finish(build_exit_code);
     if (exit_code == 0) {
       std::cout << format_cli_completion(
                        build_artifact_label(options.output_format), "created",
@@ -231,6 +269,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   pipeline_options.journal_mode =
       journal_mode_from_flags(options.resume, options.fresh);
   pipeline_options.progress_sink = progress_sink;
+  pipeline_options.participation = telemetry.participation();
   pipeline_options.runtime_tools = options.runtime_tools;
   pipeline_options.quiet = options.quiet;
   pipeline_options.verbose = options.verbose;
@@ -239,9 +278,9 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   const svp::builder::BuildPipelineResult result =
       svp::builder::BuildPipeline{}.run(pipeline_options);
   telemetry.record_thread_plan(result.thread_plan);
-  const int exit_code = telemetry.finish(result.exit_code);
-  finish_resized(exit_code == 0 &&
+  finish_resized(result.exit_code == 0 &&
                  *parsed_stage == svp::builder::BuildStage::package_skeleton);
+  const int exit_code = telemetry.finish(result.exit_code);
   if (exit_code == 0 &&
       *parsed_stage == svp::builder::BuildStage::package_skeleton) {
     std::cout << format_cli_completion(
