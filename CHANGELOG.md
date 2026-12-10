@@ -60,6 +60,9 @@ protocol, or output details; a patch version only fixes defects.
 - Forced cancellation removes temporary build files, including calibration
   scratch files and the temporary file used to write embedded output.
   Embedded and stripped media outputs use the permissions set by the umask.
+- Media-binding verification uses the same ffprobe as the rest of the
+  command, including the one bundled with a release, so its duration and
+  container checks also run when ffprobe is not on `PATH`.
 
 ## [0.2.0] - 2026-12-08
 
