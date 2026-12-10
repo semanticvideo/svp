@@ -39,7 +39,8 @@ struct BindingVerificationResult {
 
 [[nodiscard]] BindingVerificationResult verify_media_binding(
     const std::filesystem::path& candidate_path,
-    const MediaBindingDocument& binding_doc);
+    const MediaBindingDocument& binding_doc,
+    const std::filesystem::path& ffprobe_path);
 
 [[nodiscard]] MediaBindingDocument parse_media_binding_json(
     const std::string& json_content);

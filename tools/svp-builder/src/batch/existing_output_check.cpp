@@ -104,7 +104,9 @@ bool holds_source(const std::filesystem::path& package, const std::filesystem::p
 }  // namespace
 
 bool existing_output_is_complete(VideoOutputFormat format, const std::filesystem::path& output,
-                                 const std::filesystem::path& source, std::string& reason) {
+                                 const std::filesystem::path& source,
+                                 const std::filesystem::path& ffprobe_path,
+                                 std::string& reason) {
   switch (format) {
     case VideoOutputFormat::svp: {
       const svp::validation::ValidationReport report =
@@ -116,9 +118,9 @@ bool existing_output_is_complete(VideoOutputFormat format, const std::filesystem
       return holds_source(output, source, reason);
     }
     case VideoOutputFormat::svpi:
-      return check_svpi_valid_and_bound(output, source, {}, reason);
+      return check_svpi_valid_and_bound(output, source, ffprobe_path, {}, reason);
     case VideoOutputFormat::embedded_svpi:
-      return check_embedded_batch_artifact(output, source, {}, reason);
+      return check_embedded_batch_artifact(output, source, ffprobe_path, {}, reason);
   }
   return false;
 }

@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <zip.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -284,16 +285,35 @@ void test_media_binding_verification_matching() {
   auto source = root / "test.mov";
   create_mock_source_media(source, 4096);
 
+  const auto ffprobe = root / "custom ffprobe";
+  {
+    std::ofstream script(ffprobe);
+    script << "#!/bin/sh\n"
+           << "printf '%s\\n' "
+              R"('{"format":{"format_name":"mov","duration":"1.25"},"streams":[]}')" "\n";
+  }
+  std::filesystem::permissions(ffprobe, std::filesystem::perms::owner_exec,
+                               std::filesystem::perm_options::add);
+
   svp::package::MediaBindingFactoryOptions opts;
-  opts.ffprobe_path = "/usr/bin/true";
+  opts.ffprobe_path = ffprobe.string();
   opts.compute_full_blake3 = true;
   opts.compute_chunk_proof = false;
 
   auto doc = svp::package::create_media_binding(source, opts);
-  auto result = svp::package::verify_media_binding(source, doc);
+  auto result = svp::package::verify_media_binding(source, doc, opts.ffprobe_path);
 
   CHECK(result.state == svp::package::BindingVerificationState::verified);
   CHECK(result.state_label == "verified");
+  CHECK(result.failing_checks.empty());
+  CHECK(std::ranges::find(result.passing_checks, "duration_us") != result.passing_checks.end());
+  CHECK(std::ranges::find(result.passing_checks, "container_format") != result.passing_checks.end());
+
+  const auto missing_probe = svp::package::verify_media_binding(
+      source, doc, root / "missing ffprobe");
+  CHECK(missing_probe.failing_checks.size() == 1);
+  CHECK(std::ranges::find(missing_probe.passing_checks, "duration_us") ==
+        missing_probe.passing_checks.end());
 
   std::filesystem::remove_all(root);
   std::cout << "  test_media_binding_verification_matching passed\n";
@@ -312,7 +332,7 @@ void test_media_binding_verification_wrong_file() {
   opts.compute_chunk_proof = false;
 
   auto doc = svp::package::create_media_binding(source, opts);
-  auto result = svp::package::verify_media_binding(wrong, doc);
+  auto result = svp::package::verify_media_binding(wrong, doc, opts.ffprobe_path);
 
   CHECK(result.state == svp::package::BindingVerificationState::mismatch);
   CHECK(result.state_label == "mismatch");
@@ -520,7 +540,7 @@ void test_interlace_extract_from_svp() {
   CHECK(!binding_doc.bindings.empty());
 
   auto verification = svp::package::verify_media_binding(
-      result.extracted_media_path, binding_doc);
+      result.extracted_media_path, binding_doc, opts.ffprobe_path);
   CHECK(verification.state == svp::package::BindingVerificationState::verified);
 
   std::filesystem::remove_all(root);
@@ -730,7 +750,7 @@ void test_binding_verification_fails_on_unavailable_blake3() {
   doc.primary_binding_id = "mb_primary_000001";
   doc.bindings.push_back(std::move(binding));
 
-  auto result = svp::package::verify_media_binding(source, doc);
+  auto result = svp::package::verify_media_binding(source, doc, "/usr/bin/true");
   CHECK(result.state == svp::package::BindingVerificationState::unavailable);
   CHECK(result.state_label == "unavailable");
 
@@ -750,7 +770,7 @@ void test_binding_verification_includes_container_and_streams() {
   opts.chunk_size_bytes = 512;
 
   auto doc = svp::package::create_media_binding(source, opts);
-  auto result = svp::package::verify_media_binding(source, doc);
+  auto result = svp::package::verify_media_binding(source, doc, opts.ffprobe_path);
 
   CHECK(result.state == svp::package::BindingVerificationState::verified);
   bool has_chunk_proof_check = false;

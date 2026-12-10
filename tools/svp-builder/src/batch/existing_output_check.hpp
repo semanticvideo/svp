@@ -17,6 +17,7 @@ namespace svp::builder::batch {
 [[nodiscard]] bool existing_output_is_complete(VideoOutputFormat format,
                                                const std::filesystem::path& output,
                                                const std::filesystem::path& source,
+                                               const std::filesystem::path& ffprobe_path,
                                                std::string& reason);
 
 }  // namespace svp::builder::batch

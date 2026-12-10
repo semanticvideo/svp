@@ -50,7 +50,8 @@ ScanResult interlace_scan(const ScanOptions& options) {
         auto binding_entry = svp::package::read_package_entry(candidate, "media_binding.json");
         if (binding_entry.has_value()) {
           auto binding_doc = svp::package::parse_media_binding_json(binding_entry.value());
-          auto verification = svp::package::verify_media_binding(media_path, binding_doc);
+          auto verification = svp::package::verify_media_binding(
+              media_path, binding_doc, options.ffprobe_path);
           pair.binding_state_label = verification.state_label;
           pair.binding_verified =
               (verification.state == svp::package::BindingVerificationState::verified);

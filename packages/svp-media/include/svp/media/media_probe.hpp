@@ -57,7 +57,7 @@ struct MediaProbe {
     const std::filesystem::path& ffprobe_path = "ffprobe");
 [[nodiscard]] MediaProbe probe_media_with_ffprobe(
     const std::filesystem::path& source_path,
-    const std::filesystem::path& ffprobe_path = "ffprobe");
+    const std::filesystem::path& ffprobe_path);
 [[nodiscard]] nlohmann::json media_probe_to_json(const MediaProbe& probe);
 
 }  // namespace svp::media

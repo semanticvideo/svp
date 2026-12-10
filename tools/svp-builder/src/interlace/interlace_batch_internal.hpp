@@ -39,6 +39,7 @@ bool batch_artifact_is_contained(
 bool check_svpi_valid_and_bound(
     const std::filesystem::path& svpi_path,
     const std::filesystem::path& media_path,
+    const std::filesystem::path& ffprobe_path,
     const std::string& validation_codes_path,
     std::string& error_message);
 
@@ -58,12 +59,14 @@ enum class EmbeddedBatchArtifactState {
 EmbeddedBatchArtifactState inspect_embedded_batch_artifact(
     const std::filesystem::path& artifact_path,
     const std::filesystem::path& source_path,
+    const std::filesystem::path& ffprobe_path,
     const std::filesystem::path& validation_codes_path,
     std::string& error_message);
 
 bool check_embedded_batch_artifact(
     const std::filesystem::path& artifact_path,
     const std::filesystem::path& source_path,
+    const std::filesystem::path& ffprobe_path,
     const std::filesystem::path& validation_codes_path,
     std::string& error_message);
 

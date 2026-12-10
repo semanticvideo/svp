@@ -298,6 +298,8 @@ svp-builder interlace validate <sidecar.svpi> [--media <source-media>] [--json]
 
 Validates SVPI structure. When `--media` is supplied, also verifies that the
 candidate media satisfies the sidecar's media binding.
+The media metadata checks use `--ffprobe <path>` when supplied, then
+`SVP_FFPROBE`, the installed runtime bundle, or `ffprobe` on `PATH`.
 
 ```
 svp-builder interlace extract <package.svp> --out-dir <dir>

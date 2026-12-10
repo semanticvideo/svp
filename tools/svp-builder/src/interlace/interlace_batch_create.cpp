@@ -129,6 +129,7 @@ std::string batch_item_staging_dir(
 bool check_svpi_valid_and_bound(
     const std::filesystem::path& svpi_path,
     const std::filesystem::path& media_path,
+    const std::filesystem::path& ffprobe_path,
     const std::string& validation_codes_path,
     std::string& error_message) {
 
@@ -150,7 +151,7 @@ bool check_svpi_valid_and_bound(
   }
 
   auto binding_doc = svp::package::parse_media_binding_json(binding_entry.value());
-  auto verification = svp::package::verify_media_binding(media_path, binding_doc);
+  auto verification = svp::package::verify_media_binding(media_path, binding_doc, ffprobe_path);
 
   if (verification.state != svp::package::BindingVerificationState::verified) {
     error_message = "binding mismatch: " + verification.state_label;
@@ -366,7 +367,7 @@ BatchCreateResult interlace_create_batch(const BatchCreateOptions& options) {
         options.overwrite_sources) {
       std::string inspection_error;
       const auto state = inspect_embedded_batch_artifact(
-          media_path, media_path, {},
+          media_path, media_path, options.ffprobe_path, {},
           inspection_error);
       if (state == EmbeddedBatchArtifactState::valid) {
         file_result.status = BatchFileStatus::already_valid;
@@ -394,9 +395,9 @@ BatchCreateResult interlace_create_batch(const BatchCreateOptions& options) {
       const bool existing_valid =
           options.output_format == BatchOutputFormat::svpi
               ? check_svpi_valid_and_bound(
-                    file_result.artifact_path, media_path, {}, err)
+                    file_result.artifact_path, media_path, options.ffprobe_path, {}, err)
               : check_embedded_batch_artifact(
-                    file_result.artifact_path, media_path, {}, err);
+                    file_result.artifact_path, media_path, options.ffprobe_path, {}, err);
       if (existing_valid) {
         file_result.status = BatchFileStatus::already_valid;
       } else {

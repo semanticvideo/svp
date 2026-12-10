@@ -236,7 +236,8 @@ MediaBindingDocument create_media_binding(
 
 BindingVerificationResult verify_media_binding(
     const std::filesystem::path& candidate_path,
-    const MediaBindingDocument& binding_doc) {
+    const MediaBindingDocument& binding_doc,
+    const std::filesystem::path& ffprobe_path) {
   BindingVerificationResult result;
   result.candidate_path = candidate_path.string();
 
@@ -297,7 +298,7 @@ BindingVerificationResult verify_media_binding(
 
   if (binding.duration_us > 0) {
     try {
-      const auto probe = svp::media::probe_media_with_ffprobe(candidate_path);
+      const auto probe = svp::media::probe_media_with_ffprobe(candidate_path, ffprobe_path);
       const auto candidate_duration = duration_us_from_probe(probe);
       if (candidate_duration > 0 && candidate_duration != binding.duration_us) {
         result.state = BindingVerificationState::mismatch;

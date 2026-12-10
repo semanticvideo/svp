@@ -523,7 +523,7 @@ nlohmann::json run_ffprobe_json(const std::filesystem::path& source_path,
   const std::string command = shell_quote(ffprobe_path) +
                               " -v error -print_format json -show_format "
                               "-show_streams " +
-                              shell_quote(source_path);
+                              shell_quote(source_path) + " 2>/dev/null";
   return nlohmann::json::parse(read_command_output(command));
 }
 

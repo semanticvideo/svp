@@ -14,6 +14,7 @@ namespace svp::builder {
 EmbeddedBatchArtifactState inspect_embedded_batch_artifact(
     const std::filesystem::path& artifact_path,
     const std::filesystem::path& source_path,
+    const std::filesystem::path& ffprobe_path,
     const std::filesystem::path& validation_codes_path,
     std::string& error_message) {
   const auto inspection = svp::package::inspect_embedded_svpi(
@@ -23,7 +24,7 @@ EmbeddedBatchArtifactState inspect_embedded_batch_artifact(
     return EmbeddedBatchArtifactState::absent;
   }
   if (check_embedded_batch_artifact(
-          artifact_path, source_path, validation_codes_path, error_message)) {
+          artifact_path, source_path, ffprobe_path, validation_codes_path, error_message)) {
     return EmbeddedBatchArtifactState::valid;
   }
   return EmbeddedBatchArtifactState::invalid;
@@ -32,6 +33,7 @@ EmbeddedBatchArtifactState inspect_embedded_batch_artifact(
 bool check_embedded_batch_artifact(
     const std::filesystem::path& artifact_path,
     const std::filesystem::path& source_path,
+    const std::filesystem::path& ffprobe_path,
     const std::filesystem::path& validation_codes_path,
     std::string& error_message) {
   svp::validation::EmbeddedSvpiTransportValidatorOptions validation_options;
@@ -63,7 +65,7 @@ bool check_embedded_batch_artifact(
   const auto binding = svp::package::parse_media_binding_json(
       binding_entry.value());
   const auto verification = svp::package::verify_media_binding(
-      source_path, binding);
+      source_path, binding, ffprobe_path);
   if (verification.state !=
       svp::package::BindingVerificationState::verified) {
     error_message = "Embedded SVPI binding mismatch: " +
