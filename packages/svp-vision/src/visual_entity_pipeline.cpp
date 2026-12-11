@@ -23,7 +23,9 @@ VisualEntityPipelineResult run_visual_entity_pipeline(
   (void)shot_boundaries;
   const VisualEntityPipelinePlan plan = plan_visual_entity_pipeline(media_plan, options);
   if (plan.windows.empty()) {
-    result.blocker = "video duration is unavailable for visual entity tracking";
+    result.blocker = plan.duration_us <= 0
+                         ? "video duration is unavailable for visual entity tracking"
+                         : "video ends before the first visual entity sampling tick";
     return result;
   }
 

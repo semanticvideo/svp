@@ -141,12 +141,15 @@ VisualEntityWindowOutcome run_visual_entity_window(
     outcome.decoded_timestamps_us.push_back(frame.timestamp_us);
   }
 
-  if (!decoded.decoding_succeeded || decoded.frames.size() < 2) {
+  if (!decoded.decoding_succeeded || decoded.frames_missed != 0 || decoded.frames.size() < 2) {
     outcome.status = VisualEntityWindowStatus::decode_failed;
     outcome.failures.push_back(
-        {"frame_decode", decoded.decoding_succeeded
-                             ? "fewer than two visual entity frames were decoded"
-                             : decoded.skipped_reason});
+        {"frame_decode", !decoded.decoding_succeeded
+                             ? decoded.skipped_reason
+                             : decoded.frames_missed != 0
+                                   ? std::to_string(decoded.frames_missed) +
+                                         " planned visual entity frame(s) did not decode"
+                                   : "fewer than two visual entity frames were decoded"});
     return outcome;
   }
 

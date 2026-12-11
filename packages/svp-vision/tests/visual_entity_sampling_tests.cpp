@@ -71,6 +71,34 @@ void test_long_media_is_bounded_and_overlapping() {
   }
 }
 
+void test_samples_stop_before_the_rounded_video_end() {
+  using svp::vision::make_visual_entity_sampling_plan;
+  // Test both an exact half tick and the integer boundary for an odd cadence.
+  for (const std::int64_t interval : {200'000, 333'333, 500'000}) {
+    const auto half_tick = interval / 2 + interval % 2;
+    const svp::vision::VisualEntitySamplingOptions options{
+        interval, 5 * interval, 2 * interval};
+    for (const auto start : {0 * interval, 3 * interval, 6 * interval}) {
+      const auto last = start + 4 * interval;
+      for (const auto remainder : {0 * half_tick, half_tick - 1, half_tick}) {
+        const auto windows = make_visual_entity_sampling_plan(last + remainder, options);
+        check(windows.back().start_us == start, "rounding keeps the original window bounds");
+        check(windows.back().timestamps_us.back() == last - (remainder < half_tick ? interval : 0),
+              "the rounded EOF tick is exclusive");
+      }
+    }
+    const auto near_interior_end = make_visual_entity_sampling_plan(5 * interval + 1, options);
+    check(near_interior_end.size() == 2 &&
+              near_interior_end.front().timestamps_us.back() == 4 * interval,
+          "a window ending before EOF can still land on the decoder's EOF tick");
+    const auto away_from_eof = make_visual_entity_sampling_plan(8 * interval, options);
+    check(away_from_eof.front().timestamps_us.back() == 5 * interval,
+          "full windows away from EOF retain their last sample");
+    check(make_visual_entity_sampling_plan(half_tick - 1, options).empty(),
+          "no samples are requested when EOF rounds to tick zero");
+  }
+}
+
 void test_invalid_policy_is_rejected() {
   const svp::vision::VisualEntitySamplingOptions options{
       200000, 5000000, 0};
@@ -149,6 +177,7 @@ int main() {
   test_short_media_stays_on_the_requested_cadence();
   test_long_media_is_bounded_and_overlapping();
   test_invalid_policy_is_rejected();
+  test_samples_stop_before_the_rounded_video_end();
   test_visual_tracking_quality_owns_sampling_coverage();
   test_off_returns_without_visual_tracking_work();
   return failures == 0 ? 0 : 1;

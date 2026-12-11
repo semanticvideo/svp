@@ -245,10 +245,6 @@ void test_start_failures() {
   }
 }
 
-// With the models (SVP_MODEL_CACHE_ROOT) and a decoder that runs but cannot
-// decode: on the coordinator the window's decode failure is recorded as a
-// local build records it; on a worker the same window is a retryable failure
-
 // True when `root` is a model cache that holds models. CI points
 // SVP_MODEL_CACHE_ROOT at a directory with no model assets.
 bool has_models(const char* root) {
@@ -257,12 +253,13 @@ bool has_models(const char* root) {
          !std::filesystem::is_empty(root, error);
 }
 
-// (window_failed_here), so it runs on another Mac instead of putting this
-// Mac's trouble into the package. Skips without the models.
-void test_window_trouble_on_a_worker_is_retried() {
+// Both roles identify a partial decode as a failed window, even when the
+// decoder exits successfully and returns enough pictures to start tracking.
+// A worker asks for a retry and the coordinator can record the failure.
+void test_short_decode_fails_the_window_in_both_roles() {
   const char* models = std::getenv("SVP_MODEL_CACHE_ROOT");
   if (!has_models(models)) {
-    std::cout << "skipping window trouble test: SVP_MODEL_CACHE_ROOT holds no models\n";
+    std::cout << "skipping short decode test: SVP_MODEL_CACHE_ROOT holds no models\n";
     return;
   }
   const std::filesystem::path directory =
@@ -270,11 +267,16 @@ void test_window_trouble_on_a_worker_is_retried() {
   std::filesystem::remove_all(directory);
   std::filesystem::create_directories(directory);
   const std::filesystem::path ffmpeg = directory / "ffmpeg";
+  constexpr int kWidth = 640;
+  constexpr int kHeight = 360;
+  constexpr int kRgbChannels = 3;
+  constexpr int kPartialFrameCount = 2;
   {
     std::ofstream script(ffmpeg);
     script << "#!/bin/sh\n"
               "if [ \"$1\" = -version ]; then echo 'ffmpeg version trouble-test'; exit 0; fi\n"
-              "exit 1\n";
+           << "head -c " << kPartialFrameCount * kWidth * kHeight * kRgbChannels
+           << " /dev/zero\n";
   }
   std::filesystem::permissions(ffmpeg, std::filesystem::perms::owner_all);
   const std::optional<std::string> build = ffmpeg_build_identity(ffmpeg);
@@ -283,7 +285,7 @@ void test_window_trouble_on_a_worker_is_retried() {
   const auto options = options_for(VisualTrackingQuality::medium);
   const auto plan = plan_for(VisualTrackingQuality::medium, 45'000'000);
   const FrameCatalog catalog = catalog_for(plan);
-  TrackWindowTaskInputs inputs = inputs_for(options, 640, 360);
+  TrackWindowTaskInputs inputs = inputs_for(options, kWidth, kHeight);
   inputs.model_refs = track_window_model_refs(models, options);
   inputs.ffmpeg_build = build.value_or("");
   const svp::exec::TaskSpec spec = make_track_window_task_spec(inputs, plan, 0, catalog);
@@ -318,11 +320,14 @@ void test_window_trouble_on_a_worker_is_retried() {
       const VisualEntityWindowOutcome outcome = decode_visual_entity_window_outcome(
           std::span(reinterpret_cast<const std::uint8_t*>(written.data()), written.size()));
       check(outcome.status == VisualEntityWindowStatus::decode_failed &&
+                outcome.frames_decoded == kPartialFrameCount && outcome.frames_missed > 0 &&
                 !outcome.failures.empty() && outcome.failures.front().component == "frame_decode",
             "its decode failure is recorded as a local build records it");
     } else {
       check(result.status == svp::exec::TaskStatus::failed && result.error &&
-                result.error->retryable && result.error->code == "window_failed_here",
+                result.error->retryable && result.error->code == "window_failed_here" &&
+                result.error->message.find("planned visual entity frame(s) did not decode") !=
+                    std::string::npos,
             "on a worker the same window is a retryable failure");
     }
   }
@@ -335,7 +340,7 @@ int main() {
   test_parameters();
   test_specs_follow_the_plan();
   test_start_failures();
-  test_window_trouble_on_a_worker_is_retried();
+  test_short_decode_fails_the_window_in_both_roles();
   if (failures != 0) return 1;
   std::cout << "All track.window task tests passed.\n";
   return 0;
