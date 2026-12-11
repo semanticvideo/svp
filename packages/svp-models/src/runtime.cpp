@@ -3,6 +3,7 @@
 #include "svp/core/memory_diagnostics.hpp"
 #include "svp/core/process_stdio.hpp"
 #include "svp/models/error.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,9 @@
 
 #if defined(SVP_ONNX_RUNTIME_AVAILABLE)
 #include <onnxruntime_cxx_api.h>
+#if ORT_API_VERSION >= 27
+#include <onnxruntime_session_options_config_keys.h>
+#endif
 #if defined(SVP_COREML_AVAILABLE)
 #include <coreml_provider_factory.h>
 #endif
@@ -141,6 +145,13 @@ OnnxSession OnnxSession::load(const ModelBundleManifest& manifest,
   }
 
   Ort::SessionOptions session_options;
+#if ORT_API_VERSION >= 27
+  if (manifest.model_id == kRfDetrNanoCocoModelId ||
+      manifest.model_id == kDepthAnythingV2SmallModelId ||
+      manifest.model_id == kNomicEmbedVisionV15ModelId) {
+    session_options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
+  }
+#endif
   if (options.threads.intra_op > 0) {
     session_options.SetIntraOpNumThreads(options.threads.intra_op);
   }
@@ -505,6 +516,20 @@ std::string OnnxSession::model_id() const {
   return impl_ ? impl_->model_id_value : "";
 }
 
+std::vector<std::string> OnnxSession::measured_graph_providers() const {
+#if ORT_API_VERSION >= 27
+  std::vector<std::string> providers;
+  for (const auto& subgraph : impl_->session.GetEpGraphAssignmentInfo()) {
+    providers.push_back(subgraph.GetEpName());
+  }
+  std::sort(providers.begin(), providers.end());
+  providers.erase(std::unique(providers.begin(), providers.end()), providers.end());
+  return providers;
+#else
+  return {};
+#endif
+}
+
 std::string OnnxSession::execution_provider() const {
   return impl_ ? impl_->execution_provider_value : "";
 }
@@ -668,6 +693,7 @@ std::vector<float> OnnxSession::run_visual_embedding(
 
 std::string OnnxSession::model_id() const { return {}; }
 std::string OnnxSession::execution_provider() const { return {}; }
+std::vector<std::string> OnnxSession::measured_graph_providers() const { return {}; }
 
 #endif
 

@@ -210,7 +210,7 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
                            environment.ffmpeg_path),
       runtimes, identity, [&cancellation] {
         svp::exec::throw_if_cancelled(cancellation, "track.window between frames");
-      });
+      }, spec.build_session_id, spec.task_id);
   measure("window");
   svp::exec::throw_if_cancelled(cancellation, "track.window before output");
   if (!environment.record_start_failures) {

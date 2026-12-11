@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace svp::vision {
@@ -160,7 +161,9 @@ using VisualEntityWindowCheckpoint = std::function<void()>;
     const VisualEntityWindowRequest& request,
     VisualEntityWindowRuntimes& runtimes,
     const VisualEntityWindowFrameIdentity& identity,
-    const VisualEntityWindowCheckpoint& checkpoint = {});
+    const VisualEntityWindowCheckpoint& checkpoint = {},
+    std::string_view measurement_session = {},
+    std::string_view measurement_task = {});
 
 // The request for `window` of a stage run with `options` over `media_plan`.
 [[nodiscard]] VisualEntityWindowRequest make_visual_entity_window_request(

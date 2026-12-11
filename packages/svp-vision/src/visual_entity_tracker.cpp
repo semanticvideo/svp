@@ -4,6 +4,7 @@
 #include "visual_entity_depth_proposals.hpp"
 #include "visual_entity_grabcut.hpp"
 #include "visual_entity_motion_policy.hpp"
+#include "tracking_measurement.hpp"
 
 #include "svp/core/process_stdio.hpp"
 #include "svp/models/manifest.hpp"
@@ -31,11 +32,18 @@
 namespace svp::vision {
 namespace {
 
+using tracking_measurement::Bucket;
+using tracking_measurement::Timer;
+using tracking_measurement::timed;
+
 class StderrSuppressor {
  public:
   StderrSuppressor()
-      : stdio_lock_(svp::core::process_stdio_suppression_mutex()),
+      : stdio_lock_(svp::core::process_stdio_suppression_mutex(), std::defer_lock),
         suppressed_(false) {
+    Timer wait(Bucket::mask_lock);
+    stdio_lock_.lock();
+    wait.stop();
     fflush(stderr);
     saved_stderr_ = dup(STDERR_FILENO);
     const int devnull = open("/dev/null", O_WRONLY);
@@ -420,6 +428,7 @@ cv::Mat refine_mask_grabcut(
     if (!svp::vision::opencv_verbose()) {
       suppressor.emplace();
     }
+    Timer grabcut(Bucket::grabcut);
     visual_entity_internal::run_seeded_grabcut(color_frame, mask, bbox,
                                                iterations);
   } catch (...) {
@@ -954,6 +963,9 @@ EntityTrackResult run_visual_entity_tracker(
   std::size_t visual_embedding_count = 0;
 
   // Process keyframe pairs
+  if (tracking_measurement::window) {
+    tracking_measurement::window->pairs.reserve(keyframes.frame_indices.size() - 1);
+  }
   const std::size_t total_keyframe_pairs = keyframes.frame_indices.size() - 1;
   if (options.on_tracking_progress) {
     options.on_tracking_progress(0, total_keyframe_pairs);
@@ -964,6 +976,15 @@ EntityTrackResult run_visual_entity_tracker(
 
     const auto& frame_prev = decoded_frames[idx_prev];
     const auto& frame_next = decoded_frames[idx_next];
+    if (auto* measurement = tracking_measurement::window) {
+      tracking_measurement::frame = &measurement->pairs.emplace_back();
+      tracking_measurement::frame->index = idx_next;
+      tracking_measurement::frame->timestamp_us = frame_next.timestamp_us;
+      tracking_measurement::frame->tracks_before = active_tracks.size();
+      tracking_measurement::frame->tracks_after = active_tracks.size();
+    }
+    Timer pair_timer(Bucket::pair);
+    Timer prep_timer(Bucket::frame_prep);
     const bool isolated_scene_cut = std::any_of(
         shot_boundaries.begin(), shot_boundaries.end(),
         [&](const auto& boundary) {
@@ -977,6 +998,9 @@ EntityTrackResult run_visual_entity_tracker(
     cv::Mat gray_prev, gray_next;
     cv::cvtColor(mat_prev, gray_prev, cv::COLOR_BGR2GRAY);
     cv::cvtColor(mat_next, gray_next, cv::COLOR_BGR2GRAY);
+
+    prep_timer.stop();
+    Timer depth_regions_timer(Bucket::depth_regions);
 
     // Step 8b: Depth-based candidate detection (§20.6 step 8b)
     // Detect coherent static regions from depth discontinuities.
@@ -1005,6 +1029,8 @@ EntityTrackResult run_visual_entity_tracker(
       }
     }
 
+    depth_regions_timer.stop();
+
     // Step 3-8: Motion detection pipeline (§20.6 steps 3-8)
     // These steps require RGB texture.  If corners are not found (e.g.
     // uniform RGB frames), motion candidates will be empty but depth
@@ -1013,23 +1039,29 @@ EntityTrackResult run_visual_entity_tracker(
     bool motion_group_candidate = false;
 
     // Step 3: Shi-Tomasi corner detection (§20.6 step 3)
-    auto corners = detect_corners(gray_prev, options.max_corners,
-                                  options.corner_quality_level,
-                                  options.corner_min_distance);
+    auto corners = timed(Bucket::corners, [&] {
+      return detect_corners(gray_prev, options.max_corners,
+                            options.corner_quality_level, options.corner_min_distance);
+    });
 
     if (!corners.empty()) {
       // Step 4: Lucas-Kanade sparse optical flow (§20.6 step 4)
-      auto lk_result = track_lk(gray_prev, gray_next, corners,
-                                options.lk_window_width, options.lk_window_height,
-                                options.lk_max_level, options.lk_max_count,
-                                options.lk_epsilon);
+      auto lk_result = timed(Bucket::sparse_flow, [&] {
+        return track_lk(gray_prev, gray_next, corners,
+                        options.lk_window_width, options.lk_window_height,
+                        options.lk_max_level, options.lk_max_count,
+                        options.lk_epsilon);
+      });
 
       // Step 5: Farneback dense optical flow (§20.6 step 5)
-      cv::Mat dense_flow = compute_farneback_flow(
-          gray_prev, gray_next,
-          options.farneback_window_size, options.farneback_poly_n,
-          options.farneback_poly_sigma, options.farneback_iterations,
-          options.farneback_pyr_scale);
+      cv::Mat dense_flow = timed(Bucket::dense_flow, [&] {
+        return compute_farneback_flow(
+            gray_prev, gray_next,
+            options.farneback_window_size, options.farneback_poly_n,
+            options.farneback_poly_sigma, options.farneback_iterations,
+            options.farneback_pyr_scale);
+      });
+      Timer motion_timer(Bucket::motion_fit_and_groups);
 
       // Step 6: RANSAC homography estimation (§20.6 step 6)
       auto homography_result = estimate_homography(
@@ -1094,6 +1126,7 @@ EntityTrackResult run_visual_entity_tracker(
       continue;
     }
 
+    Timer merge_timer(Bucket::merge);
     // Build unified candidate list: merge motion and depth candidates
     struct UnifiedCandidate {
       cv::Rect bbox;
@@ -1138,6 +1171,7 @@ EntityTrackResult run_visual_entity_tracker(
 
     for (const auto& proposal : options.external_proposals) {
       if (proposal.frame_id != frame_next.frame_id) continue;
+      if (tracking_measurement::frame) ++tracking_measurement::frame->detections;
       cv::Rect proposal_box(
           proposal.box_px[0],
           proposal.box_px[1],
@@ -1251,6 +1285,11 @@ EntityTrackResult run_visual_entity_tracker(
           return left_priority < right_priority;
         });
 
+    merge_timer.stop();
+    if (tracking_measurement::frame) {
+      tracking_measurement::frame->candidates = unified_candidates.size();
+    }
+    Timer predict_timer(Bucket::predict);
     // Track which tracks have been assigned a region this frame
     // to enforce one-region-per-track-per-frame assignment
     std::set<int> assigned_this_frame;
@@ -1265,6 +1304,8 @@ EntityTrackResult run_visual_entity_tracker(
       predicted_boxes[track_index] = active_tracks[track_index].kalman.predict();
     }
 
+    predict_timer.stop();
+
     // Step 9: Process unified candidates (§20.6 step 9)
     for (auto& uc : unified_candidates) {
       cv::Rect bbox = uc.bbox;
@@ -1274,6 +1315,7 @@ EntityTrackResult run_visual_entity_tracker(
         continue;
       }
 
+      Timer box_match_timer(Bucket::box_match);
       // Associate before mask/depth work so unsupported weak detector boxes
       // are discarded without paying refinement cost.
       int best_track_idx = -1;
@@ -1314,6 +1356,8 @@ EntityTrackResult run_visual_entity_tracker(
         best_iou = 0.0;
       }
 
+      box_match_timer.stop();
+      Timer mask_timer(Bucket::mask);
       // Step 10: Mask refinement (§20.6 step 10, §5.9)
       // For depth-only candidates, use the pre-computed depth mask.
       // For motion and fused candidates, use GrabCut on the color frame.
@@ -1331,6 +1375,8 @@ EntityTrackResult run_visual_entity_tracker(
         cv::threshold(mask, binary_mask, 0.5, 1, cv::THRESH_BINARY);
       }
 
+      mask_timer.stop();
+      Timer depth_summary_timer(Bucket::depth_summary);
       // Step 11: Depth summary (§20.6 step 11)
       DepthSummary depth_summary{0, 0, 0};
       if (!depth_data.empty()) {
@@ -1351,6 +1397,7 @@ EntityTrackResult run_visual_entity_tracker(
         }
       }
 
+      depth_summary_timer.stop();
       // Compute visual embedding for this region
       std::vector<float> region_embedding;
       const bool needs_embedding =
@@ -1362,15 +1409,19 @@ EntityTrackResult run_visual_entity_tracker(
            active_tracks[best_track_idx].last_embedding.empty() ||
            active_tracks[best_track_idx].embedding_observation_count < 2);
       if (needs_embedding) {
+        Timer embedding_prep_timer(Bucket::embedding_prep);
         cv::Mat crop = crop_region(mat_next, bbox);
         if (!crop.empty()) {
           cv::Mat resized;
           cv::resize(crop, resized, cv::Size(224, 224));
           auto input_data = frame_to_clip_normalized_chw(resized);
 
+          embedding_prep_timer.stop();
           try {
-            auto embedding_result = embedding_session->run_visual_embedding(
-                input_data.data(), input_data.size(), 224, 224);
+            auto embedding_result = timed(Bucket::embedding_inference, [&] {
+              return embedding_session->run_visual_embedding(
+                  input_data.data(), input_data.size(), 224, 224);
+            });
             if (!embedding_result.empty()) {
               region_embedding = std::move(embedding_result);
               l2_normalize(region_embedding);
@@ -1384,6 +1435,7 @@ EntityTrackResult run_visual_entity_tracker(
         }
       }
 
+      Timer embedding_match_timer(Bucket::embedding_match);
       // Step 13: Track reacquisition via embedding similarity (§20.6 step 13)
       if (best_track_idx < 0 ||
           best_iou < options.association_iou_threshold) {
@@ -1435,6 +1487,8 @@ EntityTrackResult run_visual_entity_tracker(
         }
       }
 
+      embedding_match_timer.stop();
+      Timer track_update_timer(Bucket::track_update);
       std::string entity_id;
       std::string track_id;
 
@@ -1496,6 +1550,8 @@ EntityTrackResult run_visual_entity_tracker(
         assigned_this_frame.insert(static_cast<int>(active_tracks.size() - 1));
       }
 
+      track_update_timer.stop();
+      Timer region_timer(Bucket::region_record);
       // Compute normalized coordinates
       double box_norm[4] = {
         static_cast<double>(bbox.x) / frame_width,
@@ -1570,10 +1626,15 @@ EntityTrackResult run_visual_entity_tracker(
       }
     }
 
+    if (tracking_measurement::frame) {
+      tracking_measurement::frame->tracks_after = active_tracks.size();
+    }
     if (options.on_tracking_progress) {
       options.on_tracking_progress(k + 1, total_keyframe_pairs);
     }
   }
+
+  if (tracking_measurement::window) tracking_measurement::frame = nullptr;
 
   // Step 14: Write entity, track, and region records (§20.6 step 14)
   // Build entity records from tracks

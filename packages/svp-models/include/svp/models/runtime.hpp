@@ -94,6 +94,7 @@ class OnnxSession {
 
   [[nodiscard]] std::string model_id() const;
   [[nodiscard]] std::string execution_provider() const;
+  [[nodiscard]] std::vector<std::string> measured_graph_providers() const;
 
  private:
   struct Impl;

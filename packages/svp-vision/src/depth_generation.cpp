@@ -1,5 +1,7 @@
 #include "svp/vision/depth_generation.hpp"
 
+#include "tracking_measurement.hpp"
+
 #include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/runtime.hpp"
@@ -189,10 +191,12 @@ std::vector<std::uint16_t> infer_depth_frame(
   }
 
   auto input = frame_to_normalized_chw(frame);
-  auto output = runtime.session->run_depth(
-      input.data(), input.size(),
-      static_cast<std::uint32_t>(frame.width),
-      static_cast<std::uint32_t>(frame.height));
+  auto output = tracking_measurement::timed(
+      tracking_measurement::Bucket::depth_inference, [&] {
+        return runtime.session->run_depth(
+            input.data(), input.size(), static_cast<std::uint32_t>(frame.width),
+            static_cast<std::uint32_t>(frame.height));
+      });
   const std::uint32_t output_height =
       14u * static_cast<std::uint32_t>(frame.height / 14);
   const std::uint32_t output_width =
