@@ -11,6 +11,7 @@
 #include "svp/models/reference_processor_model_ids.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -251,6 +252,12 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
             svp::vision::tasks::partition_items(work.chunks.size(), policy, [&](std::size_t index) {
               return tasks::asr_chunk_item_bytes(work.chunks[index], index);
             });
+        const nlohmann::json sizing{{"session", setup->build_session_id}, {"work", work_index},
+                                    {"chunks", work.chunks.size()}, {"batches", batches.size()},
+                                    {"target_s", policy.target_task_seconds},
+                                    {"estimate_s", policy.estimated_seconds_per_item},
+                                    {"max_items_by_time", svp::vision::tasks::item_batch_size_by_time(policy)}};
+        std::fprintf(stderr, "SVP_MEASURE asr_plan %s\n", sizing.dump().c_str());
         for (const svp::vision::tasks::ItemBatch& batch : batches) {
           run.nodes.push_back({.spec = tasks::make_asr_chunk_batch_task_spec(inputs, batch),
                                .order_key = tasks::asr_chunk_batch_order_key(work_index, batch)});
@@ -259,6 +266,11 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
           run.items_of_node.push_back(batch.count);
           run.units_of_node.push_back(batch.count);
           run.total_units += batch.count;
+          const nlohmann::json planned{{"session", setup->build_session_id},
+                                       {"task", run.nodes.back().spec.task_id},
+                                       {"work", work_index}, {"first", batch.first},
+                                       {"count", batch.count}};
+          std::fprintf(stderr, "SVP_MEASURE asr_plan_batch %s\n", planned.dump().c_str());
         }
       }
       return run;

@@ -8,6 +8,7 @@
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 
 namespace svp::builder::engine {
@@ -110,12 +111,27 @@ TrackingWindowPlan make_tracking_window_plan(TrackingWorkPlan work,
       .ffmpeg_build = plan.work.ffmpeg_build,
       .cost = cost,
   };
+  const auto& sampling = plan.work.plan.sampling;
+  const nlohmann::json policy{{"session", build_session_id},
+                              {"duration_us", plan.work.plan.duration_us},
+                              {"window_us", sampling.window_duration_us},
+                              {"overlap_us", sampling.window_overlap_us},
+                              {"interval_us", sampling.sample_interval_us},
+                              {"windows", plan.work.plan.windows.size()},
+                              {"width", inputs.frame_width}, {"height", inputs.frame_height}};
+  std::fprintf(stderr, "SVP_MEASURE track_plan %s\n", policy.dump().c_str());
   plan.nodes.reserve(plan.work.plan.windows.size());
   for (std::size_t index = 0; index < plan.work.plan.windows.size(); ++index) {
     plan.nodes.push_back(svp::exec::TaskNode{
         .spec = svp::vision::tasks::make_track_window_task_spec(inputs, plan.work.plan, index,
                                                                 planned_catalog),
         .order_key = svp::vision::tasks::track_window_order_key(index)});
+    const auto& window = plan.work.plan.windows[index];
+    const nlohmann::json planned{{"session", build_session_id},
+                                 {"task", plan.nodes.back().spec.task_id},
+                                 {"start_us", window.start_us}, {"end_us", window.end_us},
+                                 {"frames", window.timestamps_us.size()}};
+    std::fprintf(stderr, "SVP_MEASURE track_plan_window %s\n", planned.dump().c_str());
   }
   return plan;
 }

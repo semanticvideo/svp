@@ -4,6 +4,7 @@
 #include "svp/exec/exec_error.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <exception>
 #include <string>
 #include <utility>
@@ -443,6 +444,13 @@ void SchedulerRun::fail_build(BuildFailureKind kind, std::string task_id,
 
 void SchedulerRun::abandon_outstanding_leases() {
   for (auto iterator = leases_.begin(); iterator != leases_.end();) {
+    const LeaseRecord& lease = iterator->second;
+    const TaskSpec& spec = graph_.node(lease.task).spec;
+    if (spec.task_type == "track.window" || spec.task_type == "asr.chunk_batch") {
+      std::fprintf(stderr, "SVP_MEASURE abandoned session=%s type=%s task=%s lease=%s\n",
+                   spec.build_session_id.c_str(), spec.task_type.c_str(), spec.task_id.c_str(),
+                   lease.lease.lease_id.c_str());
+    }
     executors_[iterator->second.executor].executor->cancel(iterator->first);
     iterator = leases_.erase(iterator);
   }
@@ -450,6 +458,24 @@ void SchedulerRun::abandon_outstanding_leases() {
 
 void SchedulerRun::emit(AttemptEventKind kind, const LeaseRecord& lease,
                         std::string detail) {
+  const TaskSpec& spec = graph_.node(lease.task).spec;
+  if (spec.task_type == "track.window" || spec.task_type == "asr.chunk_batch") {
+    const ExecutorRecord& executor = executors_[lease.executor];
+    const auto now = clock_.now();
+    const nlohmann::json record{
+        {"session", spec.build_session_id}, {"type", spec.task_type}, {"task", spec.task_id},
+        {"event", attempt_event_kind_name(kind)}, {"executor", executor.executor->id()},
+        {"lease", lease.lease.lease_id}, {"attempt", lease.lease.attempt},
+        {"speculative", lease.speculative}, {"clock_ms", now.count()},
+        {"elapsed_ms", (now - lease.granted_at).count()},
+        {"deadline_ms", (lease.deadline_at - lease.granted_at).count()},
+        {"lease_duration_ms", lease.lease.duration.count()}, {"est_s", spec.resources.est_seconds},
+        {"ready_empty", ready_queue_.empty()}, {"active", executor.active},
+        {"slots", executor.executor->slots()},
+        {"detail", kind == AttemptEventKind::expired ? "lease expired without a heartbeat" : detail}};
+    std::fprintf(stderr, "SVP_MEASURE attempt %s\n",
+                 record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str());
+  }
   if (!observer_) {
     return;
   }

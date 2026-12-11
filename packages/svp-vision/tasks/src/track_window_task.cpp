@@ -6,6 +6,10 @@
 #include "svp/vision/visual_entity_window_codec.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <thread>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -172,9 +176,23 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
                   true);
   }
 
+  using Clock = std::chrono::steady_clock;
+  const auto thread = std::hash<std::thread::id>{}(std::this_thread::get_id());
+  auto stage_started = Clock::now();
+  const auto measure = [&](const char* phase) {
+    const auto now = Clock::now();
+    const nlohmann::json record{
+        {"session", spec.build_session_id}, {"task", spec.task_id}, {"thread", thread},
+        {"phase", phase}, {"start_us", parameters.window.start_us}, {"end_us", parameters.window.end_us},
+        {"elapsed_ms", std::chrono::duration_cast<std::chrono::milliseconds>(now - stage_started).count()}};
+    std::fprintf(stderr, "SVP_MEASURE track_task %s\n", record.dump().c_str());
+    stage_started = now;
+  };
+  measure("begin");
   const VisualEntityPipelineOptions options = track_window_pipeline_options(parameters);
   const std::unique_ptr<TrackWindowRuntimePool::Lease> lease =
       pool.acquire(model_cache_root, options);
+  measure("model_acquire");
   VisualEntityWindowRuntimes& runtimes = lease->runtimes();
   if (!visual_entity_window_runtimes_complete(runtimes)) {
     return could_not_start(spec, environment, "tracking_unavailable", runtime_blockers(runtimes));
@@ -193,6 +211,7 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
       runtimes, identity, [&cancellation] {
         svp::exec::throw_if_cancelled(cancellation, "track.window between frames");
       });
+  measure("window");
   svp::exec::throw_if_cancelled(cancellation, "track.window before output");
   if (!environment.record_start_failures) {
     // On a worker only a clean window is a result: anything that went wrong
@@ -203,7 +222,9 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
       return failed(spec, "window_failed_here", *problem, true);
     }
   }
-  return succeeded(spec, environment, outcome);
+  TaskResult result = succeeded(spec, environment, outcome);
+  measure("output");
+  return result;
 }
 
 }  // namespace

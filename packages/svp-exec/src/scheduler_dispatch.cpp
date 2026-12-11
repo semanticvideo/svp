@@ -2,6 +2,9 @@
 
 #include "svp/exec/lease_policy.hpp"
 
+#include <algorithm>
+#include <cstdio>
+
 namespace svp::exec::detail {
 
 void SchedulerRun::dispatch() {
@@ -98,6 +101,23 @@ void SchedulerRun::grant(std::size_t task_index, std::size_t executor, bool spec
   const TaskSpec& spec = graph_.node(task_index).spec;
   TaskRecord& task = tasks_[task_index];
   ExecutorRecord& record = executors_[executor];
+
+  if ((spec.task_type == "track.window" || spec.task_type == "asr.chunk_batch") &&
+      std::none_of(leases_.begin(), leases_.end(), [&](const auto& entry) {
+        return graph_.node(entry.second.task).spec.task_type == spec.task_type;
+      })) {
+    nlohmann::json candidates = nlohmann::json::array();
+    for (const ExecutorRecord& candidate : executors_) {
+      if (candidate.executor->accepts(spec)) {
+        candidates.push_back({{"id", candidate.executor->id()},
+                              {"slots", candidate.executor->slots()},
+                              {"active", candidate.active}});
+      }
+    }
+    const nlohmann::json selection{{"session", spec.build_session_id}, {"type", spec.task_type},
+                                   {"candidates_in_order", candidates}};
+    std::fprintf(stderr, "SVP_MEASURE candidates %s\n", selection.dump().c_str());
+  }
 
   LeaseRecord lease;
   lease.task = task_index;

@@ -4,6 +4,10 @@
 #include "svp/vision/visual_entity_frame_decoder.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <thread>
 #include <stdexcept>
 #include <utility>
 
@@ -123,6 +127,18 @@ VisualEntityWindowOutcome run_visual_entity_window(
   const auto check = [&checkpoint] {
     if (checkpoint) checkpoint();
   };
+  using Clock = std::chrono::steady_clock;
+  auto phase_started = Clock::now();
+  const auto thread = std::hash<std::thread::id>{}(std::this_thread::get_id());
+  const auto measure = [&](const char* phase, std::size_t items) {
+    const auto now = Clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - phase_started);
+    std::fprintf(stderr,
+                 "SVP_MEASURE track_phase thread=%zu start_us=%lld phase=%s elapsed_ms=%lld items=%zu\n",
+                 thread, static_cast<long long>(request.window.start_us), phase,
+                 static_cast<long long>(elapsed.count()), items);
+    phase_started = now;
+  };
   VisualEntityWindowOutcome outcome;
   outcome.runtime_status = visual_entity_window_runtime_status(runtimes);
   const VisualEntityDetectorDiagnostics diagnostics_before =
@@ -133,6 +149,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
       decode_plan, request.ffmpeg_path, request.frame_width, request.frame_height,
       request.window.timestamps_us, identity.frame_catalog,
       kVisualEntityTrackingFramePurpose);
+  measure("decode", decoded.frames.size());
   apply_planned_identity(decoded.frames, identity);
   outcome.frames_attempted = static_cast<std::size_t>(decoded.frames_attempted);
   outcome.frames_decoded = static_cast<std::size_t>(decoded.frames_decoded);
@@ -177,6 +194,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
       }
     }
   }
+  measure("detect", detector_proposals.size());
   outcome.detector_diagnostics =
       diagnostics_since(diagnostics_before, runtimes.detector.diagnostics);
   if (runtimes.depth.session) {
@@ -207,6 +225,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
     }
   }
 
+  measure("depth", depth_frame_ids.size());
   VisualEntityTrackerOptions tracker_options;
   // The dedicated sampling plan already owns temporal selection. Every
   // decoded observation must reach tracking; a second frame-count sampler
@@ -226,6 +245,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
     }
   }
 
+  measure("cuts", cut_boundaries.size());
   check();
   try {
     // The tracker reads no model cache when an embedding runtime is given.
@@ -234,9 +254,11 @@ VisualEntityWindowOutcome run_visual_entity_window(
         std::filesystem::path(), tracker_options);
   } catch (const std::exception& error) {
     outcome.failures.push_back({"visual_entity_tracker", error.what()});
+    measure("tracker_error", decoded.frames.size());
     outcome.status = VisualEntityWindowStatus::tracker_failed;
     return outcome;
   }
+  measure("tracker", decoded.frames.size());
   outcome.status = VisualEntityWindowStatus::tracked;
   return outcome;
 }
