@@ -66,7 +66,17 @@ struct Frame {
   std::array<Calls, names.size()> calls{};
 };
 
+struct Outlines {
+  std::size_t batches = 0;
+  int limit = 0;
+  int peak = 0;
+  int windows = 0;
+  std::int64_t elapsed_us = 0;
+  std::int64_t cpu_us = 0;
+};
+
 struct Window {
+  Outlines outlines;
   Frame pre_tracker;
   std::vector<Frame> pairs;
 };

@@ -1,6 +1,7 @@
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
 #include "parameter_fields.hpp"
+#include "svp/vision/tasks/track_window_calibration_clip.hpp"
 
 #include "svp/models/reference_processor_model_ids.hpp"
 
@@ -116,7 +117,11 @@ VisualEntityWindowRequest track_window_request(const TrackWindowParameters& para
           .depth_schedule = parameters.depth_schedule,
           .cut_detection = parameters.cut_detection,
           .embedding_model_id = parameters.embedding_model_id,
-          .execution_provider = parameters.execution_provider};
+          .execution_provider = parameters.execution_provider,
+          .embedding_threads = parameters.embedding_threads,
+          .additional_proposals = parameters.calibration_outlines
+              ? calibration_outline_proposals(parameters.frame_ids)
+              : std::vector<ExternalEntityProposal>{}};
 }
 
 Json track_window_parameters_to_json(const TrackWindowParameters& parameters) {
@@ -124,6 +129,7 @@ Json track_window_parameters_to_json(const TrackWindowParameters& parameters) {
   const auto& detector = parameters.detector;
   const auto& schedule = parameters.depth_schedule;
   Json value{
+      {"calibration_outlines", parameters.calibration_outlines},
       {"cut_detection",
        {{"extended_stability_lookahead_frames", cuts.extended_stability_lookahead_frames},
         {"hard_cut_difference_threshold", cuts.hard_cut_difference_threshold},
@@ -172,10 +178,11 @@ Json track_window_parameters_to_json(const TrackWindowParameters& parameters) {
 TrackWindowParameters track_window_parameters_from_json(const Json& value) {
   const Reader read(kTrackWindowTaskType);
   read.require_fields(value,
-                      {"cut_detection", "decode", "depth", "depth_schedule", "detector",
+                      {"calibration_outlines", "cut_detection", "decode", "depth", "depth_schedule", "detector",
                        "embedding", "execution_provider", "window"},
                       "parameters");
   TrackWindowParameters parameters;
+  parameters.calibration_outlines = read.bool_at(value, "calibration_outlines", "parameters");
   read_window(read, value.at("window"), parameters);
 
   const Json& decode = value.at("decode");
@@ -186,6 +193,12 @@ TrackWindowParameters track_window_parameters_from_json(const Json& value) {
   parameters.frame_height = read.integer_at<int>(decode, "frame_height", "decode", 1,
                                               svp::media::kCanonicalLongestDisplayDimension);
 
+  if (parameters.calibration_outlines &&
+      (parameters.frame_width != kTrackWindowCalibrationFrameWidth ||
+       parameters.frame_height != kTrackWindowCalibrationFrameHeight ||
+       parameters.frame_ids.size() > kTrackWindowCalibrationFrames)) {
+    read.reject("calibration outlines require the calibration clip geometry and frame budget");
+  }
   parameters.execution_provider =
       read.one_of(value, "execution_provider", "parameters", kExecutionProviders);
   read_detector(read, value.at("detector"), parameters.detector);

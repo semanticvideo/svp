@@ -16,6 +16,8 @@
 
 #include "svp/media/canonical_raster.hpp"
 
+#include "svp/vision/visual_entity_tracker.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -25,7 +27,12 @@ namespace svp::vision::tasks {
 
 // Bumped whenever the clip's content or encoding changes; calibration
 // records name it so a changed clip invalidates old measurements.
-inline constexpr std::uint32_t kTrackWindowCalibrationRecipeVersion = 1;
+inline constexpr std::uint32_t kTrackWindowCalibrationRecipeVersion = 2;
+
+// The detector saw no objects on the synthetic tiles. Add one known static
+// box per moving lane so the sweep also measures independent outline work.
+[[nodiscard]] std::vector<ExternalEntityProposal> calibration_outline_proposals(
+    const std::vector<std::string>& frame_ids);
 
 inline constexpr int kTrackWindowCalibrationFrameWidth =
     svp::media::kCanonicalLongestDisplayDimension;

@@ -1,4 +1,10 @@
 #include "../src/visual_entity_grabcut.hpp"
+#include "../src/outline_batch.hpp"
+#include "../src/outline_silence.hpp"
+#include "svp/vision/noise_suppression.hpp"
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "svp/vision/visual_entity_tracker.hpp"
 
@@ -214,10 +220,77 @@ void test_tracker_window_is_independent_of_thread_history() {
   check(other_thread == reference, "tracker masks match on a fresh thread");
 }
 
+// Exercise the real batching path across frames, with overlapping boxes,
+// a partial final batch and a full-frame failure (no background samples).
+void test_parallel_outlines() {
+  const auto first = textured_frame(96, 96, 24, 24, 40, 7);
+  const auto second = textured_frame(96, 96, 30, 20, 36, 11);
+  const std::vector<internal::OutlineJob> jobs{
+      {first, kBox, 5, 1, nullptr}, {first, {10, 10, 70, 64}, 1, 0, nullptr},
+      {second, kBox, 5, 3, nullptr}, {second, {0, 0, 96, 96}, 1, 2, nullptr},
+      {first, {8, 64, 48, 30}, 1, 4, nullptr}};
+  const auto run = [&](int width) {
+    std::vector<svp::vision::TrackedRegion> regions(jobs.size());
+    internal::OutlineBatch batch(width);
+    for (const auto& job : jobs) batch.append(job, regions);
+    batch.finish(regions);
+    std::vector<std::vector<std::uint8_t>> masks;
+    for (const auto& region : regions) masks.push_back(region.mask_pixels);
+    return masks;
+  };
+  svp::vision::tracking_measurement::Window timing;
+  svp::vision::tracking_measurement::Context context(timing);
+  const auto serial = run(1);
+  check(timing.outlines.limit == 1 && timing.outlines.batches == jobs.size(),
+        "a one-thread allowance runs exactly one job at a time");
+  timing.outlines = {};
+  const auto parallel = run(static_cast<int>(jobs.size() - 1));
+  if (cv::getNumThreads() > 1 && std::thread::hardware_concurrency() > 1) {
+    check(timing.outlines.limit > 1 && timing.outlines.batches < jobs.size(),
+          "the parallel test actually dispatched multi-job batches");
+  }
+  check(serial == parallel, "one and many workers return identical masks in region order");
+  check(serial[2] == std::vector<std::uint8_t>(second.total(), 1),
+        "a failed refinement keeps the rectangle fallback");
+  const auto expected = seeded_mask(first, kBox);
+  std::vector<std::uint8_t> pixels;
+  for (const auto label : cv::Mat_<uchar>(expected)) {
+    pixels.push_back(label == cv::GC_FGD || label == cv::GC_PR_FGD);
+  }
+  check(serial[1] == pixels, "batch matches direct seeded GrabCut");
+}
+
+void test_shared_stderr() {
+  struct stat original{}, quiet{}, final{};
+  fstat(STDERR_FILENO, &original);
+  auto first = std::make_unique<internal::OutlineSilence>();
+  auto last = std::make_unique<internal::OutlineSilence>();
+  first.reset();
+  fstat(STDERR_FILENO, &quiet);
+  last.reset();
+  fstat(STDERR_FILENO, &final);
+  struct stat sink{};
+  stat("/dev/null", &sink);
+  check(quiet.st_dev == sink.st_dev && quiet.st_ino == sink.st_ino,
+        "overlapping batches remain quiet until the last finishes");
+  check(final.st_dev == original.st_dev && final.st_ino == original.st_ino,
+        "stderr is restored after out-of-order completion");
+  svp::vision::set_opencv_verbose(true);
+  {
+    internal::OutlineSilence verbose;
+    fstat(STDERR_FILENO, &final);
+  }
+  svp::vision::set_opencv_verbose(false);
+  check(final.st_dev == original.st_dev && final.st_ino == original.st_ino,
+        "verbose mode leaves stderr alone");
+}
+
 }  // namespace
 
 int main() {
   test_fixture_is_rng_sensitive();
+  test_parallel_outlines();
+  test_shared_stderr();
   test_mask_is_independent_of_thread_history();
   test_thread_rng_state_is_restored();
   test_tracker_window_is_independent_of_thread_history();

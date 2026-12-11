@@ -1,6 +1,7 @@
 #include "svp/vision/visual_entity_window.hpp"
 
-#include "svp/core/process_stdio.hpp"
+#include "outline_batch.hpp"
+#include "outline_silence.hpp"
 #include "tracking_measurement.hpp"
 
 #include "svp/vision/canonical_frame_input.hpp"
@@ -118,7 +119,8 @@ VisualEntityWindowRequest make_visual_entity_window_request(
           .depth_schedule = plan.depth_schedule,
           .cut_detection = options.cut_detection,
           .embedding_model_id = options.embedding_model_id,
-          .execution_provider = options.execution_provider};
+          .execution_provider = options.execution_provider,
+          .embedding_threads = options.embedding_threads};
 }
 
 VisualEntityWindowOutcome run_visual_entity_window(
@@ -132,6 +134,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
     if (checkpoint) checkpoint();
   };
   using namespace tracking_measurement;
+  visual_entity_internal::ActiveWindow active_window;
   Window timing;
   Context context(timing);
   const auto started_wall = wall_us();
@@ -186,13 +189,18 @@ VisualEntityWindowOutcome run_visual_entity_window(
         {"width", request.frame_width}, {"height", request.frame_height},
         {"wall_start_us", started_wall}, {"tracker_start_wall_us", tracker_start_wall},
         {"tracker_thread_cpu_us", tracker_cpu_us},
+        {"outlines", {{"batches", timing.outlines.batches},
+                      {"windows", timing.outlines.windows},
+                      {"limit", timing.outlines.limit}, {"peak", timing.outlines.peak},
+                      {"elapsed_us", timing.outlines.elapsed_us},
+                      {"cpu_us", timing.outlines.cpu_us}}},
         {"window_us", std::chrono::duration_cast<std::chrono::microseconds>(finished - started).count()},
         {"phases", phases}, {"pre_tracker", calls_json(timing.pre_tracker)},
         {"models", {{"detector", model_json(runtimes.detector)}, {"depth", model_json(runtimes.depth)},
                     {"embedding", model_json(runtimes.embedding)}}},
         {"pairs", std::move(frames)}}.dump();
     const auto lock_start = Clock::now();
-    std::lock_guard lock(svp::core::process_stdio_suppression_mutex());
+    auto lock = visual_entity_internal::lock_visible_stderr();
     const auto wait = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - lock_start);
     std::fprintf(stderr, "SVP_MEASURE track_detail %s\n", record.c_str());
     std::fprintf(stderr, "SVP_MEASURE track_log_wait session=%.*s start_us=%lld wait_us=%lld\n",
@@ -236,7 +244,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
   std::vector<std::string> depth_frame_ids;
   const auto proposal_frame_indices =
       select_visual_entity_depth_frames(decoded.frames, request.depth_schedule);
-  std::vector<ExternalEntityProposal> detector_proposals;
+  std::vector<ExternalEntityProposal> detector_proposals = request.additional_proposals;
   if (runtimes.detector.session) {
     for (const auto& frame : decoded.frames) {
       check();
@@ -295,6 +303,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
   tracker_options.keyframe_interval_frames = 1;
   tracker_options.embedding_model_id = request.embedding_model_id;
   tracker_options.execution_provider = request.execution_provider;
+  tracker_options.embedding_threads = request.embedding_threads;
   tracker_options.embedding_runtime = &runtimes.embedding;
   tracker_options.external_proposals = std::move(detector_proposals);
 

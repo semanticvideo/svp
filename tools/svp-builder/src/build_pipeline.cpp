@@ -231,7 +231,8 @@ DistributedTrackingWork distributed_tracking_work(const engine::TrackingWorkPlan
       .options = tracking.options,
       .window_peak_rss_mb = svp::vision::tasks::track_window_estimated_peak_rss_mb(
           largest_window, tracking.frame_width, tracking.frame_height,
-          tracking.options.detector.maximum_detections)};
+          tracking.options.detector.maximum_detections,
+          tracking.options.embedding_threads.intra_op)};
 }
 
 PlannedSplitExecution plan_split_execution(

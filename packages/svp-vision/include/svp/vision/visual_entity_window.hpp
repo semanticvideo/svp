@@ -149,6 +149,8 @@ struct VisualEntityWindowRequest {
   VisualEntityCutDetectionOptions cut_detection;
   std::string embedding_model_id;
   std::string execution_provider;
+  svp::models::OrtThreadCounts embedding_threads;
+  std::vector<ExternalEntityProposal> additional_proposals;
 };
 
 // Called between frames; throwing stops the window (cancellation).

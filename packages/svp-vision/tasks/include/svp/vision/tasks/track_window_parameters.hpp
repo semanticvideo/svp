@@ -21,7 +21,7 @@ namespace svp::vision::tasks {
 // Task type identity (plan §4.2 `track.window`). The version changes whenever
 // the parameter schema, the payload format, or the meaning of either changes.
 inline constexpr std::string_view kTrackWindowTaskType = "track.window";
-inline constexpr std::uint64_t kTrackWindowTaskTypeVersion = 1;
+inline constexpr std::uint64_t kTrackWindowTaskTypeVersion = 2;  // Explicit calibration fixture flag.
 // TaskSpec input holding the source media bytes.
 inline constexpr std::string_view kTrackWindowSourceInput = "source";
 inline constexpr std::string_view kTrackWindowSourceRole = "source_media";
@@ -36,6 +36,7 @@ inline constexpr std::string_view kTrackWindowOutcomeMediaType = "application/cb
 // included (plan §2.4 item 5). Workers never fill a value from their own
 // host. Values only the fold uses (window assembly) are not sent.
 struct TrackWindowParameters {
+  bool calibration_outlines = false;
   std::uint64_t window_ordinal = 0;
   VisualEntitySamplingWindow window;
   // One per window timestamp: the build's planned frame ID and catalog index.
@@ -69,7 +70,8 @@ struct TrackWindowParameters {
     const std::filesystem::path& ffmpeg_path);
 
 // Canonical parameters object:
-//   {"cut_detection":{...},
+//   {"calibration_outlines":bool,
+//    "cut_detection":{...},
 //    "decode":{"ffmpeg_build","frame_height","frame_width"},
 //    "depth":{"model_id","threads":{"inter_op","intra_op"}},
 //    "depth_schedule":{"periodic_interval_us","scene_change_burst_frames",

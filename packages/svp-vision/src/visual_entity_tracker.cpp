@@ -1,12 +1,10 @@
 #include "svp/vision/visual_entity_tracker.hpp"
 #include "svp/vision/vision_embedding_input.hpp"
-#include "svp/vision/noise_suppression.hpp"
 #include "visual_entity_depth_proposals.hpp"
-#include "visual_entity_grabcut.hpp"
+#include "outline_batch.hpp"
 #include "visual_entity_motion_policy.hpp"
 #include "tracking_measurement.hpp"
 
-#include "svp/core/process_stdio.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/runtime.hpp"
 #include "svp/models/verification.hpp"
@@ -19,15 +17,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
-#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
-#include <unistd.h>
 
 namespace svp::vision {
 namespace {
@@ -35,41 +30,6 @@ namespace {
 using tracking_measurement::Bucket;
 using tracking_measurement::Timer;
 using tracking_measurement::timed;
-
-class StderrSuppressor {
- public:
-  StderrSuppressor()
-      : stdio_lock_(svp::core::process_stdio_suppression_mutex(), std::defer_lock),
-        suppressed_(false) {
-    Timer wait(Bucket::mask_lock);
-    stdio_lock_.lock();
-    wait.stop();
-    fflush(stderr);
-    saved_stderr_ = dup(STDERR_FILENO);
-    const int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-      dup2(devnull, STDERR_FILENO);
-      close(devnull);
-      suppressed_ = true;
-    }
-  }
-
-  ~StderrSuppressor() {
-    if (suppressed_) {
-      fflush(stderr);
-      dup2(saved_stderr_, STDERR_FILENO);
-      close(saved_stderr_);
-    }
-  }
-
-  StderrSuppressor(const StderrSuppressor&) = delete;
-  StderrSuppressor& operator=(const StderrSuppressor&) = delete;
-
- private:
-  std::unique_lock<std::recursive_mutex> stdio_lock_;
-  bool suppressed_;
-  int saved_stderr_;
-};
 
 // ---------------------------------------------------------------------------
 // LEB128 encoding/decoding for unsigned integers.
@@ -394,57 +354,6 @@ bool is_depth_flat(
   double normalized_var = variance / (mean * mean);
 
   return normalized_var < variance_threshold;
-}
-
-cv::Mat refine_mask_grabcut(
-    const cv::Mat& color_frame,
-    const cv::Rect& bbox,
-    int iterations) {
-  if (color_frame.empty() || bbox.width < 2 || bbox.height < 2 ||
-      bbox.x < 0 || bbox.y < 0 ||
-      bbox.x + bbox.width > color_frame.cols ||
-      bbox.y + bbox.height > color_frame.rows) {
-    cv::Mat fallback = cv::Mat::zeros(color_frame.size(), CV_8UC1);
-    cv::rectangle(fallback, bbox, 1, cv::FILLED);
-    return fallback;
-  }
-
-  cv::Mat mask = cv::Mat::zeros(color_frame.size(), CV_8UC1);
-  cv::Mat bg_model, fg_model;
-
-  cv::rectangle(mask, bbox, cv::GC_PR_FGD, cv::FILLED);
-  int cx = bbox.x + bbox.width / 4;
-  int cy = bbox.y + bbox.height / 4;
-  int cw = bbox.width / 2;
-  int ch = bbox.height / 2;
-  cv::Rect inner(cx, cy, cw, ch);
-  inner &= cv::Rect(0, 0, color_frame.cols, color_frame.rows);
-  if (inner.width > 0 && inner.height > 0) {
-    cv::rectangle(mask, inner, cv::GC_FGD, cv::FILLED);
-  }
-
-  try {
-    std::optional<StderrSuppressor> suppressor;
-    if (!svp::vision::opencv_verbose()) {
-      suppressor.emplace();
-    }
-    Timer grabcut(Bucket::grabcut);
-    visual_entity_internal::run_seeded_grabcut(color_frame, mask, bbox,
-                                               iterations);
-  } catch (...) {
-    mask = cv::Mat::zeros(color_frame.size(), CV_8UC1);
-    cv::rectangle(mask, bbox, 1, cv::FILLED);
-    return mask;
-  }
-
-  // Extract foreground mask
-  cv::Mat result;
-  cv::compare(mask, cv::GC_PR_FGD, result, cv::CMP_EQ);
-  cv::Mat result2;
-  cv::compare(mask, cv::GC_FGD, result2, cv::CMP_EQ);
-  result |= result2;
-
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -962,6 +871,8 @@ EntityTrackResult run_visual_entity_tracker(
   int total_region_count = 0;
   std::size_t visual_embedding_count = 0;
 
+  visual_entity_internal::OutlineBatch outlines(options.embedding_threads.intra_op);
+
   // Process keyframe pairs
   if (tracking_measurement::window) {
     tracking_measurement::window->pairs.reserve(keyframes.frame_indices.size() - 1);
@@ -1357,25 +1268,7 @@ EntityTrackResult run_visual_entity_tracker(
       }
 
       box_match_timer.stop();
-      Timer mask_timer(Bucket::mask);
-      // Step 10: Mask refinement (§20.6 step 10, §5.9)
-      // For depth-only candidates, use the pre-computed depth mask.
-      // For motion and fused candidates, use GrabCut on the color frame.
-      cv::Mat binary_mask;
-      if (uc.has_mask) {
-        binary_mask = uc.mask.clone();
-      } else {
-        const int refinement_iterations =
-            uc.source.find("detector") != std::string::npos ||
-                    uc.source == "objectness_detector"
-                ? options.detector_grabcut_iterations
-                : options.grabcut_iterations;
-        cv::Mat mask =
-            refine_mask_grabcut(mat_next, bbox, refinement_iterations);
-        cv::threshold(mask, binary_mask, 0.5, 1, cv::THRESH_BINARY);
-      }
-
-      mask_timer.stop();
+      // Step 10 is output-only. Defer until the region has a stable index.
       Timer depth_summary_timer(Bucket::depth_summary);
       // Step 11: Depth summary (§20.6 step 11)
       DepthSummary depth_summary{0, 0, 0};
@@ -1588,16 +1481,8 @@ EntityTrackResult run_visual_entity_tracker(
       region.near_percentile_10 = depth_summary.near_percentile_10;
       region.far_percentile_90 = depth_summary.far_percentile_90;
 
-      // Copy mask pixels
       region.mask_width = frame_width;
       region.mask_height = frame_height;
-      region.mask_pixels.resize(static_cast<std::size_t>(frame_width) * frame_height);
-      for (int y = 0; y < frame_height; ++y) {
-        for (int x = 0; x < frame_width; ++x) {
-          region.mask_pixels[static_cast<std::size_t>(y) * frame_width + x] =
-            binary_mask.at<uchar>(y, x) > 0 ? 1 : 0;
-        }
-      }
 
       region.embedding = region_embedding;
       region.embedding_model_id = options.embedding_model_id;
@@ -1616,6 +1501,24 @@ EntityTrackResult run_visual_entity_tracker(
 
       result.regions.push_back(std::move(region));
       ++total_region_count;
+      region_timer.stop();
+      if (uc.has_mask) {
+        Timer mask_timer(Bucket::mask);
+        auto& pixels = result.regions.back().mask_pixels;
+        pixels.resize(static_cast<std::size_t>(frame_width) * frame_height);
+        for (int y = 0; y < frame_height; ++y) {
+          for (int x = 0; x < frame_width; ++x) {
+            pixels[static_cast<std::size_t>(y) * frame_width + x] =
+                uc.mask.at<uchar>(y, x) > 0 ? 1 : 0;
+          }
+        }
+      } else {
+        const int iterations = is_detector_candidate(uc)
+            ? options.detector_grabcut_iterations : options.grabcut_iterations;
+        outlines.append({mat_next, bbox, iterations,
+                         result.regions.size() - 1, tracking_measurement::frame},
+                        result.regions);
+      }
     }
 
     // Mark tracks that weren't updated as lost
@@ -1634,6 +1537,7 @@ EntityTrackResult run_visual_entity_tracker(
     }
   }
 
+  outlines.finish(result.regions);
   if (tracking_measurement::window) tracking_measurement::frame = nullptr;
 
   // Step 14: Write entity, track, and region records (§20.6 step 14)

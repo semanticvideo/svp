@@ -38,6 +38,7 @@ svp::exec::TaskSpec clip_spec(const svp::vision::tasks::TrackWindowTaskInputs& i
   }
   catalog.lock_to_plan();
   svp::vision::tasks::TrackWindowTaskInputs clip_inputs = inputs;
+  clip_inputs.calibration_outlines = true;
   clip_inputs.frame_width = svp::vision::tasks::kTrackWindowCalibrationFrameWidth;
   clip_inputs.frame_height = svp::vision::tasks::kTrackWindowCalibrationFrameHeight;
   return svp::vision::tasks::make_track_window_task_spec(clip_inputs, plan, 0, catalog);
