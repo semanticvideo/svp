@@ -1,5 +1,6 @@
 #include "engine/audio_work_dispatch.hpp"
 
+#include "engine/asr_batch_plan.hpp"
 #include "engine/stage_output_access.hpp"
 #include "engine/subtask_run.hpp"
 
@@ -22,6 +23,30 @@ namespace svp::builder::engine {
 namespace {
 
 namespace tasks = svp::audio::tasks;
+
+// The ASR split estimate uses the measured task overhead (about 2 ms on the
+// coordinator outside the chunk loop) and a first-lease charge for worker
+// model verification and session setup (about 2.7 s on the old grouping).
+// Audio transfer was part of that first lease. The worker caches the model
+// view for its session, so that cost doesn't recur on each batch.
+constexpr double kAsrBatchOverheadSeconds = 0.002;
+constexpr double kAsrWorkerStartupSeconds = 2.7;
+
+std::vector<AsrExecutorTiming> asr_executor_timings(
+    const DispatchedTypeCapacity& local,
+    const std::vector<DispatchedWorkerCapacity>& workers) {
+  std::vector<AsrExecutorTiming> timings{
+      {.slots = local.coordinator_slots,
+       .chunk_seconds = local.seconds_per_item,
+       .batch_overhead_seconds = kAsrBatchOverheadSeconds}};
+  for (const DispatchedWorkerCapacity& worker : workers) {
+    timings.push_back({.slots = worker.slots,
+                       .chunk_seconds = worker.seconds_per_item,
+                       .batch_overhead_seconds = kAsrBatchOverheadSeconds,
+                       .startup_seconds = kAsrWorkerStartupSeconds});
+  }
+  return timings;
+}
 
 std::optional<svp::exec::TaskModelRef> model_ref(const VisionDispatchSetup& setup,
                                                  const std::string& model_id) {
@@ -229,6 +254,16 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
       PlannedRun run;
       svp::vision::tasks::ItemBatchPolicy policy;
       policy.estimated_seconds_per_item = capacity->second.seconds_per_item;
+      AsrBatches baseline;
+      for (const svp::audio::AsrChunkWork& work : works) {
+        baseline.push_back(svp::vision::tasks::partition_items(
+            work.chunks.size(), policy, [&](std::size_t index) {
+              return tasks::asr_chunk_item_bytes(work.chunks[index], index);
+            }));
+      }
+      const AsrBatches grouping = choose_asr_batches(
+          std::move(baseline), asr_executor_timings(capacity->second,
+                                                    setup->workers->capacities(type)));
       for (std::size_t work_index = 0; work_index < works.size(); ++work_index) {
         const svp::audio::AsrChunkWork& work = works[work_index];
         std::vector<std::string> ids{work.model_id, work.vad_model_id};
@@ -248,10 +283,7 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
         inputs.audio = audio_input(work.input_wav, artifacts, run.inputs);
         inputs.work = work;
         inputs.batch_policy = policy;
-        const std::vector<svp::vision::tasks::ItemBatch> batches =
-            svp::vision::tasks::partition_items(work.chunks.size(), policy, [&](std::size_t index) {
-              return tasks::asr_chunk_item_bytes(work.chunks[index], index);
-            });
+        const auto& batches = grouping[work_index];
         const nlohmann::json sizing{{"session", setup->build_session_id}, {"work", work_index},
                                     {"chunks", work.chunks.size()}, {"batches", batches.size()},
                                     {"target_s", policy.target_task_seconds},

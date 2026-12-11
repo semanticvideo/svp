@@ -33,6 +33,7 @@ add_library(svp-builder-lib
   src/calibration/sherpa_library_naming.cpp
   src/calibration/speech_calibration_clip.cpp
   src/calibration/track_window_capacity_calibration.cpp
+  src/engine/asr_batch_plan.cpp
   src/engine/audio_work_dispatch.cpp
   src/engine/build_assembly.cpp
   src/engine/build_audio_dispatch.cpp
@@ -515,6 +516,12 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
+
+  add_executable(svp-builder-asr-batch-plan-tests tests/asr_batch_plan_tests.cpp)
+  target_include_directories(svp-builder-asr-batch-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_features(svp-builder-asr-batch-plan-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-asr-batch-plan-tests PRIVATE svp::builder svp::vision_tasks)
+  add_test(NAME svp-builder-asr-batch-plan-tests COMMAND svp-builder-asr-batch-plan-tests)
 
   add_executable(svp-builder-speech-calibration-clip-tests
     tests/speech_calibration_clip_tests.cpp

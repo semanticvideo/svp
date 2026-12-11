@@ -55,7 +55,7 @@ struct WorkerOutcome {
   std::size_t slots = 0;
   // Measured slots per dispatched vision task type (types it could not
   // measure are missing: it runs none of them).
-  std::map<std::string, std::size_t, std::less<>> dispatched_slots;
+  std::map<std::string, DispatchedWorkerCapacity, std::less<>> dispatched_capacity;
   std::size_t tracking_slots = 0;
   // Which kinds of task this worker takes: one it could not calibrate for
   // does not cost it the others.
@@ -125,7 +125,7 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
  public:
   struct Worker {
     svp::exec::remote::PairingKey key;
-    std::map<std::string, std::size_t, std::less<>> slots;
+    std::map<std::string, DispatchedWorkerCapacity, std::less<>> capacity;
   };
 
   FleetDispatchedExecutors(std::vector<Worker> workers,
@@ -163,7 +163,7 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
       if (!takes(worker, task_type)) {
         continue;
       }
-      const std::size_t slots = worker.slots.find(task_type)->second;
+      const std::size_t slots = worker.capacity.find(task_type)->second.slots;
       executors.push_back(std::make_unique<svp::exec::remote::RemoteExecutor>(
           recorded_supplied_sessions(
               svp::exec::remote::RemoteExecutorOptions{
@@ -175,6 +175,16 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
     return executors;
   }
 
+  std::vector<DispatchedWorkerCapacity> capacities(std::string_view task_type) const override {
+    std::vector<DispatchedWorkerCapacity> available;
+    for (const Worker& worker : workers_) {
+      if (takes(worker, task_type)) {
+        available.push_back(worker.capacity.find(task_type)->second);
+      }
+    }
+    return available;
+  }
+
   bool takes(std::string_view task_type) const override {
     return std::any_of(workers_.begin(), workers_.end(),
                        [&](const Worker& worker) { return takes(worker, task_type); });
@@ -182,8 +192,8 @@ class FleetDispatchedExecutors final : public DispatchedWorkerExecutors {
 
  private:
   static bool takes(const Worker& worker, std::string_view task_type) {
-    const auto slots = worker.slots.find(task_type);
-    return slots != worker.slots.end() && slots->second > 0;
+    const auto slots = worker.capacity.find(task_type);
+    return slots != worker.capacity.end() && slots->second.slots > 0;
   }
 
   std::vector<Worker> workers_;
@@ -347,7 +357,8 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
         const CapacityOutcome capacity =
             ensure_worker_capacity(outcome.record.key, supplies, ack, type, dispatched, clip,
                                    setup.ffmpeg_path, store, cancellation);
-        outcome.dispatched_slots[type] = capacity.capacity.slots;
+        outcome.dispatched_capacity[type] = {.slots = capacity.capacity.slots,
+                                             .seconds_per_item = capacity.capacity.seconds_per_item};
         detail << "; " << (capacity.measured ? "calibrated now: " : "")
                << describe_capacity(type, capacity.capacity);
       } catch (const std::exception& error) {
@@ -360,7 +371,8 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
         const CapacityOutcome capacity =
             ensure_worker_audio_capacity(outcome.record.key, supplies, ack, type, audio.setup,
                                          *audio.clip, store, cancellation);
-        outcome.dispatched_slots[type] = capacity.capacity.slots;
+        outcome.dispatched_capacity[type] = {.slots = capacity.capacity.slots,
+                                             .seconds_per_item = capacity.capacity.seconds_per_item};
         detail << "; " << (capacity.measured ? "calibrated now: " : "")
                << describe_capacity(type, capacity.capacity);
       } catch (const std::exception& error) {
@@ -383,7 +395,7 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
       }
     }
     outcome.ready =
-        outcome.ocr_ready || outcome.tracking_ready || !outcome.dispatched_slots.empty();
+        outcome.ocr_ready || outcome.tracking_ready || !outcome.dispatched_capacity.empty();
     if (!outcome.ready) {
       outcome.problem = problems;
       return outcome;
@@ -1070,9 +1082,9 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     if (!outcome.ready) {
       continue;
     }
-    if (!outcome.dispatched_slots.empty()) {
+    if (!outcome.dispatched_capacity.empty()) {
       dispatched_workers.push_back(
-          {.key = outcome.record.key, .slots = outcome.dispatched_slots});
+          {.key = outcome.record.key, .capacity = outcome.dispatched_capacity});
     }
     if (outcome.ocr_ready) {
       ocr_remotes.push_back(add_executor(outcome, "", outcome.slots,

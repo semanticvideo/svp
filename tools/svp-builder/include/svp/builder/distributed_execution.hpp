@@ -135,6 +135,11 @@ struct DispatchedTypeCapacity {
   double seconds_per_item = 0.0;
 };
 
+struct DispatchedWorkerCapacity {
+  std::size_t slots = 0;
+  double seconds_per_item = 0.0;
+};
+
 // A file a stage made after prepare() that its dispatched tasks read (the
 // staged analysis audio, M5): every worker session that runs them is
 // supplied it, by BLAKE3, before its leases are sent.
@@ -160,6 +165,9 @@ class DispatchedWorkerExecutors {
     }
     return make(task_type);
   }
+  // The measured slots and rates of the ready workers, in make() order.
+  [[nodiscard]] virtual std::vector<DispatchedWorkerCapacity> capacities(
+      std::string_view /*task_type*/) const { return {}; }
   // Whether make() would return any executor for `task_type`.
   [[nodiscard]] virtual bool takes(std::string_view /*task_type*/) const { return true; }
 };
