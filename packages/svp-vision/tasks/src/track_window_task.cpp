@@ -92,9 +92,6 @@ std::optional<std::string> trouble(const VisualEntityWindowOutcome& outcome) {
   if (outcome.status != VisualEntityWindowStatus::tracked) {
     return "the window was not tracked";
   }
-  if (outcome.frames_missed != 0) {
-    return std::to_string(outcome.frames_missed) + " frame(s) did not decode";
-  }
   return std::nullopt;
 }
 

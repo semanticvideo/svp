@@ -28,8 +28,9 @@ visual_entity_sampling_options(const VisualTrackingQualityPolicy& policy) noexce
 }
 
 // Produces deterministic cadence-aligned timestamps through the supplied
-// duration. Each decode window is independently bounded and adjacent windows
-// overlap for identity handoff.
+// duration. The video end is exclusive after rounding to the nearest cadence
+// tick of each window. Each window is independently bounded and adjacent
+// windows overlap for identity handoff.
 [[nodiscard]] std::vector<VisualEntitySamplingWindow>
 make_visual_entity_sampling_plan(
     std::int64_t duration_us,

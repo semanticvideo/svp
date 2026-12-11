@@ -70,7 +70,8 @@ void VisualEntityWindowFold::add_window_provenance(EntityTrackResult& window_res
       {"quality", std::string(visual_tracking_quality_name(options_.quality))},
       {"sample_interval_us", plan_.sampling.sample_interval_us},
       {"window_duration_us", plan_.sampling.window_duration_us},
-      {"window_overlap_us", plan_.sampling.window_overlap_us}};
+      {"window_overlap_us", plan_.sampling.window_overlap_us},
+      {"end_of_video", "exclusive_after_rounding_to_nearest_sample"}};
   window_result.parameters_json["depth_schedule"] = {
       {"periodic_interval_us", plan_.depth_schedule.periodic_interval_us},
       {"scene_change_threshold", plan_.depth_schedule.scene_change_threshold},
