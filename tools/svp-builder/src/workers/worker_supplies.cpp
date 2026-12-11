@@ -2,6 +2,9 @@
 
 #include "worker_restart.hpp"
 
+#include <chrono>
+#include <cstdio>
+
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/stall_guard.hpp"
 #include "svp/exec/worker/stall_limits.hpp"
@@ -25,7 +28,17 @@ SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
     session.stats.bytes_relayed = part.bytes_relayed;
     session.relay_note = part.note;
   }
+  const auto before_blobs = std::chrono::steady_clock::now();
+  const auto bytes_before_blobs = session.stats.bytes_sent;
   client.send_blobs(supplies.blobs, session.stats);
+  if (supplies.hello.capacity.contains("asr.chunk_batch")) {
+    const nlohmann::json timing{
+        {"bytes", session.stats.bytes_sent - bytes_before_blobs},
+        {"blob_supply_s", std::chrono::duration<double>(
+             std::chrono::steady_clock::now() - before_blobs).count()},
+    };
+    std::fprintf(stderr, "SVP_MEASURE asr_blob_supply %s\n", timing.dump().c_str());
+  }
   return session;
 }
 

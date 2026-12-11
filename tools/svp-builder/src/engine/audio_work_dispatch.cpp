@@ -317,6 +317,16 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
       outcomes[index].resize(works[index].chunks.size());
     }
     for (std::size_t index = 0; index < results.size(); ++index) {
+      const auto& committed = results[index];
+      if (committed.result.diagnostics.contains("measure")) {
+        const nlohmann::json timing{
+            {"session", setup->build_session_id},
+            {"task", committed.result.task_id},
+            {"executor", committed.executor_id},
+            {"timing", committed.result.diagnostics.at("measure")},
+        };
+        std::fprintf(stderr, "SVP_MEASURE asr_batch %s\n", timing.dump().c_str());
+      }
       std::vector<std::optional<svp::audio::AsrChunkOutcome>> part =
           tasks::read_asr_chunk_batch_output(planned->nodes[index].spec,
                                              results[index].result.outputs,
