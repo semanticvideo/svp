@@ -1,5 +1,6 @@
 #pragma once
 
+#include "svp/builder/distributed_execution.hpp"
 #include "svp/vision/tasks/item_batch_policy.hpp"
 
 #include <cstddef>
@@ -14,6 +15,12 @@ struct AsrExecutorTiming {
   double batch_overhead_seconds = 0.0;
   double startup_seconds = 0.0;
 };
+
+// Complete-measurement policy: return no estimates (keep the original
+// partition) if any eligible Mac lacks a valid sample. The scheduler could
+// assign a split to that Mac even if we left it out of the estimate.
+[[nodiscard]] std::vector<AsrExecutorTiming> asr_executor_timings(
+    const DispatchedTypeCapacity& local, std::span<const DispatchedWorkerCapacity> workers);
 
 using AsrBatches = std::vector<std::vector<svp::vision::tasks::ItemBatch>>;
 

@@ -1,5 +1,7 @@
 #include "calibration/capacity_sweep.hpp"
 
+#include "calibration/asr_lease_probe.hpp"
+#include "svp/audio/tasks/asr_chunk_batch.hpp"
 #include "svp/exec/clock.hpp"
 #include "svp/exec/result_commit_sink.hpp"
 #include "svp/exec/scheduler.hpp"
@@ -41,10 +43,17 @@ nlohmann::json capacity_calibration_to_json(const CapacityCalibration& calibrati
                      {"slots", step.slots},
                      {"wall_ms", step.wall_ms}});
   }
-  return {{"seconds_per_item", calibration.seconds_per_item},
+  nlohmann::json value{
+          {"seconds_per_item", calibration.seconds_per_item},
           {"slots", calibration.slots},
           {"stopped_because", calibration.stopped_because},
           {"sweep", std::move(sweep)}};
+  if (const auto& costs = calibration.asr_costs) {
+    value["asr_costs"] = {{"first_seconds", costs->first_seconds},
+                          {"repeat_seconds", costs->repeat_seconds},
+                          {"repeat_items", costs->repeat_items}};
+  }
+  return value;
 }
 
 CapacityCalibration capacity_calibration_from_json(const nlohmann::json& value) {
@@ -61,6 +70,16 @@ CapacityCalibration capacity_calibration_from_json(const nlohmann::json& value) 
   }
   if (calibration.slots == 0 || !(calibration.seconds_per_item > 0.0)) {
     throw std::invalid_argument("calibration needs slots >= 1 and a positive item time");
+  }
+  if (value.contains("asr_costs")) {
+    const auto& costs = value.at("asr_costs");
+    if (costs.contains("first_seconds") && costs.at("first_seconds").is_number() &&
+        costs.contains("repeat_seconds") && costs.at("repeat_seconds").is_number() &&
+        costs.contains("repeat_items") && costs.at("repeat_items").is_number_unsigned()) {
+      calibration.asr_costs = AsrBatchCosts{costs.at("first_seconds").get<double>(),
+                                           costs.at("repeat_seconds").get<double>(),
+                                           costs.at("repeat_items").get<std::uint64_t>()};
+    }
   }
   return calibration;
 }
@@ -193,9 +212,16 @@ CapacityCalibration calibrate_capacity(svp::exec::Executor& executor, std::size_
 
   svp::exec::CancellationToken combined;
   svp::exec::InMemoryResultCommitSink sink;
+  std::optional<AsrLeaseProbe> asr;
+  if (workload.batch.task_type == svp::audio::tasks::kAsrChunkBatchTaskType) {
+    asr.emplace();
+  }
   std::vector<svp::exec::Executor*> executors{&executor};
   // The scheduler checks one token; forward both the caller's and ours.
   const svp::exec::AttemptObserver forwarding = [&](const svp::exec::AttemptEvent& event) {
+    if (asr) {
+      asr->observe(event, sink);
+    }
     observer(event);
     if (stop.requested() || cancellation.requested()) {
       combined.request();
@@ -216,6 +242,9 @@ CapacityCalibration calibrate_capacity(svp::exec::Executor& executor, std::size_
   }
   if (result.sweep.empty()) {
     throw std::runtime_error("calibration measured no step");
+  }
+  if (asr) {
+    result.asr_costs = asr->costs(workload.items_per_batch);
   }
   result.slots = best_slots;
   result.seconds_per_item = best_seconds_per_item;

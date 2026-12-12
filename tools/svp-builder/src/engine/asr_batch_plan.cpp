@@ -1,6 +1,7 @@
 #include "engine/asr_batch_plan.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <queue>
 #include <utility>
@@ -87,6 +88,46 @@ AsrBatches split_batches(const AsrBatches& batches, std::uint64_t max_items) {
 }
 
 }  // namespace
+
+std::vector<AsrExecutorTiming> asr_executor_timings(
+    const DispatchedTypeCapacity& local, std::span<const DispatchedWorkerCapacity> workers) {
+  std::vector<AsrExecutorTiming> timings;
+  const auto add = [&](std::size_t slots, const auto& capacity, bool remote) {
+    if (slots == 0) {
+      return true;
+    }
+    const auto& costs = capacity.asr_costs;
+    if (!costs || !std::isfinite(costs->first_seconds) || costs->first_seconds < 0.0 ||
+        !std::isfinite(costs->repeat_seconds) || costs->repeat_seconds < 0.0 ||
+        costs->repeat_items == 0) {
+      return false;
+    }
+    // The sweep times a whole warm batch. Remove its amortized overhead
+    // here only, so we pay it once per proposed batch, not twice. Leave
+    // the original rate alone for baseline sizing and task specifications.
+    const double chunk = capacity.seconds_per_item - costs->repeat_seconds / costs->repeat_items;
+    if (!std::isfinite(chunk) || chunk <= 0.0) {
+      return false;
+    }
+    // Only workers open a remote session. A slower repeat is not evidence
+    // of a negative startup cost.
+    const double startup = remote ? std::max(0.0, costs->first_seconds - costs->repeat_seconds)
+                                  : 0.0;
+    timings.push_back({.slots = slots, .chunk_seconds = chunk,
+                       .batch_overhead_seconds = costs->repeat_seconds,
+                       .startup_seconds = startup});
+    return true;
+  };
+  if (!add(local.coordinator_slots, local, false)) {
+    return {};
+  }
+  for (const auto& worker : workers) {
+    if (!add(worker.slots, worker, true)) {
+      return {};
+    }
+  }
+  return timings;
+}
 
 AsrBatches choose_asr_batches(AsrBatches batches, std::span<const AsrExecutorTiming> executors) {
   const auto slots = slots_in_dispatch_order(executors);

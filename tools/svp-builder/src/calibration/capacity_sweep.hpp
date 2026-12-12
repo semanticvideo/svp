@@ -18,6 +18,7 @@
 // ocr_capacity_calibration.hpp measures ocr.frame_batch this way; the
 // dispatched vision types (dispatched_capacity_workloads.hpp) too.
 
+#include "svp/builder/asr_batch_costs.hpp"
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/executor.hpp"
 #include "svp/exec/task_graph.hpp"
@@ -28,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,6 +58,7 @@ struct CapacityCalibration {
   double seconds_per_item = 0.0;
   std::vector<CapacityStep> sweep;
   std::string stopped_because;
+  std::optional<AsrBatchCosts> asr_costs = std::nullopt;
 };
 
 // What one sweep measures: `batch` (with `items_per_batch` items) is the

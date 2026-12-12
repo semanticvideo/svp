@@ -72,6 +72,8 @@ nlohmann::json audio_capacity_settings(std::string_view task_type,
                              {"recipe", kAudioCalibrationRecipeVersion},
                              {"task_type", std::string(task_type)}};
   if (task_type == audio_tasks::kAsrChunkBatchTaskType) {
+    // Invalidate rate-only ASR records without disturbing diarization.
+    settings["lease_timing"] = "first_and_repeat_outside_chunks";
     nlohmann::json bundles = nlohmann::json::array();
     for (const svp::exec::TaskModelRef& ref : setup.audio.asr_model_refs) {
       bundles.push_back(ref.model_bundle_id);

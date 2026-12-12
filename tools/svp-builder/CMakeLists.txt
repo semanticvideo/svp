@@ -25,6 +25,7 @@ add_library(svp-builder-lib
   src/package_final_stages.cpp
   src/processor_provenance.cpp
   src/vision_stage_progress.cpp
+  src/calibration/asr_lease_probe.cpp
   src/calibration/audio_capacity_workloads.cpp
   src/calibration/calibration_plan.cpp
   src/calibration/capacity_sweep.cpp

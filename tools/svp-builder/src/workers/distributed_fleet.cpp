@@ -372,7 +372,8 @@ WorkerOutcome prepare_worker(CoordinatorPairingRecord record, const WorkerSuppli
             ensure_worker_audio_capacity(outcome.record.key, supplies, ack, type, audio.setup,
                                          *audio.clip, store, cancellation);
         outcome.dispatched_capacity[type] = {.slots = capacity.capacity.slots,
-                                             .seconds_per_item = capacity.capacity.seconds_per_item};
+                                             .seconds_per_item = capacity.capacity.seconds_per_item,
+                                             .asr_costs = capacity.capacity.asr_costs};
         detail << "; " << (capacity.measured ? "calibrated now: " : "")
                << describe_capacity(type, capacity.capacity);
       } catch (const std::exception& error) {
@@ -881,7 +882,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
           });
       fleet.dispatched_capacity[type] =
           DispatchedTypeCapacity{.coordinator_slots = admitted_audio_slots(type, capacity.capacity.slots),
-                                 .seconds_per_item = capacity.capacity.seconds_per_item};
+                                 .seconds_per_item = capacity.capacity.seconds_per_item,
+                                 .asr_costs = capacity.capacity.asr_costs};
       log("this Mac: " + std::string(capacity.measured ? "calibrated now: " : "calibration: ") +
           describe_capacity(type, capacity.capacity) +
           (capacity.measured ? ", in " + seconds_since(type_start) : std::string()));

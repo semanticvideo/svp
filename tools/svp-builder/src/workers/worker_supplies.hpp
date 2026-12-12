@@ -30,6 +30,9 @@ struct WorkerSupplies {
   svp::exec::worker::CoordinatorRuntime runtime;
   std::vector<svp::exec::worker::ModelBundleSource> models;
   std::vector<svp::exec::worker::BlobSource> blobs;
+  // Calibration sessions do not declare capacity in HELLO. Identify their
+  // speech clip transfers for diagnostics without changing admission.
+  std::string asr_calibration_executor;
 };
 
 struct SuppliedSession {

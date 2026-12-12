@@ -20,6 +20,7 @@ SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
   svp::exec::worker::WorkerSessionClient client(reader, writer);
   client.bound_by(&stall);
   SuppliedSession session;
+  const auto before_hello = std::chrono::steady_clock::now();
   session.ack = client.hello(supplies.hello);
   client.ensure_runtime(supplies.runtime, session.stats);
   client.ensure_model_bundles(supplies.models, session.stats);
@@ -31,8 +32,12 @@ SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
   const auto before_blobs = std::chrono::steady_clock::now();
   const auto bytes_before_blobs = session.stats.bytes_sent;
   client.send_blobs(supplies.blobs, session.stats);
-  if (supplies.hello.capacity.contains("asr.chunk_batch")) {
+  if (!supplies.asr_calibration_executor.empty() ||
+      supplies.hello.capacity.contains("asr.chunk_batch")) {
     const nlohmann::json timing{
+        {"worker", session.ack.worker_id},
+        {"calibration_executor", supplies.asr_calibration_executor},
+        {"hello_runtime_models_s", std::chrono::duration<double>(before_blobs - before_hello).count()},
         {"bytes", session.stats.bytes_sent - bytes_before_blobs},
         {"blob_supply_s", std::chrono::duration<double>(
              std::chrono::steady_clock::now() - before_blobs).count()},
