@@ -72,10 +72,21 @@ It replays the recorded graphs once, then seals the production source, linked
 task entries, binaries, input and evidence hashes with that replay.
 
 Use `capture --distributed` to predict a build with the builder's usual
-distributed execution enabled. Capture and score use the same build mode.
-Distributed capture and score are ordinary SVP builds, including the builder's
-normal supply and calibration behavior. Use a deployment where that behavior
-is appropriate. `--workers` on `check` is independent of capture mode.
+distributed execution enabled. Warm the fleet with a normal distributed build
+before capturing. Set `WARMUP_VIDEO` to a separate input that exercises the
+same capacity profiles, then run the baseline builder.
+
+```sh
+build/macos-arm64-release/tools/svp-builder/svp-builder build --fresh --distributed \
+  --out "$BENCH_DIR/warmup.svp" "$WARMUP_VIDEO"
+bench baseline capture --distributed
+```
+
+A cold capture records the cache misses for diagnosis.
+`check` requires a warm capture and stops before sealing if any calibration
+ran. After sealing a forecast for a different runtime, warm it on the separate
+input before scoring. Use the same fleet, models, and settings for both builds.
+`--workers` on `check` is independent of capture mode.
 
 SVP controls the default aggregate capture size per video. If a trace is
 incomplete, use `--capture-bytes BYTES` before the subcommand to set
@@ -111,22 +122,23 @@ bench change-workers check --baseline "$BENCH_DIR/baseline" --workers
 The driver asks `svp-builder workers list --json` to discover paired workers.
 The builder's existing preferences, peers file and pairing routes govern
 discovery. Use `--worker-builder PATH` if discovery needs your installed and
-paired builder. If the pairing's SSH target needs a different management
-route, `--worker-ssh-config PATH` supplies a local OpenSSH config. Use its
-`Host` and `HostName` entries to map paired targets to management addresses.
-SVP still determines which workers are paired and reachable. Eligible workers
-need the same macOS build, batch-mode SSH,
+paired builder. SSH connects to the numeric address reported by discovery.
+The saved SSH target supplies the login and known-hosts identity, so a stale
+saved address can still identify the worker's existing SSH key. Eligible
+workers need the same macOS build, batch-mode SSH with a trusted host key,
 compatible decoders, and any model bundles required by the assigned task.
 The driver reads available cores and memory, skips busy or unavailable Macs,
 and assigns eligible leaf work by the committed resource estimate and live
 capacity. Before a remote batch starts timing, it reserves the Mac with a
-system-wide advisory lock. A concurrent batch fails admission. The kernel
-releases the reservation when the helper exits, including after interruption.
+system-wide advisory lock. A concurrent batch fails admission. On interruption,
+the worker supervisor stops and waits for the helper's process group before
+releasing the reservation and removing the remote scratch directory.
 Remote files are isolated in a temporary directory. Use `--remote-scratch PATH` for an existing writable
 directory on all discovered Macs. The check uses existing worker assets and
 does not deploy or restart worker services. Stage wrappers stay on the
-coordinator because some outputs commit real paths or staging state. Diarization
-runs on the coordinator to use the captured Sherpa library. Pricing a remote
+coordinator because some outputs commit real paths or staging state. Remote
+diarization requires a Sherpa library that matches the captured library and
+the identity pinned in the task spec. Pricing a remote
 holdout needs a candidate task of the same type that fits on the coordinator
 for calibration.
 For a captured result, the changed task runs on the Mac that recorded its
@@ -168,8 +180,13 @@ bench real score --check "$BENCH_DIR/change"
 
 Use `--case NAME` to score a subset. The score command verifies the prediction,
 baseline, candidate binaries, sources and evidence before it starts any real
-build. It times the uninstrumented candidate build, repeats strict validation
-and decoder EOF checks, and compares the package against the capture.
+build. It times the candidate without scheduler or payload tracing, repeats
+strict validation and decoder EOF checks, and compares the package against
+the capture. Distributed scoring logs calibration cache decisions and
+requires warm hits for the same task, worker, hardware, workload, model, and
+slot profiles. Each runtime must have its own valid cache entries. A mismatch
+still produces the raw wall-time error and per-stage durations, and exits
+unsuccessfully.
 
 - `capture.json` binds the saved baseline and input videos. Each case contains
   its builder log, run report, trace, replay and EOF evidence.
@@ -181,7 +198,12 @@ and decoder EOF checks, and compares the package against the capture.
   byte checks against that seal.
 - `score.json` gives signed error as predicted minus measured wall time. It
   records literal archive hashes, allowed-metadata identity, and EOF status
-  (`equal`, `different`, or `untested` when neither run exercised EOF).
+  (`equal`, `different`, or `untested` when neither run exercised EOF). It also
+  pairs predicted and actual stage durations. Stages with replay coverage use
+  the change in their scheduled task envelope. Other stages carry forward
+  their captured duration, including warm calibration. Stages can overlap
+  and can occur repeatedly, so their summed durations are diagnostic and the
+  whole-build score uses wall time.
 
 Package identity permits only the creation date, three dependent index hashes
 and their ZIP derivatives. Archive order, non-metadata members, compression
@@ -194,19 +216,32 @@ differing field and the command exits unsuccessfully.
 
 ## Verified runs
 
-The six-Mac check replayed an OCR and tracking change against a distributed
-capture. It reran 23 tasks, including 15 model tasks on four paired workers.
-All six Macs committed work in both the capture and the real score build.
+The six-Mac control held out 17 OCR tasks and reran 15 of them across all five
+paired workers over the routes resolved by the builder. The capture and three
+independent builds scored against the same seal hit the same 48 warm
+calibration profiles. All scores passed strict validation, package identity,
+and decoder EOF checks.
 
-| Run | Captured wall time | Forecast | Real wall time | Forecast minus real |
-| --- | ---: | ---: | ---: | ---: |
-| One Mac | 35.554 s | 34.504 s | 35.680 s | −1.176 s |
-| Six Macs | 154.942 s | 162.988 s | 143.440 s | +19.548 s |
+| Run | Forecast (s) | Real build (s) | Forecast minus real (s) |
+| --- | ---: | ---: | ---: |
+| Six Macs, trial 1 | 61.371 | 62.008 | −0.637 |
+| Six Macs, trial 2 | 61.371 | 59.190 | +2.181 |
+| Six Macs, trial 3 | 61.371 | 57.546 | +3.825 |
 
-Both scores passed strict validation, package identity, and decoder EOF checks.
-Recorded calibration spans were shorter in the real build. Calibration and
-supply can overlap production work, so their elapsed differences do not add
-directly to the wall-time error.
+Coordinator calibration took 0.000 s throughout. Worker calibration totaled
+0.644 s in the capture and 0.363–0.378 s in the scores. These stage spans can
+overlap other work.
+
+A separate OCR and tracking source change produced a 52.630 s forecast.
+Its two real builds took 71.609 s and 77.699 s. The candidate runtime hit
+warm entries for all 48 profiles, but 11 profiles had different slot
+counts. Both scores retained the raw errors and failed calibration
+qualification.
+
+The one-Mac dispatch check also passed payload and EOF comparisons. It
+forecast 85.995 s against a 53.664 s build. Package write took 21.274 s in
+that capture and 1.375 s in the score, illustrating how time outside the
+replayed work can affect the wall forecast.
 
 ## Limits
 
@@ -214,7 +249,7 @@ A prediction covers the captured videos, runtime tools, production defaults
 and observed executor configuration. Replay carries forward prices for
 unchanged work and timing outside the graph. The forecast uses the instrumented
 capture's wall time as its intercept, so capture and hashing overhead can
-raise the estimate relative to the uninstrumented score. It cannot infer capacity or task
+raise the estimate relative to the real score. It cannot infer capacity or task
 service for executors unused in the capture. Candidate practice runs may warm
 model or filesystem caches differently from a subsequent real build. Changes
 to runtime dependencies, checkout-wide build options, unsupported planners,

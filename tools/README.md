@@ -159,6 +159,10 @@ job. Job runtimes inherit the agent's environment. Timing lines start with
 `SVP_MEASURE ` and go to stderr, including in quiet or JSON progress mode. On
 launchd-managed workers they appear in the agent log.
 
+`SVP_MEASURE_CAPACITY=1` logs calibration cache decisions on the coordinator
+without enabling scheduler or payload measurements. The benchmark uses this
+option to verify matching warm calibration during distributed scoring.
+
 For a private diagnostic capture, also set `SVP_MEASURE_DIR` on the coordinator
 to an existing absolute directory owned by the effective user. Use mode
 0700. The writer rejects group or other permissions, extended ACLs, and a
