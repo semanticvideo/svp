@@ -111,7 +111,11 @@ bench change-workers check --baseline "$BENCH_DIR/baseline" --workers
 The driver asks `svp-builder workers list --json` to discover paired workers.
 The builder's existing preferences, peers file and pairing routes govern
 discovery. Use `--worker-builder PATH` if discovery needs your installed and
-paired builder. Eligible workers need the same macOS build, batch-mode SSH,
+paired builder. If the pairing's SSH target needs a different management
+route, `--worker-ssh-config PATH` supplies a local OpenSSH config. Use its
+`Host` and `HostName` entries to map paired targets to management addresses.
+SVP still determines which workers are paired and reachable. Eligible workers
+need the same macOS build, batch-mode SSH,
 compatible decoders, and any model bundles required by the assigned task.
 The driver reads available cores and memory, skips busy or unavailable Macs,
 and assigns eligible leaf work by the committed resource estimate and live
@@ -122,9 +126,14 @@ Remote files are isolated in a temporary directory. Use `--remote-scratch PATH` 
 directory on all discovered Macs. The check uses existing worker assets and
 does not deploy or restart worker services. Stage wrappers stay on the
 coordinator because some outputs commit real paths or staging state. Diarization
-runs on the coordinator to use the captured Sherpa library. Remote timing needs
-a candidate task of the same type that fits on the coordinator for calibration. One Mac
-can execute the entire check.
+runs on the coordinator to use the captured Sherpa library. Pricing a remote
+holdout needs a candidate task of the same type that fits on the coordinator
+for calibration.
+For a captured result, the changed task runs on the Mac that recorded its
+compute time. The forecast uses the resulting same-Mac delta. If that executor
+is unavailable, the check reports it. A holdout instead prices work using only
+the candidate measurements. One Mac can execute the entire check against a
+one-Mac capture.
 
 ## New task types
 
@@ -181,6 +190,23 @@ size and offset records. A ZIP local-header
 extraction version difference, including one that depends on filesystem clone
 support and ZIP64 offsets, remains an identity failure. Evidence records the
 differing field and the command exits unsuccessfully.
+
+
+## Verified runs
+
+The six-Mac check replayed an OCR and tracking change against a distributed
+capture. It reran 23 tasks, including 15 model tasks on four paired workers.
+All six Macs committed work in both the capture and the real score build.
+
+| Run | Captured wall time | Forecast | Real wall time | Forecast minus real |
+| --- | ---: | ---: | ---: | ---: |
+| One Mac | 35.554 s | 34.504 s | 35.680 s | −1.176 s |
+| Six Macs | 154.942 s | 162.988 s | 143.440 s | +19.548 s |
+
+Both scores passed strict validation, package identity, and decoder EOF checks.
+Recorded calibration spans were shorter in the real build. Calibration and
+supply can overlap production work, so their elapsed differences do not add
+directly to the wall-time error.
 
 ## Limits
 
