@@ -8,6 +8,7 @@
 #include "svp/validation/code_registry.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -173,6 +174,36 @@ void test_block_manifest_digest_is_recomputed() {
           "a block index record the manifest cannot be built from is reported");
 }
 
+void test_unreadable_index_compares_only_chunk_rows() {
+  const auto write_chunk = [](const std::filesystem::path& staging) {
+    write_jsonl(staging / svp::package::kTranscriptChunksPath,
+                {{{"id", "chunk_000001_000002"}, {"start_us", 0}, {"end_us", kTextRegionEndUs}}});
+  };
+  const auto corrupt_index = [](const std::filesystem::path& staging) {
+    std::ofstream(staging / svp::package::kEmbeddingIndexPath, std::ios::trunc) << "{not json\n";
+  };
+
+  const auto unreadable = embedding_findings(build_and_validate(
+      "index-unreadable",
+      {.rows = complete_rows(), .edit_staging = write_chunk, .edit_after_index = corrupt_index}));
+  require(has_code(unreadable, kCodeEmbeddingRecordInvalid), "the unreadable index is reported");
+  require(!has_code(unreadable, kCodeEmbeddingIndexMismatch),
+          "embedding index rows are not compared without readable records");
+
+  const auto chunk_changed = embedding_findings(build_and_validate(
+      "index-unreadable-chunk",
+      {.rows = complete_rows(),
+       .edit_staging = write_chunk,
+       .edit_index =
+           [](sqlite3& database) {
+             execute(database, "UPDATE objects SET end_us = end_us + 1 "
+                               "WHERE object_type = 'transcript_chunk'");
+           },
+       .edit_after_index = corrupt_index}));
+  require(has_finding(chunk_changed, kCodeEmbeddingIndexMismatch, kSqlitePath + "objects"),
+          "transcript chunk rows are still compared");
+}
+
 }  // namespace
 
 int main() {
@@ -182,6 +213,7 @@ int main() {
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
     test_block_manifest_digest_is_recomputed();
+    test_unreadable_index_compares_only_chunk_rows();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

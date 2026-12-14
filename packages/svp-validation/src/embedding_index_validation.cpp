@@ -143,9 +143,15 @@ class IndexComparison {
     }
   }
 
+  // Without readable embedding rows there is nothing authoritative to compare
+  // embedding index rows with; the unreadable index is the primary finding
+  // (RC2 §23.6). Transcript chunk rows are still compared.
   void run() {
     guarded("objects", [this] { compare_objects(); });
     guarded("temporal_spans", [this] { compare_spans(); });
+    if (!records_.rows_readable) {
+      return;
+    }
     guarded("binary_blocks", [this] { compare_blocks(); });
     guarded(svp::package::kVectorIndexTableName, [this] { compare_vectors(); });
   }
@@ -154,6 +160,12 @@ class IndexComparison {
   void mismatch(std::string_view table, std::string cause, std::string subject) {
     findings_.add(kCodeEmbeddingIndexMismatch, table_path(table), std::move(cause),
                   std::move(subject));
+  }
+
+  // Whether a locator row of `object_type` has authoritative records to be
+  // compared with: embedding rows only when the embedding index was read.
+  [[nodiscard]] bool comparable(const std::optional<std::string>& object_type) const {
+    return records_.rows_readable || object_type != kEmbeddingObjectType;
   }
 
   template <typename Check>
@@ -187,7 +199,8 @@ class IndexComparison {
       }
     }
     for (const auto& [id, row] : actual) {
-      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id)) {
+      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id) &&
+          comparable(row.object_type)) {
         mismatch("objects", "objects row has no embedding or chunk record", id);
       }
     }
@@ -214,7 +227,8 @@ class IndexComparison {
       }
     }
     for (const auto& [id, rows] : actual) {
-      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id)) {
+      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id) &&
+          comparable(rows.front().object_type)) {
         mismatch("temporal_spans", "temporal_spans row has no embedding or chunk record", id);
       }
     }
