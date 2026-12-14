@@ -27,6 +27,8 @@
 | RC2 | 2026-09-18 | Adds measured audio loudness observations to SVP Core: `media/audio/loudness.jsonl` per-window ITU-R BS.1770 records and `media/audio/loudness_summary.json` per-stream integrated loudness, loudness range, and true peak, with required schemas, validation rules, and provenance requirements. |
 | RC2 | 2026-09-18 | Adds measured audio spectrum observations to SVP Core: `media/audio/spectrum.jsonl` per-window IEC 61260 octave-band energy records and `media/audio/spectrum_summary.json` per-stream band statistics, with required schemas, validation rules, and provenance requirements. |
 | RC2 | 2026-10-26 | Adds optional capture metadata to provenance: `provenance/capture.json` records the camera and its serial number, lens, recording time, start timecode, and location as the source file's own metadata states them, with `capture.schema.json` and validation rules. |
+| RC2 | 2026-12-14 | Settles required embedding coverage (Section 16.2): embedding record model fields, the block-local `vector_index` slot and the meaning of `block_blake3`, transcript chunk records (`transcript/chunks.jsonl`), scene and entity primary crop inputs, speaker voice embeddings and voice observation records (`transcript/speaker_voice_observations.jsonl`), the versioned text, vision and voice model contracts, the embedding coverage record (`provenance/embedding_coverage.json`), the `vec0` vector table declaration and dimension scope, sqlite-vec shadow-table handling in the logical row stream, and input-paired equivalence for re-compressed embedding blocks. Adds `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json`, with the `EMBEDDING` validation-code family. |
+| RC2 | 2026-12-14 | Approved Core exceptions recorded in Section 32: removes "Every relationship text projection" from required embedding coverage, and lets a builder skip a required embedding category only by recorded request (`omitted_by_request`). |
 
 ## Normative artifacts for v1.0
 
@@ -53,7 +55,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, and `capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -406,6 +408,36 @@ Embeddings are stored as normalized float32 vectors. All embedding records MUST 
 
 The reference model set MUST pin the exact model revision, exact files, BLAKE3 hashes, license text, preprocessing contract, postprocessing contract, and output dimensionality. The builder MUST NOT fetch a moving `latest` model during a build.
 
+Embedding record model fields (Section 16.2.1) have these meanings, and the embedding set that a record references MUST carry the same values:
+
+1. `model_id` is the canonical model ID (Section 8.1).
+2. `model_bundle_id` is the exact pinned bundle ID (Section 5.11.1.2).
+3. `model_blake3` is the bundle digest, equal to `bundle_blake3` of that bundle in the reference model set and in `provenance/model_hashes.jsonl`.
+4. `dim` is the vector dimension. Embedding sets and index rows also carry `dimension` (Section 16). When both are present they MUST be equal.
+5. `normalization` names the final vector normalization. For every v1.0 reference set it is `l2`.
+
+A builder MUST resolve each embedding model by the registry's exact `model_bundle_id` and `bundle_blake3`, never by `model_id` alone, so a cache that holds several bundles for one model ID cannot select a different artifact.
+
+**Model contracts.** Each reference embedding model entry in `spec/registries/reference-model-set.json` carries one or more `embedding_contracts`. A contract is identified by a versioned `preprocessing_id` that names the complete input preprocessing and output postprocessing, the model file role that runs it, and the output `dimension`, `dtype`, and `normalization`. Embedding sets record the `preprocessing_id` they were produced with (Section 16.1). A changed model artifact, a changed preprocessing step, or a changed postprocessing step MUST produce a new `preprocessing_id` and a distinct set identity. A model ID or dimension alone MUST NOT be used to select a contract.
+
+**Text contract.** The reference text contract `nomic_text_v1_5_search_v1` applies to every stored text embedding (transcript chunks, scene transcript windows, and visible text) and to search queries:
+
+1. Tokenization is BERT WordPiece over the pinned `tokenizer_vocab` file, with the upstream normalizer: text cleaning, lowercasing, accent stripping, and splitting of CJK characters into single-character words. A word longer than 100 Unicode characters, counted in characters and not in UTF-8 bytes, becomes the single token `[UNK]`. Token type IDs are all zero.
+2. Stored text is prefixed with `search_document: `. Query text is prefixed with `search_query: `. Each prefix tokenizes to 4 tokens, and each model input adds the 2 special tokens `[CLS]` and `[SEP]`.
+3. The verified usable sequence length of the pinned graph is 8,192 tokens including special tokens. The model's trained positions are 2,048. Both values are recorded with the contract and were verified against the upstream model on the reference parity fixture.
+4. Postprocessing is attention-mask mean pooling of `last_hidden_state`, then layer normalization over the full 768-element dimension without learned affine parameters, then L2 normalization. The pooling mask floor, the layer normalization epsilon, and the L2 epsilon are recorded with the contract.
+5. Overflow: when the prefixed input does not fit in one model input, its content tokens are partitioned into contiguous, non-overlapping segments, each filling one model input after the prefix and special tokens are reserved (8,192 − 4 − 2 = 8,186 content tokens per segment). Each content token appears in exactly one segment. Each segment is embedded and normalized as in item 4. The segment vectors are combined in token order with weights equal to their content token counts, and the sum is L2-normalized. An input that fits in one segment uses that segment's vector directly. Overflow segmentation never changes a stored word-ID boundary.
+6. A nonempty required text input that cannot be embedded, or whose combined vector is not finite and nonzero, is a processing error. It MUST NOT be skipped.
+
+**Vision contracts.** The reference vision model has two contracts, one per input transform:
+
+1. `nomic_vision_v1_5_frame_stretch_v1` applies to shot keyframes. The canonical sRGB frame is resized to 224×224 with bilinear interpolation without preserving aspect ratio, rescaled to `[0, 1]`, normalized with the recorded per-channel mean and standard deviation in CHW layout, and embedded. The vector is the class-token row of `last_hidden_state`, L2-normalized.
+2. `nomic_vision_v1_5_crop_fit_v1` applies to entity primary crops (Section 16.2.7). The crop is resized with bilinear interpolation so its longer side is 224 pixels and its aspect ratio is preserved. The shorter side is `max(1, floor((short × 224 + floor(long / 2)) / long))` in integer arithmetic. The resized crop is placed on a 224×224 canvas at the integer offset `floor((224 − width) / 2)`, `floor((224 − height) / 2)`, and the remaining area is filled with the single declared fill color recorded with the contract. Normalization and postprocessing match the keyframe contract. The fill color is the reference channel mean rounded to 8-bit sRGB, so filled pixels normalize to approximately zero.
+
+**Voice contract.** The reference speaker voice set uses the embedding-role artifact of the pinned diarization bundle `model_sherpa_onnx_diarization`. The contract `sherpa_eres2net_pcm16k_v1` takes 16 kHz mono float PCM through the extractor's own feature front end and produces 512 float32 outputs, which are L2-normalized. The voice set and its index records MUST identify the canonical model, the exact bundle and its digest, the embedding artifact digest (`model_file_blake3`), the output dimension, the PCM preprocessing contract, and L2 normalization. The contract records two measured facts about the pinned extractor: it reports readiness at 80 samples, and below 1,360 samples it returns one identical non-content vector for every input, which a finite and nonzero check cannot detect. A voice selection policy MUST therefore never accept fewer than 1,360 selected samples (Section 16.2.8).
+
+Contract values that affect vectors are owned by the registry entry and its `preprocessing_id`. Changing any of them ships as a new contract version.
+
 ### 5.11 Inference runtime
 
 **Choice:** ONNX Runtime C++ API for ONNX/ORT model artifacts, plus native reference runtimes where already chosen by the spec.
@@ -732,13 +764,13 @@ The Default Equivalence Profile v1 is used by the reference validator when compa
 | --- | --- |
 | Original media | Exact BLAKE3 match. |
 | Lossless extracted audio | Exact BLAKE3 match. |
-| Canonical JSON and JSONL | Exact canonicalized BLAKE3 match after normalizing UTF-8, object key order, and line endings according to the schema canonicalization rules. |
+| Canonical JSON and JSONL | Exact canonicalized BLAKE3 match after normalizing UTF-8, object key order, and line endings according to the schema canonicalization rules. `embeddings/embeddings.index.jsonl` is the one exception: its rows are compared field by field under the Embeddings rule below. |
 | SQLite index | Source-layer-aware logical reproducibility using the canonical logical comparison procedure defined in Section 17.5. Raw `index.sqlite` bytes are not compared for package equivalence. Exact columns remain exact. Tolerance-governed payloads and vectors use their source-layer equivalence rules. |
 | IDs and references | Exact string match. |
 | Shot boundaries | Exact frame-index match. Human-readable seconds strings are ignored when integer microseconds and frame indices match. |
 | Scene boundaries | Exact referenced shot IDs and integer time ranges. |
 | Depth maps | Same block structure, dimensions, dtype, frame range, and time range. Decoded normalized depth values MUST have mean absolute error <= `0.002`, p99 absolute error <= `0.010`, and Spearman rank correlation >= `0.995` per block. |
-| Embeddings | Same embedding set, model identity, dimension, input reference, and vector count. Corresponding normalized vectors MUST have cosine similarity >= `0.999`. |
+| Embeddings | Same embedding set, model identity, dimension, input reference, and vector count. Corresponding normalized vectors MUST have cosine similarity >= `0.999`. Embedding blocks, embedding index rows, and embedding `binary_blocks` rows pair by `(input_kind, input_ref, embedding_set_id)`, never by offset. For these tolerance-governed blocks, `block_offset`, `block_length`, `payload_offset`, and `compressed_size` are derived fields, like `payload_blake3`, `header_blake3`, and `block_blake3`. Every other field stays exact. |
 | Masks | Same mask record structure, dimensions, frame range, and target references. Non-empty corresponding masks MUST have IoU >= `0.995` and p95 boundary displacement <= `1.0` canonical analysis raster pixel. Empty masks are equivalent only to empty masks. |
 | Entity tracks | Same track IDs, keyframe frame indices, and region references. Corresponding bounding boxes MUST have IoU >= `0.995`; centroid displacement MUST be <= `1.0` canonical analysis raster pixel. |
 | Kalman-smoothed coordinates | Same keyframe structure. Coordinate absolute error MUST be <= `1.0` canonical analysis raster pixel. |
@@ -769,6 +801,8 @@ Reporting rules:
 BLAKE3 hashes are never tolerance-compared. A hash either matches or does not. However, a mismatch in a SQLite column that stores a BLAKE3 hash of a tolerance-governed source payload MUST NOT by itself force `not_equivalent` when the referenced source payloads satisfy the applicable numerical equivalence rule.
 
 A package can be numerically equivalent without being byte-identical. That is not a validation failure.
+
+Embedding payloads are Zstandard-compressed one vector per block. Two vectors within the cosine tolerance but with different float bits can compress to different sizes, which shifts the offset of every later block in the stream. Block locators and digests of embedding blocks are therefore derived from the vectors and MUST NOT by themselves force `not_equivalent`. The validator pairs embedding blocks and their index and `binary_blocks` rows by `(input_kind, input_ref, embedding_set_id)`, decodes the paired vectors, and applies the cosine rule. Two embedding blocks whose decoded vectors are bit-identical but whose compressed bytes or offsets differ are `structurally_equivalent`. A pairing key present in one package and absent from the other is a missing mapping and produces `not_equivalent`.
 
 #### 5.16.3 Cache determinism is stricter than package equivalence
 
@@ -825,8 +859,10 @@ video.svp
     speech_regions.jsonl
     transcript.json
     words.jsonl
+    chunks.jsonl
     speakers.jsonl
     speaker_segments.jsonl
+    speaker_voice_observations.jsonl
 
   timeline/
     frames.jsonl
@@ -870,6 +906,7 @@ video.svp
   provenance/
     build.json
     capture.json
+    embedding_coverage.json
     processors.jsonl
     input_hashes.jsonl
     model_hashes.jsonl
@@ -882,6 +919,8 @@ video.svp
 `labels/labels.jsonl` is the only non-core file tree. It MAY be absent. If present with a supported label schema version, it MUST validate against that label schema. If present with an unsupported future label schema version, it MUST be treated according to Section 19.1 and MUST NOT invalidate SVP Core.
 
 `text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
+
+`transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
 
 The recovery journal, global cache, temporary task outputs, and scheduler state are not package sections. They MUST NOT appear inside the final `.svp` archive.
 
@@ -954,7 +993,9 @@ vstream_      video stream
 astream_      audio stream
 wave_         waveform window
 word_         transcript token
+chunk_        transcript chunk
 speaker_      anonymous speaker
+voiceobs_     speaker voice observation
 speech_       speech region
 speakerseg_   speaker segment
 shot_         shot
@@ -1394,14 +1435,37 @@ Word-level language spans are intentionally outside SVP v1.0 Core. The document-
 {
   "id": "speaker_0001",
   "display_name": "Speaker 1",
-  "embedding_ref": "embed_speaker_0001",
+  "embedding_ref": "embed_voice_speaker_0001",
   "total_speech_us": 2814400000,
   "confidence": 0.91,
-  "processor_id": "proc_sherpa_diar_0001"
+  "processor_id": "proc_sherpa_diar_0001",
+  "diarization_status": "ran",
+  "voice_embedding": {
+    "status": "embedded",
+    "selection_policy_id": "bounded_final_speaker_pcm_v1",
+    "evidence_kind": "diarization_segments",
+    "source_audio_ref": "media/audio/analysis_mono_16k.wav",
+    "eligible_sample_count": 2140800,
+    "selected_sample_count": 160000,
+    "selected_sample_ranges": [[1345920, 1425920], [6912000, 6992000]],
+    "processor_id": "proc_voice_embedding_0001"
+  }
 }
 ```
 
 `display_name` MUST be generic unless the labels section maps the speaker to a real identity.
+
+`speaker.schema.json` defines the record. Voice embedding rules:
+
+1. Each anonymous speaker row in a package whose embedding coverage record lists the `speaker_voice` category MUST carry a `voice_embedding` object with a `status`.
+2. `status: embedded` means one voice vector exists for the speaker. The row MUST carry exactly one `embedding_ref`, which resolves to the `speaker_voice` index row whose `input_ref` is this speaker ID (Section 16.2.8). The object MUST carry `selection_policy_id`, `evidence_kind`, `source_audio_ref`, `eligible_sample_count`, `selected_sample_count`, `selected_sample_ranges`, and `processor_id`.
+3. `status: insufficient_speech` means the declared selection policy selected fewer samples than its minimum. The row MUST omit `embedding_ref` and MUST report `selection_policy_id`, `evidence_kind`, `eligible_sample_count`, `selected_sample_count`, and `processor_id`, so a reader can check the result. A speaker whose supported evidence yields no samples, such as a speaker with words but no diarized speech, reports this status with `eligible_sample_count: 0`.
+4. `status: omitted_by_request` is permitted only when the coverage record lists `speaker_voice` as `omitted_by_request`. The row MUST omit `embedding_ref` and every other `voice_embedding` field.
+5. `status: diarization_fallback` is permitted only when `transcript.json` `diarization.status` is `fallback_one_speaker`. The fallback speaker is fabricated, so no honest voice vector exists for it. The row MUST omit `embedding_ref` and every other `voice_embedding` field. The existing `WARN_DIARIZATION_FALLBACK` finding remains the governing finding for such a package.
+6. A builder MUST evaluate the supported evidence for every emitted speaker, including speakers with very short tracks. Evidence from a synthetic fallback or generated full-duration segment MUST NOT count as observed speech. An extraction failure on sufficient input is a build failure and MUST NOT be reported as `insufficient_speech`.
+7. A voice vector MUST NOT supply a name, an identity label, or a cross-package identity. Speaker IDs are local to a package.
+
+`selected_sample_ranges` are integer half-open `[start, end)` sample ranges at the contract sample rate on `source_audio_ref`, in source order. `evidence_kind` is one of `diarization_segments`, `microphone_stream_words`, or `declared_single_speaker_words` (Section 16.2.8).
 
 ### 11.5 Speaker segments
 
@@ -1527,6 +1591,8 @@ A scene is a higher-level grouping of shots. It is still an observation layer, n
 }
 ```
 
+`visual_embedding_ref` and `text_embedding_ref` resolve to the `scene_visual` and `scene_transcript_window` index rows for this scene. Section 16.2.6 defines when each is required. Both are absent when the coverage record lists the `scene_text` and `scene_visual` categories as `omitted_by_request`.
+
 ## 13. Entity section
 
 ### 13.1 Entity definition
@@ -1575,6 +1641,8 @@ unknown_region
 ```
 
 These are structural types, not labels. `face_region` means face-shaped detector output, not identity.
+
+Every retained entity with eligible spatial evidence has one primary crop embedding, referenced by `primary_embedding_ref`. Section 16.2.7 defines the candidate evidence, the selection order, and the crop. `primary_embedding_ref` is absent when the coverage record lists the `entity_primary_crop` category as `omitted_by_request`.
 
 A video with no persistent visual entity may have zero entity records. Builders MUST NOT synthesize a fake background entity solely to satisfy non-empty output expectations. Empty visual entity output is valid when it is the honest observation result, and Section 13.4 defines the exact constraints.
 
@@ -1884,7 +1952,7 @@ Relationships are observations computed from time, masks, depth, transcript, spe
 
 ### 16.1 Embedding sets
 
-`embeddings/embedding_sets.json` describes all embedding spaces.
+`embeddings/embedding_sets.json` describes all embedding spaces. `embedding-set.schema.json` defines each set.
 
 ```json
 {
@@ -1893,25 +1961,56 @@ Relationships are observations computed from time, masks, depth, transcript, spe
       "id": "embedset_text_nomic_v15",
       "modality": "text",
       "model_id": "model_nomic_embed_text_v1_5",
-      "model_blake3": "...",
+      "model_bundle_id": "model_nomic_embed_text_v1_5@ac6fcd7-fp32+blake3_52382b910102",
+      "model_blake3": "52382b91...",
+      "model_file_blake3": "34f5f98a...",
+      "preprocessing_id": "nomic_text_v1_5_search_v1",
       "dimension": 768,
       "dtype": "float32",
       "normalized": true,
+      "normalization": "l2",
       "source_slug": "nomic-ai/nomic-embed-text-v1.5"
     },
     {
       "id": "embedset_vision_nomic_v15",
       "modality": "vision",
       "model_id": "model_nomic_embed_vision_v1_5",
-      "model_blake3": "...",
+      "model_bundle_id": "model_nomic_embed_vision_v1_5@e3a725b-fp32+blake3_64e002913ea3",
+      "model_blake3": "64e00291...",
+      "model_file_blake3": "25225ec8...",
+      "preprocessing_id": "nomic_vision_v1_5_frame_stretch_v1",
       "dimension": 768,
       "dtype": "float32",
       "normalized": true,
+      "normalization": "l2",
       "source_slug": "nomic-ai/nomic-embed-vision-v1.5"
+    },
+    {
+      "id": "embedset_voice_eres2net_base_v1",
+      "modality": "voice",
+      "model_id": "model_sherpa_onnx_diarization",
+      "model_bundle_id": "model_sherpa_onnx_diarization@9403a69-asset-198893098+blake3_6f318eafdbe9",
+      "model_blake3": "6f318eaf...",
+      "model_file_blake3": "ca14b5dc...",
+      "preprocessing_id": "sherpa_eres2net_pcm16k_v1",
+      "dimension": 512,
+      "dtype": "float32",
+      "normalized": true,
+      "normalization": "l2"
     }
   ]
 }
 ```
+
+Set rules:
+
+1. `modality` is `text`, `vision`, or `voice`.
+2. `model_blake3` is the bundle digest. `model_file_blake3` is the digest of the bundle file that the contract runs: the `model` role for the text and vision models and the `embedding` role for the diarization bundle.
+3. `preprocessing_id` names the model contract the vectors were produced with (Section 5.10). It MUST name a contract of the referenced model in the reference model set used for the build, and `dimension`, `dtype`, and `normalization` MUST equal that contract's output.
+4. A set's identity is its model artifact and its `preprocessing_id`. Two sets with different model artifacts or different `preprocessing_id` values MUST have different `id` values. Vectors from different set identities MUST NOT be compared as one space. The set `id` is a package-local name; compatibility across packages comes from the recorded model and contract fields, not from the name.
+5. Entity primary crops use a different vision contract from shot keyframes, so they use their own set, for example `embedset_vision_crop_nomic_v15` with `preprocessing_id: nomic_vision_v1_5_crop_fit_v1`.
+6. A set is published only when at least one vector uses it.
+7. A set without `preprocessing_id` is a legacy unversioned set. Readers MUST NOT compare it with a versioned set.
 
 ### 16.2 Embedding index
 
@@ -1923,12 +2022,20 @@ Relationships are observations computed from time, masks, depth, transcript, spe
   "embedding_set_id": "embedset_text_nomic_v15",
   "input_ref": "scene_000044",
   "input_kind": "scene_transcript_window",
+  "model_id": "model_nomic_embed_text_v1_5",
+  "model_bundle_id": "model_nomic_embed_text_v1_5@ac6fcd7-fp32+blake3_52382b910102",
+  "model_blake3": "52382b91...",
+  "dim": 768,
+  "normalization": "l2",
   "start_us": 322100000,
   "end_us": 381500000,
   "block_file": "embeddings/embeddings.blocks.svpez",
   "block_offset": 1048576,
-  "block_length": 98432,
-  "vector_index": 42,
+  "block_length": 3218,
+  "payload_offset": 1048736,
+  "uncompressed_size": 3072,
+  "compressed_size": 3058,
+  "vector_index": 0,
   "dimension": 768,
   "dtype": "float32",
   "payload_blake3": "b8a1...",
@@ -1938,23 +2045,231 @@ Relationships are observations computed from time, masks, depth, transcript, spe
 
 Embedding blocks use the SVP binary block header with `block_type = 0x03`, `extent_0 = vector count`, `extent_1 = vector dimension`, `extent_2 = 1`, and `dtype = 4`.
 
+#### 16.2.1 Index row fields
+
+`embedding-index-record.schema.json` defines each row. Rules:
+
+1. Every row MUST carry the Section 5.10 model fields `model_id`, `model_bundle_id`, `model_blake3`, `dim`, and `normalization`, plus `input_ref`. They MUST equal the referenced set's `model_id`, `model_bundle_id`, `model_blake3`, `dimension`, and `normalization`, and the matching model record in `provenance/model_hashes.jsonl`. `dim` and `dimension` MUST be equal.
+2. `vector_index` is the zero-based slot of the row's vector within the block at `block_offset`. It MUST be less than that block's `extent_0`. A reference builder writes one vector per embedding block, so every row it writes carries `vector_index: 0`.
+3. `block_offset` is the offset of the block header, `block_length` includes the header and compressed payload, and `payload_offset`, `uncompressed_size`, and `compressed_size` locate and size the payload, as in Section 17.3.
+4. `payload_blake3` is the BLAKE3 of the compressed payload bytes and equals the header field `payload_blake3`. `block_blake3` is the BLAKE3 of the referenced block header computed as `header_blake3` (Section 14.5) and equals that header field. The two digests are distinct and MUST NOT be substituted for each other. Every embedding digest field (`model_blake3`, `model_file_blake3`, `payload_blake3`, and `block_blake3`) in sets, rows, and `binary_blocks` is written as 64 lowercase hexadecimal characters without a prefix, and is compared with a prefixed registry or provenance digest by its hexadecimal value.
+5. Interval input kinds carry the half-open `start_us` and `end_us` defined for their kind in Section 16.2.2. Point input kinds carry `sample_time_us` and `source_frame_ref` instead. The block header's `start_us` and `end_us` equal the row's interval for interval kinds and are `-1` for point kinds, because a block header cannot carry a point time.
+6. Rows are written in canonical order: by category in the order of Section 16.2.3, then by the stable source order or ID defined for the category. Record IDs, slots, and ordering MUST NOT depend on worker count, task completion order, or package offsets.
+
+**Historical global ordinals.** Packages written before this rule may carry a stream-global ordinal in `vector_index`. A row whose `vector_index` is not less than the referenced block's `extent_0` is such a historical ordinal. A validator reports it with `ERR_EMBEDDING_RECORD_INVALID`, names the condition as a historical global ordinal in the finding, and may resolve the vector by `block_offset` alone only to continue diagnosis, so the metadata difference does not hide other findings such as missing coverage.
+
+#### 16.2.2 Input kinds
+
+| `input_kind` | `input_ref` | Set modality and contract | Coverage category | Owning reference | Time fields |
+| --- | --- | --- | --- | --- | --- |
+| `transcript_chunk` | `chunk_` record ID | text, `nomic_text_v1_5_search_v1` | `transcript_chunk` | chunk `embedding_ref` | chunk `start_us`, `end_us` |
+| `text_observation` | `text_region_` ID of the observation | text, `nomic_text_v1_5_search_v1` | `visible_text` | none | region `start_us`, `end_us` |
+| `shot_keyframe` | `shot_` ID | vision, `nomic_vision_v1_5_frame_stretch_v1` | `shot_keyframe` | none | `sample_time_us` and `source_frame_ref` of the shot's `start_frame_id` |
+| `scene_transcript_window` | `scene_` ID | text, `nomic_text_v1_5_search_v1` | `scene_text` | scene `text_embedding_ref` | scene `start_us`, `end_us` |
+| `scene_visual` | `scene_` ID | vision, `nomic_vision_v1_5_frame_stretch_v1` | `scene_visual` | scene `visual_embedding_ref` | scene `start_us`, `end_us` |
+| `entity_primary_crop` | `entity_` ID | vision, `nomic_vision_v1_5_crop_fit_v1` | `entity_primary_crop` | entity `primary_embedding_ref` | `sample_time_us` and `source_frame_ref` of the selected crop |
+| `speaker_voice` | `speaker_` ID | voice, `sherpa_eres2net_pcm16k_v1` | `speaker_voice` | speaker `embedding_ref` | envelope of the selected sample ranges |
+| `speaker_voice_observation` | `voiceobs_` record ID | voice, `sherpa_eres2net_pcm16k_v1` | `speaker_voice` | observation `embedding_ref` | envelope of the sampled ranges |
+
+`transcript_chunk`, `text_observation`, `scene_transcript_window`, `scene_visual`, `speaker_voice`, and `speaker_voice_observation` are interval kinds. `shot_keyframe` and `entity_primary_crop` are point kinds.
+
+`(input_kind, input_ref, embedding_set_id)` identifies exactly one row. It is the key that maps a search row to its embedding record and the equivalence pairing key (Section 5.16.2). A visible-text row keeps the existing reference: its `input_ref` is the observation's `text_region_id`, and its record ID is `embed_` followed by the observation's `text_observation_id`.
+
+Embedding record IDs are deterministic. For a source ID with prefix `p_` and suffix `s`, the reference record IDs are:
+
+```text
+transcript_chunk           embed_<chunk ID>            embed_chunk_000001_000256
+text_observation           embed_<text observation ID>
+shot_keyframe              embed_keyframe_<shot ID>    embed_keyframe_shot_000301
+scene_transcript_window    embed_scene_text_<s>        embed_scene_text_000044
+scene_visual               embed_scene_vis_<s>         embed_scene_vis_000044
+entity_primary_crop        embed_entity_<s>            embed_entity_000084
+speaker_voice              embed_voice_<speaker ID>    embed_voice_speaker_0001
+speaker_voice_observation  embed_voice_<obs ID>        embed_voice_voiceobs_w000003_0002
+```
+
+#### 16.2.3 Required embedding coverage
+
 Required embedding coverage:
 
 ```text
-Every transcript chunk
-Every scene
-Every shot keyframe
-Every entity primary crop
-Every speaker voice embedding
-Every relationship text projection
+One text embedding per transcript chunk                          transcript_chunk
+One text embedding per visible-text observation with text        visible_text
+One vision embedding per shot keyframe                           shot_keyframe
+One text embedding per scene whose transcript window has words   scene_text
+One vision embedding per scene                                   scene_visual
+One vision embedding per entity primary crop                     entity_primary_crop
+One file-level voice embedding per anonymous speaker that meets
+  the voice selection policy's minimum selected speech
+  requirement, and one voice embedding per diarization voice
+  observation that meets the same minimum                        speaker_voice
 ```
 
-Transcript chunking rule:
+A visible-text observation has text when its `normalized_text`, or its `raw_text` when `normalized_text` is empty, is nonempty. Relationships are not an embedding category. They stay searchable as structured records through the relationship table and the graph, and they have no input kind, no vectors, no switch, and no coverage entry.
 
-1. Chunks target 256 words.
-2. Chunks overlap by 32 words.
-3. Chunk boundaries MUST align to word IDs.
-4. Chunk records MUST be written to the search index.
+Coverage rules:
+
+1. An empty source set requires zero vectors of its kind. A completed transcript with no words, a package with no retained entities, or a package with no speakers is covered with zero rows.
+2. A processing failure never establishes absence. A blocked transcript, a missing model or runtime, a failed decode, or a failed inference on a required input is a build failure, not an empty category.
+3. Empty embedding files are permitted only when the index is empty and every applicable coverage requirement permits zero vectors.
+4. Each required vector MUST be finite, normalized float32, resolve to a valid embedding block, and have exactly one row for its `(input_kind, input_ref, embedding_set_id)`.
+5. Every owning reference that is present MUST resolve to the row of the expected kind, owner, modality, and interval, and every row MUST resolve its `input_ref` to an existing record of the layer its kind names.
+
+#### 16.2.4 Recorded omission and the coverage record
+
+A builder MAY skip a required embedding category only at explicit request, and only when the package records that the category was skipped by request. The record is `provenance/embedding_coverage.json`, defined by `embedding-coverage.schema.json`:
+
+```json
+{
+  "schema_version": "svp-embedding-coverage-1",
+  "categories": {
+    "transcript_chunk": {"state": "enabled"},
+    "visible_text": {"state": "enabled"},
+    "shot_keyframe": {"state": "enabled"},
+    "scene_text": {"state": "omitted_by_request", "switch": "--scene-embeddings"},
+    "scene_visual": {"state": "omitted_by_request", "switch": "--scene-embeddings"},
+    "entity_primary_crop": {"state": "enabled"},
+    "speaker_voice": {"state": "enabled"}
+  }
+}
+```
+
+Each category entry is `{"state": "enabled"}` or `{"state": "omitted_by_request", "switch": "<switch>"}`. The switch names the build request that selected the omission:
+
+| Switch | Categories |
+| --- | --- |
+| `--transcript-chunk-embeddings` | `transcript_chunk` |
+| `--scene-embeddings` | `scene_text` and `scene_visual`, which always share one state |
+| `--entity-crop-embeddings` | `entity_primary_crop` |
+| `--voice-embeddings` | `speaker_voice`, including voice observation rows |
+
+`visible_text` and `shot_keyframe` have no switch and are always `enabled`.
+
+Rules:
+
+1. The record states the request. It never states a failure. A category that fails is a build failure and produces no package.
+2. Model, runtime, audio, decode, and execution failures MUST NOT select `omitted_by_request` implicitly.
+3. An `omitted_by_request` category has no expected vectors and no owning references. Its sets, rows, owning references, and category-specific records MUST be absent: no `transcript/chunks.jsonl` for `transcript_chunk`, no scene embedding references for the scene categories, no `primary_embedding_ref` for `entity_primary_crop`, and no voice set, voice rows, or `transcript/speaker_voice_observations.jsonl` for `speaker_voice`. Vectors or references present for a category recorded as omitted are a contradiction reported as `ERR_EMBEDDING_RECORD_INVALID`.
+4. A validator reports one `INFO_EMBEDDING_OMITTED_BY_REQUEST` finding per omitted category. A recorded, requested omission is not a conformance failure.
+5. A category that is missing without a record remains `ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING`, whatever the cause.
+6. A category absent from the record is never an omission by request. A conforming package records every category. During staged delivery of the reference builder, a release that has not yet implemented a category's producer leaves that category out of the record, and the matching reference validator release does not enforce it. Once every category's producer is present, a category absent from the record is missing coverage.
+
+#### 16.2.5 Transcript chunks
+
+`transcript/chunks.jsonl` records the semantic transcript windows that are embedded and searched. `transcript-chunk-record.schema.json` defines each record:
+
+```json
+{
+  "id": "chunk_000001_000256",
+  "first_word_id": "word_000001",
+  "last_word_id": "word_000256",
+  "word_count": 256,
+  "start_us": 84120000,
+  "end_us": 171940000,
+  "start_sec": "84.120",
+  "end_sec": "171.940",
+  "chunk_policy_id": "transcript_word_window_v1",
+  "embedding_ref": "embed_chunk_000001_000256"
+}
+```
+
+The chunk policy `transcript_word_window_v1` is:
+
+1. **Input.** The finalized `transcript/words.jsonl` in its canonical order, including source record order for tied starts. Word IDs MUST be unique and timestamps valid. The policy reads only `transcript.json` `asr_status` and the word stream. It never reads `language`, ASR execution chunks, sentence breaks, speaker turns, time gaps, or worker partitions.
+2. **Units.** Each word record without `attached_to_word_id` is one lexical unit, including fillers and words that contain punctuation. A record with `attached_to_word_id` belongs to its owning unit, follows it into every window that contains the owner, and consumes no slot. The owner MUST be an existing record without `attached_to_word_id`. A dangling attachment, an attachment to an attached record, or otherwise malformed input is a processing error.
+3. **Windows.** The target is 256 units and the overlap is 32 units, so the stride is 224 units. The target and overlap are the RC2 chunking values, and whole word units keep chunk boundaries on word IDs. For `N` units, the first window starts at unit 0. A window starting at unit `s` holds units `s` through `min(s + 256, N) − 1`. If `s + 256 < N`, the next window starts at `s + 224`. Otherwise no further window is emitted. A short final window is therefore emitted only when it adds coverage, and every unit is covered.
+4. **Bounds and time.** `first_word_id` and `last_word_id` are the window's first and last units, inclusive. `word_count` is the window's unit count. `start_us` is the minimum `start_us` and `end_us` is the maximum `end_us` over every record in the window, attached records included, so an overlapping word can extend the range. `start_sec` and `end_sec` are derived from them as Section 7 requires.
+5. **ID.** The chunk ID is `chunk_<F>_<L>`, where `<F>` and `<L>` are the parts of `first_word_id` and `last_word_id` after the `word_` prefix. A word ID used as a chunk boundary MUST have a suffix of lowercase ASCII letters and digits only, so the ID is unambiguous. A validator recomputes the ID from the boundary fields.
+6. **Rendering.** The embedded text is built from observed `text` values. Units are joined in window order with one U+0020 space. Each attached record's `text` is appended directly after its owner's text, in canonical stream order, with no separator. The rendered UTF-8 string then receives the `search_document: ` prefix and the model normalization of the text contract (Section 5.10). The word stream and this rendering recover the exact embedded text and its word-level evidence.
+7. **Empty and blocked transcripts.** A completed transcript (`asr_status: ran`) with zero word records produces zero chunks and an empty `transcript/chunks.jsonl`. This includes a completed transcript with speech evidence but zero recognized words. A transcript whose `asr_status` is not `ran` is a processing failure governed by transcript validation and provenance, even when its word stream is empty, and never establishes the absence of chunks.
+8. **Records.** Chunks are written in window order. Each chunk record carries `embedding_ref` to its `transcript_chunk` row. Chunk records exist only to be embedded: when `transcript_chunk` is `omitted_by_request`, no chunk records or chunk index rows are written.
+9. **Index.** Each chunk gets an `objects` row and a `temporal_spans` row keyed by chunk ID, and its vector gets a `vector_index` row (Section 17.2). Exact phrase search stays anchored to word records.
+
+#### 16.2.6 Scene inputs
+
+Scene embeddings are computed after timeline grouping, transcript completion, and shot keyframe inference. Scene embeddings never feed back into the definition of their source scene.
+
+1. **`scene_transcript_window`.** The window holds each unattached word record whose `start_us` lies in the half-open scene interval, plus the records attached to those words. A word that straddles a boundary belongs to the scene where it starts. The window is rendered with the transcript chunk rendering (Section 16.2.5 item 6) in canonical word order and embedded with the text contract, including its overflow rule. The row's interval is the whole scene interval, and the scene's `text_embedding_ref` points to it. A scene whose window contains word records with observed text MUST have a scene text embedding. A completed transcript window with no words carries no `text_embedding_ref`, and provenance records that the window was empty. A transcript whose `asr_status` is not `ran` cannot establish that absence. Inference failure on a nonempty window is a coverage failure.
+2. **`scene_visual`.** The vector combines the `shot_keyframe` vector of every member shot in `shot_ids`, ordered by keyframe time with the shot ID as tie-breaker. The combination is an equal-weight sum of the unit vectors accumulated in double precision in that order, then L2-normalized. A one-shot scene uses its shot vector directly. The row's interval is the scene interval, and the scene's `visual_embedding_ref` points to it. Missing shot membership, a missing member keyframe vector, and a non-finite or zero aggregate are coverage failures. Coverage is over shots, one designated frame each, so it has no fixed temporal gap guarantee: a long shot may contain visual events outside its keyframe.
+
+#### 16.2.7 Entity primary crops
+
+Every retained entity with eligible spatial evidence has one primary crop embedding:
+
+1. **Candidates.** A candidate comes from one of three evidence sources, all read after tracker retention, the OCR-derived entity fallback, and any face entity merge:
+   - a tracked entity's finalized regions on its tracks (`source_evidence_kind: spatial_region`), using the region's `frame_id` and `box_px`;
+   - a text-derived entity's explicitly referenced text regions (`source_evidence_kind: text_region`), each on the frame with the earliest canonical PTS among its observation's `source_frame_ids`, using the region's `bbox_px`;
+   - a declared face entity's face detection rows (`source_evidence_kind: face_detection`), each with integer half-open bounds in the canonical analysis raster.
+2. **Eligibility.** A candidate MUST resolve to an actual canonical analysis frame and a valid, positive-area, integer pixel box inside that frame's canonical raster.
+3. **Selection.** The winner is the candidate with the largest in-raster integer pixel area, then the earliest frame presentation time, then the smallest evidence ID in byte order. The same rule applies to every source. No detector threshold or quality score takes part.
+4. **Crop.** The crop is the canonical sRGB pixels inside the recorded half-open bounds `[x0, x1) × [y0, y1)` on the selected frame, with no added context pixels. The pixels MUST come from the same decode transform that produced the evidence. The crop is embedded with `nomic_vision_v1_5_crop_fit_v1`, whose aspect-preserving resize and single declared fill color are recorded with the set.
+5. **Row.** The entity's `primary_embedding_ref` points to an `entity_primary_crop` row keyed to the entity ID. The row carries `source_evidence_kind`, `source_evidence_ref`, `source_frame_ref`, `crop_box_px` as `[x0, y0, x1, y1]`, `sample_time_us`, and `sampling_policy_id`. `sample_time_us` is the frame's requested sampling time under the recorded sampling policy version. It is not presented as a source presentation timestamp.
+6. **Coverage.** A retained entity whose evidence cannot yield a crop fails coverage. A package with no retained entity records requires zero entity embeddings.
+
+The area rule favors usable pixel detail and can favor a large occluded box. A different quality policy requires a new policy version with its own evidence contract.
+
+#### 16.2.8 Speaker voice embeddings
+
+Voice sets use modality `voice` and the voice contract (Section 5.10). Voice vectors use the existing embedding block type, one vector per block, and are finite, normalized float32.
+
+**Speaker rows.** Each `speaker_voice` row references the speaker ID as `input_ref`, and the speaker's `embedding_ref` references that same row (Section 11.4). The row interval is the enclosing half-open media-time envelope of the selected samples. Gaps inside the envelope are allowed.
+
+**Selection policy `bounded_final_speaker_pcm_v1`.** The policy selects samples from final package speaker evidence. It is model-independent, so a validator can replay it from packaged records without audio:
+
+1. Evidence is the speaker's final segments after all reconciliation (`evidence_kind: diarization_segments`), the speaker's retained word intervals on its primary analysis stream in microphone mode (`microphone_stream_words`), or observed word spans for a user-declared single speaker (`declared_single_speaker_words`). A synthetic fallback or generated full-duration segment supplies no evidence. Overlap with another speaker on the selected waveform is derived from the interval topology and subtracted.
+2. Microsecond bounds become integer half-open sample ranges after the source's media-time origin is applied, with starts rounded up and ends rounded down. Ranges are clamped to the analyzed sample extent, and empty ranges are discarded. Overlapping and adjacent same-speaker ranges are unioned before overlaps are subtracted. Ranges are partitioned on the diarization accepted-window grid anchored at analysis sample zero, and fragments shorter than `min_span_samples` are dropped. The remaining unique samples are `eligible_sample_count`.
+3. Populated windows are ordered by sample start. Within a window, spans are ordered by descending sample count, then ascending start and end. Selection makes repeated passes over the ordered windows. In each pass it takes at most `max_samples_per_window_visit` from the start of that window's highest-ranked remaining span, consuming each sample at most once and keeping any remaining suffix in canonical span order for a later pass. A take shorter than `min_span_samples` is skipped. Selection stops when `max_file_samples` is reached or a pass takes no samples. Selected ranges are sorted in source order before concatenation, and the actual ranges and their total are recorded.
+4. If the selected total reaches `min_selected_speech_samples`, the extractor runs once over the concatenated samples, the output is checked for dimension and finiteness, L2-normalized in fixed dimension order, and written through the common embedding writer. Otherwise the speaker is `insufficient_speech`.
+
+Policy version 1 values, in samples at 16 kHz:
+
+| Parameter | Value | Reason |
+| --- | --- | --- |
+| `min_span_samples` | 1,600 (100 ms) | Keeps the extractor's existing fragment floor. |
+| `min_selected_speech_samples` | 1,600 (100 ms) | Matches where the diarization pipeline already computes a voice vector. The pinned extractor returns one identical non-content vector for any input below 1,360 samples (Section 5.10), so this minimum MUST never drop below 1,360. |
+| `max_file_samples` | 160,000 (10 s) | The existing inference budget per speaker. |
+| `max_samples_per_window_visit` | 80,000 (5 s) | Half the file budget, so a speaker present in two or more accepted windows is never represented by one window alone. This is a structural choice, not a measured one. |
+
+The bounds MUST satisfy `min_span_samples ≤ max_samples_per_window_visit ≤ max_file_samples` and `min_selected_speech_samples ≤ max_file_samples`. Retuned values ship as a new policy version.
+
+**Voice observation records.** `transcript/speaker_voice_observations.jsonl`, defined by `speaker-voice-observation.schema.json`, holds one record per diarization voice observation that produced the final assignment: the window-local observation on the windowed path, or the chunk observation when the spectral fallback replaced them. It preserves voices that reconciliation merged into another speaker by policy.
+
+```json
+{
+  "id": "voiceobs_w000003_0002",
+  "source_unit": "diarization_window_observation",
+  "window_index": 3,
+  "observation_ordinal": 2,
+  "speaker_ids": ["speaker_0001"],
+  "status": "embedded",
+  "source_audio_ref": "media/audio/analysis_mono_16k.wav",
+  "sampled_sample_ranges": [[14423040, 14503040]],
+  "sampled_sample_count": 80000,
+  "start_us": 901440000,
+  "end_us": 906440000,
+  "selection_policy_id": "bounded_final_speaker_pcm_v1",
+  "embedding_ref": "embed_voice_voiceobs_w000003_0002",
+  "processor_id": "proc_voice_embedding_0001"
+}
+```
+
+Rules:
+
+1. The ID is `voiceobs_w<window index>_<observation ordinal>` on the windowed path and `voiceobs_c<chunk ordinal>` on the fallback path. The window index and chunk ordinal are zero-padded to at least six digits, and the observation ordinal to at least four.
+2. `speaker_ids` lists every final speaker the observation's segments resolve to, in ID order. Each MUST exist in `transcript/speakers.jsonl`.
+3. `sampled_sample_ranges` are the exact integer half-open sample ranges the extractor was fed, in source order, and only those. `start_us` and `end_us` are their enclosing envelope.
+4. `status` is `embedded` or `below_minimum`. An `embedded` record carries `embedding_ref` to a `speaker_voice_observation` row whose `input_ref` is the record ID. A `below_minimum` record carries no `embedding_ref`. Observation vectors use the same set, validity checks, and `min_selected_speech_samples` as speaker rows. An extractor failure on sufficient input is a build failure and never appears as a record status.
+5. Records are written in ID order. Observation records exist only for ordinary diarization. In microphone and user-declared single-speaker modes, observation coverage is `not_applicable`, recorded in voice provenance, and the file has zero records.
+
+**Provenance.** A dedicated voice processor record in `provenance/processors.jsonl` is written whenever voice embedding runs. It MUST identify the selection policy ID and its effective bounds and selection order, the PCM and timeline mapping (sample rate, analyzed sample extent, and media-time origin per source), the model, bundle, and embedding artifact with both digests, the runtime and execution provider, input and output references, and covered, embedded, insufficient, and below-minimum counts for speaker and observation rows, with observation coverage `not_applicable` where it applies. A validator checks the selection against packaged evidence without running the model. Independent verification of the waveform or of speaker attribution requires the audio.
+
+**Recorded omission.** When `speaker_voice` is `omitted_by_request`, every speaker carries `voice_embedding.status: omitted_by_request` without a reference, and the package contains no voice set, voice vectors, voice processor record, or voice observation records.
+
+**Diarization fallback.** When `transcript.json` `diarization.status` is `fallback_one_speaker`, the fallback speaker carries `voice_embedding.status: diarization_fallback` without a reference. That status adds no Core-failing finding. `WARN_DIARIZATION_FALLBACK` remains the governing finding.
+
+#### 16.2.9 Legacy packages
+
+Existing RC2 packages are validated as found. A package without `provenance/embedding_coverage.json` has no recorded omission, so every category is expected and each gap fails strict Core validation with `ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING`. A speaker row without `voice_embedding` in such a package is missing voice coverage. A validator recognizes legacy row layouts, such as rows without the Section 5.10 model fields or with historical global ordinals, so metadata differences do not hide missing categories. Validators never write back or synthesize vectors. Obtaining strict coverage requires a rebuild from the source evidence.
 
 ## 16A. OCR and visible-text observations
 
@@ -2266,13 +2581,25 @@ The reference processor uses sqlite-vec:
 ```sql
 CREATE VIRTUAL TABLE vector_index USING vec0(
   embedding float[768],
-  object_id TEXT auxiliary,
-  object_type TEXT auxiliary,
-  embedding_set_id TEXT auxiliary,
-  start_us INTEGER auxiliary,
-  end_us INTEGER auxiliary
+  +object_id TEXT,
+  +object_type TEXT,
+  +embedding_set_id TEXT,
+  +start_us INTEGER,
+  +end_us INTEGER
 );
 ```
+
+The reference implementation statically links sqlite-vec v0.1.9, pinned through the `cmake/vcpkg-ports/sqlite-vec/` overlay port, and registers the module in code on every connection that creates or reads the index. Loadable extensions stay disabled. A leading `+` declares an auxiliary column. sqlite-vec treats a column declared without it as a filterable metadata column instead, so earlier drafts that wrote `object_id TEXT auxiliary` described a different table.
+
+The `vec0` module stores vectors in internal tables that are excluded from the canonical logical row stream (Section 17.5). The `vector_index` virtual table's own rows, including its `rowid` column, are included, so a builder inserts rows in a deterministic order: one row per `embeddings/embeddings.index.jsonl` record whose set has the table's declared dimension, in that file's canonical record order, with `rowid` assigned explicitly as the 1-based position of the row in that sequence.
+
+Rows:
+
+1. `object_id` is the row's `input_ref`, `object_type` its `input_kind`, and `embedding_set_id` its set. That triple identifies exactly one embedding record (Section 16.2.2). `start_us` and `end_us` are the record's interval, or its `sample_time_us` for both columns for point kinds.
+2. `embedding` holds the record's normalized float32 vector as decoded from its verified block, as a little-endian float32 BLOB.
+3. The table holds only vectors of its declared dimension. Embedding sets of another dimension, such as the 512-dimension voice set, MUST NOT be padded or truncated into it, and no second vector table is added. Their records keep their `objects`, `temporal_spans`, and `binary_blocks` rows, and readers resolve their vectors from the block stream through `binary_blocks`.
+4. `objects` and `temporal_spans` hold one row per transcript chunk, keyed by chunk ID with `object_type` `transcript_chunk` and `json_path` `transcript/chunks.jsonl`, and one row per embedding record of every category, keyed by embedding record ID with `object_type` `embedding` and `json_path` `embeddings/embeddings.index.jsonl`, so vectors of any dimension can be located. Times follow item 1. Rows for other layers are outside this rule.
+5. A failed write of a required vector row is a build failure.
 
 ### 17.3 Required binary block lookup table
 
@@ -2307,6 +2634,8 @@ ON binary_blocks(block_file, block_offset);
 
 `binary_blocks.block_offset` points to the first byte of an `SVPBlockHeaderV1` header. `binary_blocks.block_length` includes the header and compressed payload.
 
+`binary_blocks.block_blake3` is the header digest: it equals `header_blake3` of the referenced block, as `block_blake3` does in embedding index rows (Section 16.2.1). `payload_blake3` is the compressed payload digest. The index holds one `binary_blocks` row per embedding block, with `block_type` `embedding`, `block_id` equal to the owning embedding record's ID (each embedding block holds one vector), and locator, extent, dtype, time, and digest values read from the same verified header and index row.
+
 ### 17.4 Hybrid query expectation
 
 Readers SHOULD support hybrid retrieval:
@@ -2340,16 +2669,17 @@ There are two related but distinct checks:
 
 The validator MUST generate the canonical logical row stream for single-package integrity as follows:
 
-1. Open the database in read-only mode with extension loading disabled.
+1. Open the database in read-only mode with extension loading disabled. A validator that reads a package with a `vec0` table registers the sqlite-vec module statically on that connection before enumeration.
 2. Enumerate all user-defined tables and virtual tables in schema-name order.
 3. Exclude SQLite internal tables whose names begin with `sqlite_`, except where the SVP schema explicitly requires their logical contents.
-4. Emit each table name.
-5. Emit the normalized schema fingerprint for each table.
-6. Emit column names in ordinal schema order.
-7. Emit rows ordered by declared primary key.
-8. If a table has no declared primary key, emit rows ordered by all columns in ordinal schema order using canonical scalar ordering.
-9. Serialize values using SVP canonical JSON scalar rules.
-10. Hash the resulting UTF-8 logical row stream with BLAKE3.
+4. Exclude virtual-table shadow tables. A shadow table is a table that SQLite reports with type `shadow` in `PRAGMA table_list` while its module is registered. For each `vec0` virtual table `V` with `n` vector columns in its declaration, also exclude exactly the tables named `V_vector_chunks00` through `V_vector_chunksNN`, where `NN` is `n − 1` written as two decimal digits. SQLite cannot report those as shadow tables because their suffix contains an underscore. Every other table is enumerated, including any other table whose name begins with `V_`.
+5. Emit each table name.
+6. Emit the normalized schema fingerprint for each table.
+7. Emit column names in ordinal schema order.
+8. Emit rows ordered by declared primary key.
+9. If a table has no declared primary key, emit rows ordered by all columns in ordinal schema order using canonical scalar ordering.
+10. Serialize values using SVP canonical JSON scalar rules.
+11. Hash the resulting UTF-8 logical row stream with BLAKE3.
 
 The raw bytes of `index/index.sqlite` MAY differ across equivalent builds. For single-package integrity, the canonical logical row-stream BLAKE3 MUST match the package's own `index/index_manifest.json` field `logical_rows_blake3`.
 
@@ -2408,7 +2738,9 @@ BLAKE3 hashes themselves are never tolerance-compared. When these columns refere
 
 When these hash columns reference exact-governed bytes, such as original media, lossless audio, canonical JSON, canonical JSONL, schema fingerprints, or non-derived package artifacts, exact hash match remains required.
 
-All columns not explicitly assigned to numerical or source-payload-hash handling are exact-match columns.
+**Derived locators of tolerance-governed embedding blocks.** For `binary_blocks` rows of embedding blocks, `block_offset`, `block_length`, `payload_offset`, and `compressed_size` are derived from the compressed vectors, like the hash columns above, and are excluded from exact comparison. Those rows pair across packages by the `(input_kind, input_ref, embedding_set_id)` of their owning embedding record, not by `block_id` position or offset, and `vector_index` rows pair by `(object_type, object_id, embedding_set_id)`. The paired decoded vectors then use the Section 5.16.2 cosine rule. Every other column of those rows stays exact, and the locator columns of depth and mask blocks stay exact.
+
+All columns not explicitly assigned to numerical, source-payload-hash, or derived-locator handling are exact-match columns.
 
 ### 17.6 Index manifest
 
@@ -2456,7 +2788,7 @@ created_from
 
 `logical_row_stream_version` MUST identify the canonical logical row-stream procedure. For SVP v1.0 it MUST be `svp-logical-row-stream-v1`.
 
-`logical_rows_blake3` MUST be the BLAKE3 of the canonical logical row stream generated by Section 17.5 steps 1 through 10 from the package's actual `index/index.sqlite` contents. This value is used for single-package logical integrity.
+`logical_rows_blake3` MUST be the BLAKE3 of the canonical logical row stream generated by Section 17.5 steps 1 through 11 from the package's actual `index/index.sqlite` contents. This value is used for single-package logical integrity.
 
 `table_count` and `row_count` record the number of user-defined logical tables and rows included in the canonical logical row stream. They are validator sanity checks and MUST match the stream used to compute `logical_rows_blake3`.
 
@@ -3456,6 +3788,31 @@ A strict validator MUST validate spectrum records with these checks:
 
 A package without `provenance/capture.json` is valid; its absence means the source carried no capture metadata the builder reads.
 
+### 23.6 Embedding validation rules
+
+A strict validator MUST check embedding records and coverage under Section 16:
+
+1. `embeddings/embedding_sets.json` validates against `embedding-set.schema.json`, each index row against `embedding-index-record.schema.json`, `transcript/chunks.jsonl` records against `transcript-chunk-record.schema.json`, speaker rows against `speaker.schema.json`, voice observation records against `speaker-voice-observation.schema.json`, and `provenance/embedding_coverage.json` against `embedding-coverage.schema.json`.
+2. IDs are unique, each `(input_kind, input_ref, embedding_set_id)` has exactly one row, and set, row, and model provenance fields agree (Section 16.2.1).
+3. Every row resolves to an embedding block of the declared length, extent, dtype, digests, and slot, and its decoded vector is finite float32 of unit length within the shared normalization tolerance.
+4. Expected sources are derived from package records and the shared deterministic policies of Sections 16.2.5 through 16.2.8, independently of the embedding index and of the SQLite manifest. Each expected source has its row and vector, and no row exists without its source.
+5. Owning references and `input_ref` values resolve in both directions to the expected owner, kind, modality, and interval. Crop winners and bounds are reproducible from stored evidence, shot keyframes use the designated frame, scene rows match their shot membership or transcript window, and voice selections replay from packaged evidence.
+6. SQLite `objects`, `temporal_spans`, `vector_index`, and `binary_blocks` rows match the authoritative decoded records, even when the SQLite manifest was regenerated.
+7. The coverage record is honored as Section 16.2.4 defines, and legacy packages are diagnosed as Section 16.2.9 defines.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING` | An expected source has no row or vector, or a required category is missing without a recorded omission. Large homogeneous groups are reported per category with expected and missing counts. |
+| `ERR_EMBEDDING_UNRESOLVED_REFERENCE` | An owning reference or `input_ref` is broken, of the wrong kind, duplicated, orphaned, or claimed more than once. |
+| `ERR_EMBEDDING_RECORD_INVALID` | A set, row, or model field is inconsistent, a block mapping or vector is invalid, `vector_index` is a historical global ordinal, a chunk record or coverage record is invalid, or output is present for a category recorded as omitted. |
+| `ERR_EMBEDDING_INDEX_MISMATCH` | A SQLite object, span, vector, or block lookup row disagrees with the authoritative records, or a required row is missing. |
+| `INFO_EMBEDDING_OMITTED_BY_REQUEST` | A category is recorded as `omitted_by_request` and the package carries no output for it. Not a conformance failure. |
+| `ERR_SPEAKER_VOICE_EVIDENCE_INVALID` | A speaker's voice status, counts, or selected ranges contradict the declared policy or the replayed selection, a status is not supported for the speaker's diarization mode, or a speaker status of `omitted_by_request` disagrees with the coverage record. |
+
+Existing binary block, header, and hash findings keep their own codes. When a missing file or corrupt block makes downstream embedding checks impossible, the validator reports that primary defect and continues with the independent categories it can still inspect.
+
 ## 24. Security and privacy requirements
 
 SVP packages are untrusted input.
@@ -3651,8 +4008,10 @@ speech-region.schema.json
 transcript.schema.json
 word.schema.json
 word-speaker-candidate.schema.json
+transcript-chunk-record.schema.json
 speaker.schema.json
 speaker-segment.schema.json
+speaker-voice-observation.schema.json
 frame.schema.json
 shot.schema.json
 scene.schema.json
@@ -3664,6 +4023,7 @@ depth-index-record.schema.json
 relationship.schema.json
 embedding-set.schema.json
 embedding-index-record.schema.json
+embedding-coverage.schema.json
 processor-record.schema.json
 validation-report.schema.json
 index-manifest.schema.json
@@ -3895,12 +4255,30 @@ Remaining work before final v1.0:
 2. Build the golden fixture package corpus: static-card, silent-video, overlapping-speech, screen-recording, moving-object, empty-visual-tracks, mixed-language, undetermined-speech, no-linguistic-content, uniform-depth, vertical-video, square-video, ultrawide-video, non-square-pixel, fractional-timebase, signed-sidecar, signature-mismatch, model-bundle, and index-manifest fixtures.
 3. Implement `svp validate --strict` against the fixture corpus.
 4. Implement `svp validate --equivalent` against CPU, CoreML, DirectML, CUDA, and CPU-fallback fixture pairs where available.
-5. Verify that direct payload equivalence and SQLite logical equivalence agree for `binary_blocks` hash columns and `vector_index` embedding values.
+5. Verify that direct payload equivalence and SQLite logical equivalence agree for `binary_blocks` hash columns and `vector_index` embedding values. The 2026-12-14 input-paired comparison of embedding blocks (Sections 5.16.2 and 17.5) makes this check passable for re-compressed vectors.
 6. Finalize semantic versioning policy for index schema changes.
 7. Finalize signature algorithms and trust-store requirements beyond the RC1 minimum sidecar envelope.
 8. Decide whether the reference model registry uses static release assets, OCI artifacts, or both for `.svpmodel` distribution.
 
-No remaining open issue is allowed to weaken SVP Core for v1.0. If an issue requires weakening a required core section or field, it is deferred to a future major version.
+No remaining open issue is allowed to weaken SVP Core for v1.0. If an issue requires weakening a required core section or field, it is deferred to a future major version. Two approved exceptions are recorded here:
+
+1. **Recorded omission of a required embedding category.** A builder MAY skip a required Section 16.2.3 category only at explicit request, and only when `provenance/embedding_coverage.json` records it as `omitted_by_request` (Section 16.2.4). Such an omission is reported as `INFO_EMBEDDING_OMITTED_BY_REQUEST` and is not a conformance failure. A category missing without that record remains a failure whatever the cause. Model, runtime, decode, and execution failures never select an omission implicitly, and legacy packages carry no record, so their gaps stay failures.
+2. **Relationship text projections removed from required coverage.** "Every relationship text projection" is removed from Section 16.2's required embedding coverage. A projection would restate an observed relationship as generated text and add no observation. Relationships stay searchable as structured records through the relationship table and the graph, and get no embeddings, no input kind, no switch, and no coverage entry.
+
+The 2026-12-14 embedding coverage amendments are filed under these classes:
+
+| Amendment | Class |
+| --- | --- |
+| Section 5.10 record model fields aligned with the Section 16.2 row example, `dim` equal to `dimension` | contradiction fix |
+| `vector_index` as the block-local slot, `block_blake3` as the header digest, historical global ordinals | validator-blocking ambiguity fix |
+| Input-paired equivalence and derived locators for embedding blocks (Sections 5.16.2 and 17.5) | contradiction fix |
+| Transcript chunk records, scene inputs, entity primary crop rule, input kinds | implementation impossibility fix |
+| Speaker voice model, status, observation records, and provenance (Sections 5.10, 11.4, 16.2.8) | implementation impossibility fix |
+| Text, vision, and voice model contracts and `preprocessing_id` | implementation impossibility fix |
+| `visible_text` named as a coverage category for the existing `text_observation` vectors | validator-blocking ambiguity fix |
+| Section 17.2 auxiliary column syntax, sqlite-vec shadow-table exclusion, deterministic `rowid` order | implementation impossibility fix |
+| Section 17.2 vector table dimension scope | validator-blocking ambiguity fix |
+| Recorded omission and relationship text projection removal | approved exceptions above |
 
 ## 33. References
 
