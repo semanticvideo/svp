@@ -79,7 +79,6 @@ constexpr const char* kVisionEmbeddingSetId = "embedset_vision_nomic_v15";
 constexpr const char* kTextEmbeddingModality = "text";
 constexpr const char* kVisionEmbeddingModality = "vision";
 constexpr const char* kEmbeddingModelFileRole = "model";
-constexpr const char* kTextObservationInputKind = "text_observation";
 constexpr const char* kShotKeyframeInputKind = "shot_keyframe";
 
 std::string model_file_digest(const svp::models::ModelBundleManifest& manifest) {
@@ -349,7 +348,7 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
 
     lane.embeddings.push_back({.source_id = text_input.id,
                                .set_id = kTextEmbeddingSetId,
-                               .input_kind = kTextObservationInputKind,
+                               .input_kind = std::string(kTextObservationInputKind),
                                .input_ref = text_input.input_ref,
                                .source_order = input_index,
                                .start_us = text_input.region->start_us,
@@ -377,6 +376,7 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
                                     .model_bundle_id = manifest.model_bundle_id,
                                     .model_blake3 = manifest.bundle_blake3.hex_value(),
                                     .model_file_blake3 = model_file_blake3,
+                                    .preprocessing_id = std::string(kTextEmbeddingPreprocessingId),
                                     .source_slug = "nomic-ai/nomic-embed-text-v1.5",
                                     .dimension = options.embedding_dim};
   }
