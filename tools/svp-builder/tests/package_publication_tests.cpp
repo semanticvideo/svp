@@ -62,7 +62,11 @@ struct Observer : BuildProgressSink {
   }
 };
 
-void exercise(bool replace, bool resume, bool output_in_staging = false) {
+// What the draft's validation decided; the fixture's draft is always invalid.
+enum class DraftVerdict { passed, failed };
+
+void exercise(bool replace, bool resume, bool output_in_staging = false,
+              DraftVerdict verdict = DraftVerdict::passed) {
   auto pattern = (fs::temp_directory_path() / "publication-XXXXXX").string();
   assert(::mkdtemp(pattern.data()));
   const fs::path root(pattern), staging = root / "staging";
@@ -94,8 +98,9 @@ void exercise(bool replace, bool resume, bool output_in_staging = false) {
   BuildPipelineContext context{options, {}, {}, staging, {}, false, output, {}, observer};
   {
     PackageDraft draft(journal);
-    const auto validation = run_package_validation_stage(context, manifest, draft);
+    auto validation = run_package_validation_stage(context, manifest, draft);
     assert(validation.package_written && validation.validation_report_stored);
+    assert(!validation.draft_validator_passes && validation.validator_exit_code != 0);
     const auto draft_path = draft.path();
     const auto draft_directory = draft_path.parent_path();
     if (output_in_staging) {
@@ -114,6 +119,30 @@ void exercise(bool replace, bool resume, bool output_in_staging = false) {
     assert(svp::package::write_package_skeleton(
         reference, staging, options.source_path, manifest,
         {.staging_excluded_directory = draft_directory}));
+
+    if (verdict == DraftVerdict::failed) {
+      // The write stage refuses the failed draft: the destination is left
+      // exactly as it was (the observer checks every event) and the draft
+      // is discarded.
+      const auto refused = run_package_write_stage(context, manifest, validation, draft);
+      assert(refused.publication_refused && !refused.package_written &&
+             !refused.validator_passes);
+      assert(refused.validator_exit_code == validation.validator_exit_code);
+      assert(!observer.published && observer.validations == 1);
+      assert(!fs::exists(draft_directory));
+      if (replace) {
+        assert(bytes(observer.output) == observer.previous);
+      } else {
+        assert(!fs::exists(observer.output));
+      }
+      const auto round_trip = package_stage_result_from_json(
+          package_stage_result_to_json(refused), options);
+      assert(round_trip.publication_refused && !round_trip.draft_validator_passes);
+      fs::remove_all(root);
+      return;
+    }
+    // The publication mechanics below need a draft the gate lets through.
+    validation.draft_validator_passes = true;
 
     if (resume) {
       // No draft survives in process memory on journal replay.
@@ -164,4 +193,6 @@ int main() {
   exercise(true, false);
   exercise(false, true);
   exercise(false, false, true);
+  exercise(false, false, false, DraftVerdict::failed);
+  exercise(true, false, false, DraftVerdict::failed);
 }

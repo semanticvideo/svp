@@ -82,6 +82,10 @@ std::optional<std::string> unfinished_publication(
     }
     return std::nullopt;
   }
+  if (package_result.publication_refused) {
+    return "the package failed strict validation before publication, so nothing was "
+           "published";
+  }
   if (!package_result.package_written) {
     return "the package was not written";
   }

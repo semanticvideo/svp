@@ -29,6 +29,10 @@ namespace svp::builder::engine {
 [[nodiscard]] StageStates run_tracking_task(const StageTaskEnvironment& environment);
 
 [[nodiscard]] StageStates run_entities_task(const StageTaskEnvironment& environment);
+// The package embedding join (stage_tasks_embeddings.cpp). Throws
+// EmbeddingCoverageError when a required source has no vector, and
+// EmbeddingWriteError when the commit fails.
+[[nodiscard]] StageStates run_embeddings_task(const StageTaskEnvironment& environment);
 [[nodiscard]] StageStates run_relationships_task(const StageTaskEnvironment& environment);
 [[nodiscard]] StageStates run_index_task(const StageTaskEnvironment& environment);
 [[nodiscard]] StageStates run_validation_task(const StageTaskEnvironment& environment);

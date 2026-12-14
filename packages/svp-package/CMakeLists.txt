@@ -39,6 +39,7 @@ add_library(svp-package
   src/vector_index_table.cpp
   src/verified_block_stream.cpp
   src/embedding_block_writer.cpp
+  src/embedding_coverage_category.cpp
   src/embedding_input_kind.cpp
   src/embedding_record_id.cpp
   src/embedding_vector_validity.cpp
@@ -162,6 +163,14 @@ if(BUILD_TESTING)
     PRIVATE svp::package svp::blocks SQLite::SQLite3 ${BLAKE3_LIBRARY})
   add_test(NAME svp-embedding-index-rows-tests COMMAND svp-embedding-index-rows-tests)
 
+  add_executable(svp-embedding-coverage-category-tests
+    tests/embedding_coverage_category_tests.cpp
+  )
+  target_compile_features(svp-embedding-coverage-category-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-embedding-coverage-category-tests PRIVATE svp::package)
+  add_test(NAME svp-embedding-coverage-category-tests
+           COMMAND svp-embedding-coverage-category-tests)
+
   add_executable(svp-transcript-chunk-policy-tests
     tests/transcript_chunk_policy_tests.cpp
   )
@@ -178,6 +187,8 @@ if(BUILD_TESTING)
   )
 
   target_compile_features(svp-package-tests PRIVATE cxx_std_20)
+  # The tests check with assert, which the release preset compiles out.
+  target_compile_options(svp-package-tests PRIVATE -UNDEBUG)
   target_compile_features(svp-svpi-tests PRIVATE cxx_std_20)
   target_compile_features(svp-relationship-type-policy-tests PRIVATE cxx_std_20)
   target_compile_features(svp-visual-entity-artifact-writer-tests PRIVATE cxx_std_20)

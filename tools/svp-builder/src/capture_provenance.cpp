@@ -29,8 +29,12 @@ void write_capture_provenance(const BuildPipelineOptions& options,
   const std::filesystem::path entry =
       staging_dir / std::filesystem::path(std::string(kCaptureProvenanceEntry));
   if (capture.empty()) {
-    // A reused staging directory may hold an earlier build's file.
+    // A reused staging directory may hold an earlier build's file. Its
+    // directory goes too when that leaves it empty: an empty provenance/ is
+    // outside the inventory task's scope, so a resume could not restore it.
+    // (remove() never deletes a directory that still holds entries.)
     std::filesystem::remove(entry, error);
+    std::filesystem::remove(entry.parent_path(), error);
     return;
   }
   write_json_file(entry, svp::media::capture_metadata_to_json(capture));

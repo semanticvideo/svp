@@ -47,6 +47,12 @@ struct PackageSkeletonStageResult {
   bool validator_passes = false;
   bool validation_report_stored = false;
   int validator_exit_code = -1;
+  // The validation stage's verdict on the unpublished draft. The package
+  // write stage publishes only a draft that passed (RC2 §20.5.1), and
+  // otherwise sets publication_refused, leaves the destination as it was,
+  // and reports the draft's validator exit code.
+  bool draft_validator_passes = false;
+  bool publication_refused = false;
   nlohmann::json validation_report_json = nlohmann::json::object();
   std::filesystem::path package_path;
   std::filesystem::path json_output_path;

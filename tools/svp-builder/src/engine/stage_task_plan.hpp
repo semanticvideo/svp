@@ -9,8 +9,16 @@
 //   inventory ─ color ─┬─ audio.extract ─ transcript ───────────────┬─ entities
 //                      └─ frames ─┬─ depth ──────────┬─ tracking ───┘
 //                                 └─ ocr ─ embedding.text ┘
-//      ─ relationships ─ index ─ validation ─ package.write
+//      ─ embeddings ─ relationships ─ index ─ validation ─ package.write
 //      [─ binding ─ svpi.write]                         (interlace create)
+//
+// embedding.text only infers vectors: it writes no staging files and hands
+// them on as a task state. The package embedding join (`embeddings`), after
+// both lanes have joined, checks them against the required sources, commits
+// embeddings/ and writes provenance/embedding_coverage.json. It feeds nothing
+// back into either lane. Relationships then read the committed embeddings and
+// number their embedding_source_is support edges after every base
+// relationship.
 //
 // The audio and vision lanes overlap only when the concurrency policy allows
 // two heavy lanes; otherwise the vision lane waits for the audio lane, as
@@ -55,6 +63,8 @@ enum class StageTaskKind {
   text_embeddings,
   tracking,
   entities,
+  // The package embedding join (package_embedding_stage.hpp).
+  embeddings,
   relationships,
   index,
   validation,

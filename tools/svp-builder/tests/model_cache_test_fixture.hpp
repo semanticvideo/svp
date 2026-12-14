@@ -1,6 +1,7 @@
 #pragma once
 
 #include "svp/models/hash.hpp"
+#include "svp/vision/embedding_generation.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -97,6 +98,23 @@ inline std::filesystem::path write_valid_model_cache(
   const nlohmann::json manifest = write_valid_model_bundle(
       cache_root / "bundle", "model_builder_preflight_test", "1.0");
   write_model_lock(cache_root, {manifest});
+  return cache_root;
+}
+
+// write_valid_model_cache plus a bundle for each embedding model the
+// generator resolves by default (svp::vision::EmbeddingGenerationOptions), for
+// builds whose embedding inference is the test fake
+// (fake_embedding_generator.hpp). Their model files are not real models.
+inline std::filesystem::path write_embedding_model_cache(
+    const std::filesystem::path& cache_root) {
+  const svp::vision::EmbeddingGenerationOptions generator;
+  const nlohmann::json preflight = write_valid_model_bundle(
+      cache_root / "bundle", "model_builder_preflight_test", "1.0");
+  const nlohmann::json text = write_valid_model_bundle(
+      cache_root / generator.text_model_id, generator.text_model_id, "1.0");
+  const nlohmann::json vision = write_valid_model_bundle(
+      cache_root / generator.vision_model_id, generator.vision_model_id, "1.0");
+  write_model_lock(cache_root, {preflight, text, vision});
   return cache_root;
 }
 
