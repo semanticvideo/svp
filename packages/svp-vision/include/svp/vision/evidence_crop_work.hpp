@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -51,7 +52,7 @@ struct EvidenceCropJobOutcome {
   std::uint64_t ordinal = 0;
   // ffmpeg wrote the crop image.
   bool extracted = false;
-  // The image bytes when extracted.
+  // The image bytes when extracted, unless retained on disk by the caller.
   std::vector<std::byte> image;
   // Set when extracted.
   EvidenceCropRoi roi;
@@ -66,7 +67,19 @@ bool extract_evidence_crop_image(const std::filesystem::path& ffmpeg_path,
                                  const std::filesystem::path& source_path,
                                  const EvidenceCropJob& job,
                                  const std::filesystem::path& output_path,
-                                 std::string& error);
+                                 std::string& error, bool limit_threads = false);
+
+struct EvidenceCropImageOutput {
+  const EvidenceCropJob& job;
+  std::filesystem::path path;
+};
+
+// Encode several crops from the same input-side seek. All outputs belong to
+// the same attempt: if it fails, the caller retries each crop separately.
+[[nodiscard]] bool extract_evidence_crop_images(
+    const std::filesystem::path& ffmpeg_path,
+    const std::filesystem::path& source_path,
+    std::span<const EvidenceCropImageOutput> outputs, bool limit_threads = false);
 
 // Pixels of the image extract_evidence_crop_image writes for `job` (the crop
 // after its readability scaling), for sizing what a batch of crops returns.
@@ -81,7 +94,8 @@ bool extract_evidence_crop_image(const std::filesystem::path& ffmpeg_path,
     int width,
     int height,
     const std::string& frame_id,
-    std::int64_t timestamp_us);
+    std::int64_t timestamp_us,
+    bool limit_threads = false);
 
 // The ROI re-read of a decoded crop with PP-OCR recognition.
 [[nodiscard]] EvidenceCropRoi reread_evidence_crop(const PpOcrSession& session,
@@ -97,6 +111,42 @@ bool extract_evidence_crop_image(const std::filesystem::path& ffmpeg_path,
     const PpOcrOptions& options,
     const EvidenceCropJob& job,
     const std::filesystem::path& scratch_path);
+
+class EvidenceCropScratch {
+ public:
+  explicit EvidenceCropScratch(const std::filesystem::path& parent);
+  ~EvidenceCropScratch();
+  EvidenceCropScratch(const EvidenceCropScratch&) = delete;
+  EvidenceCropScratch& operator=(const EvidenceCropScratch&) = delete;
+
+  const std::filesystem::path& path() const { return path_; }
+  std::filesystem::path image_path(std::uint64_t ordinal) const;
+
+ private:
+  std::filesystem::path path_;
+};
+
+struct EvidenceCropBatchExecution {
+  // Inside a dispatched task the scheduler owns concurrency.
+  std::size_t parallel_groups = 1;
+  std::function<void(std::size_t done, std::size_t total)> on_progress;
+  std::function<void()> check_cancelled;
+  std::function<bool()> can_start_parallel_group;
+  // Local callers can keep images in their private scratch until package
+  // writing. The outcome then carries only its ordinal and ROI metadata.
+  const EvidenceCropScratch* retained_images = nullptr;
+};
+
+// Share exact source seeks within the batch and return outcomes in job order.
+// Scratch files are private to this invocation and are removed on exit.
+[[nodiscard]] std::vector<EvidenceCropJobOutcome> run_evidence_crop_batch(
+    const std::filesystem::path& ffmpeg_path,
+    const std::filesystem::path& source_path,
+    const PpOcrSession& session,
+    const PpOcrOptions& options,
+    std::span<const EvidenceCropJob> jobs,
+    const std::filesystem::path& scratch_parent,
+    const EvidenceCropBatchExecution& execution);
 
 // Runs every job, re-reading crops with `roi_options` (the stage's PP-OCR
 // options), and returns one outcome per job, in job order; nullopt when the

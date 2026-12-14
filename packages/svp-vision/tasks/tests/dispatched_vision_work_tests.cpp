@@ -51,6 +51,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +59,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -324,8 +326,15 @@ std::vector<exec::TaskNode> crop_nodes(Fixture& fixture,
 }
 
 void test_crop_tasks(Fixture& fixture) {
-  const std::vector<vision::EvidenceCropJob> jobs =
+  std::vector<vision::EvidenceCropJob> jobs =
       vision::plan_evidence_crop_jobs(crop_options(fixture), crop_inputs());
+  // Interleave seeks and vary JPEG quality within each seek. The result
+  // position still follows the original job index, including skipped ordinals.
+  const auto timestamps = tasks::ocr_calibration_timestamps_us();
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    jobs[i].seek_us = timestamps[i % 2];
+    jobs[i].jpeg_quality = i % 3 == 0 ? 65 : vision::kEvidenceCropJpegQuality;
+  }
   const vision::PpOcrSession session = vision::create_pp_ocr_session(fixture.pp_ocr);
   require(session.available, "PP-OCR unavailable: " + session.blocker);
   std::vector<vision::EvidenceCropJobOutcome> direct;
@@ -334,6 +343,59 @@ void test_crop_tasks(Fixture& fixture) {
                                                    fixture.pp_ocr, job,
                                                    fixture.scratch.path / "direct.jpg"));
   }
+  const auto wrapper = fixture.scratch.path / "count-crop-invocations";
+  const auto invocation_log = fixture.scratch.path / "crop-invocations.log";
+  require(::setenv("SVP_TEST_CROP_FFMPEG", fixture.ffmpeg.c_str(), 1) == 0 &&
+              ::setenv("SVP_TEST_CROP_LOG", invocation_log.c_str(), 1) == 0,
+          "set test decoder environment");
+  {
+    std::ofstream script(wrapper);
+    script << R"sh(#!/bin/sh
+seek=0
+outputs=0
+first=''
+after_overwrite=0
+for arg do
+  if [ "$after_overwrite" = 1 ] && [ -z "$first" ]; then first="$arg"; fi
+  after_overwrite=0
+  case "$arg" in
+    -ss) seek=1 ;;
+    -vframes) outputs=$((outputs + 1)) ;;
+    -y) after_overwrite=1 ;;
+  esac
+done
+if [ "$seek" = 1 ]; then
+  printf '%s\n' "$outputs" >> "$SVP_TEST_CROP_LOG"
+  if [ "$outputs" -gt 1 ] && [ "$SVP_TEST_CROP_PARTIAL_FAILURE" = 1 ]; then
+    printf 'partial file' > "$first"
+    exit 1
+  fi
+fi
+exec "$SVP_TEST_CROP_FFMPEG" "$@"
+)sh";
+  }
+  std::filesystem::permissions(wrapper, std::filesystem::perms::owner_all);
+  const auto invocations = [&] {
+    std::ifstream log(invocation_log);
+    return std::vector<std::size_t>(std::istream_iterator<std::size_t>(log), {});
+  };
+  require(::unsetenv("SVP_TEST_CROP_PARTIAL_FAILURE") == 0, "enable shared decode");
+  const auto pooled = vision::run_evidence_crop_batch(
+      wrapper, fixture.clip, session, fixture.pp_ocr, jobs, fixture.scratch.path,
+      {.parallel_groups = 2});
+  require(pooled == direct, "pool changed JPEG bytes, ROI text, ROI score or job order");
+  const auto shared = invocations();
+  require(shared.size() == 2 && std::accumulate(shared.begin(), shared.end(), std::size_t{0}) == jobs.size(),
+          "success uses exactly one seek per source timestamp");
+  std::filesystem::remove(invocation_log);
+  require(::setenv("SVP_TEST_CROP_PARTIAL_FAILURE", "1", 1) == 0, "force a partial shared failure");
+  const auto retried = vision::run_evidence_crop_batch(
+      wrapper, fixture.clip, session, fixture.pp_ocr, jobs, fixture.scratch.path,
+      {.parallel_groups = 2});
+  const auto retries = invocations();
+  require(retried == direct && static_cast<std::size_t>(std::count(retries.begin(), retries.end(), 1)) == jobs.size(),
+          "partial shared failures retry every crop and replace stale files");
+  require(::unsetenv("SVP_TEST_CROP_PARTIAL_FAILURE") == 0, "clear partial failure setting");
   const auto tasked = run_both<vision::EvidenceCropJobOutcome>(
       fixture, crop_nodes(fixture, jobs), "ocr.crop_batch", tasks::read_ocr_crop_batch_output);
   require(tasked == direct, "crop tasks differ from the stage's per-observation work");

@@ -1,5 +1,7 @@
 #include "svp/vision/pp_ocr.hpp"
 
+#include "svp/progress/measurement_log.hpp"
+
 #include "pp_ocr/pp_ocr_internal.hpp"
 
 #include "svp/core/hash_string.hpp"
@@ -289,6 +291,18 @@ PpOcrSession create_pp_ocr_session(const PpOcrOptions& options) {
   session.model_info.execution_provider = options.execution_provider;
   session.model_info.model_identity_verified = identity_verified;
   session.model_info.confidence_calibrated = false;
+
+  if (svp::progress::measurement_enabled()) {
+    svp::progress::measurement_log("ocr_provider", nlohmann::json{
+        {"wall_us", svp::progress::measurement_wall_us()},
+        {"requested_provider", options.execution_provider},
+        {"detection_provider", session.impl_->det_session.execution_provider()},
+        {"recognition_provider", session.impl_->rec_session.execution_provider()},
+        {"detection_intra_op", options.det_threads.intra_op},
+        {"recognition_intra_op", options.rec_threads.intra_op},
+        {"recognition_workers", options.recognition_parallel_workers}
+    }.dump());
+  }
 
   return session;
 }

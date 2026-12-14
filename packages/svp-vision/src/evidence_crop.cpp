@@ -1,6 +1,7 @@
 #include "svp/vision/evidence_crop.hpp"
 
 #include "svp/models/hash.hpp"
+#include "svp/progress/measurement_log.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -262,6 +263,32 @@ EvidenceCropResult generate_evidence_crops_internal(
   result.effective_max_total_crops = effective_max_crops;
   result.effective_max_total_crop_bytes = effective_byte_budget;
 
+  using MeasurementClock = std::chrono::steady_clock;
+  const bool measure = svp::progress::measurement_enabled();
+  const auto measured_start = measure ? MeasurementClock::now() : MeasurementClock::time_point{};
+  const auto measured_wall = measure ? svp::progress::measurement_wall_us() : 0;
+  MeasurementClock::duration size_time{}, hash_time{}, extract_time{};
+  std::size_t hash_count = 0;
+  const auto measured_size = [measure, &size_time](const auto& path) {
+    const auto start = measure ? MeasurementClock::now() : MeasurementClock::time_point{};
+    const auto result = get_file_size(path);
+    if (measure) size_time += MeasurementClock::now() - start;
+    return result;
+  };
+  const auto measured_hash = [measure, &hash_time, &hash_count](const auto& path) {
+    const auto start = measure ? MeasurementClock::now() : MeasurementClock::time_point{};
+    std::string hash;
+    try {
+      hash = svp::models::blake3_hex_for_file(path);
+    } catch (...) {
+      hash = "";
+    }
+    if (measure) {
+      hash_time += MeasurementClock::now() - start;
+      ++hash_count;
+    }
+    return hash;
+  };
   std::int64_t total_bytes = 0;
   std::size_t total_crops = 0;
   std::size_t crops_skipped = 0;
@@ -281,10 +308,13 @@ EvidenceCropResult generate_evidence_crops_internal(
 
   const auto extract = [&](const EvidenceCropJob& job, const std::filesystem::path& path,
                            std::string& error) {
-    return write_image ? write_image(job, path, error)
-                       : extract_evidence_crop_image(options.ffmpeg_path,
-                                                     options.source_media_path, job, path,
-                                                     error);
+    const auto start = measure ? MeasurementClock::now() : MeasurementClock::time_point{};
+    const bool result = write_image ? write_image(job, path, error)
+                                    : extract_evidence_crop_image(options.ffmpeg_path,
+                                                                  options.source_media_path,
+                                                                  job, path, error);
+    if (measure) extract_time += MeasurementClock::now() - start;
+    return result;
   };
 
   // Adaptive JPEG quality: start at configured quality, reduce if byte
@@ -353,7 +383,7 @@ EvidenceCropResult generate_evidence_crops_internal(
       continue;
     }
 
-    const std::int64_t crop_bytes = get_file_size(crop_path);
+    const std::int64_t crop_bytes = measured_size(crop_path);
 
     if (total_bytes + crop_bytes > effective_byte_budget) {
       // If we haven't tried reducing quality yet and there are more
@@ -372,17 +402,12 @@ EvidenceCropResult generate_evidence_crops_internal(
               make_crop_job(options, input, geometry, i, current_jpeg_quality),
               crop_path, extract_error);
           if (crop_ok) {
-            const std::int64_t reduced_bytes = get_file_size(crop_path);
+            const std::int64_t reduced_bytes = measured_size(crop_path);
             if (total_bytes + reduced_bytes <= effective_byte_budget) {
               // Accept the reduced-quality crop
               total_bytes += reduced_bytes;
 
-              std::string blake3_hash;
-              try {
-                blake3_hash = svp::models::blake3_hex_for_file(crop_path);
-              } catch (...) {
-                blake3_hash = "";
-              }
+              const auto blake3_hash = measured_hash(crop_path);
 
               EvidenceCropRecord crop;
               crop.crop_id = crop_id;
@@ -463,12 +488,7 @@ EvidenceCropResult generate_evidence_crops_internal(
     // No ROI hardening — crops are generated for visual evidence only
     result.roi_ocr_results[i].succeeded = false;
 
-    std::string blake3_hash;
-    try {
-      blake3_hash = svp::models::blake3_hex_for_file(crop_path);
-    } catch (...) {
-      blake3_hash = "";
-    }
+    const auto blake3_hash = measured_hash(crop_path);
 
     total_bytes += crop_bytes;
 
@@ -563,6 +583,17 @@ EvidenceCropResult generate_evidence_crops_internal(
   }
   result.crops_written = true;
 
+  if (measure) {
+    const auto to_us = [](auto duration) {
+      return std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+    };
+    svp::progress::measurement_log("crop_materialize", nlohmann::json{
+        {"wall_us", measured_wall}, {"elapsed_us", to_us(MeasurementClock::now() - measured_start)},
+        {"extract_us", to_us(extract_time)}, {"stat_us", to_us(size_time)},
+        {"hash_us", to_us(hash_time)}, {"hash_count", hash_count},
+        {"count", total_crops}, {"bytes", total_bytes}, {"dispatched_writer", bool(write_image)}
+    }.dump());
+  }
   return result;
 }
 

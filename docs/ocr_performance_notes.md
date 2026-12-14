@@ -2,7 +2,25 @@
 
 This note records OCR performance experiments for the SVP builder. The goal is to make OCR meaningfully faster without changing OCR behavior, reducing quality, running ASR, or allowing memory use to drift outside a conservative runtime envelope.
 
-## Current Read
+## Evidence crop extraction
+
+When evidence crop limits allow independent work, the builder groups crops
+with the same source timestamp and shares one FFmpeg seek and decode. Each
+crop keeps its own filter chain and encoder. A group handles up to 16 outputs
+to bound FFmpeg filter and encoder fan-out. A failed shared invocation retries
+its crops individually.
+
+Local CPU runs can process several timestamp groups at once using the CPUs
+left after accounting for the OCR session's thread pools. Each group's FFmpeg
+decoder, filters, and encoders use a single thread. Local crops stay on disk
+until the builder writes them in order. Other providers use one group at a
+time, and the builder stops starting extra groups under macOS memory pressure.
+Finite crop budgets keep the
+ordered extraction path because an earlier image can change the quality or
+availability of later crops. Progress counts crops and packages preserve crop
+order, encoding, and OCR re-read behavior.
+
+## Recognition baseline
 
 The best proven CPU path is bounded recognition parallelism.
 
@@ -13,7 +31,7 @@ padding, reduced the measured CPU path from 42.37 seconds and 878 MB peak RSS
 to 27.32 seconds and 702 MB peak RSS, and improved obvious text reads in the
 measured sample.
 
-Both measurements used `/Users/domesposito/Projects/samples/test-30.mp4`, a
+Both measurements used `$SVP_SAMPLE_DIR/test-30.mp4`, a
 34-frame OCR sampling pass over 3840x2160 source media, on an Apple M4 Max with
 48 GB unified memory. The builder used the default `background` OCR profile:
 two recognition workers with the parallel threshold left at 16 boxes. The
@@ -23,15 +41,14 @@ revision was measured with the same command, changing only the output and
 diagnostic paths between runs:
 
 ```sh
-SVP_BUILDER_DIAG_LOG=/tmp/svp-ocr-width.jsonl \
+mkdir -p build/diagnostics
+SVP_BUILDER_DIAG_LOG=build/diagnostics/svp-ocr-width.jsonl \
 SVP_BUILDER_MEMORY_LIMIT_MB=2048 \
 /usr/bin/time -l ./build/tools/svp-builder/svp-builder build \
-  /Users/domesposito/Projects/samples/test-30.mp4 \
-  --out /tmp/svp-ocr-width.svp \
-  --staging-dir /tmp/svp-ocr-width-stage \
-  --model-cache /Users/domesposito/Projects/svp-model-cache \
-  --ffmpeg /opt/homebrew/bin/ffmpeg \
-  --ffprobe /opt/homebrew/bin/ffprobe \
+  "$SVP_SAMPLE_DIR/test-30.mp4" \
+  --out build/diagnostics/svp-ocr-width.svp \
+  --staging-dir build/diagnostics/svp-ocr-width-stage \
+  --model-cache "$SVP_MODEL_CACHE" \
   --stop-after foundation-ocr \
   --progress none
 ```
@@ -115,7 +132,7 @@ CPU diagnostics were added to memory diagnostics so each diagnostics event can r
 
 Source:
 
-- `/Users/domesposito/Projects/samples/ultimate-2.mp4`
+- `$SVP_SAMPLE_DIR/ultimate-2.mp4`
 
 Diagnostic timestamps:
 
@@ -125,7 +142,7 @@ These timestamps target known OCR-heavy regions with many text boxes.
 
 Default complete control:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/ultimate-2-ocr-heavy-default-complete-20260703-113320`
+- Run root: `build/diagnostics/ultimate-2-ocr-heavy-default-complete-20260703-113320`
 - Frame sum: 45,938.04 ms.
 - Recognition sum: 45,127.96 ms.
 - Peak RSS: 850,640,896 bytes.
@@ -160,7 +177,7 @@ Output identity means these staged OCR outputs matched the default control byte-
 
 Source:
 
-- `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- `$SVP_SAMPLE_DIR/new-gator.mp4`
 - 1920x1080.
 - 25 fps.
 - Duration: 9,521.002667 seconds, about 2:38:41.
@@ -168,7 +185,7 @@ Source:
 
 Partial full-video OCR run:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/gator-full-ocr-parw6-20260703-121549`
+- Run root: `build/diagnostics/gator-full-ocr-parw6-20260703-121549`
 - `SVP_OCR_RECOGNITION_PARALLEL_WORKERS=6`
 - `SVP_OCR_RECOGNITION_PARALLEL_MIN_BOXES=16`
 - `SVP_BUILDER_MEMORY_LIMIT_MB=2048`
@@ -210,14 +227,14 @@ Interpretation:
 
 Target:
 
-- Source: `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- Source: `$SVP_SAMPLE_DIR/new-gator.mp4`
 - User timestamp: `01:54:53:20`.
 - At 25 fps, frame 20 is 0.8 seconds, so the target is 6,893.8 seconds.
 - Diagnostic window: 21 one-second samples from target minus 10 seconds through target plus 10 seconds.
 
 Run:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/gator-ocr-window-parw6-20260703-120447`
+- Run root: `build/diagnostics/gator-ocr-window-parw6-20260703-120447`
 - Workers 6.
 - OCR-only, no ASR, `--stop-after foundation-ocr`.
 
@@ -257,7 +274,7 @@ Batching was rejected because it did not improve speed and increased memory.
 
 CoreML was tested through a temp ONNX Runtime build under:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/coreml-temp`
+- `build/diagnostics/coreml-temp`
 
 The temp build proved:
 
@@ -267,7 +284,7 @@ The temp build proved:
 
 OCR test:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/ultimate-2-ocr-heavy-coreml-20260703-112910`
+- Run root: `build/diagnostics/ultimate-2-ocr-heavy-coreml-20260703-112910`
 - `SVP_OCR_EXECUTION_PROVIDER=coreml`
 - Same five heavy OCR timestamps.
 - 2 GB memory limit.
@@ -318,7 +335,7 @@ Purpose:
 
 Source:
 
-- `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- `$SVP_SAMPLE_DIR/new-gator.mp4`
 
 Derivation:
 
@@ -411,10 +428,10 @@ Results:
 
 Run roots:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-conservative-20260703-130654`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-fast-20260703-130929`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-conservative-20260703-131157`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-fast-20260703-131313`
+- `build/diagnostics/profile-ultimate-conservative-20260703-130654`
+- `build/diagnostics/profile-ultimate-fast-20260703-130929`
+- `build/diagnostics/profile-gator-conservative-20260703-131157`
+- `build/diagnostics/profile-gator-fast-20260703-131313`
 
 Initial conclusion:
 
@@ -438,8 +455,8 @@ Profiles:
 Validation plan:
 
 - Validate `serial` and `background` on the known heavy windows for:
-  - `/Users/domesposito/Projects/samples/ultimate-2.mp4`
-  - `/Users/domesposito/Desktop/gator/new-gator.mp4`
+  - `$SVP_SAMPLE_DIR/ultimate-2.mp4`
+  - `$SVP_SAMPLE_DIR/new-gator.mp4`
 - OCR-only.
 - `--stop-after foundation-ocr`.
 - No ASR and no full build.
@@ -457,10 +474,10 @@ Validation results:
 
 Run roots:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-serial-20260703-145351`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-background-20260703-145634`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-serial-20260703-145908`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-background-20260703-150032`
+- `build/diagnostics/profile-ultimate-serial-20260703-145351`
+- `build/diagnostics/profile-ultimate-background-20260703-145634`
+- `build/diagnostics/profile-gator-serial-20260703-145908`
+- `build/diagnostics/profile-gator-background-20260703-150032`
 
 Validation comparison:
 
@@ -489,8 +506,8 @@ and passed to each consumer: ONNX Runtime intra/inter-op per model role, PP-OCR
 recognition workers, whisper.cpp decode and VAD threads, and sherpa-onnx
 threads. OpenCV is recorded as `auto` because SVP never calls
 `cv::setNumThreads`. A local build resolves the plan from the host so its values
-equal what each runtime chose before; a supplied plan (a future distributed
-coordinator's) is used as given, so output does not depend on a worker's cores.
+equal what each runtime chose before. Distributed workers use the
+coordinator's plan, so output does not depend on a worker's cores.
 
 ONNX Runtime default thread count, measured on an Apple M4 (10 logical CPUs,
 4 performance + 6 efficiency cores), ONNX Runtime 1.23.2 from vcpkg:

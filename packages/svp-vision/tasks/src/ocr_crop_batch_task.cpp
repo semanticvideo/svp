@@ -8,8 +8,8 @@
 #include "svp/vision/tasks/ocr_crop_batch_parameters.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <numeric>
 #include <optional>
 
 namespace svp::vision::tasks {
@@ -46,8 +46,8 @@ std::optional<std::string> model_identity_mismatch(const PpOcrModelInfo& loaded,
   return std::nullopt;
 }
 
-nlohmann::json not_extracted(const EvidenceCropJob& job) {
-  return nlohmann::json{{"extracted", false}, {"ordinal", job.ordinal}};
+nlohmann::json not_extracted(std::uint64_t ordinal) {
+  return nlohmann::json{{"extracted", false}, {"ordinal", ordinal}};
 }
 
 TaskResult succeeded(const TaskSpec& spec, const DispatchedTaskEnvironment& environment,
@@ -69,17 +69,9 @@ TaskResult could_not_start(const TaskSpec& spec, const OcrCropBatchParameters& p
   }
   std::vector<nlohmann::json> records;
   for (const EvidenceCropJob& job : parameters.jobs) {
-    records.push_back(not_extracted(job));
+    records.push_back(not_extracted(job.ordinal));
   }
   return succeeded(spec, environment, records, {}, 0);
-}
-
-std::string scratch_name(const TaskSpec& spec, const EvidenceCropJob& job) {
-  // Attempts of one task may overlap in one runtime (a cancelled attempt
-  // still finishing), so every scratch file name is unique to its call.
-  static std::atomic<std::uint64_t> next{0};
-  return spec.task_id + "." + std::to_string(job.ordinal) + "." +
-         std::to_string(next.fetch_add(1)) + "." + job.image_format;
 }
 
 TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs,
@@ -134,19 +126,25 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
   std::vector<nlohmann::json> records;
   std::vector<std::byte> images;
   std::size_t extracted = 0;
-  for (const EvidenceCropJob& job : parameters.jobs) {
-    svp::exec::throw_if_cancelled(cancellation, "ocr.crop_batch between jobs");
-    const EvidenceCropJobOutcome outcome =
-        run_evidence_crop_job(environment.ffmpeg_path, source, session, pp_ocr, job,
-                              environment.scratch_dir / scratch_name(spec, job));
+  auto outcomes = run_evidence_crop_batch(
+      environment.ffmpeg_path, source, session, pp_ocr, parameters.jobs, environment.scratch_dir,
+      {.check_cancelled = [&] {
+         svp::exec::throw_if_cancelled(cancellation, "ocr.crop_batch between jobs");
+       }});
+  images.reserve(std::accumulate(outcomes.begin(), outcomes.end(), std::size_t{0},
+                                  [](std::size_t bytes, const auto& outcome) {
+                                    return bytes + outcome.image.size();
+                                  }));
+  for (auto& outcome : outcomes) {
     if (!outcome.extracted) {
-      records.push_back(not_extracted(job));
+      records.push_back(not_extracted(outcome.ordinal));
       continue;
     }
     ++extracted;
     nlohmann::json record = detail::append_data(images, outcome.image);
+    std::vector<std::byte>{}.swap(outcome.image);
     record["extracted"] = true;
-    record["ordinal"] = job.ordinal;
+    record["ordinal"] = outcome.ordinal;
     // JSON cannot carry a non-finite score; the stage re-reads such a crop
     // itself.
     const bool finite = std::isfinite(outcome.roi.score);

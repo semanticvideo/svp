@@ -10,8 +10,8 @@ namespace svp::vision::tasks {
 
 // Registers ocr.crop_batch version 1 with its strict parameter validator.
 //
-// The task runs run_evidence_crop_job for each job, in parameter order, on its
-// `source` input: ffmpeg cuts the crop, then the crop is decoded back and
+// The task shares source seeks across jobs on its `source` input and returns
+// results in parameter order: ffmpeg cuts the crop, then the crop is decoded back and
 // re-read with PP-OCR recognition. It returns one record per job
 // (kOcrCropRecordsRole: ordinal, extracted, and when extracted the image's
 // byte range, roi_decoded, roi_text, roi_score) and the images back to back
