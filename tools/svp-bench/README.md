@@ -8,7 +8,8 @@ scores the sealed forecast against a real candidate build.
 ## Setup
 
 Use an Apple Silicon Mac and a CMake build configured with the repository's
-Unix Makefiles preset. Release builds are recommended for performance work.
+Unix Makefiles preset and static `svp-exec` (`BUILD_SHARED_LIBS=OFF`, the preset
+default). Release builds are recommended for performance work.
 Install Python 3.12 or newer for the benchmark driver. Configure your usual
 SVP model cache and runtime tools so a default `svp-builder build` can finish.
 The driver uses the configured build directory and compiles the builder,
@@ -61,9 +62,12 @@ bench baseline capture
 ```
 
 The driver runs a fresh, default build per video with
-`SVP_MEASURE=1` and `SVP_MEASURE_DIR` set. It verifies native trace framing,
+`SVP_MEASURE=1` and `SVP_MEASURE_DIR` set. It reconciles each scheduler start
+with a sealed trace, including graphs whose trace file failed to open.
+It verifies native trace framing,
 sequence, terminal counts, BLAKE3 commitments and inline tracking windows.
-It runs strict package validation and measures the decoder's behavior at EOF.
+It runs strict package validation and measures decoder behavior at EOF on the
+primary video stream when the tracking cadence exercises that boundary.
 It replays the recorded graphs once, then seals the production source, linked
 task entries, binaries, input and evidence hashes with that replay.
 
@@ -77,7 +81,8 @@ SVP controls the default aggregate capture size per video. If a trace is
 incomplete, use `--capture-bytes BYTES` before the subcommand to set
 `SVP_MEASURE_MAX_BYTES`. The capture also needs space for the packages and
 retains the builder's own free-space reserve. An incomplete or unsealed stream
-fails the capture.
+fails the capture. The same budget option applies to inline tracking reruns.
+Captures without scheduler-start evidence need to be recorded again.
 
 ## Check a change
 
@@ -92,7 +97,8 @@ probes for the registered scheduler, planners and task entry points. It
 re-executes the affected handlers from their committed inputs and compares every
 rerun payload byte. It replays the real scheduler with the captured graph,
 executor order, readiness, observed capacity, refusal events, and verified
-task results. Nested scheduler changes are priced in their owning stage. The
+task results. Lease expiry and deadlines are handled by the production retry
+policy. Nested scheduler changes are priced in their owning stage. The
 difference between baseline and candidate replay wall time is applied to the
 recorded whole-build wall time.
 
@@ -109,8 +115,10 @@ paired builder. Eligible workers need the same macOS build, batch-mode SSH,
 compatible decoders, and any model bundles required by the assigned task.
 The driver reads available cores and memory, skips busy or unavailable Macs,
 and assigns eligible leaf work by the committed resource estimate and live
-capacity. Each Mac runs one timing stream. Remote files are isolated in a
-temporary directory. Use `--remote-scratch PATH` for an existing writable
+capacity. Before a remote batch starts timing, it reserves the Mac with a
+system-wide advisory lock. A concurrent batch fails admission. The kernel
+releases the reservation when the helper exits, including after interruption.
+Remote files are isolated in a temporary directory. Use `--remote-scratch PATH` for an existing writable
 directory on all discovered Macs. The check uses existing worker assets and
 does not deploy or restart worker services. Stage wrappers stay on the
 coordinator because some outputs commit real paths or staging state. Diarization
@@ -132,12 +140,16 @@ bench withheld check --baseline "$BENCH_DIR/baseline" --withhold frames.canonica
 The production stage planner can introduce a newly registered whole-stage
 handler while checking a change. The handler needs the usual stage scope and
 results contract, and its dependencies must be available from the capture or
-candidate. A genuinely new task has no individual reference bytes. Reused
+candidate. A withheld producer runs before a leaf that needs its bytes. The
+leaf uses the candidate asset when it matches the captured input reference.
+A new digest requires a matching candidate leaf plan. A genuinely new task has no individual reference bytes. Reused
 results must keep their committed identity, and the scored package is compared
 with the baseline. A new leaf execution protocol, a changed leaf partition
 without a matching captured input, or removal of captured tasks requires an
 adapter or a fresh capture. The check fails when it cannot reconstruct the
-candidate inputs.
+candidate inputs. Held-out tasks use candidate service prices for each
+priced executor. Recorded worker lanes without candidate prices are listed
+and excluded from that task.
 
 ## Score and read results
 
@@ -159,11 +171,13 @@ and decoder EOF checks, and compares the package against the capture.
   milliseconds before any real build. `comparison.json` records the withheld
   byte checks against that seal.
 - `score.json` gives signed error as predicted minus measured wall time. It
-  records literal archive hashes, allowed-metadata identity and EOF agreement.
+  records literal archive hashes, allowed-metadata identity, and EOF status
+  (`equal`, `different`, or `untested` when neither run exercised EOF).
 
 Package identity permits only the creation date, three dependent index hashes
 and their ZIP derivatives. Archive order, non-metadata members, compression
-streams, and local and central header fields are checked. A ZIP local-header
+streams, and local and central header fields are checked, including ZIP64
+size and offset records. A ZIP local-header
 extraction version difference, including one that depends on filesystem clone
 support and ZIP64 offsets, remains an identity failure. Evidence records the
 differing field and the command exits unsuccessfully.
