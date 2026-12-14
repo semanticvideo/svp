@@ -30,7 +30,9 @@ Json embed_text_batch_parameters_to_json(const EmbedTextBatchParameters& paramet
   for (const OrderedTextEmbeddingItem& item : parameters.items) {
     items.push_back(item_to_json(item));
   }
-  Json value{{"embedding_dim", parameters.embedding_dim}, {"items", std::move(items)}};
+  Json value{{"embedding_dim", parameters.embedding_dim},
+             {"items", std::move(items)},
+             {"preprocessing_id", kTextEmbeddingPreprocessingId}};
   detail::add_onnx_model_fields(value, parameters.model);
   (void)embed_text_batch_parameters_from_json(value);
   return value;
@@ -38,8 +40,14 @@ Json embed_text_batch_parameters_to_json(const EmbedTextBatchParameters& paramet
 
 EmbedTextBatchParameters embed_text_batch_parameters_from_json(const Json& value) {
   fields().require_fields(
-      value, {"embedding_dim", "execution_provider", "items", "model_id", "threads"},
+      value,
+      {"embedding_dim", "execution_provider", "items", "model_id", "preprocessing_id", "threads"},
       "parameters");
+  if (fields().string_at(value, "preprocessing_id", "parameters") !=
+      kTextEmbeddingPreprocessingId) {
+    fields().reject("parameters.preprocessing_id is not " +
+                    std::string(kTextEmbeddingPreprocessingId));
+  }
   EmbedTextBatchParameters parameters;
   parameters.embedding_dim =
       fields().integer_at<std::uint32_t>(value, "embedding_dim", "parameters", 1);

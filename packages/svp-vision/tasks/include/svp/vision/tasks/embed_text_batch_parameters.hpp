@@ -12,10 +12,11 @@
 
 namespace svp::vision::tasks {
 
-// Task type identity (plan §4.2): a batch of text observations to embed
-// (svp/vision/text_embedding_work.hpp).
+// Task type identity (plan §4.2): a batch of stored texts to embed as search
+// documents (svp/vision/text_embedding_work.hpp). Version 2 embeds under the
+// text contract kTextEmbeddingPreprocessingId, which the parameters name.
 inline constexpr std::string_view kEmbedTextBatchTaskType = "embed.text_batch";
-inline constexpr std::uint64_t kEmbedTextBatchTaskTypeVersion = 1;
+inline constexpr std::uint64_t kEmbedTextBatchTaskTypeVersion = 2;
 // Outputs: one record per item (JSONL), and the vectors back to back as
 // little-endian float32.
 inline constexpr std::string_view kEmbedTextRecordsRole = "embed_text_records";
@@ -37,9 +38,12 @@ struct EmbedTextBatchParameters {
 
 // Canonical parameters object:
 //   {"embedding_dim","execution_provider",
-//    "items":[{"id","ordinal","text"}, ...],"model_id",
+//    "items":[{"id","ordinal","text"}, ...],"model_id","preprocessing_id",
 //    "threads":{"inter_op","intra_op"}}
-// Throws std::invalid_argument when the values break the schema below.
+// preprocessing_id is always kTextEmbeddingPreprocessingId: it puts the text
+// contract in the cache key, and an executor refuses a contract it does not
+// implement. Throws std::invalid_argument when the values break the schema
+// below.
 [[nodiscard]] nlohmann::json embed_text_batch_parameters_to_json(
     const EmbedTextBatchParameters& parameters);
 [[nodiscard]] EmbedTextBatchParameters embed_text_batch_parameters_from_json(
@@ -47,7 +51,8 @@ struct EmbedTextBatchParameters {
 
 // nullopt when valid: known fields only, items non-empty with strictly
 // ascending ordinals and string ids and texts, embedding_dim >= 1, a
-// canonical model id, a known execution provider, explicit thread counts.
+// canonical model id, the implemented text contract, a known execution
+// provider, explicit thread counts.
 [[nodiscard]] std::optional<std::string> validate_embed_text_batch_parameters(
     const nlohmann::json& value);
 

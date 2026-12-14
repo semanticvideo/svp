@@ -31,7 +31,7 @@ svp::exec::TaskSpec make_embed_text_batch_task_spec(const EmbedTextBatchTaskInpu
       .depends_on = inputs.depends_on,
       .task_type = std::string(kEmbedTextBatchTaskType),
       .task_type_version = kEmbedTextBatchTaskTypeVersion,
-      .task_id = detail::item_batch_task_id(kEmbedTextBatchTaskType, batch),
+      .task_id = detail::item_batch_task_id(kEmbedTextBatchTaskType, inputs.producer, batch),
       .model_refs = {inputs.model_ref},
       .source = std::nullopt,
       .source_input_name = {},

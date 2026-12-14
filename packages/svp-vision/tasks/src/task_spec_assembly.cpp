@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 namespace svp::vision::tasks::detail {
 namespace {
@@ -23,6 +24,20 @@ std::string item_batch_task_id(std::string_view task_type, const ItemBatch& batc
   const std::uint64_t last = batch.first + batch.count - 1;
   return "task." + std::string(task_type) + ".items_" + padded_position(batch.first) + "_" +
          padded_position(last);
+}
+
+std::string item_batch_task_id(std::string_view task_type, std::string_view producer,
+                              const ItemBatch& batch) {
+  const bool token = !producer.empty() && std::all_of(producer.begin(), producer.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+  if (!token) {
+    throw std::invalid_argument(std::string(task_type) + " producer must be a non-empty [a-z0-9_] token: `" +
+                                std::string(producer) + "`");
+  }
+  const std::uint64_t last = batch.first + batch.count - 1;
+  return "task." + std::string(task_type) + "." + std::string(producer) + ".items_" +
+         padded_position(batch.first) + "_" + padded_position(last);
 }
 
 svp::exec::TaskOrderKey item_batch_order_key(std::string_view lane, const ItemBatch& batch) {
