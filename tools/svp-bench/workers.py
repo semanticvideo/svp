@@ -47,7 +47,7 @@ interrupt() {
 trap interrupt HUP INT TERM
 cd "$scratch"
 tar -xf -
-mkdir output
+mkdir session output
 export DYLD_LIBRARY_PATH="$PWD/lib"
 ./svp-bench-tasks --reserve-worker < request.json > output/response.json &
 child=$!
@@ -65,6 +65,7 @@ class Mac:
     models: frozenset = frozenset()
     layout: dict | None = None
     pairing: str | None = None
+    ssh_config: Path | None = None
 
     def supports(self, spec):
         memory = spec["resources"]["est_peak_rss_mb"] * BYTES_PER_MIB
@@ -74,13 +75,14 @@ class Mac:
 
 def ssh(mac, script, *args):
     require(mac.target and not mac.target.startswith("-"), "pairing does not advertise an SSH target")
-    return ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_CONNECT_SECONDS}",
+    config = ["-F", str(mac.ssh_config)] if mac.ssh_config else []
+    return ["ssh", *config, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_CONNECT_SECONDS}",
             "-o", f"ServerAliveInterval={SSH_KEEPALIVE_SECONDS}",
             "-o", f"ServerAliveCountMax={SSH_MISSED_KEEPALIVES}", "--", mac.target,
             shlex.join(["/bin/sh", "-c", script, "svp-bench", *map(str, args)])]
 
 
-def discover(config, worker_builder=None):
+def discover(config, worker_builder=None, ssh_config=None):
     local_os = command(["sw_vers", "-buildVersion"]).decode().strip()
     cores = int(command(["sysctl", "-n", "hw.perflevel0.physicalcpu"]))
     # memory_pressure reports available physical memory as a percentage.
@@ -104,7 +106,7 @@ def discover(config, worker_builder=None):
             facts["active_sessions"] > DISCOVERY_SESSIONS or facts["memory_pressure"] != "normal"):
             return None, {"pairing": row["pairing_id"], "reason": "incompatible or busy worker"}
         layout = native(config.helper("tasks"), {"worker_root": row["root"]})
-        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout, row["pairing_id"])
+        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout, row["pairing_id"], ssh_config)
         try:
             live = command(ssh(mac, PROBE)).decode().splitlines()
         except subprocess.CalledProcessError:
@@ -128,6 +130,12 @@ def assign(jobs, machines):
         resources = spec["resources"]
         eligible = [i for i, mac in enumerate(machines) if mac.supports(spec) and
                     (not mac.target or job["portable"] and mac.target in job["matching_decoders"])]
+        if job.get("expected") is not None:
+            # The recorded compute time is in units of the Mac that ran it.
+            # Match that pairing for timing; use a holdout to price work anew.
+            eligible = [i for i in eligible if machines[i].pairing == job["captured_pairing"]]
+            require(eligible, f"captured executor is unavailable for {spec['task_id']}; "
+                              "enable its paired worker or use a holdout")
         require(eligible, f"no eligible Mac has the requested live resources: {spec['task_id']}")
         cost = {i: resources["est_seconds"] / max(1, min(machines[i].cores, resources["est_cpu_threads"]))
                 for i in eligible}

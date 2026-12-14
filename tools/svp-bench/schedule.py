@@ -123,15 +123,31 @@ def reprice(request, observed, additions, compute_change, plan):
     request["plan"] = converted
 
 
+def worker_pairing(executor):
+    # OCR and tracking can have separate executor lanes on one paired Mac.
+    if executor.startswith("worker."):
+        return executor.removeprefix("worker.").split(".", 1)[0]
+    return None
+
+
+def compute_delta(original, coordinator_ms, worker_ms):
+    pairing = worker_pairing(original.executor)
+    if pairing is None:
+        candidate_ms = coordinator_ms
+    else:
+        require(pairing in worker_ms, f"no same-executor candidate timing for {original.task}")
+        candidate_ms = worker_ms[pairing]
+    return candidate_ms - original.result["execution"]["timing_ms"]["compute"]
+
+
 def price_holdout(costs, task, coordinator_ms, worker_ms, nested_ms):
     """Use only independently measured candidate service on each eligible Mac."""
     omitted = []
     for executor, lane in costs.items():
         if task not in lane:
             continue
-        if executor.startswith("worker."):
-            # OCR and tracking may have separate executor lanes on one Mac.
-            pairing = executor.removeprefix("worker.").split(".", 1)[0]
+        pairing = worker_pairing(executor)
+        if pairing is not None:
             if pairing not in worker_ms:
                 del lane[task]
                 omitted.append(executor)
@@ -144,9 +160,9 @@ def price_holdout(costs, task, coordinator_ms, worker_ms, nested_ms):
     return omitted
 
 
-def replay(config, case, graphs, baseline=None, replacements=None, plan=None, withheld=(), heldout_prices=None):
+def replay(config, case, graphs, baseline=None, replacements=None, plan=None, withheld=(), worker_prices=None):
     replacements = replacements or {}
-    heldout_prices = heldout_prices or {}
+    worker_prices = worker_prices or {}
     telemetry = attempts(case / "builder.log")
     graphs = [g for g in graphs if g["plan"]]
     mains = [g for g in graphs if is_main(g)]
@@ -172,9 +188,8 @@ def replay(config, case, graphs, baseline=None, replacements=None, plan=None, wi
                 task, kind = spec["task_id"], spec["task_type"]
                 owner_delta = nested_delta[kind]
                 if task in active and task not in withheld:
-                    old = original_units[task]
-                    original = old.result["execution"]["timing_ms"]["compute"]
-                    changed_cost[task] = active[task][1] - original + nested_elapsed[kind] + owner_delta
+                    delta = compute_delta(original_units[task], active[task][1], worker_prices.get(task, {}))
+                    changed_cost[task] = delta + nested_elapsed[kind] + owner_delta
                 elif owner_delta:
                     changed_cost[task] = owner_delta
             if plan is not None:
@@ -186,14 +201,14 @@ def replay(config, case, graphs, baseline=None, replacements=None, plan=None, wi
         else:
             for task, (_, elapsed) in active.items():
                 if task not in withheld:
-                    changed_cost[task] = elapsed - original_units[task].result["execution"]["timing_ms"]["compute"]
+                    changed_cost[task] = compute_delta(original_units[task], elapsed, worker_prices.get(task, {}))
             reprice(request, observed, replacements, changed_cost, None)
         omitted = {}
         for task in withheld:
             if task in active:
                 nested = nested_candidate[units[task].kind] if graph is main else 0
                 omitted[task] = price_holdout(request["costs"], task, active[task][1],
-                                              heldout_prices.get(task, {}), nested)
+                                              worker_prices.get(task, {}), nested)
         request["outputs"] = [units[node["spec"]["task_id"]].row() for node in request["plan"]]
         answer = native(config.helper("replay"), request)
         require(answer["committed"] == len(request["plan"]), f"not all tasks replayed: {case.name}/{key}")

@@ -7,7 +7,7 @@ import time
 from build import CONTROL_ROOTS, LEAF_ROOTS, build, impact, reach, sources, stage_roots
 from common import digest, native, read, require, write
 from identity import strict
-from schedule import COMMIT_IDENTITY, is_main, replay
+from schedule import COMMIT_IDENTITY, is_main, replay, worker_pairing
 from session import baseline, seal
 from tasks import (NESTED, asset_index, compare_stage_evidence, compare_unit, dependency_ids, graph_units, leaf_request, leaf_result,
                    planner_request, run_stage, stage_request)
@@ -48,7 +48,7 @@ def execute_leaves(config, args, mac, jobs, scratch):
             paths[ref] = str(target)
             entries[str(target)] = source
         request.pop("sherpa", None)
-        request.update(inputs=paths, scratch="output", ffmpeg=jobs[0]["matching_decoders"][mac.target]["ffmpeg"],
+        request.update(inputs=paths, scratch="session", output_dir="output", ffmpeg=jobs[0]["matching_decoders"][mac.target]["ffmpeg"],
                        worker_models=mac.layout["models"])
         write(scratch / "request.json", request)
         entries["request.json"] = scratch / "request.json"
@@ -68,6 +68,7 @@ def leaf_jobs(config, args, folder, video, ready, assets, original, withheld, to
     jobs = [{
         "spec": spec, "assets": assets, "video": video, "tools": tools,
         "expected": original[task] if spec["task_type"] not in withheld else None,
+        "captured_pairing": worker_pairing(original[task].executor),
         "scratch": directory(folder, f"leaf-{index}"),
         "portable": spec["task_type"] != "diarize.window", "matching_decoders": matching,
     } for index, (task, spec) in enumerate(ready.items())]
@@ -81,7 +82,7 @@ def leaf_jobs(config, args, folder, video, ready, assets, original, withheld, to
     measurements = []
     remote_groups = defaultdict(list)
     for job, unit, elapsed, target in rows:
-        if target:
+        if target and job["expected"] is None:
             remote_groups[target, unit.kind].append((job, unit, elapsed))
     anchors = []
     for (target, _), probes in remote_groups.items():
@@ -100,16 +101,19 @@ def leaf_jobs(config, args, folder, video, ready, assets, original, withheld, to
         compare_unit(remote, local)
         rates[job["anchor_worker"], remote.kind] = (remote.task, local_elapsed / remote_elapsed)
     pairing = {mac.target: mac.pairing for mac in machines if mac.target}
-    for _, unit, elapsed, target in rows:
-        anchor, rate = rates[target, unit.kind] if target else (None, 1.0)
-        calibrated = elapsed * rate
-        answer[unit.task] = (unit, calibrated)
-        worker_ms = {pairing[worker]: calibrated / scale
-                     for (worker, kind), (_, scale) in rates.items() if kind == unit.kind}
+    for job, unit, elapsed, target in rows:
+        anchor, coordinator_ms = None, elapsed if not target else None
+        if target and job["expected"] is None:
+            anchor, rate = rates[target, unit.kind]
+            coordinator_ms = elapsed * rate
+        answer[unit.task] = (unit, elapsed if coordinator_ms is None else coordinator_ms)
+        worker_ms = {pairing[worker]: coordinator_ms / scale
+                     for (worker, kind), (_, scale) in rates.items()
+                     if kind == unit.kind and coordinator_ms is not None}
         if target:
             worker_ms[pairing[target]] = elapsed
         measurements.append({"task": unit.task, "kind": unit.kind, "mac": target, "anchor": anchor,
-                             "measured_ms": elapsed, "coordinator_ms": calibrated, "worker_ms": worker_ms})
+                             "measured_ms": elapsed, "coordinator_ms": coordinator_ms, "worker_ms": worker_ms})
     return answer, measurements
 
 
@@ -196,7 +200,7 @@ def run_case(config, args, root, folder, name, case_record, affected, withheld, 
     require(not hidden - replacements.keys(), f"withheld inputs were skipped: {sorted(hidden - replacements.keys())}")
     base = read(case / "replay.json")
     candidate = replay(config, case, graphs, base["graphs"], replacements, plan if replan else None,
-                       withheld=hidden, heldout_prices={row["task"]: row.get("worker_ms", {}) for row in measurements})
+                       withheld=hidden, worker_prices={row["task"]: row.get("worker_ms", {}) for row in measurements})
     write(folder / "replay.json", candidate)
     write(folder / "measurements.json", measurements)
     baseline_ms = base["graphs"][base["main"]]["wall"]
@@ -230,7 +234,7 @@ def check(config, root, work, args):
     require(withheld <= set(stage_roots(config.checkout)) | LEAF_ROOTS.keys(),
             f"no adapter for withheld type: {sorted(withheld)}")
     write(root / "impact.json", delta | {"rerun_types": affected})
-    machines, skipped = workers.discover(config, args.worker_builder if args.workers else False)
+    machines, skipped = workers.discover(config, args.worker_builder if args.workers else False, args.worker_ssh_config)
     write(root / "machines.json", {"usable": [{"target": mac.target, "cores": mac.cores, "bytes": mac.memory}
                                               for mac in machines], "skipped": skipped})
     forecast, comparisons = {}, {}

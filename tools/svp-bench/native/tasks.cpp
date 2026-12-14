@@ -74,6 +74,7 @@ int main(int argc, char **argv) try {
     return 0;
   }
   const fs::path scratch = req.at("scratch").get<std::string>();
+  const fs::path output_dir = req.value("output_dir", scratch.string());
   if (req.contains("before")) {
     std::cout << package_task(req, scratch).dump();
     return 0;
@@ -149,7 +150,7 @@ int main(int argc, char **argv) try {
     }
     for (auto &ref : result.outputs) {
       const auto &bytes = written.at(ref.blake3);
-      fs::path path = scratch / blake3_hex(ref.blake3);
+      fs::path path = output_dir / blake3_hex(ref.blake3);
       if (!fs::exists(path)) {
         std::ofstream f(path, std::ios::binary);
         f.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());

@@ -13,10 +13,10 @@ from common import Config, digest
 from decoder import compare_eof, decoder_window
 from identity import (archive_headers, CENTRAL, END, LOCAL, ZIP32_LIMIT, ZIP64_END,
                       ZIP64_EXTRA_ID, ZIP64_LOCATOR, ZIP_EXTRA_HEADER, ZIP64_WORD)
-from schedule import price_holdout, reprice, schedule_input
+from schedule import compute_delta, price_holdout, reprice, schedule_input
 from session import baseline, open_seal, seal
 from tasks import Unit, compare_unit, dependency_ids
-from workers import Mac, assign
+from workers import Mac, assign, execute, ssh
 
 
 class CaptureTests(unittest.TestCase):
@@ -247,6 +247,50 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(assign([needs_model], [local, fast]), [[needs_model], []])
 
 
+class WorkerTests(unittest.TestCase):
+    def test_management_config_keeps_the_pairing_destination(self):
+        key = Path("management configs/ssh.conf")
+        args = ssh(Mac("account@example.test", 4, 1024, ssh_config=key), "true")
+        self.assertEqual(args[1:3], ["-F", str(key)])
+        self.assertEqual(args[-2], "account@example.test")
+        self.assertIn("BatchMode=yes", args)
+
+    def test_remote_batch_returns_results_without_model_view_symlinks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            binary = folder / "helper"
+            binary.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'mkdir -p session/model-views\n'
+                'ln -s ../../existing-model session/model-views/model\n'
+                'printf "%s" "[]"\n'
+            )
+            binary.chmod(0o700)
+            request = folder / "job.json"
+            request.write_text("{}")
+            worker = Mac("account@example.test", 4, 1024)
+            def local_remote(_mac, script, *args):
+                return ["/bin/sh", "-c", script, "worker", *args]
+            with patch("workers.ssh", side_effect=local_remote), patch("workers.runtime_libraries", return_value={}):
+                self.assertEqual(execute(worker, binary, folder, {"request.json": request}, folder), [])
+                self.assertFalse((folder / "model-views").exists())
+                binary.write_text('#!/bin/sh\nset -eu\nln -s ../session output/unexpected\nprintf "%s" "[]"\n')
+                with self.assertRaisesRegex(ValueError, "unexpected remote archive member"):
+                    execute(worker, binary, folder, {"request.json": request}, folder)
+
+    def test_changed_task_uses_its_recorded_executor_even_if_a_peer_is_faster(self):
+        local = Mac(None, 4, 2**30)
+        original = Mac("account@original.test", 2, 2**30, pairing="original")
+        fast = Mac("account@fast.test", 8, 2**30, pairing="fast")
+        spec = {"task_id": "task", "resources": {"est_seconds": 2, "est_cpu_threads": 8,
+                                                "est_peak_rss_mb": 100}, "model_refs": []}
+        job = {"spec": spec, "portable": True, "matching_decoders": {original.target, fast.target},
+               "expected": object(), "captured_pairing": "original"}
+        self.assertEqual(assign([job], [local, original, fast]), [[], [job], []])
+        with self.assertRaisesRegex(ValueError, "captured executor is unavailable"):
+            assign([job], [local, fast])
+
+
 class SchedulerTests(unittest.TestCase):
     def test_capacity_comes_from_grant_order_and_refusals_are_bound_to_tasks(self):
         def event(kind, task, executor, at, attempt=1):
@@ -279,6 +323,14 @@ class SchedulerTests(unittest.TestCase):
         costs = {"first": {"task": 0}, "second": {"task": 7}}
         reprice({"costs": costs}, {"task": ("first", 0)}, {}, {"task": 0}, None)
         self.assertEqual(costs["second"]["task"], 7)
+
+    def test_unchanged_compute_on_a_slower_worker_is_not_a_speedup(self):
+        unit = Unit({"task_id": "task"}, {"execution": {"timing_ms": {"compute": 80}}},
+                    Path("trace"), 0, "worker.original.tracking")
+        self.assertEqual(compute_delta(unit, 40, {"original": 80}), 0)
+        self.assertEqual(compute_delta(unit, 35, {"original": 70}), -10)
+        with self.assertRaisesRegex(ValueError, "no same-executor candidate timing"):
+            compute_delta(unit, 40, {"other": 80})
 
     def test_holdout_prices_candidate_executor_rates_only(self):
         costs = {name: {"task": 900} for name in ("in-process", "worker.a.tracking", "worker.b")}
