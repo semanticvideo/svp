@@ -392,8 +392,9 @@ void test_canonical_order_independent_of_add_order() {
 
 void test_vector_validity() {
   using svp::package::check_embedding_vector;
-  using svp::package::kEmbeddingUnitNormTolerance;
+  using svp::package::embedding_unit_norm_tolerance;
   for (const std::uint32_t dimension : {1U, 512U, 768U, 8192U}) {
+    const double tolerance = embedding_unit_norm_tolerance(dimension);
     const std::vector<float> unit = unit_vector(dimension, dimension);
     require(check_embedding_vector(unit, dimension).defect == EmbeddingVectorDefect::none,
             "a float32-normalized vector is accepted");
@@ -402,13 +403,13 @@ void test_vector_validity() {
       for (float& value : vector) value = static_cast<float>(value * factor);
       return vector;
     };
-    require(check_embedding_vector(scaled(1.0 + kEmbeddingUnitNormTolerance / 2), dimension).defect ==
+    require(check_embedding_vector(scaled(1.0 + tolerance / 2), dimension).defect ==
                 EmbeddingVectorDefect::none,
             "a norm inside the tolerance is accepted");
-    require(check_embedding_vector(scaled(1.0 - kEmbeddingUnitNormTolerance * 2), dimension).defect ==
+    require(check_embedding_vector(scaled(1.0 - tolerance * 2), dimension).defect ==
                 EmbeddingVectorDefect::not_unit_norm,
             "a norm below the tolerance is rejected");
-    require(check_embedding_vector(scaled(1.0 + kEmbeddingUnitNormTolerance * 2), dimension).defect ==
+    require(check_embedding_vector(scaled(1.0 + tolerance * 2), dimension).defect ==
                 EmbeddingVectorDefect::not_unit_norm,
             "a norm above the tolerance is rejected");
     require(check_embedding_vector(std::vector<float>(dimension, 0.0F), dimension).defect ==
@@ -428,6 +429,35 @@ void test_vector_validity() {
   }
   require(check_embedding_vector({}, 0).defect == EmbeddingVectorDefect::wrong_dimension,
           "a zero declared dimension is rejected");
+
+  // The bound itself, exactly: a vector with one nonzero component c has norm
+  // |c| with no rounding, and 1 +- d x 2^-24 is a float32 near 1 for the
+  // reference dimensions, as is the next float32 beyond it.
+  require(embedding_unit_norm_tolerance(768) == 4.57763671875e-5 &&
+              embedding_unit_norm_tolerance(512) == 3.0517578125e-5,
+          "the tolerance is d x 2^-24");
+  for (const std::uint32_t dimension : {512U, 768U}) {
+    const double tolerance = embedding_unit_norm_tolerance(dimension);
+    const auto single = [&](double component) {
+      std::vector<float> vector(dimension, 0.0F);
+      vector[dimension / 2] = static_cast<float>(component);
+      require(static_cast<double>(vector[dimension / 2]) == component,
+              "the component is exactly representable");
+      return check_embedding_vector(vector, dimension);
+    };
+    const double above_one_step = std::nextafter(1.0F, 2.0F) - 1.0F;  // 2^-23
+    const double below_one_step = 1.0F - std::nextafter(1.0F, 0.0F);  // 2^-24
+    const auto at_upper = single(1.0 + tolerance);
+    require(at_upper.defect == EmbeddingVectorDefect::none && at_upper.norm - 1.0 == tolerance,
+            "a norm exactly at the upper bound is accepted");
+    require(single(1.0 + tolerance + above_one_step).defect == EmbeddingVectorDefect::not_unit_norm,
+            "a norm one float32 step past the upper bound is rejected");
+    const auto at_lower = single(1.0 - tolerance);
+    require(at_lower.defect == EmbeddingVectorDefect::none && 1.0 - at_lower.norm == tolerance,
+            "a norm exactly at the lower bound is accepted");
+    require(single(1.0 - tolerance - below_one_step).defect == EmbeddingVectorDefect::not_unit_norm,
+            "a norm one float32 step past the lower bound is rejected");
+  }
   std::cout << "vector validity: PASS\n";
 }
 

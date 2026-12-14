@@ -11,15 +11,18 @@
 
 namespace svp::package {
 
-// Largest accepted |L2 norm - 1| of a stored float32 vector. Producers
-// L2-normalize in float32: the squared norm is accumulated in float32, whose
-// relative rounding error grows to about dimension x 2^-24 in the worst case
-// (4.9e-4 at 8192 dimensions, 4.6e-5 at the 768 of the reference text and
-// vision sets, 3.1e-5 at the 512 of the voice set). The tolerance covers that
-// roundoff for every dimension up to 8192 with headroom, while any vector that
-// was not normalized at all (raw model outputs are far from unit length) is
-// rejected.
-inline constexpr double kEmbeddingUnitNormTolerance = 1e-3;
+// The float32 unit roundoff, 2^-24.
+inline constexpr double kFloat32UnitRoundoff = 1.0 / 16777216.0;
+
+// Largest accepted |L2 norm - 1| of a stored vector of a set with `dimension`
+// declared dimensions: dimension x 2^-24 (RC2 §16.2.1 item 7, which owns the
+// rule). A producer that L2-normalizes in float32 stays within about
+// (dimension / 2 + 2) x 2^-24 of unit length, so this covers every
+// conforming producer and still rejects a vector that was never normalized:
+// 4.57763671875e-5 at 768 dimensions, 3.0517578125e-5 at 512.
+[[nodiscard]] constexpr double embedding_unit_norm_tolerance(std::uint32_t dimension) noexcept {
+  return static_cast<double>(dimension) * kFloat32UnitRoundoff;
+}
 
 enum class EmbeddingVectorDefect {
   none,
@@ -31,7 +34,8 @@ enum class EmbeddingVectorDefect {
   // vector carries no direction. Reported apart from not_unit_norm because it
   // means the input was unembeddable, not that normalization was skipped.
   zero_norm,
-  // The L2 norm differs from 1 by more than kEmbeddingUnitNormTolerance.
+  // The L2 norm differs from 1 by more than
+  // embedding_unit_norm_tolerance(expected dimension).
   not_unit_norm,
 };
 

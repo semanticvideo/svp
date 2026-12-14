@@ -21,7 +21,7 @@ EmbeddingVectorCheck check_embedding_vector(std::span<const float> vector,
   if (norm_squared == 0.0) {
     return {.defect = EmbeddingVectorDefect::zero_norm, .norm = norm};
   }
-  if (std::abs(norm - 1.0) > kEmbeddingUnitNormTolerance) {
+  if (std::abs(norm - 1.0) > embedding_unit_norm_tolerance(expected_dimension)) {
     return {.defect = EmbeddingVectorDefect::not_unit_norm, .norm = norm};
   }
   return {.defect = EmbeddingVectorDefect::none, .norm = norm};
