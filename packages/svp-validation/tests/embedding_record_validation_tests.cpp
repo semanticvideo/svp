@@ -152,6 +152,34 @@ void test_every_set_needs_its_model_record() {
           "a model record whose canonical id differs from the set is invalid");
 }
 
+void test_blocks_without_rows_are_invalid() {
+  const std::string blocks_path = "/embeddings/embeddings.blocks.svpez";
+  const auto keep_rows = [](std::size_t count) {
+    return [count](const fs::path& staging) {
+      const auto path = staging / svp::package::kEmbeddingIndexPath;
+      auto records = read_jsonl(path);
+      records.resize(count);
+      write_jsonl(path, records);
+    };
+  };
+
+  require(!has_finding(embedding_findings(build_and_validate("blocks-empty", {})),
+                       kCodeEmbeddingRecordInvalid, blocks_path),
+          "an empty index with an empty block stream has no unreferenced block");
+
+  require(has_finding(embedding_findings(build_and_validate(
+                          "blocks-empty-index",
+                          {.rows = complete_rows(), .edit_after_index = keep_rows(0)})),
+                      kCodeEmbeddingRecordInvalid, blocks_path),
+          "an empty index over a nonempty block stream is invalid");
+
+  require(has_finding(embedding_findings(build_and_validate(
+                          "blocks-one-row-dropped",
+                          {.rows = complete_rows(), .edit_after_index = keep_rows(1)})),
+                      kCodeEmbeddingRecordInvalid, blocks_path),
+          "a block whose row was removed is invalid");
+}
+
 }  // namespace
 
 int main() {
@@ -162,6 +190,7 @@ int main() {
     test_bad_vectors_are_invalid_records();
     test_record_field_disagreement_is_invalid();
     test_every_set_needs_its_model_record();
+    test_blocks_without_rows_are_invalid();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

@@ -26,6 +26,7 @@ add_library(svp-validation
   src/embedding_records.cpp
   src/embedding_reference_validation.cpp
   src/embedding_source_layers.cpp
+  src/embedding_unreferenced_blocks.cpp
   src/embedding_validation.cpp
   src/embedding_vector_reader.cpp
   src/equivalence/block_compare.cpp

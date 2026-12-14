@@ -5,6 +5,7 @@
 #include "embedding_model_provenance.hpp"
 #include "embedding_record_validation.hpp"
 #include "embedding_reference_validation.hpp"
+#include "embedding_unreferenced_blocks.hpp"
 #include "json_record_fields.hpp"
 
 #include <exception>
@@ -26,6 +27,7 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
   try {
     records = read_embedding_records(report, registry, package_path, layout, schemas);
     add_embedding_record_findings(report, registry, package_path, blocks, records);
+    add_unreferenced_embedding_block_findings(report, registry, blocks, records);
     add_embedding_model_provenance_findings(report, registry, records, layers);
 
     const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,
