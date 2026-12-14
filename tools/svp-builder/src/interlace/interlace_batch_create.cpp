@@ -74,6 +74,7 @@ bool create_single_svpi(
     const std::string& sherpa_lib_path,
     const svp::vision::InferencePerformanceOptions& performance,
     const std::string& visual_tracking_quality,
+    const CapabilitySwitches& capability_switches,
     bool core_only_diagnostic,
     bool allow_fallback_diarization,
     bool force_single_speaker,
@@ -94,6 +95,7 @@ bool create_single_svpi(
   opts.sherpa_lib_path = sherpa_lib_path;
   opts.performance = performance;
   opts.visual_tracking_quality = visual_tracking_quality;
+  opts.capability_switches = capability_switches;
   opts.core_only_diagnostic = core_only_diagnostic;
   opts.allow_fallback_diarization = allow_fallback_diarization;
   opts.force_single_speaker = force_single_speaker;
@@ -286,6 +288,7 @@ BatchCreateResult interlace_create_batch(const BatchCreateOptions& options) {
                                  options.ffmpeg_path, !options.no_blake3, staging_dir,
                                  options.model_cache_dir, options.sherpa_lib_path,
                                  options.performance, options.visual_tracking_quality,
+                                 options.capability_switches,
                                  options.core_only_diagnostic,
                                  options.allow_fallback_diarization,
                                  options.force_single_speaker, options.serial_pipeline,

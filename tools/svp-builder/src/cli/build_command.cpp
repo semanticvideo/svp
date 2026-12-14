@@ -161,6 +161,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
     parameters.source_name = std::filesystem::path(options.source_path).filename().string();
     parameters.performance = options.performance;
     parameters.visual_tracking_quality = options.visual_tracking_quality;
+    parameters.capability_switches = options.capability_switches;
     parameters.allow_fallback_diarization = options.allow_fallback_diarization;
     parameters.force_single_speaker = options.force_single_speaker;
     parameters.serial_pipeline = options.serial_pipeline;
@@ -262,6 +263,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
   pipeline_options.stop_after = *parsed_stage;
   pipeline_options.performance = options.performance;
   pipeline_options.visual_tracking_quality = options.visual_tracking_quality;
+  pipeline_options.capability_switches = options.capability_switches;
   pipeline_options.sherpa_lib_path = options.sherpa_lib_path;
   pipeline_options.allow_fallback_diarization = options.allow_fallback_diarization;
   pipeline_options.force_single_speaker = options.force_single_speaker;

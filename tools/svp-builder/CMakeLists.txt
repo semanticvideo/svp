@@ -8,6 +8,7 @@ add_library(svp-builder-lib
   src/build_frame_plan.cpp
   src/build_pipeline.cpp
   src/build_pipeline_io.cpp
+  src/capability_switches.cpp
   src/build_progress.cpp
   src/build_progress_catalog.cpp
   src/build_outputs.cpp
@@ -488,6 +489,40 @@ if(BUILD_TESTING)
            COMMAND svp-builder build in.mp4 --out out.svp --max-resolution 639)
   set_tests_properties(svp-builder-build-rejects-max-resolution-below-raster PROPERTIES
     PASS_REGULAR_EXPRESSION "--max-resolution: Value 639 not in range"
+    ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
+
+  add_executable(svp-builder-capability-switches-tests
+    tests/capability_switches_tests.cpp
+  )
+  target_include_directories(svp-builder-capability-switches-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-capability-switches-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-capability-switches-tests
+    PRIVATE
+      svp::builder
+      svp::exec
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-capability-switches-tests
+           COMMAND svp-builder-capability-switches-tests)
+  # Every capability switch on every build command, and only on or off.
+  foreach(svp_switch_command IN ITEMS "build" "build-batch" "interlace;create"
+                                      "interlace;create-batch")
+    string(REPLACE ";" "-" svp_switch_test_name "${svp_switch_command}")
+    foreach(svp_switch IN ITEMS "transcript-chunk-embeddings" "scene-embeddings"
+                                "entity-crop-embeddings" "voice-embeddings")
+      add_test(NAME svp-builder-${svp_switch_test_name}-offers-${svp_switch}
+               COMMAND svp-builder ${svp_switch_command} --help)
+      set_tests_properties(svp-builder-${svp_switch_test_name}-offers-${svp_switch} PROPERTIES
+        PASS_REGULAR_EXPRESSION "--${svp_switch}"
+        ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
+    endforeach()
+  endforeach()
+  add_test(NAME svp-builder-build-rejects-capability-switch-value
+           COMMAND svp-builder build in.mp4 --out out.svp --scene-embeddings maybe)
+  set_tests_properties(svp-builder-build-rejects-capability-switch-value PROPERTIES
+    PASS_REGULAR_EXPRESSION "--scene-embeddings: maybe not in"
     ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
 
   add_executable(svp-builder-batch-tests

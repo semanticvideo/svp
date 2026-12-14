@@ -73,6 +73,8 @@ batch::VideoBuildParameters sample_parameters() {
   parameters.source_name = "clip one.mp4";
   parameters.performance.ocr_performance_profile = "fast";
   parameters.visual_tracking_quality = "off";
+  parameters.capability_switches.scene_embeddings = false;
+  parameters.capability_switches.voice_embeddings = false;
   parameters.force_single_speaker = true;
   parameters.compute_full_blake3 = false;
   parameters.distributed = true;
@@ -111,6 +113,17 @@ void test_parameters_round_trip_and_are_strict() {
   rejected("source_name", "");
   rejected("ocr_performance_profile", "turbo");
   rejected("visual_tracking_quality", "ultra");
+  rejected("capability_switches", "off");
+  rejected("capability_switches", {{"scene_embeddings", "off"}});
+  nlohmann::json bad_switch = json.at("capability_switches");
+  bad_switch["voice_embeddings"] = false;
+  rejected("capability_switches", bad_switch);
+  bad_switch = json.at("capability_switches");
+  bad_switch["relationship_embeddings"] = "off";
+  rejected("capability_switches", bad_switch);
+  require(batch::video_build_parameters_from_json(json).capability_switches ==
+              parameters.capability_switches,
+          "capability switches reach the worker's parameters");
   rejected("ffmpeg_build", "/usr/bin/ffmpeg");
   rejected("require_workers", -1);
   rejected("distributed", "yes");
@@ -167,7 +180,7 @@ void test_spec_names_inputs_and_models() {
               spec.inputs.contains(std::string(batch::kVideoBuildModelLockInput)),
           "source and model lock inputs");
   require(spec.model_refs.front().model_id == "model_a", "model refs sorted for canonical bytes");
-  require(spec.task_type_version == 2, "version 2 takes capture metadata");
+  require(spec.task_type_version == 3, "version 3 takes capability switches");
 }
 
 void test_spec_carries_capture_metadata_for_a_resized_copy() {

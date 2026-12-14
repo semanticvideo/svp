@@ -1,6 +1,7 @@
 #pragma once
 
 #include "svp/builder/build_progress.hpp"
+#include "svp/builder/capability_switches.hpp"
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/models/thread_plan.hpp"
 #include "svp/builder/runtime_tools.hpp"
@@ -97,6 +98,7 @@ struct BuildPipelineOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;

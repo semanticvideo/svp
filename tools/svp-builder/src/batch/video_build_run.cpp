@@ -30,6 +30,7 @@ InterlaceCreateOptions interlace_options(const VideoBuildRunOptions& options,
   create.sherpa_lib_path = options.sherpa_lib_path;
   create.performance = parameters.performance;
   create.visual_tracking_quality = parameters.visual_tracking_quality;
+  create.capability_switches = parameters.capability_switches;
   create.compute_full_blake3 = parameters.compute_full_blake3;
   create.core_only_diagnostic = parameters.core_only_diagnostic;
   create.allow_fallback_diarization = parameters.allow_fallback_diarization;
@@ -55,6 +56,7 @@ VideoBuildRunResult run_svp(const VideoBuildRunOptions& options) {
   pipeline.model_cache_dir = options.model_cache_dir;
   pipeline.performance = parameters.performance;
   pipeline.visual_tracking_quality = parameters.visual_tracking_quality;
+  pipeline.capability_switches = parameters.capability_switches;
   pipeline.sherpa_lib_path = options.sherpa_lib_path;
   pipeline.allow_fallback_diarization = parameters.allow_fallback_diarization;
   pipeline.force_single_speaker = parameters.force_single_speaker;

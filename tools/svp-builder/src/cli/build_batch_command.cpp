@@ -82,6 +82,7 @@ int run_build_batch_command(const BuildBatchCliOptions& options, CLI::App* subco
   batch.parameters.output_format = *format;
   batch.parameters.performance = options.performance;
   batch.parameters.visual_tracking_quality = options.visual_tracking_quality;
+  batch.parameters.capability_switches = options.capability_switches;
   batch.parameters.allow_fallback_diarization = options.allow_fallback_diarization;
   batch.parameters.force_single_speaker = options.force_single_speaker;
   batch.parameters.serial_pipeline = options.serial_pipeline;

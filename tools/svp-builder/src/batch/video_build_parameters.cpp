@@ -20,7 +20,8 @@ constexpr std::array kTrackingQualities = {std::string_view("off"), std::string_
                                            std::string_view("medium"),
                                            std::string_view("high")};
 constexpr std::array kParameterFields = {
-    std::string_view("allow_fallback_diarization"), std::string_view("compute_full_blake3"),
+    std::string_view("allow_fallback_diarization"), std::string_view("capability_switches"),
+    std::string_view("compute_full_blake3"),
     std::string_view("core_only_diagnostic"),       std::string_view("distributed"),
     std::string_view("ffmpeg_build"),               std::string_view("force_single_speaker"),
     std::string_view("ocr_performance_profile"),    std::string_view("output_format"),
@@ -107,6 +108,7 @@ bool operator==(const VideoBuildParameters& left, const VideoBuildParameters& ri
 nlohmann::json video_build_parameters_to_json(const VideoBuildParameters& parameters) {
   return nlohmann::json{
       {"allow_fallback_diarization", parameters.allow_fallback_diarization},
+      {"capability_switches", svp::builder::capability_switches_to_json(parameters.capability_switches)},
       {"compute_full_blake3", parameters.compute_full_blake3},
       {"core_only_diagnostic", parameters.core_only_diagnostic},
       {"distributed", parameters.distributed},
@@ -148,6 +150,12 @@ VideoBuildParameters video_build_parameters_from_json(const nlohmann::json& valu
       one_of(value, "ocr_performance_profile", kOcrProfiles);
   parameters.visual_tracking_quality =
       one_of(value, "visual_tracking_quality", kTrackingQualities);
+  try {
+    parameters.capability_switches =
+        svp::builder::capability_switches_from_json(field(value, "capability_switches"));
+  } catch (const std::invalid_argument& error) {
+    invalid("capability_switches", error.what());
+  }
   parameters.allow_fallback_diarization = boolean(value, "allow_fallback_diarization");
   parameters.force_single_speaker = boolean(value, "force_single_speaker");
   parameters.serial_pipeline = boolean(value, "serial_pipeline");

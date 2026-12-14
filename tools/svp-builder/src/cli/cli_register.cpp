@@ -58,6 +58,18 @@ void add_visual_tracking_quality_option(
       ->check(CLI::IsMember({"off", "low", "medium", "high"}));
 }
 
+void add_capability_switch_options(
+    CLI::App& command,
+    svp::builder::CapabilitySwitches& switches) {
+  for (const svp::builder::CapabilitySwitchField& field :
+       svp::builder::capability_switch_fields()) {
+    command
+        .add_option(std::string(field.flag), switches.*field.member, std::string(field.help))
+        ->check(CLI::IsMember({std::string(svp::builder::kCapabilitySwitchOn),
+                               std::string(svp::builder::kCapabilitySwitchOff)}));
+  }
+}
+
 }  // namespace
 
 void register_cli(CLI::App& app, CliContext& context) {
@@ -107,6 +119,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*build, build_opts.performance);
   add_visual_tracking_quality_option(
       *build, build_opts.visual_tracking_quality);
+  add_capability_switch_options(*build, build_opts.capability_switches);
   add_max_resolution_option(*build, build_opts.max_resolution);
   build
       ->add_option("--coordinators", build_opts.coordinators,
@@ -163,6 +176,7 @@ void register_cli(CLI::App& app, CliContext& context) {
                           "Path to SVP model cache directory containing model bundles");
   add_pipeline_performance_options(*build_batch, batch_opts.performance);
   add_visual_tracking_quality_option(*build_batch, batch_opts.visual_tracking_quality);
+  add_capability_switch_options(*build_batch, batch_opts.capability_switches);
   tool_option(*build_batch, "--sherpa-lib", batch_opts.sherpa_lib_path,
               RuntimeTool::sherpa_onnx);
   build_batch->add_flag("--allow-fallback-diarization", batch_opts.allow_fallback_diarization,
@@ -255,6 +269,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*ic_create, opts.ic_performance);
   add_visual_tracking_quality_option(
       *ic_create, opts.ic_visual_tracking_quality);
+  add_capability_switch_options(*ic_create, opts.ic_capability_switches);
   add_max_resolution_option(*ic_create, opts.ic_max_resolution);
   ic_create->add_flag("--no-blake3", opts.ic_no_blake3, "Skip full-file BLAKE3 computation");
   ic_create->add_flag("--core-only-diagnostic", opts.ic_core_only,
@@ -349,6 +364,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*cb_create_batch, opts.cb_performance);
   add_visual_tracking_quality_option(
       *cb_create_batch, opts.cb_visual_tracking_quality);
+  add_capability_switch_options(*cb_create_batch, opts.cb_capability_switches);
   cb_create_batch->add_option("--jobs", opts.cb_jobs,
       "Maximum number of media files to process concurrently")
       ->check(CLI::PositiveNumber);
