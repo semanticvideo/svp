@@ -88,8 +88,10 @@ Important responsibilities include:
 validated draft, `package_entries.cpp` keeps the unchanged ZIP prefix and
 replaces the suffix at the report's sorted position. The builder owns the
 draft lifetime in `tools/svp-builder/src/package_draft.cpp`.
-The draft stays on the destination volume, and the staging walk excludes
-its private directory when the destination is inside staging.
+The builder creates the draft under the recovery journal when that directory
+is outside staging and on the destination filesystem. Otherwise it creates
+the draft alongside the destination. Both staging walks exclude the draft
+directory. Successful publication removes the private directory.
 `index_writer.cpp` uses an in-memory rollback journal and avoids syncing each
 row on the rebuildable staging index. It closes SQLite before hashing the
 index file for the manifest.

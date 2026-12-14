@@ -641,8 +641,10 @@ loss), a stage fails, or its output fails to publish, the journal stays:
 
 For `.svp` output, the builder validates a private package draft and reuses
 that archive when it adds the report. The finished archive replaces the
-destination atomically. If `--resume` restores the validation step, the
-builder writes the final archive from verified staging in one pass.
+destination atomically and is validated again. The draft stays on the
+destination filesystem and is excluded from both staging walks. If
+`--resume` restores the validation step without a live draft, the builder
+writes the final archive from verified staging.
 
 Ctrl-C or SIGTERM stops the build within a few seconds and keeps the journal;
 pressing Ctrl-C a second time stops it immediately, which is equally safe to
