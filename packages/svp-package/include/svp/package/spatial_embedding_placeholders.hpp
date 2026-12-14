@@ -28,9 +28,6 @@ struct SpatialEmbeddingPlaceholderSummary {
   std::size_t depth_generation_run = false;
   std::size_t masks_index_written = false;
   std::size_t masks_blocks_written = false;
-  std::size_t embedding_sets_written = false;
-  std::size_t embeddings_index_written = false;
-  std::size_t embeddings_blocks_written = false;
   std::size_t embedding_generation_run = false;
   std::size_t model_runtime_available = false;
   std::size_t depth_model_available = false;

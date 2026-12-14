@@ -54,6 +54,7 @@ struct BatchCreateOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  CapabilitySwitches capability_switches;
   int jobs = 1;
   bool recursive = false;
   BatchOutputFormat output_format = BatchOutputFormat::svpi;

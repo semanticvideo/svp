@@ -7,11 +7,18 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace svp::media { struct MediaIngestPlan; }
 
 namespace svp::vision::detail {
+
+// The reference model set's vision embedding contract this path implements:
+// the whole frame stretched to the 224x224 input, CLIP channel
+// normalization, class token, L2 normalization.
+inline constexpr std::string_view kShotKeyframePreprocessingId =
+    "nomic_vision_v1_5_frame_stretch_v1";
 
 // One shot's keyframe: the shot's first frame (RC2 §20.6 step 2), as written by
 // the timeline stage to timeline/shots.jsonl and timeline/frames.jsonl.
@@ -38,6 +45,8 @@ struct ShotKeyframeEmbeddings {
   std::string model_id;
   std::string model_bundle_id;
   std::string model_blake3;
+  // Digest of the bundle file with the model role.
+  std::string model_file_blake3;
   std::vector<ShotKeyframeVector> vectors;  // same order as the input keyframes
   std::size_t keyframes_requested = 0;
   // Why vectors could not be produced at all (empty when vectors were made).

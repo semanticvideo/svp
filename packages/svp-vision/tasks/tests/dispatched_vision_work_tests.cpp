@@ -619,14 +619,25 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
   fs::create_directories(staging.path / "text");
   fs::create_directories(staging.path / "timeline");
   {
+    // Each observation's region spans its own sample interval, so rows keep
+    // distinct times.
+    constexpr std::int64_t kRegionSpanUs = 40000;
     std::ofstream out(staging.path / "text" / "text_observations.jsonl");
+    std::ofstream regions(staging.path / "text" / "text_regions.jsonl");
+    std::int64_t start_us = 0;
     for (const auto& item : text_items()) {
       out << nlohmann::json{{"text_observation_id", item.id},
-                            {"text_region_id", "region_" + item.id},
+                            {"text_region_id", "text_region_" + item.id},
                             {"raw_text", item.text},
                             {"normalized_text", item.text}}
                  .dump()
           << "\n";
+      regions << nlohmann::json{{"text_region_id", "text_region_" + item.id},
+                                {"start_us", start_us},
+                                {"end_us", start_us + kRegionSpanUs}}
+                     .dump()
+              << "\n";
+      start_us += kRegionSpanUs;
     }
   }
   {
@@ -657,14 +668,34 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
   options.text_dispatcher = std::move(text);
   options.keyframe_dispatcher = std::move(keyframes);
   const vision::EmbeddingGenerationResult result =
-      vision::generate_embedding_blocks(options, staging.path);
-  require(result.embeddings_blocks_written,
-          "the embedding stage writes blocks (" + result.blocker + ")");
-  auto files = snapshot(staging.path / "embeddings");
-  const std::string provenance = result.processor_provenance.dump();
-  files["processor"] = std::vector<std::byte>(reinterpret_cast<const std::byte*>(provenance.data()),
-                                              reinterpret_cast<const std::byte*>(provenance.data()) +
-                                                  provenance.size());
+      vision::generate_embeddings(options, staging.path);
+  require(result.embedding_generation_run,
+          "the embedding stage produces vectors (" + result.blocker + ")");
+  // Everything the package writer would store: sets, rows and vector bytes.
+  std::map<std::string, std::vector<std::byte>> files;
+  const auto bytes_of = [](const std::string& text) {
+    return std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),
+                                  reinterpret_cast<const std::byte*>(text.data()) + text.size());
+  };
+  for (const vision::ProducedEmbeddingSet& set : result.sets) {
+    files["set:" + set.id] = bytes_of(set.model_id + "|" + set.model_bundle_id + "|" +
+                                      set.model_blake3 + "|" + set.model_file_blake3 + "|" +
+                                      set.preprocessing_id + "|" +
+                                      std::to_string(set.dimension));
+  }
+  for (const vision::ProducedEmbedding& embedding : result.embeddings) {
+    std::vector<std::byte> record =
+        bytes_of(embedding.set_id + "|" + embedding.input_kind + "|" + embedding.input_ref + "|" +
+                 std::to_string(embedding.source_order) + "|" +
+                 std::to_string(embedding.start_us) + "|" + std::to_string(embedding.end_us) +
+                 "|" + std::to_string(embedding.sample_time_us) + "|" +
+                 embedding.source_frame_ref + "|");
+    const auto* vector_bytes = reinterpret_cast<const std::byte*>(embedding.vector.data());
+    record.insert(record.end(), vector_bytes,
+                  vector_bytes + embedding.vector.size() * sizeof(float));
+    files["embedding:" + embedding.input_kind + ":" + embedding.source_id] = std::move(record);
+  }
+  files["processor"] = bytes_of(result.processor_provenance.dump());
   return files;
 }
 
@@ -705,7 +736,7 @@ void test_embedding_stage(Fixture& fixture) {
     return outcomes;
   };
   require(run_embedding_stage(fixture, text_tasks, keyframe_tasks) == local,
-          "embeddings from tasks write the same staging as the stage alone");
+          "embeddings from tasks produce the same output as the stage alone");
 
   // Every other item failed: the stage redoes those itself.
   const vision::TextEmbeddingDispatcher text_half_failed =

@@ -2,9 +2,10 @@
 
 // Per-observation work of the text-embedding stage (dispatched_work.hpp):
 // tokenize one observation's text, run the text model, mean-pool and
-// L2-normalize, and check the vector. generate_embedding_blocks runs exactly
-// this function for each observation, so a vector computed by an
-// embed.text_batch task is the vector the stage itself would have written.
+// L2-normalize. generate_embeddings runs exactly this function for each
+// observation, so a vector computed by an embed.text_batch task is the vector
+// the stage itself would have produced. The package's embedding block writer
+// checks every vector it stores (svp/package/embedding_vector_validity.hpp).
 
 #include "svp/models/runtime.hpp"
 #include "svp/vision/dispatched_work.hpp"
@@ -46,12 +47,6 @@ struct TextEmbeddingOutcome {
                                                    const WordPieceTokenizer& tokenizer,
                                                    const TextEmbeddingItem& item,
                                                    std::uint32_t embedding_dim);
-
-// The stage's acceptance check of any embedding vector: the expected
-// dimension, finite values, and an L2 norm within 10% of 1 (vectors are
-// L2-normalized, so anything else means the model output was not usable).
-[[nodiscard]] bool embedding_vector_is_valid(const std::vector<float>& embedding,
-                                             std::uint32_t expected_dim);
 
 // Embeds every item with `model` into `embedding_dim` values and returns one
 // outcome per item, in item order; nullopt when the items must be embedded in

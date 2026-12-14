@@ -1,6 +1,7 @@
 #include "batch_coordinators_cli.hpp"
 #include "distributed_cli.hpp"
 #include "cli_context.hpp"
+#include "cli_build_options.hpp"
 #include "cli_completion.hpp"
 #include "cli_run_telemetry.hpp"
 #include "build_interrupt.hpp"
@@ -64,25 +65,8 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
       }
     }
 
-    svp::builder::InterlaceCreateOptions ic_opts;
-    ic_opts.source_path = source_path;
-    ic_opts.capture_source_path = opts.ic_source;
-    ic_opts.output_path = opts.ic_out;
-    ic_opts.staging_dir = opts.ic_staging;
-    ic_opts.model_cache_dir = opts.ic_model_cache;
-    ic_opts.ffprobe_path = opts.ic_ffprobe;
-    ic_opts.ffmpeg_path = opts.ic_ffmpeg;
-    ic_opts.probe_json_path = probe_json_path;
-    ic_opts.sherpa_lib_path = opts.ic_sherpa_lib;
-    ic_opts.performance = opts.ic_performance;
-    ic_opts.visual_tracking_quality = opts.ic_visual_tracking_quality;
-    ic_opts.compute_full_blake3 = !opts.ic_no_blake3;
-    ic_opts.core_only_diagnostic = opts.ic_core_only;
-    ic_opts.allow_fallback_diarization = opts.ic_allow_fallback;
-    ic_opts.force_single_speaker = opts.ic_force_single;
-    ic_opts.serial_pipeline = opts.ic_serial_pipeline;
-    ic_opts.journal_mode = journal_mode_from_flags(opts.ic_resume, opts.ic_fresh);
-    ic_opts.quiet = opts.ic_quiet;
+    svp::builder::InterlaceCreateOptions ic_opts =
+        interlace_create_options(opts, source_path, probe_json_path);
     ic_opts.progress_sink = sink;
     ic_opts.participation = telemetry.participation();
     const std::optional<std::shared_ptr<svp::builder::DistributedExecution>> fleet =
@@ -252,27 +236,8 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
       return 2;
     }
 
-    svp::builder::BatchCreateOptions cb_opts;
-    cb_opts.source_dir = opts.cb_source_dir;
-    cb_opts.out_dir = opts.cb_out_dir;
-    cb_opts.model_cache_dir = opts.cb_model_cache;
-    cb_opts.ffprobe_path = opts.cb_ffprobe;
-    cb_opts.ffmpeg_path = opts.cb_ffmpeg;
-    cb_opts.staging_dir = opts.cb_staging;
-    cb_opts.sherpa_lib_path = opts.cb_sherpa_lib;
-    cb_opts.performance = opts.cb_performance;
-    cb_opts.visual_tracking_quality = opts.cb_visual_tracking_quality;
-    cb_opts.jobs = opts.cb_jobs;
-    cb_opts.recursive = opts.cb_recursive;
-    cb_opts.output_format = *output_format;
-    cb_opts.visibility = *visibility;
-    cb_opts.no_blake3 = opts.cb_no_blake3;
-    cb_opts.replace_mismatched = opts.cb_replace_mismatched;
-    cb_opts.overwrite_sources = opts.cb_overwrite;
-    cb_opts.core_only_diagnostic = opts.cb_core_only;
-    cb_opts.allow_fallback_diarization = opts.cb_allow_fallback;
-    cb_opts.force_single_speaker = opts.cb_force_single;
-    cb_opts.serial_pipeline = opts.cb_serial_pipeline;
+    svp::builder::BatchCreateOptions cb_opts =
+        interlace_create_batch_options(opts, *output_format, *visibility);
     cb_opts.progress_sink = resolve_cli_progress_sink(opts.cb_progress_mode, opts.cb_quiet, opts.cb_create_batch_sub);
     // SVP_MAX_WORKERS is read only for a distributed build (distributed_flags.hpp).
     const std::optional<std::size_t> max_workers =
@@ -304,19 +269,7 @@ int run_interlace_command(const InterlaceCliOptions& opts) {
     if (!coordinators->macs.empty()) {
       cb_opts.coordinators = std::move(coordinators->macs);
       svp::builder::batch::VideoBuildParameters& remote = coordinators->parameters;
-      remote.output_format = *output_format == svp::builder::BatchOutputFormat::svpi
-                                 ? svp::builder::batch::VideoOutputFormat::svpi
-                                 : svp::builder::batch::VideoOutputFormat::embedded_svpi;
-      remote.performance = opts.cb_performance;
-      remote.visual_tracking_quality = opts.cb_visual_tracking_quality;
-      remote.allow_fallback_diarization = opts.cb_allow_fallback;
-      remote.force_single_speaker = opts.cb_force_single;
-      remote.serial_pipeline = opts.cb_serial_pipeline;
-      remote.compute_full_blake3 = !opts.cb_no_blake3;
-      remote.core_only_diagnostic = opts.cb_core_only;
-      remote.distributed = opts.cb_distributed;
-      remote.require_workers = opts.cb_require_workers;
-      remote.run_report = false;
+      apply_create_batch_parameters(opts, *output_format, remote);
       cb_opts.remote_parameters = remote;
     }
 

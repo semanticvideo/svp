@@ -77,6 +77,7 @@ struct BuildCliOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
@@ -118,6 +119,7 @@ struct BuildBatchCliOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
@@ -152,6 +154,7 @@ struct InterlaceCliOptions {
   svp::vision::InferencePerformanceOptions ic_performance;
   std::string ic_visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches ic_capability_switches;
   bool ic_no_blake3 = false;
   bool ic_core_only = false;
   bool ic_allow_fallback = false;
@@ -213,6 +216,7 @@ struct InterlaceCliOptions {
   svp::vision::InferencePerformanceOptions cb_performance;
   std::string cb_visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches cb_capability_switches;
   int cb_jobs = 1;
   bool cb_recursive = false;
   bool cb_no_blake3 = false;

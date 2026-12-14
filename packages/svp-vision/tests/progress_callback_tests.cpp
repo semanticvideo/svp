@@ -75,7 +75,7 @@ void test_embedding_callback_not_called_without_model() {
   };
 
   const svp::vision::EmbeddingGenerationResult result =
-      svp::vision::generate_embedding_blocks(opts, tmp_dir);
+      svp::vision::generate_embeddings(opts, tmp_dir);
 
   assert(!result.embedding_model_available);
   assert(!result.embedding_generation_run);

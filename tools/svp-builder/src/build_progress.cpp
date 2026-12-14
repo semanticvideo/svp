@@ -155,7 +155,7 @@ void print_build_progress(const BuildPipelineContext& context,
     std::cout << "Processor provenance records written: "
               << context.output.at("package_relationships_provenance").at("processors_written")
               << "\n";
-    std::cout << "Spatial/embedding placeholders written: "
+    std::cout << "Spatial placeholders written: "
               << context.output.at("spatial_embedding_placeholders").at("depth_index_written")
               << " depth index, "
               << context.output.at("spatial_embedding_placeholders").at("depth_blocks_written")
@@ -163,11 +163,7 @@ void print_build_progress(const BuildPipelineContext& context,
               << context.output.at("spatial_embedding_placeholders").value("depth_placeholder_written", false)
               << " depth placeholder, "
               << context.output.at("spatial_embedding_placeholders").at("masks_blocks_written")
-              << " masks blocks, "
-              << context.output.at("spatial_embedding_placeholders").at("embedding_sets_written")
-              << " embedding sets, "
-              << context.output.at("spatial_embedding_placeholders").at("embeddings_blocks_written")
-              << " embeddings blocks\n";
+              << " masks blocks\n";
     std::cout << "Depth generation run: "
               << context.output.at("spatial_embedding_placeholders").at("depth_generation_run")
               << "\n";

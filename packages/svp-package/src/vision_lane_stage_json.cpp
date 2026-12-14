@@ -31,9 +31,6 @@ nlohmann::json to_json(const VisionOcrStageResult& result) {
 
 nlohmann::json to_json(const VisionTextEmbeddingStageResult& result) {
   return {
-      {"embedding_sets_written", result.embedding_sets_written},
-      {"embeddings_index_written", result.embeddings_index_written},
-      {"embeddings_blocks_written", result.embeddings_blocks_written},
       {"embedding_generation_run", result.embedding_generation_run},
       {"embedding_model_available", result.embedding_model_available},
       {"embedding_generation_detail", result.embedding_generation_detail},
@@ -80,9 +77,6 @@ VisionOcrStageResult vision_ocr_stage_result_from_json(const nlohmann::json& val
 VisionTextEmbeddingStageResult vision_text_embedding_stage_result_from_json(
     const nlohmann::json& value) {
   VisionTextEmbeddingStageResult result;
-  result.embedding_sets_written = value.at("embedding_sets_written").get<bool>();
-  result.embeddings_index_written = value.at("embeddings_index_written").get<bool>();
-  result.embeddings_blocks_written = value.at("embeddings_blocks_written").get<bool>();
   result.embedding_generation_run = value.at("embedding_generation_run").get<bool>();
   result.embedding_model_available = value.at("embedding_model_available").get<bool>();
   result.embedding_generation_detail = value.at("embedding_generation_detail");

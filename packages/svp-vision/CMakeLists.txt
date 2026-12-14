@@ -455,24 +455,6 @@ if(BUILD_TESTING)
   add_test(NAME svp-vision-depth-generation-boundary-tests
            COMMAND svp-vision-depth-generation-boundary-tests)
 
-  add_executable(svp-vision-embedding-generation-smoke-test
-    tests/embedding_generation_smoke_test.cpp
-  )
-
-  target_compile_features(svp-vision-embedding-generation-smoke-test PRIVATE
-    cxx_std_20
-  )
-
-  target_link_libraries(svp-vision-embedding-generation-smoke-test
-    PRIVATE
-      svp::vision
-  )
-
-  add_test(NAME svp-vision-embedding-generation-smoke-test
-           COMMAND svp-vision-embedding-generation-smoke-test)
-  set_tests_properties(svp-vision-embedding-generation-smoke-test PROPERTIES
-    SKIP_REGULAR_EXPRESSION "^Skipping:")
-
   add_executable(svp-vision-shot-keyframe-embedding-tests
     tests/shot_keyframe_embedding_tests.cpp
   )

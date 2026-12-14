@@ -15,7 +15,5 @@ namespace svp::package::detail {
 void write_depth_placeholder_files(const std::filesystem::path& staging_dir);
 // Empty spatial/masks.index.jsonl and a zero-length masks block stream.
 void write_mask_placeholder_files(const std::filesystem::path& staging_dir);
-// {"sets": []}, an empty embedding index, and a zero-length block stream.
-void write_embedding_placeholder_files(const std::filesystem::path& staging_dir);
 
 }  // namespace svp::package::detail

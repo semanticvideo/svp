@@ -2,7 +2,6 @@
 
 #include "svp/models/reference_processor_model_ids.hpp"
 
-#include "svp/blocks/block_writer.hpp"
 #include "svp/models/runtime.hpp"
 #include "svp/vision/keyframe_embedding_work.hpp"
 #include "svp/vision/text_embedding_work.hpp"
@@ -41,41 +40,89 @@ struct EmbeddingGenerationOptions {
   KeyframeEmbeddingDispatcher keyframe_dispatcher;
 };
 
-struct EmbeddingEntry {
+// One embedding space a producer filled (RC2 §16.1); the package's embedding
+// block writer turns it into an embedding_sets.json record.
+struct ProducedEmbeddingSet {
   std::string id;
-  std::string set_id;
+  std::string modality;
   std::string model_id;
   std::string model_bundle_id;
+  // The bundle digest.
   std::string model_blake3;
-  std::uint32_t dim = 0;
-  std::string normalization = "l2";
-  std::string input_ref;
-  std::string block_file = "embeddings/embeddings.blocks.svpez";
-  std::uint64_t block_offset = 0;
-  std::uint64_t block_length = 0;
-  std::uint64_t payload_offset = 0;
-  std::uint64_t uncompressed_size = 0;
-  std::uint64_t compressed_size = 0;
-  std::string payload_blake3;
-  std::string block_blake3;
+  // The digest of the bundle file with the embedding model role.
+  std::string model_file_blake3;
+  // The embedding contract's input transform the producer applied; empty
+  // when the producer applies none of the model's recorded contracts.
+  std::string preprocessing_id;
+  std::string source_slug;
+  std::uint32_t dimension = 0;
+
+  bool operator==(const ProducedEmbeddingSet&) const = default;
 };
 
+// One vector and the record it represents; the package writer validates it.
+struct ProducedEmbedding {
+  // The record the embedding record ID is built from (RC2 §16.2.2): the text
+  // observation ID for text_observation, the input_ref for every other kind.
+  std::string source_id;
+  std::string set_id;
+  // RC2 §16.2.2 input kind, for example "text_observation".
+  std::string input_kind;
+  std::string input_ref;
+  // Position of the source record in its source file.
+  std::uint64_t source_order = 0;
+  // Interval kinds: the evidence interval; -1 for point kinds.
+  std::int64_t start_us = -1;
+  std::int64_t end_us = -1;
+  // Point kinds: the sampled frame's time and frame ID; -1 and empty for
+  // interval kinds.
+  std::int64_t sample_time_us = -1;
+  std::string source_frame_ref;
+  std::vector<float> vector;
+
+  bool operator==(const ProducedEmbedding&) const = default;
+};
+
+// Text observations whose text region has no interval in
+// text/text_regions.jsonl (RC2 §16.2.2: a text_observation row's interval is
+// its region's).
+struct MissingTextRegion {
+  // The first such observation, in file order, and the region it names.
+  std::string observation_id;
+  std::string region_id;
+  // How many further observations have the same problem.
+  std::size_t other_observation_count = 0;
+
+  bool operator==(const MissingTextRegion&) const = default;
+};
+
+// Model execution only: nothing is written to staging. A text model that
+// cannot be loaded leaves the shot keyframe vectors intact, and the reverse.
 struct EmbeddingGenerationResult {
   bool onnx_runtime_available = false;
+  // The text model bundle was found in the cache.
   bool embedding_model_available = false;
+  // At least one vector was produced and no inference failed.
   bool embedding_generation_run = false;
-  bool embeddings_blocks_written = false;
-  bool embeddings_index_written = false;
-  bool embedding_sets_written = false;
   std::string model_id;
   std::string model_bundle_id;
   std::string execution_provider;
   std::string blocker;
-  std::vector<EmbeddingEntry> entries;
+  // Set when observations lack a region interval; blocker describes it.
+  std::optional<MissingTextRegion> missing_text_region;
+  // Sets in production order, each used by at least one embedding.
+  std::vector<ProducedEmbeddingSet> sets;
+  std::vector<ProducedEmbedding> embeddings;
   nlohmann::json processor_provenance;
 };
 
-[[nodiscard]] EmbeddingGenerationResult generate_embedding_blocks(
+// Embeds the staged text observations (text/text_observations.jsonl) and shot
+// keyframes (timeline/shots.jsonl) and returns the sets and vectors for the
+// embedding block writer. A text observation whose text region has no
+// interval in text/text_regions.jsonl (missing_text_region), or a text
+// inference failure, is an error (blocker, processor status "error") that
+// returns no vectors.
+[[nodiscard]] EmbeddingGenerationResult generate_embeddings(
     const EmbeddingGenerationOptions& options,
     const std::filesystem::path& staging_dir);
 

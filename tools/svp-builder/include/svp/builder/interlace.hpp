@@ -31,6 +31,7 @@ struct InterlaceCreateOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  CapabilitySwitches capability_switches;
   bool compute_full_blake3 = true;
   bool compute_chunk_proof = true;
   bool core_only_diagnostic = false;
