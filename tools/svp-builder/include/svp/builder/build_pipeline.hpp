@@ -6,11 +6,13 @@
 #include "svp/models/thread_plan.hpp"
 #include "svp/builder/runtime_tools.hpp"
 #include "svp/media/capture_metadata.hpp"
+#include "svp/vision/embedding_generation.hpp"
 #include "svp/vision/inference_performance.hpp"
 #include "svp/vision/visual_tracking_quality.hpp"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -78,6 +80,11 @@ struct SvpiPublicationResult {
   std::string binding_state;
 };
 
+// Embedding inference over a build's staging, with the signature of
+// svp::vision::generate_embeddings (BuildPipelineOptions::embedding_generator).
+using EmbeddingGenerator = std::function<svp::vision::EmbeddingGenerationResult(
+    const svp::vision::EmbeddingGenerationOptions&, const std::filesystem::path& staging_dir)>;
+
 struct BuildPipelineOptions {
   std::string source_path;
   // The file capture metadata is read from (provenance/capture.json): the
@@ -124,6 +131,13 @@ struct BuildPipelineOptions {
   // (distributed_execution.hpp). Null for a local build, which then loads no
   // pairing data and opens no socket.
   std::shared_ptr<DistributedExecution> distributed;
+  // Test seam, like probe_json_path and ffmpeg_path: replaces embedding
+  // inference (svp::vision::generate_embeddings) for builds over synthetic
+  // media without model bundles. Its vectors still pass through the package
+  // embedding join's coverage check, the embedding writer, the coverage
+  // record, the index and draft validation. No command-line route sets it;
+  // empty runs the real producers. Not part of the build inputs digest.
+  EmbeddingGenerator embedding_generator;
 };
 
 enum class BuildPipelineFailure {

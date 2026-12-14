@@ -104,6 +104,9 @@ struct BuildCliOptions {
   bool overwrite = false;
   // Filled by apply_cli_runtime_tools() after parsing.
   std::optional<svp::builder::RuntimeToolSelection> runtime_tools;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
+  svp::builder::EmbeddingGenerator embedding_generator;
 };
 
 // `svp-builder build-batch` (M6, batch/build_batch.hpp): many videos, each
@@ -279,6 +282,10 @@ struct InterlaceCliOptions {
   CLI::App* vb_validate_batch_sub = nullptr;
   CLI::App* ci_complete_sub = nullptr;
   CLI::App* cib_complete_batch_sub = nullptr;
+
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
+  svp::builder::EmbeddingGenerator embedding_generator;
 };
 
 struct TransportCliOptions {

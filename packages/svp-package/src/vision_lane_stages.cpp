@@ -277,7 +277,9 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
     const SpatialProgressCallback& on_progress) {
   VisionTextEmbeddingStageResult result;
   svp::vision::EmbeddingGenerationResult embeddings;
-  if (settings.model_runtime_available) {
+  const bool inference_available =
+      settings.model_runtime_available || static_cast<bool>(settings.embedding_generator);
+  if (inference_available) {
     svp::vision::EmbeddingGenerationOptions emb_opts;
     emb_opts.model_cache_root = settings.model_cache_root;
     emb_opts.threads = settings.thread_plan.text_embedding;
@@ -292,7 +294,9 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
       };
     }
     try {
-      embeddings = svp::vision::generate_embeddings(emb_opts, settings.staging_dir);
+      embeddings = settings.embedding_generator
+                       ? settings.embedding_generator(emb_opts, settings.staging_dir)
+                       : svp::vision::generate_embeddings(emb_opts, settings.staging_dir);
     } catch (const svp::vision::DispatchedWorkError&) {
       throw;
     } catch (const std::exception& e) {
@@ -301,7 +305,7 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
     }
   }
 
-  if (settings.model_runtime_available) {
+  if (inference_available) {
     result.embedding_generation_run = embeddings.embedding_generation_run;
     result.embedding_model_available = embeddings.embedding_model_available;
     result.embedding_generation_detail =

@@ -65,6 +65,11 @@ struct VisionWorkDispatch {
   svp::vision::DepthFrameDispatcher depth_frames;
 };
 
+// Embedding inference over staging: svp::vision::generate_embeddings unless a
+// build substitutes another (BuildPipelineOptions::embedding_generator).
+using VisionEmbeddingGenerator = std::function<svp::vision::EmbeddingGenerationResult(
+    const svp::vision::EmbeddingGenerationOptions&, const std::filesystem::path& staging_dir)>;
+
 // Inputs every vision stage shares. `media_plan` may be null (the legacy
 // placeholder-only path used by package tests).
 struct VisionLaneSettings {
@@ -79,6 +84,9 @@ struct VisionLaneSettings {
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
   VisionWorkDispatch dispatch;
+  // Empty: svp::vision::generate_embeddings, which needs the model runtime.
+  // A substitute replaces inference only and runs without the runtime.
+  VisionEmbeddingGenerator embedding_generator;
 };
 
 // Depth over the canonical frames, or the honest depth placeholder.

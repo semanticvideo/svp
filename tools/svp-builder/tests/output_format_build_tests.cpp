@@ -103,7 +103,7 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
   fs::create_directories(inputs);
   return {.media = svp::builder::test::write_mock_media_file(inputs),
           .probe = svp::builder::test::write_minimal_probe_json(inputs),
-          .model_cache = svp::builder::test::write_valid_model_cache(inputs / "model-cache")};
+          .model_cache = svp::builder::test::write_embedding_model_cache(inputs / "model-cache")};
 }
 
 std::vector<std::string> build_args(const PipelineInputs& inputs, const fs::path& source,

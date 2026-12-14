@@ -10,6 +10,7 @@
 //
 // argv[1] is the svp-builder executable, used for the command-line checks.
 
+#include "fake_embedding_generator.hpp"
 #include "svp/builder/build_pipeline.hpp"
 #include "svp/builder/interlace.hpp"
 #include "svp/package/output_directory.hpp"
@@ -114,13 +115,15 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
       .media = svp::builder::test::write_mock_media_file(inputs),
       .probe = svp::builder::test::write_minimal_probe_json(inputs),
       .model_cache =
-          svp::builder::test::write_valid_model_cache(inputs / "model-cache"),
+          svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
   };
 }
 
 svp::builder::BuildPipelineResult run_package_build(
     const PipelineInputs& inputs, const fs::path& output_path) {
   svp::builder::BuildPipelineOptions options;
+  // Synthetic media has no model bundles: deterministic inference.
+  options.embedding_generator = svp::builder::test::generate_fake_embeddings;
   options.source_path = inputs.media.string();
   options.probe_json_path = inputs.probe.string();
   options.ffmpeg_path = "/usr/bin/true";

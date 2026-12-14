@@ -168,8 +168,10 @@ target_link_libraries(svp-builder-lib
 
 add_dependencies(svp-builder-lib svp-runtime-resources)
 
-add_executable(svp-builder
-  src/main.cpp
+# The command line itself, shared by svp-builder and the builder test host
+# (tests/builder_test_host_main.cpp).
+add_library(svp-builder-cli OBJECT
+  src/cli/cli_main.cpp
   src/cli/cli_register.cpp
   src/cli/capability_switch_options.cpp
   src/cli/cli_build_options.cpp
@@ -193,13 +195,13 @@ add_executable(svp-builder
   src/cli/cli_runtime_tools.cpp
 )
 
-target_compile_features(svp-builder PRIVATE cxx_std_20)
+target_compile_features(svp-builder-cli PUBLIC cxx_std_20)
 
 # Worker pairing and the worker agent (plan §3.3, §6): `workers pair|list|
 # status|sync|unpair` and the launchd entry points `worker serve` /
 # `worker --serve-fd`. Apple-only, like the remote transport they use.
 if(APPLE)
-  target_sources(svp-builder PRIVATE
+  target_sources(svp-builder-cli PRIVATE
     src/batch/paired_video_builder.cpp
     src/batch/video_build_task.cpp
     src/workers/audio_calibration_runs.cpp
@@ -239,16 +241,16 @@ if(APPLE)
     src/workers/workers_query.cpp
     src/workers/workers_unpair.cpp
   )
-  target_link_libraries(svp-builder PRIVATE svp::exec_worker svp::exec_remote svp::exec
+  target_link_libraries(svp-builder-cli PUBLIC svp::exec_worker svp::exec_remote svp::exec
                                              svp::models svp::vision_tasks svp::audio_tasks)
 endif()
 
-target_include_directories(svp-builder PRIVATE
+target_include_directories(svp-builder-cli PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_link_libraries(svp-builder
-  PRIVATE
+target_link_libraries(svp-builder-cli
+  PUBLIC
     CLI11::CLI11
     svp::builder
     svp::audio
@@ -258,7 +260,19 @@ target_link_libraries(svp-builder
     svp::validation
 )
 
+add_executable(svp-builder src/main.cpp)
+target_link_libraries(svp-builder PRIVATE svp-builder-cli)
+
 if(BUILD_TESTING)
+  # svp-builder with deterministic embedding inference, for command-line tests
+  # over synthetic media that has no model bundles.
+  add_executable(svp-builder-test-host
+    tests/builder_test_host_main.cpp
+    tests/fake_embedding_generator.cpp
+  )
+  target_include_directories(svp-builder-test-host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+  target_link_libraries(svp-builder-test-host PRIVATE svp-builder-cli nlohmann_json::nlohmann_json)
+
   set(SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD
       "${CMAKE_CURRENT_BINARY_DIR}/runtime-resource-cwd")
   file(MAKE_DIRECTORY "${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD}")
@@ -276,6 +290,7 @@ if(BUILD_TESTING)
 
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
+    tests/fake_embedding_generator.cpp
   )
 
   add_executable(svp-builder-frame-plan-tests
@@ -713,6 +728,7 @@ if(BUILD_TESTING)
 
   add_executable(svp-builder-output-path-tests
     tests/output_path_tests.cpp
+    tests/fake_embedding_generator.cpp
   )
 
   add_executable(svp-builder-progress-timeline-tests
@@ -782,6 +798,7 @@ if(BUILD_TESTING)
   )
   target_compile_features(svp-builder-pipeline-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-pipeline-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-builder-pipeline-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_compile_features(svp-builder-model-cache-preflight-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-model-cache-preflight-tests PRIVATE -UNDEBUG)
   target_compile_features(svp-builder-progress-renderer-tests PRIVATE cxx_std_20)
@@ -827,6 +844,7 @@ if(BUILD_TESTING)
 
   target_compile_features(svp-builder-output-path-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-output-path-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-builder-output-path-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(svp-builder-output-path-tests
     PRIVATE
       svp::builder
@@ -1024,7 +1042,7 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-progress-renderer-tests COMMAND svp-builder-progress-renderer-tests)
   add_test(NAME svp-builder-output-path-tests
-           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder>
+           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
@@ -1052,7 +1070,7 @@ if(BUILD_TESTING)
   add_test(NAME svp-transport-output-policy-tests
            COMMAND svp-transport-output-policy-tests)
   add_test(NAME svp-builder-output-format-tests
-           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder>
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})

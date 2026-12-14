@@ -54,6 +54,9 @@ struct InterlaceCreateOptions {
   // a whole-video job builds with the batch Mac's plan). Empty: resolved from
   // this host, as always.
   std::optional<svp::models::ThreadPlan> thread_plan;
+  // BuildPipelineOptions::embedding_generator: a test seam no command-line
+  // route sets.
+  EmbeddingGenerator embedding_generator;
 };
 
 struct InterlaceCreateResult {

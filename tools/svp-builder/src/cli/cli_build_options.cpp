@@ -24,6 +24,7 @@ svp::builder::BuildPipelineOptions build_pipeline_options(const BuildCliOptions&
   pipeline_options.runtime_tools = options.runtime_tools;
   pipeline_options.quiet = options.quiet;
   pipeline_options.verbose = options.verbose;
+  pipeline_options.embedding_generator = options.embedding_generator;
   return pipeline_options;
 }
 
@@ -48,6 +49,7 @@ svp::builder::InterlaceCreateOptions build_interlace_options(
   create.serial_pipeline = options.serial_pipeline;
   create.journal_mode = journal_mode_from_flags(options.resume, options.fresh);
   create.quiet = options.quiet;
+  create.embedding_generator = options.embedding_generator;
   return create;
 }
 
@@ -100,6 +102,7 @@ svp::builder::InterlaceCreateOptions interlace_create_options(const InterlaceCli
   ic_opts.serial_pipeline = opts.ic_serial_pipeline;
   ic_opts.journal_mode = journal_mode_from_flags(opts.ic_resume, opts.ic_fresh);
   ic_opts.quiet = opts.ic_quiet;
+  ic_opts.embedding_generator = opts.embedding_generator;
   return ic_opts;
 }
 
