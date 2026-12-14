@@ -445,7 +445,20 @@ class AgentSession {
         .lease_id = assignment.lease.lease_id,
         .task_type = assignment.spec.task_type,
         .declared_slots = declared == hello_.capacity.end() ? 0 : declared->second});
+    const auto measure_decision = [&](const AdmissionDecision& admission) noexcept {
+      if (!progress::measurement_enabled()) return;
+      try {
+        progress::measurement_log("admission", nlohmann::json{
+            {"session", session_id_}, {"lease", assignment.lease.lease_id},
+            {"task", assignment.spec.task_id}, {"type", assignment.spec.task_type},
+            {"declared", declared == hello_.capacity.end() ? 0 : declared->second},
+            {"required_mb", assignment.spec.resources.est_peak_rss_mb},
+            {"admitted", admission.admitted}, {"code", admission.code},
+            {"wall_us", progress::measurement_wall_us()}}.dump());
+      } catch (...) { /* No change to the admission on a logging error. */ }
+    };
     if (!slots.admitted) {
+      measure_decision(slots);
       output_.write(make_reject_frame(LeaseRejection{.lease_id = assignment.lease.lease_id,
                                                      .code = slots.code,
                                                      .message = slots.message}));
@@ -459,6 +472,7 @@ class AgentSession {
                        .required_bytes = required},
         core_.memory(),
         [this](std::string_view session) { return core_.session_memory().in_use(session); });
+    measure_decision(decision);
     if (!decision.admitted) {
       core_.slots().release(session_id_, assignment.lease.lease_id);
       output_.write(make_reject_frame(LeaseRejection{.lease_id = assignment.lease.lease_id,

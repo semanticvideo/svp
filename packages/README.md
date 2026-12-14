@@ -75,6 +75,9 @@ to the scheduler as it becomes eligible for work.
 
 Builder progress events, renderers, and original stderr access. The same
 module owns the `SVP_MEASURE=1` opt-in switch and timing log format.
+`measurement_file.cpp` creates and bounds private binary capture files.
+`svp-exec` produces scheduler receipts and `svp-vision` records inline
+tracking outcomes, using the same window codec as distributed tasks.
 
 ## svp-package
 

@@ -152,6 +152,26 @@ job. Job runtimes inherit the agent's environment. Timing lines start with
 `SVP_MEASURE ` and go to stderr, including in quiet or JSON progress mode. On
 launchd-managed workers they appear in the agent log.
 
+For a private diagnostic capture, also set `SVP_MEASURE_DIR` on the coordinator
+to an existing absolute directory owned by the current user with mode 0700,
+with no extended access entries. This requires `SVP_MEASURE=1`. Captures
+include source-derived material. Use a private volume outside staging and
+the package for runs where capture disk use must be isolated from the build.
+`SVP_MEASURE_MAX_BYTES` sets the aggregate capture budget per process in bytes
+(256 MiB by default). Before each write the writer checks that the destination
+can retain that much free space. It stops queueing a capture if the budget,
+free space, or the process-wide 64 MiB diagnostic queue runs out. Diagnostic I/O runs separately
+from the build and gets up to two seconds to finish a capture at completion.
+The build continues on capture errors.
+Each scheduler emits a `graph_open` identifier and a `graph_closed` receipt
+with a BLAKE3 digest and record count. The file contains JSON lines for the
+plan, attempts and verified results. Each result line is followed immediately
+by its raw output payloads in the listed order and lengths. The terminal
+record includes commit counts. Inline windows use the distributed window
+codec and emit an `inline_window` receipt with the requested and decoded
+timestamps. Discard a capture if any receipt, ordinal, byte or digest is
+missing. A `capture-*` file becomes visible only once its data is complete.
+
 Each JSON line is one event:
 
 | Field | Present | Meaning |

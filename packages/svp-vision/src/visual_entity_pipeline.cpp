@@ -1,5 +1,6 @@
 #include "svp/vision/visual_entity_pipeline.hpp"
 
+#include "inline_window_measurement.hpp"
 #include "svp/vision/visual_entity_window.hpp"
 #include "svp/vision/visual_entity_window_fold.hpp"
 
@@ -40,13 +41,15 @@ VisualEntityPipelineResult run_visual_entity_pipeline(
   VisualEntityWindowFold fold(options, plan, visual_entity_window_runtime_status(runtimes),
                               nullptr);
   const VisualEntityWindowFrameIdentity identity{.frame_catalog = frame_catalog};
+  detail::InlineWindowMeasurement capture;
   for (std::size_t window_index = 0; window_index < plan.windows.size(); ++window_index) {
-    fold.append(window_index,
-                run_visual_entity_window(
-                    make_visual_entity_window_request(media_plan, ffmpeg_path, options, plan,
-                                                      window_index),
-                    runtimes, identity));
+    const auto request = make_visual_entity_window_request(media_plan, ffmpeg_path, options,
+                                                           plan, window_index);
+    auto outcome = run_visual_entity_window(request, runtimes, identity);
+    capture.observe(window_index, plan.windows.size(), request, outcome);
+    fold.append(window_index, std::move(outcome));
   }
+  capture.finish();
   return fold.finish();
 }
 

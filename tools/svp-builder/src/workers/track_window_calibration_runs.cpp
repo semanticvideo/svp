@@ -1,3 +1,4 @@
+#include "calibration_measurement.hpp"
 #include "track_window_calibration_runs.hpp"
 
 #include "capacity_record_support.hpp"
@@ -89,12 +90,14 @@ CapacityOutcome stored_or_measure(const std::string& name, const CalibrationCond
   const std::string type = record_type(wanted);
   if (const std::optional<CapacityRecord> record = store.read_capacity(name, type);
       record && record->conditions == wanted) {
+    measure_calibration(name, type, wanted, true, record->capacity.slots);
     return CapacityOutcome{.capacity = record->capacity, .measured = false};
   }
   CapacityRecord record{.conditions = wanted,
                         .capacity = measure(),
                         .measured_at = svp::exec::worker::utc_timestamp_now()};
   store.write_capacity(name, type, record);
+  measure_calibration(name, type, wanted, false, record.capacity.slots);
   return CapacityOutcome{.capacity = record.capacity, .measured = true};
 }
 
