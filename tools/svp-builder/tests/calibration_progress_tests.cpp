@@ -121,6 +121,8 @@ void test_closes_at_no_more_workers_when_all_have_ended() {
   WorkerCalibrationProgress progress(sink, 1);
   progress.begin(0);
   progress.end(0, true);
+  require(!sink.events.empty() && sink.events.back().kind == ProgressEventKind::stage_completed,
+          "all candidates calibrated while source supply can still be running");
   progress.no_more_workers();
   require(sink.events.back().kind == ProgressEventKind::stage_completed &&
               sink.events.back().message == "1 of 1 worker(s) ready",

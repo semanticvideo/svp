@@ -39,6 +39,11 @@ struct StageResult {
   std::error_code error;
 };
 
+// Re-read a synced pending file and compare length, stream hash and expected
+// digest before permitting publication. Discards the file on failure.
+[[nodiscard]] StageResult verify_staged(StagedBlob blob, const Blake3Digest& written,
+                                        const std::optional<Blake3Digest>& expected);
+
 // A pending file name unique across processes and threads.
 [[nodiscard]] std::string pending_file_name();
 

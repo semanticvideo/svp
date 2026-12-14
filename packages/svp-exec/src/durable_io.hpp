@@ -56,6 +56,12 @@ struct FileDigest {
 [[nodiscard]] std::error_code hash_file(const std::filesystem::path& path, FileDigest& out,
                                         const SourceHashedBytes& on_hashed = {});
 
+// Start a private pending file exclusively, or continue it without creating
+// a missing file. Sync all writes on the last chunk before read-back.
+[[nodiscard]] std::error_code append_pending(const std::filesystem::path& path,
+                                              std::span<const std::byte> bytes,
+                                              bool first, bool last);
+
 // Creates `path` exclusively (fails if it exists), writes `bytes`, syncs.
 [[nodiscard]] std::error_code write_new_file_synced(const std::filesystem::path& path,
                                                     std::span<const std::byte> bytes);

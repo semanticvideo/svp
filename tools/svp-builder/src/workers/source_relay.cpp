@@ -1,3 +1,4 @@
+#include "supply_measure.hpp"
 #include "source_relay.hpp"
 
 #include <algorithm>
@@ -153,6 +154,7 @@ RelayPart SourceRelay::take_part(std::size_t member, WorkerSessionClient& client
   const bool fed = position > 0 && hop.connected;
   reach_locked(member, Phase::receiving);
   lock.unlock();
+  supply_event("receiving", ack.worker_id, position);
   if (fed) {
     const RelayWaitReport report = client.relay_wait(progress);
     if (report.complete) {

@@ -19,8 +19,10 @@
 // while this Mac's own capacities are taken (or measured) the same way.
 // A worker that cannot be reached or used is reported and left out; the
 // build goes on with the others, or with this Mac alone. With
-// `--require-workers N`, fewer than N ready workers fails the build before
-// any task runs.
+// `--require-workers N`, wait for N calibrated participants before starting
+// work, and check the final verified count before publishing. Source supply
+// runs alongside calibration and the build, except that a worker upgrading
+// its service must first close its supply session and restart.
 //
 // Each ready worker becomes one RemoteExecutor per split stage, restricted to
 // that stage's task type (ocr.frame_batch, track.window) and sized by its
@@ -36,7 +38,6 @@
 
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/exec/remote/remote_executor.hpp"
-#include "svp/exec/task_type_restricted_executor.hpp"
 
 #include <cstddef>
 #include <memory>
@@ -65,8 +66,7 @@ class PairedWorkerFleet final : public DistributedExecution {
 
  private:
   DistributedFleetOptions options_;
-  std::vector<std::unique_ptr<svp::exec::remote::RemoteExecutor>> remotes_;
-  std::vector<std::unique_ptr<svp::exec::TaskTypeRestrictedExecutor>> restricted_;
+  std::vector<std::unique_ptr<svp::exec::Executor>> executors_;
   // Shared with the dispatched executors, which add the staged files they
   // send.
   std::shared_ptr<BuildBlobRelease> release_;

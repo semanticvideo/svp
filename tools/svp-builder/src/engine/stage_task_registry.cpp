@@ -49,6 +49,11 @@ svp::exec::TaskResult run_and_capture(StageTaskKind kind, const StagingScope& sc
                                       const StageTaskEnvironment& environment,
                                       StageOutputAccess& outputs, StageExitRecord& exits) {
   svp::exec::throw_if_cancelled(cancellation, spec.task_id + " start");
+  if (environment.await_worker_supply &&
+      (kind == StageTaskKind::package_write || kind == StageTaskKind::svpi_write)) {
+    environment.await_worker_supply();
+    svp::exec::throw_if_cancelled(cancellation, spec.task_id + " after worker supply");
+  }
   StageStates states;
   try {
     states = run_stage_task(kind, environment);

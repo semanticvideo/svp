@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -85,6 +86,8 @@ struct StageTaskEnvironment {
   std::shared_ptr<svp::vision::tasks::TrackWindowRuntimePool> track_window_runtimes;
   // The tracking stage's progress events while it runs as window tasks.
   TrackingWindowProgress* tracking_progress = nullptr;
+  // Final publication must respect the configured minimum after source supply.
+  std::function<void()> await_worker_supply;
 };
 
 // Named state blobs a task returns (stage_task_products.hpp).

@@ -2,7 +2,7 @@
 
 // The sending side of one hop of a source relay (relay_messages.hpp): passes
 // a ticket's blobs on to the next worker as they arrive on this one, chunk by
-// chunk and in order, before this worker stores its own copy, so every
+// chunk and in order, alongside local storage, so every
 // worker of a chain receives at once. A forward that fails never fails the
 // session receiving here: it passes nothing more, and the worker after it
 // is sent its copy another way.
@@ -16,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -36,11 +35,11 @@ class RelayForward {
   RelayForward(const RelayForward&) = delete;
   RelayForward& operator=(const RelayForward&) = delete;
 
-  // Passes one chunk received here on, when it is the next chunk of the
+  // Passes the validated BLOB_PUT frame for this chunk on, when it is the next chunk of the
   // ticket's blobs; a chunk of any other blob is not the forward's and is
   // ignored. Never throws: a ticket chunk out of order, or one the link
   // fails to write, fails the forward, which then passes nothing more.
-  void pass(const BlobChunk& chunk, std::span<const std::byte> bytes);
+  void pass(const BlobChunk& chunk, const Frame& frame);
 
   // `blob` is one of the blobs this forward passes on.
   [[nodiscard]] bool carries(const BlobRef& blob) const;

@@ -661,9 +661,11 @@ svp-builder build "$SVP_VIDEO_PATH" \
   --distributed
 ```
 
-- `--require-workers <n>` fails before any work unless at least `n` paired
-  workers are ready. Without it, unreachable workers are skipped with a
-  warning, and one Mac with no workers is a fully supported configuration.
+- `--require-workers <n>` waits for `n` paired workers eligible for build
+  tasks before processing and checks the minimum again after source supply,
+  before publishing. Without it, the coordinator starts work while workers
+  prepare, and skips unreachable workers with a warning. One Mac with no
+  workers is a fully supported configuration.
 - With `--distributed`, `--max-workers <n>` (or `SVP_MAX_WORKERS`) uses at
   most `n` paired workers, in pairing id order, the next taking the place of
   one that is not ready; the others get no build session and no source copy.
@@ -676,7 +678,8 @@ svp-builder build "$SVP_VIDEO_PATH" \
   embeddings, depth, visual tracking windows, ASR chunks, diarization
   windows, and the pieces of a `--max-resolution` resize. Workers receive the
   source media (for a resize, only the pieces they encode) and models they
-  need and verify them by BLAKE3 before use.
+  need and verify them by BLAKE3 before use. Workers join as their required
+  inputs and calibration become available.
 - Output does not depend on how many Macs ran a build or which ones. Compare
   two outputs with `svp-validator validate --equivalent <a> <b>`.
 - `--run-report <path>` writes a JSON report with per-stage wall time and

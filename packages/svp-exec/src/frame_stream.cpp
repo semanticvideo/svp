@@ -1,3 +1,5 @@
+#include "transfer_measure.hpp"
+
 #include "svp/exec/frame_stream.hpp"
 
 #include <span>
@@ -12,7 +14,10 @@ std::optional<Frame> StreamFrameReader::read() {
     if (auto frame = decoder_.next()) {
       return frame;
     }
-    const std::size_t count = stream_.read_some(chunk_);
+    const std::size_t count = [&] {
+      const measure::Timer timer(&measure::Times::receive);
+      return stream_.read_some(chunk_);
+    }();
     if (count == 0) {
       decoder_.finish();
       return std::nullopt;
@@ -27,6 +32,7 @@ StreamFrameWriter::StreamFrameWriter(ByteStream& stream, FrameLimits limits)
 void StreamFrameWriter::write(const Frame& frame) {
   const std::vector<std::byte> bytes = encode_frame(frame, limits_);
   const std::lock_guard lock(mutex_);
+  const measure::Timer timer(&measure::Times::send);
   stream_.write_all(bytes);
 }
 

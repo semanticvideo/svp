@@ -256,7 +256,7 @@ class AgentListeners {
         stream.export_keying_material(kPairingProofExporterLabel, kPairingProofExporterBytes)
             .value_or(std::vector<std::byte>{});
     const RelaySessionOutcome outcome = serve_relay_session(
-        core_, open, reader, writer, exporter, [&stream] { stream.cancel(); }, session_id);
+        core_, open, reader, writer, exporter, [&stream] { stream.cancel(); });
     log_line("relay " + session_id + " from " + info.peer + " ticket=" +
              (outcome.ticket_id.empty() ? std::string("(none)") : outcome.ticket_id) +
              " received " + std::to_string(outcome.received) + " bytes" +

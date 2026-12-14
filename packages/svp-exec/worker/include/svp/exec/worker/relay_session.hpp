@@ -7,9 +7,9 @@
 //      that does not verify, or a ticket not held or already used, is
 //      answered with ERROR and the connection ends.
 //   2. The ticket's blobs arrive in order as BLOB_PUT chunks. Each chunk is
-//      first passed on to the ticket's forward, when the coordinator set one
-//      (relay_forward.hpp), then stored through this connection's own
-//      BlobReceiver: verified per chunk and whole before it enters the CAS.
+//      verified before local storage and forwarding. One forward can run
+//      alongside storage and the next read. The whole blob is verified
+//      before publication in the CAS.
 //      Anything but the next chunk of the ticket's blobs ends the relay.
 //   3. Once every blob is stored, RELAY_DONE {complete} goes back to the
 //      sender, then the forward finishes (the next worker confirms), and the
@@ -43,11 +43,10 @@ struct RelaySessionOutcome {
 
 // Serves the connection `open` began. `exporter` is the connection's TLS
 // exporter (pairing_proof.hpp); `close_connection` cuts it off, from any
-// thread; `session_id` names its scratch directory.
+// thread.
 RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, FrameReader& input,
                                         FrameWriter& output,
                                         const std::vector<std::byte>& exporter,
-                                        const std::function<void()>& close_connection,
-                                        const std::string& session_id);
+                                        const std::function<void()>& close_connection);
 
 }  // namespace svp::exec::worker

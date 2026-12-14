@@ -191,7 +191,7 @@ per task type measured), and not every build emits every stage.
 | `resize` | `--max-resolution`: writing the resized video the build describes |
 | `worker_preparation` | `--distributed`: planning distributed work after `source_fingerprint` and preparing workers before `worker_supply`, including this Mac's runtime, the fleet's joinable pairings, and the model bundles. Completes with the number of workers to supply when fleet preparation runs. If workers cannot be prepared, the stage fails and the build runs on this Mac alone unless `--require-workers` fails it |
 | `worker_supply` | `--distributed`: sending paired workers the source (see [Worker Macs](#worker-macs-macos)) |
-| `worker_calibration` | `--distributed`: supplied workers restarting on a runtime they were sent and being measured (see [Worker Macs](#worker-macs-macos)) |
+| `worker_calibration` | `--distributed`: workers being measured once their runtime and models are available. It can overlap source supply and build work (see [Worker Macs](#worker-macs-macos)) |
 | `coordinator_calibration` | `--distributed`: this Mac measuring its own capacity for one task type, named in `message`. Opened only while a measurement runs: when this Mac has a current measurement it is not emitted. It can overlap `worker_supply` and `worker_calibration`. `diarize.window` is the exception: it is measured during the build's diarization work, not in this stage |
 | `audio_extract` | Extracting the analysis audio |
 | `asr` | Speech recognition |
@@ -491,11 +491,13 @@ stage's windows (one task per tracking window) on this Mac and on every
 ready paired worker. It also spreads evidence crops, text embeddings,
 shot-keyframe embeddings, depth, ASR chunks, and diarization windows within
 their respective stages. This Mac folds tracking windows in order and writes
-the cross-window identities, IDs, masks, and entity files. Before any task runs, each
-worker is reached by pairing id, refused if its macOS or the build's thread
-plan does not match, and sent what it lacks: the runtime, the model bundles
-(the tracking detector, depth, and visual embedding bundles too when
-tracking runs), and the source media (BLAKE3-verified). Each Mac runs as many
+the cross-window identities, IDs, masks, and entity files. It reaches paired
+workers while the build runs, checks macOS and the thread plan, and supplies
+the runtime, model bundles, and source media they lack. In an uncapped fleet,
+a calibrated worker can take ASR, diarization, and text-embedding tasks with
+their own inputs while its video copy is in flight. Video tasks and all
+worker tasks under `--max-workers` wait for the worker's verified copy.
+Each Mac runs as many
 tasks of each kind at once as its calibration found worthwhile (tracking is
 measured on a short synthetic window with the build's tracking options, once
 per tracking quality). The scheduler prefers eligible idle Macs when
@@ -514,10 +516,14 @@ could not compute cleanly is computed again on this Mac, so a package
 records only failures a local build would. A build without `--distributed`
 runs tracking as one stage, exactly as before. Workers decode with the
 coordinator's ffmpeg build only (a different `ffmpeg -version` is refused).
-A worker that cannot be reached is reported and skipped (`--require-workers`
-fails the build instead when fewer are ready); a worker lost mid-build has
-its batches run again elsewhere; `--resume --distributed` continues from the
-journal. Output does not depend on which or how many Macs ran a build.
+A worker that cannot be reached is reported and skipped. `--require-workers`
+checks for the requested number eligible for tasks before starting the graph.
+The package and SVPI write stages wait for worker preparation to finish and
+check that minimum again before writing. Candidate workers can be included
+in dispatch while preparation is ongoing. Their executors grant leases only
+for task types the worker is ready to run. Batches from a
+worker lost mid-build can run elsewhere. `--resume --distributed` continues
+from the journal. Output does not depend on which or how many Macs ran a build.
 Without `--distributed` nothing above is loaded and no socket is opened.
 Run the coordinator from Terminal or an SSH session in the foreground: a
 process detached from them is subject to Local Network privacy and cannot
@@ -542,15 +548,12 @@ worker that later turned out not to be ready) is not reported. The stage
 appears only in a distributed build with paired workers to supply, and
 carries counts only, never a worker's name or address.
 
-Once a worker has been supplied, the build reports it in a
-`worker_calibration` stage ("Worker Calibration") until its preparation
-ends, ready or not: it waits for the worker to restart on a runtime it was
-just sent, then measures the worker's capacity when this Mac has no
-measurement for it at that runtime. A new worker, or every worker on the
-first build after a runtime update, is measured here, which takes minutes;
-a worker measured before passes through at once. A worker whose supply
-failed, or that could not be reached, is not counted. The stage starts when
-the first worker has been supplied, so it can overlap `worker_supply`. Its `stage_progress` lines
+The build reports worker calibration in `worker_calibration` ("Worker
+Calibration"). A worker on the current runtime can start calibration as
+soon as its models are available. A worker that needs a runtime update
+restarts after supply before calibration. A worker with a current saved
+measurement passes through at once. The stage starts at the first worker's
+calibration and can overlap `worker_supply` and build tasks. Its `stage_progress` lines
 count `"workers"`: `current` is the workers whose preparation has ended and
 `total` the workers that have reached this stage so far (the total grows as
 more workers are supplied, so the percentage done can drop). It completes once no worker
@@ -573,8 +576,8 @@ refuses the session) is replaced by the next pairing, until `n` are ready or
 none is left. A pairing never started gets no build session and no source
 copy; one that fails part way through its copy has cost that partial copy.
 Offline Macs are tried one after another within a slot, so several early in
-pairing order can each add a connect window before the build starts (without
-a cap they are all tried at once).
+pairing order can each delay the next candidate's preparation. Without a cap
+the coordinator tries them all at once.
 The workers used first share one copy of the source: a source relay passes it
 from worker to worker (see below), so this Mac's link carries it once. A
 worker that replaces one not ready is sent its own copy. The default, 0, uses
@@ -590,9 +593,8 @@ that Mac's workers, since the cap is not sent with the video.
 The source relay: once the workers started first have their runtime and
 models, those that lack the source and speak worker protocol 1.3 or later
 form a chain in pairing id order. This Mac sends the source to the first;
-each passes every chunk on to the next as it arrives, before storing its
-own copy, and every worker verifies each chunk and the whole source before
-using it. Each hop uses a one-time key this build makes and sends only over
+workers can forward one verified chunk while receiving the next. Every
+worker verifies each chunk and the whole source before using it. Each hop uses a one-time key this build makes and sends only over
 its own sessions to the two workers of that hop; the connection it opens can
 only pass that source, never start a session or run a task. Whatever the relay does not deliver (a worker that
 cannot reach the next, a link that breaks part way, an older worker) is

@@ -11,8 +11,8 @@ void add_distributed_flags(CLI::App& command, bool& distributed, std::size_t& re
                    "Also run this build's work on this Mac's paired workers "
                    "(svp-builder workers pair); unreachable workers are skipped with a warning");
   command.add_option("--require-workers", require_workers,
-                     "With --distributed: fail before any work unless at least this many "
-                     "paired workers are ready (implies --distributed)");
+                     "Require this many calibrated workers before processing and confirmed "
+                     "source copies before publication (implies --distributed)");
   // Added after --require-workers: CLI11 runs option callbacks in the order
   // the options were added, whatever their order on the command line, so
   // require_workers already holds its value here. It never sets

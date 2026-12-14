@@ -200,6 +200,7 @@ engine::OcrFrameBatchPlan plan_ocr_batches(engine::OcrWorkPlan work,
 // leases from this Mac's measured costs. A resumed build keeps the OCR
 // partition its journal recorded (tracking windows are the plan's own).
 struct PlannedSplitExecution {
+  std::shared_future<void> supply;
   std::optional<engine::OcrFrameBatchPlan> batches;
   std::size_t coordinator_slots = engine::kLocalOnlyOcrBatchSlots;
   std::vector<svp::exec::Executor*> workers;
@@ -297,6 +298,7 @@ PlannedSplitExecution plan_split_execution(
         .participation = options.participation,
         .preparation = &preparation,
     });
+    execution.supply = fleet.supply;
     execution.workers = fleet.workers;
     execution.release_ocr_workers = fleet.release_ocr_workers;
     execution.coordinator_slots = std::max<std::size_t>(1, fleet.coordinator_ocr_slots);
@@ -614,7 +616,11 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         .audio_dispatch = audio_dispatch ? &audio_dispatch->dispatch : nullptr,
         .tracking_windows = tracking_windows,
         .track_window_runtimes = std::make_shared<svp::vision::tasks::TrackWindowRuntimePool>(),
-        .tracking_progress = tracking_progress ? &*tracking_progress : nullptr};
+        .tracking_progress = tracking_progress ? &*tracking_progress : nullptr,
+        .await_worker_supply = [&] {
+          if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+          svp::exec::throw_if_cancelled(cancellation, "package publication");
+        }};
     engine::register_stage_task_types(registry, tasks, environment, outputs, stage_exits);
     if (ocr_batches != nullptr) {
       outputs.register_input(ocr_batches->work.source, ocr_batches->work.source_path);
@@ -747,6 +753,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const svp::exec::BuildOutcome outcome =
         svp::exec::Scheduler(scheduler_policy, clock)
             .run(graph, executors, commit_sink, cancellation, observer, started.committed);
+    // Also covers stop-after and resumed builds without a publication lease.
+    if (ocr_execution.supply.valid()) ocr_execution.supply.get();
     if (ocr_observer && effective_options.distributed && !effective_options.quiet) {
       std::cerr << ocr_observer->summary();
     }
@@ -754,7 +762,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       std::cerr << tracking_progress->summary();
     }
 
-    if (outcome.status == svp::exec::BuildStatus::cancelled) {
+    if (outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested()) {
       started.journal.set_build_session_status(build_session_id,
                                                svp::exec::BuildSessionStatus::interrupted);
       started.journal.close();

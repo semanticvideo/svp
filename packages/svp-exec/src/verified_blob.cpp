@@ -12,6 +12,8 @@ namespace fs = std::filesystem;
 constexpr fs::perms kPublishedBlobPerms =
     fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read;
 
+}  // namespace
+
 StageResult verify_staged(StagedBlob blob, const Blake3Digest& written,
                           const std::optional<Blake3Digest>& expected) {
   StageResult result;
@@ -32,8 +34,6 @@ StageResult verify_staged(StagedBlob blob, const Blake3Digest& written,
   result.blob = std::move(blob);
   return result;
 }
-
-}  // namespace
 
 std::string pending_file_name() {
   static std::atomic<std::uint64_t> counter{0};

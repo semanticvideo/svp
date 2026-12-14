@@ -1,6 +1,9 @@
+#include "supply_measure.hpp"
 #include "worker_supplies.hpp"
 
 #include "worker_restart.hpp"
+
+#include <chrono>
 
 #include "svp/exec/worker/pairing_proof.hpp"
 #include "svp/exec/worker/stall_guard.hpp"
@@ -12,20 +15,42 @@ namespace svp::builder::workers {
 SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
                                       const WorkerSupplies& supplies,
-                                      const std::function<void()>& cut, SourceRelaySeat* seat) {
+                                      const std::function<void()>& cut, SourceRelaySeat* seat,
+                                      const std::function<void(const svp::exec::worker::WorkerHelloAck&)>&
+                                          models_ready) {
   svp::exec::worker::StallGuard stall(svp::exec::worker::kSupplyStallLimit, cut, "the worker");
   svp::exec::worker::WorkerSessionClient client(reader, writer);
   client.bound_by(&stall);
   SuppliedSession session;
+  using Clock = std::chrono::steady_clock;
+  const bool measure = svp::progress::measurement_enabled() &&
+      (!supplies.asr_calibration_executor.empty() ||
+       supplies.hello.capacity.contains("asr.chunk_batch"));
+  const auto before_hello = measure ? Clock::now() : Clock::time_point{};
   session.ack = client.hello(supplies.hello);
   client.ensure_runtime(supplies.runtime, session.stats);
   client.ensure_model_bundles(supplies.models, session.stats);
   if (seat != nullptr) {
+    supply_event("runtime_models", session.ack.worker_id);
+    if (models_ready) models_ready(session.ack);
     const RelayPart part = seat->take_part(client, session.ack);
     session.stats.bytes_relayed = part.bytes_relayed;
     session.relay_note = part.note;
   }
+  const auto before_blobs = measure ? Clock::now() : Clock::time_point{};
+  const auto bytes_before_blobs = session.stats.bytes_sent;
   client.send_blobs(supplies.blobs, session.stats);
+  if (measure) {
+    const nlohmann::json timing{
+        {"worker", session.ack.worker_id},
+        {"calibration_executor", supplies.asr_calibration_executor},
+        {"hello_runtime_models_s", std::chrono::duration<double>(before_blobs - before_hello).count()},
+        {"bytes", session.stats.bytes_sent - bytes_before_blobs},
+        {"blob_supply_s", std::chrono::duration<double>(
+             Clock::now() - before_blobs).count()},
+    };
+    svp::progress::measurement_log("asr_blob_supply", timing.dump());
+  }
   return session;
 }
 

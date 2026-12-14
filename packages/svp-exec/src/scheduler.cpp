@@ -15,7 +15,7 @@ void validate_executors(std::span<Executor* const> executors) {
   }
   std::set<std::string, std::less<>> ids;
   for (const Executor* executor : executors) {
-    if (executor == nullptr || executor->slots() == 0) {
+    if (executor == nullptr || (!executor->dynamic_capacity() && executor->slots() == 0)) {
       throw ExecError(ExecErrorCode::invalid_value,
                       "scheduler executors must be non-null with at least one slot");
     }

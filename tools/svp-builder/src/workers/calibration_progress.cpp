@@ -58,7 +58,9 @@ void WorkerCalibrationProgress::abandon(const std::string& why) {
 }
 
 void WorkerCalibrationProgress::close_if_done_locked() {
-  if (!no_more_workers_ || ended_count_ < begun_count_) {
+  // If every candidate has already begun, no replacement can start.
+  // Report calibration itself even while their source copies are in flight.
+  if ((!no_more_workers_ && begun_count_ < begun_.size()) || ended_count_ < begun_count_) {
     return;
   }
   const std::string summary = std::to_string(ready_count_) + " of " +
