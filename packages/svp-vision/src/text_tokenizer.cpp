@@ -1,6 +1,7 @@
 #include "svp/vision/text_tokenizer.hpp"
 
 #include "bert_text_normalizer.hpp"
+#include "utf8_code_points.hpp"
 
 #include <fstream>
 

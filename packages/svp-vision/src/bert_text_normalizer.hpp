@@ -17,7 +17,4 @@ namespace svp::vision::detail {
 // that character.
 [[nodiscard]] std::vector<std::u32string> bert_pre_tokenized_words(std::string_view utf8);
 
-// One code point as UTF-8.
-void append_utf8(std::string& out, char32_t code_point);
-
 }  // namespace svp::vision::detail

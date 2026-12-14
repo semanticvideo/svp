@@ -47,6 +47,7 @@ add_library(svp-vision
   src/bert_text_normalizer.cpp
   src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
+  src/utf8_code_points.cpp
   src/visual_entity_pipeline.cpp
   src/visual_entity_depth_proposals.cpp
   src/visual_entity_depth_schedule.cpp

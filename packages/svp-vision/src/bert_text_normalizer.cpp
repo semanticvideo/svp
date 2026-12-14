@@ -1,6 +1,7 @@
 #include "bert_text_normalizer.hpp"
 
 #include "text_normalization_tables.hpp"
+#include "utf8_code_points.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -19,8 +20,6 @@ constexpr char32_t kHangulTailCount = 28;
 constexpr char32_t kHangulSyllableCount = 11172;
 
 constexpr char32_t kSpace = U' ';
-constexpr char32_t kReplacementCharacter = 0xFFFD;
-constexpr char32_t kLastCodePoint = 0x10FFFF;
 
 bool in_ranges(std::span<const CodePointRange> ranges, char32_t code_point) {
   const auto it = std::upper_bound(
@@ -42,54 +41,6 @@ std::uint8_t canonical_class(std::span<const CanonicalClass> classes, char32_t c
       classes.begin(), classes.end(), code_point,
       [](const CanonicalClass& entry, char32_t value) { return entry.code_point < value; });
   return it != classes.end() && it->code_point == code_point ? it->value : 0;
-}
-
-// The next code point of `utf8` at `index`, advancing `index`. A byte that
-// does not start a well-formed sequence (RFC 3629: no overlong forms, no
-// surrogates, nothing past U+10FFFF) decodes to U+FFFD and advances one byte.
-char32_t decode_next(std::string_view utf8, std::size_t& index) {
-  const auto byte = [&](std::size_t at) { return static_cast<std::uint8_t>(utf8[at]); };
-  const std::uint8_t lead = byte(index);
-  std::size_t length = 0;
-  char32_t value = 0;
-  char32_t minimum = 0;
-  if (lead < 0x80) {
-    ++index;
-    return lead;
-  } else if ((lead & 0xE0) == 0xC0) {
-    length = 2;
-    value = lead & 0x1F;
-    minimum = 0x80;
-  } else if ((lead & 0xF0) == 0xE0) {
-    length = 3;
-    value = lead & 0x0F;
-    minimum = 0x800;
-  } else if ((lead & 0xF8) == 0xF0) {
-    length = 4;
-    value = lead & 0x07;
-    minimum = 0x10000;
-  } else {
-    ++index;
-    return kReplacementCharacter;
-  }
-  if (index + length > utf8.size()) {
-    ++index;
-    return kReplacementCharacter;
-  }
-  for (std::size_t offset = 1; offset < length; ++offset) {
-    const std::uint8_t continuation = byte(index + offset);
-    if ((continuation & 0xC0) != 0x80) {
-      ++index;
-      return kReplacementCharacter;
-    }
-    value = (value << 6) | (continuation & 0x3F);
-  }
-  if (value < minimum || value > kLastCodePoint || (value >= 0xD800 && value <= 0xDFFF)) {
-    ++index;
-    return kReplacementCharacter;
-  }
-  index += length;
-  return value;
 }
 
 void append_decomposition(std::u32string& out, const NormalizationTables& tables,
@@ -118,7 +69,7 @@ std::u32string clean_and_decompose(std::string_view utf8, const NormalizationTab
   std::u32string out;
   out.reserve(utf8.size());
   for (std::size_t index = 0; index < utf8.size();) {
-    const char32_t code_point = decode_next(utf8, index);
+    const char32_t code_point = decode_utf8_code_point(utf8, index);
     if (in_ranges(tables.removed, code_point)) continue;
     if (in_ranges(tables.cleaned_to_space, code_point)) {
       out.push_back(kSpace);
@@ -192,24 +143,6 @@ std::vector<std::u32string> bert_pre_tokenized_words(std::string_view utf8) {
   }
   if (!current.empty()) words.push_back(std::move(current));
   return words;
-}
-
-void append_utf8(std::string& out, char32_t code_point) {
-  if (code_point < 0x80) {
-    out.push_back(static_cast<char>(code_point));
-  } else if (code_point < 0x800) {
-    out.push_back(static_cast<char>(0xC0 | (code_point >> 6)));
-    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-  } else if (code_point < 0x10000) {
-    out.push_back(static_cast<char>(0xE0 | (code_point >> 12)));
-    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
-    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-  } else {
-    out.push_back(static_cast<char>(0xF0 | (code_point >> 18)));
-    out.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
-    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
-    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
-  }
 }
 
 }  // namespace svp::vision::detail

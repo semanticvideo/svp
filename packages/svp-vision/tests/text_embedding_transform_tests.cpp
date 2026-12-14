@@ -14,6 +14,7 @@
 //      U+FFFD, and isolates every CJK ideograph.
 
 #include "bert_text_normalizer.hpp"
+#include "utf8_code_points.hpp"
 
 #include "svp/models/reference_model_set.hpp"
 #include "svp/vision/text_embedding_work.hpp"
