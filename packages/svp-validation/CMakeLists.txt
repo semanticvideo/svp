@@ -5,6 +5,7 @@ find_path(BLAKE3_INCLUDE_DIR NAMES blake3.h REQUIRED)
 find_library(BLAKE3_LIBRARY NAMES blake3 REQUIRED)
 
 add_library(svp-validation
+  src/block_manifest_digest_validation.cpp
   src/block_stream_validation.cpp
   src/capture_validation.cpp
   src/color_record_validation.cpp

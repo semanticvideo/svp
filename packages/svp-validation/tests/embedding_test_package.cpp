@@ -1,6 +1,7 @@
 #include "embedding_test_package.hpp"
 
 #include "svp/blocks/block_writer.hpp"
+#include "svp/package/binary_blocks_manifest.hpp"
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/index_writer.hpp"
@@ -72,6 +73,8 @@ void write_source_layers(const fs::path& staging) {
                 {"start_us", kTextRegionStartUs},
                 {"end_us", kTextRegionEndUs}}});
   write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
+  write_text(staging / svp::package::kDepthIndexRecordPath, "");
+  write_text(staging / svp::package::kMaskIndexRecordPath, "");
   write_jsonl(staging / "text" / "text_observations.jsonl",
               {{{"text_observation_id", kTextObservationId},
                 {"text_region_id", kTextRegionId},

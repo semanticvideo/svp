@@ -2,7 +2,7 @@
 
 // Builds small packages with embedding output for the embedding validation
 // tests: one shot with its designated frame, one visible-text observation,
-// model records for the embedding sets,
+// model records for the embedding sets, empty depth and mask block indexes,
 // their embedding rows through the shared block writer, and the index
 // written by the shared index writer. Every value is made up.
 

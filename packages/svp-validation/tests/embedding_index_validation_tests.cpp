@@ -7,7 +7,11 @@
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
 
+#include "svp/package/embedding_block_writer.hpp"
+
 #include <algorithm>
+#include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 
@@ -114,6 +118,61 @@ void test_only_vec0_vector_storage_tables_are_excluded() {
   require(names.contains("vector_index_vector_chunks01"), "a planted look-alike table still is");
 }
 
+bool has_manifest_digest_finding(const ValidationReport& report) {
+  return std::any_of(report.errors.begin(), report.errors.end(),
+                     [](const ValidationFinding& finding) {
+                       return finding.code == kCodeIndexManifestInvalid &&
+                              finding.path == "/index/index_manifest.json#/created_from/"
+                                              "binary_blocks_manifest_blake3";
+                     });
+}
+
+// Rewrites the first committed embedding record after the index is written.
+std::function<void(const std::filesystem::path&)> edit_first_record(
+    std::function<void(nlohmann::json&)> edit) {
+  return [edit](const std::filesystem::path& staging) {
+    const auto path = staging / svp::package::kEmbeddingIndexPath;
+    auto records = read_jsonl(path);
+    edit(records.front());
+    write_jsonl(path, records);
+  };
+}
+
+void test_block_manifest_digest_is_recomputed() {
+  require(!has_manifest_digest_finding(
+              build_and_validate("manifest-digest-complete", {.rows = complete_rows()})),
+          "the written block manifest digest matches the block index records");
+
+  const auto replace_digest = [](const std::filesystem::path& staging) {
+    const auto path = staging / "index" / "index_manifest.json";
+    std::ifstream input(path);
+    auto manifest = nlohmann::json::parse(input);
+    input.close();
+    manifest["created_from"]["binary_blocks_manifest_blake3"] = "blake3:" + std::string(64, '0');
+    std::ofstream(path, std::ios::trunc) << manifest.dump(2);
+  };
+  require(has_manifest_digest_finding(build_and_validate(
+              "manifest-digest-replaced",
+              {.rows = complete_rows(), .edit_after_index = replace_digest})),
+          "a recorded digest that is not the recomputed one is reported");
+
+  require(has_manifest_digest_finding(build_and_validate(
+              "manifest-digest-record",
+              {.rows = complete_rows(),
+               .edit_after_index = edit_first_record([](nlohmann::json& record) {
+                 record["block_length"] = record["block_length"].get<std::uint64_t>() + 1;
+               })})),
+          "a block index record changed after the index was written is reported");
+
+  require(has_manifest_digest_finding(build_and_validate(
+              "manifest-digest-unrecomputable",
+              {.rows = complete_rows(),
+               .edit_after_index = edit_first_record([](nlohmann::json& record) {
+                 record.erase("payload_blake3");
+               })})),
+          "a block index record the manifest cannot be built from is reported");
+}
+
 }  // namespace
 
 int main() {
@@ -122,6 +181,7 @@ int main() {
     test_index_rows_differing_from_records_mismatch();
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
+    test_block_manifest_digest_is_recomputed();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
