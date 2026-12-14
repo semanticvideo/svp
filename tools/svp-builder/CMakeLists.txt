@@ -23,6 +23,12 @@ add_library(svp-builder-lib
   src/microphone_asr_stage.cpp
   src/build_interrupt.cpp
   src/model_cache_preflight.cpp
+  src/embedding_coverage_category.cpp
+  src/embedding_coverage_check.cpp
+  src/embedding_coverage_record.cpp
+  src/embedding_join_measure.cpp
+  src/embedding_required_sources.cpp
+  src/package_embedding_stage.cpp
   src/package_final_stages.cpp
   src/package_draft.cpp
   src/processor_provenance.cpp
@@ -47,6 +53,7 @@ add_library(svp-builder-lib
   src/engine/canonical_frames_codec.cpp
   src/engine/committed_stage_results.cpp
   src/engine/declined_lease_tally.cpp
+  src/engine/embedding_build_identity.cpp
   src/engine/dispatch_scratch.cpp
   src/engine/distributed_audio_work.cpp
   src/engine/distributed_vision_work.cpp
@@ -54,11 +61,13 @@ add_library(svp-builder-lib
   src/engine/ocr_batch_observer.cpp
   src/engine/ocr_execution_policy.cpp
   src/engine/ocr_frame_batch_plan.cpp
+  src/engine/produced_embeddings_codec.cpp
   src/engine/stage_output_access.cpp
   src/engine/stage_task_plan.cpp
   src/engine/stage_task_products.cpp
   src/engine/stage_task_registry.cpp
   src/engine/stage_tasks_audio.cpp
+  src/engine/stage_tasks_embeddings.cpp
   src/engine/stage_tasks_foundation.cpp
   src/engine/stage_tasks_package.cpp
   src/engine/stage_tasks_svpi.cpp
@@ -651,6 +660,20 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME svp-builder-tracking-window-plan-tests
            COMMAND svp-builder-tracking-window-plan-tests)
+
+  # The package embedding join: coverage categories, record, gaps, sources.
+  add_executable(svp-builder-embedding-join-tests tests/embedding_join_tests.cpp)
+  target_include_directories(svp-builder-embedding-join-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-embedding-join-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-embedding-join-tests
+    PRIVATE
+      svp::builder
+      svp::package
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-embedding-join-tests COMMAND svp-builder-embedding-join-tests)
 
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp

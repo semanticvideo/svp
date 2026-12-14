@@ -301,31 +301,25 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
     }
   }
 
-  try {
-    (void)detail::commit_produced_embeddings(settings.staging_dir, embeddings);
-  } catch (const EmbeddingWriteError& e) {
-    // A rejected vector or an unwritable file stores no embeddings at all.
-    embeddings.blocker = std::string("Embedding write error: ") + e.what();
-    embeddings.embedding_generation_run = false;
-    embeddings.sets.clear();
-    embeddings.embeddings.clear();
-    if (embeddings.processor_provenance.is_object()) {
-      embeddings.processor_provenance["status"] = "error";
-      embeddings.processor_provenance["note"] = embeddings.blocker;
-    }
-    (void)detail::commit_produced_embeddings(settings.staging_dir, {});
-  }
-
   if (settings.model_runtime_available) {
     result.embedding_generation_run = embeddings.embedding_generation_run;
     result.embedding_model_available = embeddings.embedding_model_available;
     result.embedding_generation_detail =
         svp::vision::embedding_generation_result_to_json(embeddings);
+  } else {
+    embeddings.blocker = detail::kNoModelRuntimeBlocker;
   }
   result.processor = embeddings.processor_provenance.is_object()
                          ? embeddings.processor_provenance
-                         : detail::make_embedding_placeholder_processor();
+                         : detail::make_embedding_not_run_processor();
+  result.produced = std::move(embeddings);
   return result;
+}
+
+EmbeddingCommitSummary commit_package_embeddings(
+    const std::filesystem::path& staging_dir,
+    const svp::vision::EmbeddingGenerationResult& produced) {
+  return detail::commit_produced_embeddings(staging_dir, produced);
 }
 
 VisionLaneOutcome combine_vision_lane_results(

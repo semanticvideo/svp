@@ -1244,7 +1244,7 @@ void test_spatial_embedding_placeholders() {
       found_spatial = true;
       assert(proc.value("status", "") == "not_run");
     }
-    if (id == "processor_embedding_placeholder_0001") {
+    if (id == "processor_embedding_not_run_0001") {
       found_embedding = true;
       assert(proc.value("status", "") == "not_run");
     }

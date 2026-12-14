@@ -78,7 +78,7 @@ bool depends_on(const std::vector<PlannedStageTask>& tasks, StageTaskKind task,
 
 void test_package_plan_overlaps_lanes() {
   const auto tasks = plan_stage_tasks(package_inputs());
-  require(tasks.size() == 14, "package build plans 14 stage tasks");
+  require(tasks.size() == 15, "package build plans 15 stage tasks");
   require(tasks.front().kind == StageTaskKind::inventory, "inventory runs first");
   require(tasks.back().kind == StageTaskKind::package_write, "package write runs last");
   // Audio lane, depth beside OCR: three tasks can run at once.
@@ -153,11 +153,47 @@ void test_only_entities_composes_processors_jsonl() {
   }
 }
 
+// The package embedding join commits every embedding after both lanes have
+// joined and before relationships number their support edges; the upstream
+// embedding.text task only infers and stages nothing.
+void test_embedding_join_follows_lanes() {
+  for (const bool serial : {false, true}) {
+    StageTaskPlanInputs inputs = package_inputs();
+    inputs.serial_pipeline = serial;
+    const auto tasks = plan_stage_tasks(inputs);
+    const auto scope_of = [&](StageTaskKind kind) -> const StagingScope& {
+      return tasks[position(tasks, kind)].scope;
+    };
+    require(position(tasks, StageTaskKind::embeddings) < tasks.size(),
+            "the package plan has an embedding join");
+    require(depends_on(tasks, StageTaskKind::embeddings, StageTaskKind::entities) &&
+                depends_on(tasks, StageTaskKind::embeddings, StageTaskKind::text_embeddings),
+            "the join waits for the joined lanes and the vision producer");
+    require(depends_on(tasks, StageTaskKind::relationships, StageTaskKind::embeddings) &&
+                depends_on(tasks, StageTaskKind::index, StageTaskKind::embeddings),
+            "relationships and the index read the committed embeddings");
+    for (const PlannedStageTask& task : tasks) {
+      const bool join = task.kind == StageTaskKind::embeddings;
+      require(scope_covers(task.scope, "embeddings/embedding_sets.json") == join,
+              std::string(stage_task_id(task.kind)) + ": only the join stages embeddings/");
+      // Overlapping scopes are legal only along a dependency path.
+      require(!scope_covers(task.scope, "provenance/embedding_coverage.json") || join ||
+                  depends_on(tasks, task.kind, StageTaskKind::embeddings),
+              std::string(stage_task_id(task.kind)) + ": coverage is written by the join");
+    }
+    require(scope_covers(scope_of(StageTaskKind::embeddings),
+                         "provenance/embedding_coverage.json"),
+            "the join writes the coverage record");
+    require(scope_of(StageTaskKind::text_embeddings).prefixes.empty(),
+            "the vision producer stages nothing");
+  }
+}
+
 void test_svpi_and_stop_after_plans() {
   StageTaskPlanInputs inputs = package_inputs();
   inputs.svpi_publication = true;
   const auto svpi = plan_stage_tasks(inputs);
-  require(svpi.size() == 16 && svpi.back().kind == StageTaskKind::svpi_write,
+  require(svpi.size() == 17 && svpi.back().kind == StageTaskKind::svpi_write,
           "interlace create adds binding and SVPI write");
 
   StageTaskPlanInputs audio;
@@ -357,6 +393,7 @@ int main() {
   test_serial_plan_is_one_chain();
   test_single_heavy_lane_runs_audio_first();
   test_only_entities_composes_processors_jsonl();
+  test_embedding_join_follows_lanes();
   test_svpi_and_stop_after_plans();
   test_graph_cache_keys_follow_build_inputs();
   test_staging_capture_and_restore();
