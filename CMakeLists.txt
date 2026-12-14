@@ -45,6 +45,7 @@ add_subdirectory(packages/svp-query)
 add_subdirectory(tools/svp-validator)
 add_subdirectory(tools/svp-inspector)
 add_subdirectory(tools/svp-builder)
+add_subdirectory(tools/svp-bench)
 add_subdirectory(tools/svp-models-tool)
 
 include(cmake/SvpInstall.cmake)
