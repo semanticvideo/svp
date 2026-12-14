@@ -862,6 +862,66 @@
       "section": "23.5",
       "description": "provenance/capture.json is present but unreadable or does not validate against capture.schema.json.",
       "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "16.2, 23.6",
+      "description": "A required embedding source has no embedding row or vector, or a required embedding category is missing without a recorded omission in provenance/embedding_coverage.json.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_EMBEDDING_UNRESOLVED_REFERENCE",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "16.2, 23.6",
+      "description": "An embedding owning reference or input_ref is broken, of the wrong kind, duplicated, orphaned, or claimed by more than one record.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_EMBEDDING_RECORD_INVALID",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "16.2, 23.6",
+      "description": "An embedding set, index row, chunk record, or coverage record is invalid or inconsistent with its set, model provenance, block, or vector, or output exists for a category recorded as omitted by request.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_EMBEDDING_INDEX_MISMATCH",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "17.2-17.3, 23.6",
+      "description": "A SQLite object, temporal span, vector, or binary block row for an embedding disagrees with the authoritative package records, or a required row is missing.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "INFO_EMBEDDING_OMITTED_BY_REQUEST",
+      "severity": "info",
+      "report_bucket": "infos",
+      "affects_core_status": true,
+      "status_effect": "valid",
+      "section": "16.2.4, 32",
+      "description": "A required embedding category was skipped at explicit request and is recorded as omitted_by_request in provenance/embedding_coverage.json.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_SPEAKER_VOICE_EVIDENCE_INVALID",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "11.4, 16.2.8",
+      "description": "A speaker's voice embedding status, counts, or selected sample ranges contradict the declared selection policy or the replayed selection, or the status is not supported for the diarization mode or coverage record.",
+      "introduced": "1.0-rc.2"
     }
   ]
 }
