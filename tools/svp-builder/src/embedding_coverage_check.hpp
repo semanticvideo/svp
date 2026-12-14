@@ -7,7 +7,7 @@
 // is a build failure, never an empty category (§16.2.3 rule 2). An empty
 // source set with no vectors is covered.
 
-#include "embedding_coverage_category.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -18,7 +18,7 @@
 namespace svp::builder {
 
 struct EmbeddingCoverageGap {
-  EmbeddingCoverageCategory category = EmbeddingCoverageCategory::visible_text;
+  svp::package::EmbeddingCoverageCategory category = svp::package::EmbeddingCoverageCategory::visible_text;
   std::size_t required_count = 0;
   // Required sources without a vector; the first in source order.
   std::size_t missing_count = 0;
@@ -34,7 +34,7 @@ struct EmbeddingCoverageGap {
 // nullopt when `produced` (the source IDs of the category's produced rows)
 // holds each of `required` exactly once and nothing else.
 [[nodiscard]] std::optional<EmbeddingCoverageGap> find_embedding_coverage_gap(
-    EmbeddingCoverageCategory category, std::span<const std::string> required,
+    svp::package::EmbeddingCoverageCategory category, std::span<const std::string> required,
     std::span<const std::string> produced);
 
 // A category whose produced vectors do not cover its required sources.

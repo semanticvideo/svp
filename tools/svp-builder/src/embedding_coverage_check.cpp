@@ -4,10 +4,13 @@
 #include <utility>
 
 namespace svp::builder {
+
+using svp::package::EmbeddingCoverageCategory;
 namespace {
 
 std::string describe(const EmbeddingCoverageGap& gap, const std::string& blocker) {
-  std::string message = "required " + std::string(embedding_coverage_category_name(gap.category)) +
+  std::string message = "required " +
+                        std::string(svp::package::embedding_coverage_category_info(gap.category).key) +
                         " embeddings are incomplete: " + std::to_string(gap.missing_count) +
                         " of " + std::to_string(gap.required_count) +
                         " required sources have no vector";

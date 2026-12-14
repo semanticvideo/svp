@@ -174,8 +174,9 @@ record includes commit counts. Inline windows use the distributed window
 codec and emit an `inline_window` receipt with the requested and decoded
 timestamps. The `embeddings` stage emits `embedding_join` lines with the
 seconds each phase took: `producer` per category checked (with `category` and
-its vector count in `rows`), `writer` for committing every vector, and
-`coverage_record` for the coverage record. Discard a capture if any receipt, ordinal, byte or digest is
+its vector count in `rows`), `writer` for committing every vector,
+`model_hashes` for the model hash records, and `coverage_record` for the
+coverage record. Discard a capture if any receipt, ordinal, byte or digest is
 missing. A `capture-*` file becomes visible only once its data is complete.
 
 Each JSON line is one event:
@@ -230,7 +231,7 @@ per task type measured), and not every build emits every stage.
 | `text_embeddings` | Preparing the embedding models and embedding recognized text and shot keyframes. Writes nothing into the package; the vectors go to `embeddings` |
 | `visual_tracking` | Tracking objects across frames |
 | `entities` | Building entities |
-| `embeddings` | Committing the package's required embeddings once both lanes have finished: every required source must have its vector, or the build fails (a missing model runtime, a failed decode and a missing vector all count; a category with no sources does not). Writes the embedding files and `provenance/embedding_coverage.json`, and leaves neither behind when it fails |
+| `embeddings` | Committing the package's required embeddings once both lanes have finished: every required source must have its vector, or the build fails (a missing model runtime, a failed decode and a missing vector all count; a category with no sources does not). Writes the embedding files, `provenance/model_hashes.jsonl` (one record per committed model bundle, taken from the cached bundle and the model lock) and `provenance/embedding_coverage.json`, and leaves none of them behind when it fails |
 | `relationships` | Building relationships. Links from each embedding to its source are numbered after every other relationship |
 | `index` | Writing the package index. A failed index fails the build |
 | `package_write` | Writing the private `.svp` draft before validation |

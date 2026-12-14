@@ -7,6 +7,8 @@
 #include <optional>
 
 namespace svp::builder {
+
+using svp::package::EmbeddingCoverageCategory;
 namespace {
 
 constexpr const char* kTextObservationsPath = "text/text_observations.jsonl";
@@ -79,7 +81,7 @@ std::vector<std::string> required_embedding_sources(EmbeddingCoverageCategory ca
       break;
   }
   throw std::logic_error("no required-source enumerator for embedding category " +
-                         std::string(embedding_coverage_category_name(category)));
+                         std::string(svp::package::embedding_coverage_category_info(category).key));
 }
 
 }  // namespace svp::builder

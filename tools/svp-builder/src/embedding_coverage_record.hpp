@@ -11,7 +11,7 @@
 // or `omitted_by_request` with the switch that requested it when its
 // capability switch is off.
 
-#include "embedding_coverage_category.hpp"
+#include "embedding_coverage_switches.hpp"
 
 #include "svp/builder/capability_switches.hpp"
 
@@ -29,7 +29,7 @@ inline constexpr std::string_view kEmbeddingCoverageSchemaVersion = "svp-embeddi
 
 // The record for the produced `categories` under `switches`.
 [[nodiscard]] nlohmann::json make_embedding_coverage_record(
-    std::span<const EmbeddingCoverageCategory> categories, const CapabilitySwitches& switches);
+    std::span<const svp::package::EmbeddingCoverageCategory> categories, const CapabilitySwitches& switches);
 
 // Writes `record` to staging_dir/provenance/embedding_coverage.json through a
 // temporary file renamed into place. Throws std::runtime_error on failure.

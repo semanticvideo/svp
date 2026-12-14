@@ -2,15 +2,20 @@
 // controls, what the coverage record says, when a producer's vectors cover
 // their required sources, and that a failed join leaves nothing behind.
 
-#include "embedding_coverage_category.hpp"
 #include "embedding_coverage_check.hpp"
 #include "embedding_coverage_record.hpp"
+#include "embedding_coverage_switches.hpp"
+#include "embedding_model_hashes.hpp"
 #include "embedding_required_sources.hpp"
 #include "engine/produced_embeddings_codec.hpp"
+#include "fake_embedding_generator.hpp"
+#include "model_cache_test_fixture.hpp"
 #include "package_embedding_stage.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/vision_lane_stages.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -25,7 +30,17 @@
 namespace {
 namespace fs = std::filesystem;
 using namespace svp::builder;
+namespace test = svp::builder::test;
+using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
+
+std::span<const svp::package::EmbeddingCoverageCategoryInfo> categories() {
+  return svp::package::embedding_coverage_categories();
+}
+
+std::string_view category_key(EmbeddingCoverageCategory category) {
+  return svp::package::embedding_coverage_category_info(category).key;
+}
 
 void require(bool condition, const std::string& what) {
   if (!condition) {
@@ -50,33 +65,29 @@ struct NullSink : BuildProgressSink {
   void emit(const ProgressEvent&) override {}
 };
 
-// No input kind is in two categories, and each category lists only kinds
-// that map back to it (embedding_coverage_category_of is an exhaustive switch
-// over the registered kinds).
-void test_categories_partition_input_kinds() {
-  std::set<EmbeddingInputKind> seen;
-  for (const EmbeddingCoverageCategory category : embedding_coverage_categories()) {
-    require(!embedding_coverage_input_kinds(category).empty(),
-            std::string(embedding_coverage_category_name(category)) + " has input kinds");
-    for (const EmbeddingInputKind kind : embedding_coverage_input_kinds(category)) {
-      require(seen.insert(kind).second, "an input kind is in two categories");
-      require(embedding_coverage_category_of(kind) == category, "kind maps back to category");
+// Every category's omission switch is a builder capability switch with the
+// same option and name, every capability switch omits some category, and
+// turning one off disables exactly the categories it names.
+void test_switches_control_their_categories() {
+  for (const svp::package::EmbeddingCoverageCategoryInfo& info : categories()) {
+    const std::optional<CapabilitySwitchField> field = embedding_coverage_switch(info.category);
+    require(field.has_value() == info.omission_switch.has_value(),
+            std::string(info.key) + ": the switch resolves");
+    if (field) {
+      require(field->flag == info.omission_switch->flag &&
+                  field->name == info.omission_switch->name,
+              std::string(info.key) + ": the builder names the table's switch");
     }
   }
-}
-
-// Turning one switch off disables exactly the categories it names; a
-// category without a switch is always enabled.
-void test_switches_control_their_categories() {
   for (const CapabilitySwitchField& field : capability_switch_fields()) {
     CapabilitySwitches switches;
     switches.*field.member = false;
     bool controls_any = false;
-    for (const EmbeddingCoverageCategory category : embedding_coverage_categories()) {
-      const std::optional<CapabilitySwitchField> owner = embedding_coverage_switch(category);
+    for (const svp::package::EmbeddingCoverageCategoryInfo& info : categories()) {
+      const std::optional<CapabilitySwitchField> owner = embedding_coverage_switch(info.category);
       const bool controlled = owner.has_value() && owner->member == field.member;
       controls_any = controls_any || controlled;
-      require(embedding_coverage_category_enabled(category, switches) == !controlled,
+      require(embedding_coverage_category_enabled(info.category, switches) == !controlled,
               std::string(field.name) + " decides exactly its own categories");
     }
     require(controls_any, std::string(field.name) + " controls a coverage category");
@@ -84,7 +95,10 @@ void test_switches_control_their_categories() {
 }
 
 void test_coverage_record_states() {
-  const std::span<const EmbeddingCoverageCategory> all = embedding_coverage_categories();
+  std::vector<EmbeddingCoverageCategory> all;
+  for (const svp::package::EmbeddingCoverageCategoryInfo& info : categories()) {
+    all.push_back(info.category);
+  }
   CapabilitySwitches off;
   for (const CapabilitySwitchField& field : capability_switch_fields()) off.*field.member = false;
   for (const CapabilitySwitches& switches : {CapabilitySwitches{}, off}) {
@@ -93,7 +107,7 @@ void test_coverage_record_states() {
     require(record.at("categories").size() == all.size(), "one entry per listed category");
     for (const EmbeddingCoverageCategory category : all) {
       const nlohmann::json& entry =
-          record.at("categories").at(std::string(embedding_coverage_category_name(category)));
+          record.at("categories").at(std::string(category_key(category)));
       const std::optional<CapabilitySwitchField> owner = embedding_coverage_switch(category);
       if (embedding_coverage_category_enabled(category, switches)) {
         require(entry == nlohmann::json{{"state", "enabled"}}, "enabled carries no switch");
@@ -198,7 +212,7 @@ void test_failed_join_leaves_nothing() {
   write_lines(staging / "timeline" / "shots.jsonl", {{{"id", "shot_1"}}});
   for (const std::string_view path :
        {svp::package::kEmbeddingSetsPath, svp::package::kEmbeddingIndexPath,
-        svp::package::kEmbeddingBlocksPath, kEmbeddingCoverageRecordPath}) {
+        svp::package::kEmbeddingBlocksPath, kModelHashesPath, kEmbeddingCoverageRecordPath}) {
     fs::create_directories((staging / std::string(path)).parent_path());
     std::ofstream(staging / std::string(path)) << "stale";
   }
@@ -219,7 +233,7 @@ void test_failed_join_leaves_nothing() {
   require(threw, "a shot without a keyframe vector fails the join");
   for (const std::string_view path :
        {svp::package::kEmbeddingSetsPath, svp::package::kEmbeddingIndexPath,
-        svp::package::kEmbeddingBlocksPath, kEmbeddingCoverageRecordPath}) {
+        svp::package::kEmbeddingBlocksPath, kModelHashesPath, kEmbeddingCoverageRecordPath}) {
     require(!fs::exists(staging / std::string(path)),
             std::string(path) + " is removed after a failed join");
   }
@@ -243,17 +257,143 @@ void test_zero_input_join_is_covered() {
   std::ifstream file(staging / std::string(kEmbeddingCoverageRecordPath));
   const nlohmann::json record = nlohmann::json::parse(file);
   require(record == result.coverage_record, "the staged record is the result's record");
-  require(record.at("categories") ==
-              nlohmann::json{{"visible_text", {{"state", "enabled"}}},
-                             {"shot_keyframe", {{"state", "enabled"}}}},
-          "the vision lane's categories are always enabled");
+  std::vector<EmbeddingCoverageCategory> built;
+  for (const svp::package::EmbeddingCoverageCategoryInfo& info : categories()) {
+    if (info.active) built.push_back(info.category);
+  }
+  require(!built.empty() &&
+              record == make_embedding_coverage_record(built, options.capability_switches),
+          "the record lists exactly the categories this version builds");
   fs::remove_all(staging);
+}
+
+// Staging with one text observation over a text region and two shots whose
+// first frames have analysis dimensions.
+void write_embedding_sources(const fs::path& staging) {
+  write_lines(staging / "text" / "text_regions.jsonl",
+              {{{"text_region_id", "text_region_000001"}, {"start_us", 1000}, {"end_us", 5000}}});
+  write_lines(staging / "text" / "text_observations.jsonl",
+              {{{"text_observation_id", "text_obs_000001"},
+                {"text_region_id", "text_region_000001"},
+                {"normalized_text", "a"}}});
+  write_lines(staging / "timeline" / "frames.jsonl",
+              {{{"id", "frame_000001"}, {"pts_us", 0}, {"analysis_width", 64},
+                {"analysis_height", 36}},
+               {{"id", "frame_000002"}, {"pts_us", 40000}, {"analysis_width", 64},
+                {"analysis_height", 36}}});
+  write_lines(staging / "timeline" / "shots.jsonl",
+              {{{"id", "shot_000001"}, {"start_frame_id", "frame_000001"}},
+               {{"id", "shot_000002"}, {"start_frame_id", "frame_000002"}}});
+}
+
+std::vector<nlohmann::json> read_lines(const fs::path& path) {
+  std::vector<nlohmann::json> records;
+  std::ifstream file(path);
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty()) records.push_back(nlohmann::json::parse(line));
+  }
+  return records;
+}
+
+// Every committed embedding set has the model hash record of its bundle,
+// with equal model fields, and a set that is not its locked bundle fails the
+// join.
+void test_model_hash_records_match_committed_sets() {
+  const fs::path staging = make_staging();
+  write_embedding_sources(staging);
+  const fs::path cache = test::write_embedding_model_cache(staging.parent_path() /
+                                                           (staging.filename().string() + "-models"));
+  BuildPipelineOptions options;
+  options.model_cache_dir = cache;
+  nlohmann::json output;
+  NullSink sink;
+  BuildPipelineContext context{options, {}, {}, staging, {}, false, output, {}, sink};
+  svp::vision::EmbeddingGenerationOptions generation;
+  generation.model_cache_root = cache;
+  const svp::vision::EmbeddingGenerationResult produced =
+      test::generate_fake_embeddings(generation, staging);
+
+  const PackageEmbeddingStageResult result =
+      run_package_embedding_stage(context, make_package_embedding_settings(options), produced);
+  std::ifstream sets_file(staging / std::string(svp::package::kEmbeddingSetsPath));
+  const nlohmann::json sets = nlohmann::json::parse(sets_file).at("sets");
+  const std::vector<nlohmann::json> records =
+      read_lines(staging / std::string(kModelHashesPath));
+  require(sets.size() == produced.sets.size() && sets.size() > 1, "both lanes committed a set");
+  require(records.size() == result.model_hash_count && records.size() == sets.size(),
+          "one record per committed bundle");
+  for (const nlohmann::json& set : sets) {
+    std::size_t matches = 0;
+    for (const nlohmann::json& record : records) {
+      if (record.at("model_bundle_id") == set.at("model_bundle_id")) {
+        ++matches;
+        require(record.at("id") == set.at("model_id") &&
+                    record.at("bundle_blake3") == set.at("model_blake3") &&
+                    record.at("blake3") == set.at("model_file_blake3"),
+                "the record's model fields equal the set's");
+      }
+    }
+    require(matches == 1, "each committed set has exactly one model hash record");
+  }
+
+  svp::vision::EmbeddingGenerationResult wrong = produced;
+  wrong.sets.front().model_blake3 = wrong.sets.back().model_blake3;
+  bool threw = false;
+  try {
+    (void)run_package_embedding_stage(context, make_package_embedding_settings(options), wrong);
+  } catch (const EmbeddingModelHashError&) {
+    threw = true;
+  }
+  require(threw, "a set that is not its locked bundle fails the join");
+  require(!fs::exists(staging / std::string(kModelHashesPath)) &&
+              !fs::exists(staging / std::string(svp::package::kEmbeddingSetsPath)),
+          "the failed join leaves no model hashes or embeddings");
+  fs::remove_all(staging);
+  fs::remove_all(cache);
+}
+
+// The default, real producer with no embedding models in the cache produces
+// no vectors, and the join fails with the coverage gap.
+void test_real_producer_without_models_fails_at_join() {
+  const fs::path staging = make_staging();
+  write_embedding_sources(staging);
+  const fs::path cache = test::write_valid_model_cache(staging.parent_path() /
+                                                       (staging.filename().string() + "-models"));
+  svp::package::VisionLaneSettings settings;
+  settings.staging_dir = staging;
+  settings.model_runtime_available = true;
+  settings.model_cache_root = cache;
+  const svp::package::VisionTextEmbeddingStageResult stage =
+      svp::package::run_vision_text_embedding_stage(settings, {});
+  require(stage.produced.embeddings.empty() && !stage.produced.blocker.empty(),
+          "without model bundles the real producer infers nothing and says why");
+
+  BuildPipelineOptions options;
+  options.model_cache_dir = cache;
+  nlohmann::json output;
+  NullSink sink;
+  BuildPipelineContext context{options, {}, {}, staging, {}, false, output, {}, sink};
+  std::optional<EmbeddingCoverageGap> gap;
+  std::string blocker;
+  try {
+    (void)run_package_embedding_stage(context, make_package_embedding_settings(options),
+                                      stage.produced);
+  } catch (const EmbeddingCoverageError& error) {
+    gap = error.gap();
+    blocker = error.producer_blocker();
+  }
+  require(gap.has_value() && gap->required_count > 0 &&
+              gap->missing_count == gap->required_count && gap->unexpected_count == 0,
+          "the join fails with every required source missing");
+  require(blocker == stage.produced.blocker, "the failure carries the producer's reason");
+  fs::remove_all(staging);
+  fs::remove_all(cache);
 }
 
 }  // namespace
 
 int main() {
-  test_categories_partition_input_kinds();
   test_switches_control_their_categories();
   test_coverage_record_states();
   test_coverage_gaps();
@@ -261,5 +401,7 @@ int main() {
   test_produced_embeddings_round_trip();
   test_failed_join_leaves_nothing();
   test_zero_input_join_is_covered();
+  test_model_hash_records_match_committed_sets();
+  test_real_producer_without_models_fails_at_join();
   return 0;
 }

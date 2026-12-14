@@ -23,10 +23,11 @@ add_library(svp-builder-lib
   src/microphone_asr_stage.cpp
   src/build_interrupt.cpp
   src/model_cache_preflight.cpp
-  src/embedding_coverage_category.cpp
   src/embedding_coverage_check.cpp
   src/embedding_coverage_record.cpp
+  src/embedding_coverage_switches.cpp
   src/embedding_join_measure.cpp
+  src/embedding_model_hashes.cpp
   src/embedding_required_sources.cpp
   src/package_embedding_stage.cpp
   src/package_final_stages.cpp
@@ -677,9 +678,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-tracking-window-plan-tests)
 
   # The package embedding join: coverage categories, record, gaps, sources.
-  add_executable(svp-builder-embedding-join-tests tests/embedding_join_tests.cpp)
+  add_executable(svp-builder-embedding-join-tests
+    tests/embedding_join_tests.cpp
+    tests/fake_embedding_generator.cpp
+  )
   target_include_directories(svp-builder-embedding-join-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
   )
   target_compile_features(svp-builder-embedding-join-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-builder-embedding-join-tests

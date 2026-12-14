@@ -12,7 +12,7 @@
 // A missing file is an empty source set. A record that is not a JSON object
 // or lacks its ID is malformed input, never a source to skip.
 
-#include "embedding_coverage_category.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 
 #include <filesystem>
 #include <stdexcept>
@@ -30,6 +30,6 @@ class EmbeddingSourceRecordError : public std::runtime_error {
 // EmbeddingSourceRecordError for a malformed record and std::logic_error for a
 // category this builder has no enumerator for.
 [[nodiscard]] std::vector<std::string> required_embedding_sources(
-    EmbeddingCoverageCategory category, const std::filesystem::path& staging_dir);
+    svp::package::EmbeddingCoverageCategory category, const std::filesystem::path& staging_dir);
 
 }  // namespace svp::builder

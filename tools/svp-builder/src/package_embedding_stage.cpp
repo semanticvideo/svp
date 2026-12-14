@@ -3,6 +3,7 @@
 #include "embedding_coverage_check.hpp"
 #include "embedding_coverage_record.hpp"
 #include "embedding_join_measure.hpp"
+#include "embedding_model_hashes.hpp"
 #include "embedding_required_sources.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
@@ -18,6 +19,8 @@
 #include <vector>
 
 namespace svp::builder {
+
+using svp::package::EmbeddingCoverageCategory;
 namespace {
 
 // Everything the join stages: a retry or a failure must leave none of it.
@@ -25,7 +28,7 @@ void remove_join_outputs(const std::filesystem::path& staging_dir) {
   std::error_code ignored;
   for (const std::string_view path :
        {svp::package::kEmbeddingSetsPath, svp::package::kEmbeddingIndexPath,
-        svp::package::kEmbeddingBlocksPath, kEmbeddingCoverageRecordPath}) {
+        svp::package::kEmbeddingBlocksPath, kModelHashesPath, kEmbeddingCoverageRecordPath}) {
     std::filesystem::remove(staging_dir / std::string(path), ignored);
   }
 }
@@ -38,7 +41,7 @@ std::vector<std::string> produced_sources(
   for (const svp::vision::ProducedEmbedding& embedding : produced.embeddings) {
     const std::optional<svp::package::EmbeddingInputKind> kind =
         svp::package::parse_embedding_input_kind(embedding.input_kind);
-    if (kind.has_value() && embedding_coverage_category_of(*kind) == category) {
+    if (kind.has_value() && svp::package::embedding_coverage_category_of(*kind) == category) {
       sources.push_back(embedding.source_id);
     }
   }
@@ -53,7 +56,7 @@ void require_covered_kinds(const svp::vision::EmbeddingGenerationResult& produce
     const std::optional<svp::package::EmbeddingInputKind> kind =
         svp::package::parse_embedding_input_kind(embedding.input_kind);
     if (!kind.has_value() ||
-        std::find(covered.begin(), covered.end(), embedding_coverage_category_of(*kind)) ==
+        std::find(covered.begin(), covered.end(), svp::package::embedding_coverage_category_of(*kind)) ==
             covered.end()) {
       throw std::runtime_error("an embedding producer returned a '" + embedding.input_kind +
                                "' vector for " + embedding.source_id +
@@ -62,10 +65,29 @@ void require_covered_kinds(const svp::vision::EmbeddingGenerationResult& produce
   }
 }
 
+// The categories this version builds (the shared table's active ones).
+// Throws std::logic_error for one no producer covers: its coverage would
+// never be checked.
+std::vector<EmbeddingCoverageCategory> built_categories() {
+  std::vector<EmbeddingCoverageCategory> built;
+  for (const svp::package::EmbeddingCoverageCategoryInfo& info :
+       svp::package::embedding_coverage_categories()) {
+    if (!info.active) continue;
+    if (std::find(kVisionLaneEmbeddingCategories.begin(), kVisionLaneEmbeddingCategories.end(),
+                  info.category) == kVisionLaneEmbeddingCategories.end()) {
+      throw std::logic_error("embedding coverage category " + std::string(info.key) +
+                             " is built but no producer covers it");
+    }
+    built.push_back(info.category);
+  }
+  return built;
+}
+
 }  // namespace
 
 PackageEmbeddingSettings make_package_embedding_settings(const BuildPipelineOptions& options) {
-  return PackageEmbeddingSettings{.capability_switches = options.capability_switches};
+  return PackageEmbeddingSettings{.capability_switches = options.capability_switches,
+                                  .model_cache_dir = options.model_cache_dir};
 }
 
 PackageEmbeddingStageResult run_package_embedding_stage(
@@ -77,6 +99,7 @@ PackageEmbeddingStageResult run_package_embedding_stage(
   PackageEmbeddingStageResult result;
   try {
     remove_join_outputs(staging_dir);
+    const std::vector<EmbeddingCoverageCategory> built = built_categories();
 
     require_covered_kinds(vision_lane, kVisionLaneEmbeddingCategories);
     for (const EmbeddingCoverageCategory category : kVisionLaneEmbeddingCategories) {
@@ -86,7 +109,8 @@ PackageEmbeddingStageResult run_package_embedding_stage(
               find_embedding_coverage_gap(category, required, produced)) {
         throw EmbeddingCoverageError(*gap, vision_lane.blocker);
       }
-      measure.mark("producer", embedding_coverage_category_name(category), produced.size());
+      measure.mark("producer", svp::package::embedding_coverage_category_info(category).key,
+                   produced.size());
     }
 
     const svp::package::EmbeddingCommitSummary committed =
@@ -95,8 +119,14 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     result.set_count = committed.set_count;
     measure.mark("writer", {}, committed.embedding_count);
 
-    result.coverage_record = make_embedding_coverage_record(kVisionLaneEmbeddingCategories,
-                                                            settings.capability_switches);
+    const std::vector<nlohmann::json> model_hashes =
+        embedding_model_hash_records(vision_lane.sets, settings.model_cache_dir);
+    write_model_hash_records(staging_dir, model_hashes);
+    result.model_hash_count = model_hashes.size();
+    measure.mark("model_hashes", {}, model_hashes.size());
+
+    result.coverage_record =
+        make_embedding_coverage_record(built, settings.capability_switches);
     write_embedding_coverage_record(staging_dir, result.coverage_record);
     measure.mark("coverage_record", {}, 0);
   } catch (const std::exception& error) {
@@ -111,6 +141,7 @@ PackageEmbeddingStageResult run_package_embedding_stage(
 nlohmann::json package_embedding_stage_result_to_json(const PackageEmbeddingStageResult& result) {
   return {{"embedding_count", result.embedding_count},
           {"set_count", result.set_count},
+          {"model_hash_count", result.model_hash_count},
           {"coverage_record", result.coverage_record}};
 }
 

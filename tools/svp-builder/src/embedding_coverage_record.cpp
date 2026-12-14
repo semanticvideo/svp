@@ -8,6 +8,8 @@
 
 namespace svp::builder {
 
+using svp::package::EmbeddingCoverageCategory;
+
 nlohmann::json make_embedding_coverage_record(
     std::span<const EmbeddingCoverageCategory> categories, const CapabilitySwitches& switches) {
   nlohmann::json entries = nlohmann::json::object();
@@ -17,7 +19,8 @@ nlohmann::json make_embedding_coverage_record(
       const std::optional<CapabilitySwitchField> field = embedding_coverage_switch(category);
       entry = {{"state", "omitted_by_request"}, {"switch", std::string(field->flag)}};
     }
-    entries[std::string(embedding_coverage_category_name(category))] = std::move(entry);
+    entries[std::string(svp::package::embedding_coverage_category_info(category).key)] =
+        std::move(entry);
   }
   return {{"schema_version", std::string(kEmbeddingCoverageSchemaVersion)},
           {"categories", std::move(entries)}};

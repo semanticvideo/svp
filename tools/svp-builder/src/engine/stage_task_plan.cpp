@@ -2,6 +2,7 @@
 
 #include "capture_provenance.hpp"
 #include "embedding_coverage_record.hpp"
+#include "embedding_model_hashes.hpp"
 #include "processor_provenance.hpp"
 
 #include "svp/exec/cache_key.hpp"
@@ -61,7 +62,8 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
       return {{std::string(kProcessorsJsonl), std::string(kStageProcessorFragmentDir),
                "timeline/frames.jsonl", "entities/"}};
     case StageTaskKind::embeddings:
-      return {{"embeddings/", std::string(kEmbeddingCoverageRecordPath)}};
+      return {{"embeddings/", std::string(kModelHashesPath),
+               std::string(kEmbeddingCoverageRecordPath)}};
     case StageTaskKind::relationships:
       return {{"relationships/", "provenance/"}};
     case StageTaskKind::index:
