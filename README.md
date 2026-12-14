@@ -639,6 +639,13 @@ loss), a stage fails, or its output fails to publish, the journal stays:
   It stops and asks for `--resume` or `--fresh`, so an interrupted build's work
   is never discarded by accident.
 
+For `.svp` output, the builder validates a private package draft and reuses
+that archive when it adds the report. The finished archive replaces the
+destination atomically and is validated again. The draft stays on the
+destination filesystem and is excluded from both staging walks. If
+`--resume` restores the validation step without a live draft, the builder
+writes the final archive from verified staging.
+
 Ctrl-C or SIGTERM stops the build within a few seconds and keeps the journal;
 pressing Ctrl-C a second time stops it immediately, which is equally safe to
 resume. Either way the build exits with 128 plus the signal number (130 for

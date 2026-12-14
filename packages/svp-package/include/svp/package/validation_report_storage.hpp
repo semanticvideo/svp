@@ -5,6 +5,8 @@
 
 namespace svp::package {
 
+inline constexpr char kValidationReportEntry[] = "provenance/validation.json";
+
 /**
  * Writes the validation report JSON to the RC2-correct package path
  * `provenance/validation.json` inside the staging directory.

@@ -10,6 +10,7 @@
 // Running them in this order is exactly the former final stage.
 
 #include "build_pipeline_internal.hpp"
+#include "package_draft.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -45,13 +46,13 @@ void run_package_index_stage(BuildPipelineContext& context,
 
 // Writes the draft package, validates it, and stores the report in staging.
 [[nodiscard]] PackageSkeletonStageResult run_package_validation_stage(
-    BuildPipelineContext& context, const nlohmann::json& manifest);
+    BuildPipelineContext& context, const nlohmann::json& manifest, PackageDraft& draft);
 
 // Re-packages with the stored report and validates the result. A failed
 // draft (`validation`) is passed through unchanged.
 [[nodiscard]] PackageSkeletonStageResult run_package_write_stage(
     BuildPipelineContext& context, const nlohmann::json& manifest,
-    const PackageSkeletonStageResult& validation);
+    const PackageSkeletonStageResult& validation, PackageDraft& draft);
 
 // Package stage results cross task boundaries as JSON. Paths are not stored:
 // they follow from the build options.

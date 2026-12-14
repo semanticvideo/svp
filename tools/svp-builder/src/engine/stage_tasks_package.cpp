@@ -95,7 +95,8 @@ StageStates run_index_task(const StageTaskEnvironment& environment) {
 StageStates run_validation_task(const StageTaskEnvironment& environment) {
   StageTaskContext task(environment);
   const PackageSkeletonStageResult result =
-      run_package_validation_stage(task.context(), committed_manifest(environment));
+      run_package_validation_stage(task.context(), committed_manifest(environment),
+                                   environment.package_draft);
   StageStates states;
   states[package_state::kPackageResult] =
       json_state_bytes(package_stage_result_to_json(result));
@@ -106,7 +107,7 @@ StageStates run_package_write_task(const StageTaskEnvironment& environment) {
   StageTaskContext task(environment);
   const PackageSkeletonStageResult result = run_package_write_stage(
       task.context(), committed_manifest(environment),
-      committed_package_result(environment, StageTaskKind::validation));
+      committed_package_result(environment, StageTaskKind::validation), environment.package_draft);
   StageStates states;
   states[package_state::kPackageResult] =
       json_state_bytes(package_stage_result_to_json(result));

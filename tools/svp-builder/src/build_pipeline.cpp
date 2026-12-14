@@ -599,6 +599,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
+    PackageDraft package_draft(journal_session.journal_root());
     const engine::StageTaskEnvironment environment{
         .options = effective_options,
         .stage_plan = stage_plan,
@@ -610,6 +611,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         .planned_catalog = planned_catalog,
         .progress_sink = *sink,
         .results = results,
+        .package_draft = package_draft,
         .ocr_batches = ocr_batches,
         .pp_ocr_sessions = pp_ocr_sessions,
         .vision_dispatch = vision_dispatch ? &vision_dispatch->dispatch : nullptr,

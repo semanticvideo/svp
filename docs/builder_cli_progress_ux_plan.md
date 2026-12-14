@@ -84,6 +84,8 @@ entities
 relationships
 index
 package_write
+validation_report
+repackage
 svpi_write
 validate
 extract
@@ -96,6 +98,12 @@ identity
 Not every command must emit every stage. Stage order should be stable for the
 current command. Some stages are determinate and can report a fraction or count;
 others are indeterminate and should report start/completion only.
+
+For `.svp`, `package_write` creates the private draft, the first `validate`
+checks it, and `validation_report` stages the report. `repackage` reuses the
+draft when available and publishes the final archive atomically before the
+second `validate` checks the published result. If resume restores validation
+without a live draft, `repackage` writes from verified staging.
 
 ## CLI Surface
 

@@ -2,12 +2,13 @@
 
 // What every whole-stage task function sees: the build's plan-time inputs
 // (options, ingest plan, thread plan, the planned frame catalog, staging
-// directory) and the committed results of the tasks it depends on. Nothing
+// directory), package scratch and the committed results of its dependencies. Nothing
 // else is shared between tasks: each task gets its own foundation-JSON object
 // and its own copy of the planned frame catalog (StageTaskContext), and
 // returns everything later tasks need as named states.
 
 #include "build_pipeline_internal.hpp"
+#include "package_draft.hpp"
 #include "engine/committed_stage_results.hpp"
 
 #include "svp/builder/build_pipeline.hpp"
@@ -65,6 +66,8 @@ struct StageTaskEnvironment {
   const svp::vision::FrameCatalog& planned_catalog;
   BuildProgressSink& progress_sink;
   const CommittedStageResults& results;
+  // Local scratch only. The validation and publication tasks run in order.
+  PackageDraft& package_draft;
   // Set when the OCR stage runs as frame-batch tasks: the `ocr` task reduces
   // their committed outputs instead of running the whole stage.
   const OcrFrameBatchPlan* ocr_batches = nullptr;

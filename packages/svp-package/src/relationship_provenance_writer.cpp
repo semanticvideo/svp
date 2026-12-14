@@ -1,4 +1,5 @@
 #include "svp/package/relationship_provenance_writer.hpp"
+#include "package_measure.hpp"
 
 #include "svp/blocks/block_stream.hpp"
 #include "svp/vision/visual_entity_tracker.hpp"
@@ -1777,29 +1778,50 @@ void build_motion_relationships(
 }
 
 std::vector<nlohmann::json> build_relationships(const std::filesystem::path& staging_dir,
-                                                 RelationshipTypeCounts& counts) {
+                                                 RelationshipTypeCounts& counts,
+                                                 PackageMeasure& timing) {
   const KnownIds ids = collect_known_ids(staging_dir);
   RelationshipBuilder builder(ids);
+  timing.mark("collect_known_ids");
 
   build_text_region_relationships(builder, staging_dir);
+  timing.mark("text_region");
   build_text_observation_relationships(builder, staging_dir);
+  timing.mark("text_observation");
   build_numeric_value_relationships(builder, staging_dir);
+  timing.mark("numeric_value");
   build_transcript_speaker_relationships(builder, staging_dir);
+  timing.mark("transcript_speaker");
   build_color_observation_relationships(builder, staging_dir);
+  timing.mark("color_observation");
   build_depth_frame_relationships(builder, staging_dir);
+  timing.mark("depth_frame");
   build_embedding_source_relationships(builder, staging_dir);
+  timing.mark("embedding_source");
   build_spatial_region_relationships(builder, staging_dir);
+  timing.mark("spatial_region");
   build_spatial_region_pair_relationships(builder, staging_dir);
+  timing.mark("spatial_region_pair");
   build_entity_enters_exits_frame_relationships(builder, staging_dir);
+  timing.mark("entity_enters_exits_frame");
   build_text_region_entity_overlap_relationships(builder, staging_dir);
+  timing.mark("text_region_entity_overlap");
   build_frame_timeline_relationships(builder, staging_dir);
+  timing.mark("frame_timeline");
   build_entity_shot_scene_relationships(builder, staging_dir);
+  timing.mark("entity_shot_scene");
   build_visible_during_speech_relationships(builder, staging_dir);
+  timing.mark("visible_during_speech");
   build_visible_during_word_range_relationships(builder, staging_dir);
+  timing.mark("visible_during_word_range");
   build_speaker_active_during_entity_visible_relationships(builder, staging_dir);
+  timing.mark("speaker_active_during_entity_visible");
   build_mask_occlusion_relationships(builder, staging_dir);
+  timing.mark("mask_occlusion");
   build_depth_foreground_relationships(builder, staging_dir);
+  timing.mark("depth_foreground");
   build_motion_relationships(builder, staging_dir);
+  timing.mark("motion");
 
   counts = builder.counts;
 
@@ -1807,6 +1829,7 @@ std::vector<nlohmann::json> build_relationships(const std::filesystem::path& sta
             [](const nlohmann::json& lhs, const nlohmann::json& rhs) {
               return lhs.value("id", "") < rhs.value("id", "");
             });
+  timing.mark("sort");
   return builder.relationships;
 }
 
@@ -1932,14 +1955,17 @@ RelationshipProvenanceWriteSummary write_relationships_and_provenance(
     const std::filesystem::path& staging_dir) {
   RelationshipProvenanceWriteSummary summary;
 
+  PackageMeasure timing("relationships", staging_dir / "relationships");
   RelationshipTypeCounts counts;
-  const std::vector<nlohmann::json> relationships = build_relationships(staging_dir, counts);
+  const std::vector<nlohmann::json> relationships = build_relationships(staging_dir, counts, timing);
   write_jsonl(staging_dir / "relationships" / "relationships.jsonl", relationships);
+  timing.mark("write_jsonl");
   summary.relationships_written = relationships.size();
   summary.type_counts = counts;
 
   RelationshipProvenanceWriteSummary provenance_summary =
       rewrite_processors(staging_dir, !relationships.empty(), counts);
+  timing.mark("rewrite_processors");
   summary.processors_written = provenance_summary.processors_written;
   summary.duplicate_processors_merged = provenance_summary.duplicate_processors_merged;
   return summary;
