@@ -26,10 +26,12 @@ struct CatalogLayerDef {
   std::array<std::string_view, 3> id_fields;
 };
 
-constexpr std::array<CatalogLayerDef, 17> kCatalogLayers{{
+constexpr std::array<CatalogLayerDef, 19> kCatalogLayers{{
     {"transcript/words.jsonl",              {"id", "word_id", ""}},
+    {"transcript/chunks.jsonl",             {"id", "", ""}},
     {"transcript/speakers.jsonl",           {"id", "speaker_id", ""}},
     {"transcript/speaker_segments.jsonl",   {"segment_id", "id", ""}},
+    {"transcript/speaker_voice_observations.jsonl", {"id", "", ""}},
     {"text/text_regions.jsonl",             {"text_region_id", "id", ""}},
     {"text/text_observations.jsonl",        {"text_observation_id", "id", ""}},
     {"text/numeric_values.jsonl",           {"numeric_value_id", "id", ""}},
@@ -73,6 +75,25 @@ nlohmann::json make_word_summary(const nlohmann::json& record) {
   if (record.contains("start_us")) summary["start_us"] = record["start_us"];
   if (record.contains("end_us")) summary["end_us"] = record["end_us"];
   if (record.contains("speaker_id")) summary["speaker_id"] = record["speaker_id"];
+  return summary;
+}
+
+nlohmann::json make_transcript_chunk_summary(const nlohmann::json& record) {
+  nlohmann::json summary;
+  summary["kind"] = "transcript_chunk";
+  for (const char* key : {"first_word_id", "last_word_id", "word_count", "start_us", "end_us",
+                          "embedding_ref"}) {
+    if (record.contains(key)) summary[key] = record[key];
+  }
+  return summary;
+}
+
+nlohmann::json make_speaker_voice_observation_summary(const nlohmann::json& record) {
+  nlohmann::json summary;
+  summary["kind"] = "speaker_voice_observation";
+  for (const char* key : {"speaker_ids", "status", "start_us", "end_us", "embedding_ref"}) {
+    if (record.contains(key)) summary[key] = record[key];
+  }
   return summary;
 }
 
@@ -228,7 +249,11 @@ nlohmann::json make_generic_summary(const nlohmann::json& record) {
 nlohmann::json make_summary_for_layer(const std::string& source_layer,
                                        const nlohmann::json& record) {
   if (source_layer == "transcript/words.jsonl") return make_word_summary(record);
+  if (source_layer == "transcript/chunks.jsonl") return make_transcript_chunk_summary(record);
   if (source_layer == "transcript/speakers.jsonl") return make_speaker_summary(record);
+  if (source_layer == "transcript/speaker_voice_observations.jsonl") {
+    return make_speaker_voice_observation_summary(record);
+  }
   if (source_layer == "transcript/speaker_segments.jsonl") return make_speaker_segment_summary(record);
   if (source_layer == "text/text_regions.jsonl") return make_text_region_summary(record);
   if (source_layer == "text/text_observations.jsonl") return make_text_observation_summary(record);
