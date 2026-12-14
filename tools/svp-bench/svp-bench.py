@@ -34,7 +34,6 @@ def parser():
     check.add_argument("--withhold", action="append", default=[], metavar="TASK_TYPE")
     check.add_argument("--workers", action="store_true", help="use idle paired Macs for eligible task reruns")
     check.add_argument("--worker-builder", type=Path, help="installed builder used for pairing discovery")
-    check.add_argument("--worker-ssh-config", type=Path, help="OpenSSH config for paired worker management routes")
     check.add_argument("--remote-scratch", type=Path, help="existing writable directory on discovered workers")
     score = subcommands.add_parser("score", help="run a real build and score the sealed prediction")
     score.add_argument("--check", required=True, type=Path)
@@ -51,10 +50,6 @@ def main():
     require(config.scratch != config.output, "output and scratch directories must be distinct")
     require(not args.__dict__.get("remote_scratch") or args.remote_scratch.is_absolute(),
             "remote scratch must be an absolute path on every worker")
-    if args.subcommand == "check" and args.worker_ssh_config:
-        require(args.workers, "--worker-ssh-config requires --workers")
-        args.worker_ssh_config = args.worker_ssh_config.resolve(strict=True)
-        require(args.worker_ssh_config.is_file(), "worker SSH config must be a file")
     # Different result folders may share a scratch directory. Keep timing and
     # compilation from overlapping when invoked through the tool there.
     with (config.scratch / ".svp-bench.lock").open("a") as scratch_lock, (

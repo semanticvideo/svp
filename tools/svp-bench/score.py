@@ -6,6 +6,7 @@ from build import sources
 from capture import recorded_tools, run_build
 from common import digest, read, require, write
 import decoder
+from forecast import calibration, compare_calibration, score_stages
 import identity
 from session import baseline, open_seal
 
@@ -49,7 +50,11 @@ def score(config, root, work, args):
         expected = prediction["forecast"][name]["predicted_ms"]
         measured = report["total_wall_ms"]
         rows[name] = {"predicted_ms": expected, "measured_ms": measured, "error_ms": expected - measured,
+                      "stages": score_stages(prediction["forecast"][name]["stages"], report),
                       "identity": identity_row, "decoder_eof": decoder.compare_eof(read(before / "eof.json"), eof)}
+        if captured["distributed"]:
+            rows[name]["calibration"] = compare_calibration(captured["cases"][name]["calibration"],
+                                                           calibration(case / "builder.log", report))
     verify_prediction(config, index, committed)
     write(root / "score.json", {"prediction_sha256": committed, "cases": rows})
     for name, row in rows.items():
@@ -57,3 +62,5 @@ def score(config, root, work, args):
               f"measured {row['measured_ms'] / 1000:.3f} s", flush=True)
     require(all(row["decoder_eof"] != "different" and row["identity"]["normalized"] for row in rows.values()),
             f"real build identity or decoder EOF differs; see {root / 'score.json'}")
+    require(all(row.get("calibration", {}).get("matched", True) for row in rows.values()),
+            f"real build calibration differs from the warm capture; see {root / 'score.json'}")

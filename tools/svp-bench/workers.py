@@ -1,6 +1,7 @@
 """Use the builder's worker discovery and isolated SSH scratch for task reruns."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from ipaddress import ip_address
 import json
 from pathlib import Path
 import shlex
@@ -65,7 +66,7 @@ class Mac:
     models: frozenset = frozenset()
     layout: dict | None = None
     pairing: str | None = None
-    ssh_config: Path | None = None
+    address: str | None = None
 
     def supports(self, spec):
         memory = spec["resources"]["est_peak_rss_mb"] * BYTES_PER_MIB
@@ -75,14 +76,19 @@ class Mac:
 
 def ssh(mac, script, *args):
     require(mac.target and not mac.target.startswith("-"), "pairing does not advertise an SSH target")
-    config = ["-F", str(mac.ssh_config)] if mac.ssh_config else []
-    return ["ssh", *config, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_CONNECT_SECONDS}",
+    address = str(ip_address(mac.address)).replace("%", "%%")
+    # Discovery authenticates the worker route. Keep the saved SSH identity
+    # for user/key selection and known_hosts, including when the address moved.
+    alias = mac.target.rsplit("@", 1)[-1]
+    return ["ssh", "-o", f"HostName={address}", "-o", f"HostKeyAlias={alias}",
+            "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+            "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_CONNECT_SECONDS}",
             "-o", f"ServerAliveInterval={SSH_KEEPALIVE_SECONDS}",
             "-o", f"ServerAliveCountMax={SSH_MISSED_KEEPALIVES}", "--", mac.target,
             shlex.join(["/bin/sh", "-c", script, "svp-bench", *map(str, args)])]
 
 
-def discover(config, worker_builder=None, ssh_config=None):
+def discover(config, worker_builder=None):
     local_os = command(["sw_vers", "-buildVersion"]).decode().strip()
     cores = int(command(["sysctl", "-n", "hw.perflevel0.physicalcpu"]))
     # memory_pressure reports available physical memory as a percentage.
@@ -95,9 +101,11 @@ def discover(config, worker_builder=None, ssh_config=None):
     if worker_builder is False:
         return [local], []
     rows = json.loads(command([worker_builder or config.binary("svp-builder"), "workers", "list", "--json"]))
+
     def eligible(row):
         target = row["ssh_target"]
-        if not row["reachable"] or not target:
+        address = (row.get("route") or {}).get("address")
+        if not row["reachable"] or not target or not address:
             return None, {"pairing": row["pairing_id"], "reason": "no reachable SSH pairing"}
         facts = row["worker"]
         host = facts["host"]
@@ -105,8 +113,13 @@ def discover(config, worker_builder=None, ssh_config=None):
         if (host["arch"] != "arm64" or host["os"]["build"] != local_os or
             facts["active_sessions"] > DISCOVERY_SESSIONS or facts["memory_pressure"] != "normal"):
             return None, {"pairing": row["pairing_id"], "reason": "incompatible or busy worker"}
+        try:
+            address = str(ip_address(address))
+        except ValueError:
+            return None, {"pairing": row["pairing_id"], "reason": "discovery returned an invalid SSH address"}
         layout = native(config.helper("tasks"), {"worker_root": row["root"]})
-        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout, row["pairing_id"], ssh_config)
+        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout,
+                  row["pairing_id"], address)
         try:
             live = command(ssh(mac, PROBE)).decode().splitlines()
         except subprocess.CalledProcessError:

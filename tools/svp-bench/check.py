@@ -6,6 +6,7 @@ import time
 
 from build import CONTROL_ROOTS, LEAF_ROOTS, build, impact, reach, sources, stage_roots
 from common import digest, native, read, require, write
+from forecast import require_warm_capture, stage_forecast
 from identity import strict
 from schedule import COMMIT_IDENTITY, is_main, replay, worker_pairing
 from session import baseline, seal
@@ -214,6 +215,7 @@ def run_case(config, args, root, folder, name, case_record, affected, withheld, 
         "measurements": len(measurements), "withheld": sorted(held),
         "new_tasks": sorted(replacements.keys() - all_units.keys()),
         "executed_types": sorted({row["kind"] for row in measurements}),
+        "stages": stage_forecast(report, base, candidate, distributed="calibration" in case_record),
     }, held, all_units, trace["windows"]
 
 
@@ -221,6 +223,9 @@ def check(config, root, work, args):
     start = time.monotonic()
     reference = args.baseline.resolve(strict=True)
     captured = baseline(config, reference)
+    if captured["distributed"]:
+        for name, case in captured["cases"].items():
+            require_warm_capture(case["calibration"], name)
     build(config, root / "compile.log")
     candidate_sources = sources(config.checkout)
     binaries = config.toolchain_receipt()
@@ -234,8 +239,9 @@ def check(config, root, work, args):
     require(withheld <= set(stage_roots(config.checkout)) | LEAF_ROOTS.keys(),
             f"no adapter for withheld type: {sorted(withheld)}")
     write(root / "impact.json", delta | {"rerun_types": affected})
-    machines, skipped = workers.discover(config, args.worker_builder if args.workers else False, args.worker_ssh_config)
-    write(root / "machines.json", {"usable": [{"target": mac.target, "cores": mac.cores, "bytes": mac.memory}
+    machines, skipped = workers.discover(config, args.worker_builder if args.workers else False)
+    write(root / "machines.json", {"usable": [{"target": mac.target, "address": mac.address,
+                                               "cores": mac.cores, "bytes": mac.memory}
                                               for mac in machines], "skipped": skipped})
     forecast, comparisons = {}, {}
     for name, case_record in captured["cases"].items():

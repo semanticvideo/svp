@@ -11,7 +11,7 @@ from common import command, digest, native, read, require
 # Coordinator scheduler and inline tracker both use MeasurementFile names.
 CAPTURE_NAME = re.compile(r"capture-[A-Za-z0-9-]+")
 MEASURE_PREFIX = "SVP_MEASURE "
-JSON_EVENTS = {"graph_started", "graph_closed", "inline_window", "track_detail", "attempt", "task_work"}
+JSON_EVENTS = {"graph_started", "graph_closed", "inline_window", "track_detail", "attempt", "task_work", "capacity"}
 
 
 def events(log):
@@ -27,7 +27,7 @@ def events(log):
 
 def measurement_environment(trace, budget):
     environment = os.environ.copy()
-    for variable in ("SVP_MEASURE", "SVP_MEASURE_DIR", "SVP_MEASURE_MAX_BYTES"):
+    for variable in ("SVP_MEASURE", "SVP_MEASURE_DIR", "SVP_MEASURE_MAX_BYTES", "SVP_MEASURE_CAPACITY"):
         environment.pop(variable, None)
     if trace is not None:
         environment.update(SVP_MEASURE="1", SVP_MEASURE_DIR=str(trace))
@@ -49,6 +49,7 @@ def run_build(config, case, video, executions, *, distributed=False, measure=Tru
             "--run-report", case / "report.json", "--out", case / "package.svp"]
     if distributed:
         args.append("--distributed")
+        environment["SVP_MEASURE_CAPACITY"] = "1"
     with (case / "builder.log").open("xb") as log:
         command([*args, video], env=environment, stdout=log, stderr=log)
     report = read(case / "report.json")

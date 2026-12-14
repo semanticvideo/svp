@@ -12,6 +12,8 @@ inline auto measurement_wall_us() {
 
 // A process opts in with SVP_MEASURE=1. Check before collecting or formatting.
 bool measurement_enabled() noexcept;
+// SVP_MEASURE_CAPACITY=1 records cache decisions without scheduler or payload tracing.
+bool capacity_measurement_enabled() noexcept;
 void measurement_log(std::string_view event, std::string_view payload);
 
 }  // namespace svp::progress

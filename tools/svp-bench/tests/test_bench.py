@@ -11,6 +11,7 @@ from check import ready_leaves, task_selection
 import common
 from common import Config, digest
 from decoder import compare_eof, decoder_window
+from forecast import compare_calibration, require_warm_capture, score_stages, stage_forecast
 from identity import (archive_headers, CENTRAL, END, LOCAL, ZIP32_LIMIT, ZIP64_END,
                       ZIP64_EXTRA_ID, ZIP64_LOCATOR, ZIP_EXTRA_HEADER, ZIP64_WORD)
 from schedule import compute_delta, price_holdout, reprice, schedule_input
@@ -49,10 +50,11 @@ class CaptureTests(unittest.TestCase):
 
     def test_measurement_budget_ignores_inherited_values(self):
         with patch.dict("os.environ", {"SVP_MEASURE": "1", "SVP_MEASURE_DIR": "old",
-                                       "SVP_MEASURE_MAX_BYTES": "16"}):
+                                       "SVP_MEASURE_MAX_BYTES": "16", "SVP_MEASURE_CAPACITY": "1"}):
             self.assertNotIn("SVP_MEASURE_MAX_BYTES", measurement_environment(Path("new"), None))
             self.assertEqual(measurement_environment(Path("new"), 128)["SVP_MEASURE_MAX_BYTES"], "128")
             self.assertNotIn("SVP_MEASURE_DIR", measurement_environment(None, 128))
+            self.assertNotIn("SVP_MEASURE_CAPACITY", measurement_environment(None, 128))
 
     def test_baseline_verifies_saved_decoder_without_using_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -247,11 +249,49 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(assign([needs_model], [local, fast]), [[needs_model], []])
 
 
+class ForecastTests(unittest.TestCase):
+    def test_calibration_matches_warm_profiles_across_runtime_versions(self):
+        profile = {"owner": "worker", "type": "ocr.frame_batch", "hit": True, "slots": 2,
+                   "os_build": "example", "os_version": "example", "cpu": "example", "threads": 4,
+                   "memory": 1024, "parameters": "params", "models": "models", "runtime": "old"}
+        old = {"warm": True, "records": [profile], "stages_ms": {"worker_calibration": 6}}
+        new = {"warm": True, "records": [profile | {"runtime": "new"}], "stages_ms": {"worker_calibration": 8}}
+        self.assertTrue(compare_calibration(old, new)["matched"])
+        new["records"] = [profile | {"slots": 1}]
+        self.assertFalse(compare_calibration(old, new)["matched"])
+        new["records"] = []
+        self.assertFalse(compare_calibration(old, new)["matched"])
+        cold = old | {"warm": False, "records": [profile | {"hit": False}]}
+        self.assertFalse(compare_calibration(old, cold)["matched"])
+        with self.assertRaisesRegex(ValueError, "needs warm calibration"):
+            require_warm_capture(cold, "case")
+
+    def test_stage_forecast_reports_overlaps_and_preserves_actual_calibration(self):
+        def report(**stages):
+            return {"stages": [{"stage": name, "wall_ms_sum": time} for name, time in stages.items()]}
+
+        def replay(finish):
+            return {"graphs": {"root": {"tasks": [["ocr.frame_batch", "one", "local", 10, finish],
+                                                   ["ocr.frame_batch", "two", "remote", 12, 15]]}}}
+
+        forecast = stage_forecast(report(ocr=30, worker_calibration=8), replay(26), replay(22),
+                                  distributed=True)
+        result = score_stages(forecast, report(ocr=28, worker_calibration=11, new_stage=2))
+        self.assertEqual(result["ocr"], {"predicted_ms": 26, "measured_ms": 28, "error_ms": -2,
+                                        "basis": "ocr.frame_batch"})
+        self.assertEqual(result["worker_calibration"]["error_ms"], -3)
+        self.assertEqual(result["worker_calibration"]["basis"], "warm_calibration")
+        self.assertEqual(result["coordinator_calibration"]["measured_ms"], 0)
+        self.assertEqual(result["new_stage"]["error_ms"], -2)
+
+
 class WorkerTests(unittest.TestCase):
-    def test_management_config_keeps_the_pairing_destination(self):
-        key = Path("management configs/ssh.conf")
-        args = ssh(Mac("account@example.test", 4, 1024, ssh_config=key), "true")
-        self.assertEqual(args[1:3], ["-F", str(key)])
+    def test_discovered_address_preserves_saved_ssh_identity(self):
+        args = ssh(Mac("account@example.test", 4, 1024, address="fe80::1%en0"), "true")
+        self.assertIn("HostName=fe80::1%%en0", args)
+        self.assertIn("HostKeyAlias=example.test", args)
+        self.assertIn("StrictHostKeyChecking=yes", args)
+        self.assertNotIn("-F", args)
         self.assertEqual(args[-2], "account@example.test")
         self.assertIn("BatchMode=yes", args)
 

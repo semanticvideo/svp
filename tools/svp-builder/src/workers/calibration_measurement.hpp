@@ -9,7 +9,7 @@ namespace svp::builder::workers {
 inline void measure_calibration(const std::string& name, std::string_view type,
                                 const CalibrationConditions& wanted, bool hit,
                                 std::size_t slots) noexcept {
-  if (!svp::progress::measurement_enabled()) return;
+  if (!svp::progress::capacity_measurement_enabled()) return;
   try {
     svp::progress::measurement_log("capacity", nlohmann::json{
         {"wall_us", svp::progress::measurement_wall_us()}, {"owner", name},

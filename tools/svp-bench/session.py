@@ -7,11 +7,12 @@ import identity
 from build import build, reach, sources
 from capture import evidence, recorded_tools, run_build, verify_streams
 from common import digest, read, require, write
+from forecast import calibration
 from schedule import is_main, replay
 from tasks import graph_units, recorded_staging
 
 # Change this when the evidence schema changes. Old receipts fail closed.
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
 
 def seal(root, name, payload):
@@ -54,6 +55,8 @@ def capture(config, root, work, distributed):
         staging = recorded_staging(graph_units(case, main), work / name)
         cases[name] = {"evidence": evidence(case), "tools": tools, "scratch": str(work / name),
                        "staging": staging}
+        if distributed:
+            cases[name]["calibration"] = calibration(case / "builder.log", report)
     require(before == sources(config.checkout) and toolchain == config.toolchain_receipt() and
             videos == config.video_receipt(), "capture inputs changed during execution")
     proof = seal(root, "capture", {"distributed": distributed, "cases": cases,
