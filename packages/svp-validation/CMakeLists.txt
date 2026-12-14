@@ -148,6 +148,19 @@ if(BUILD_TESTING)
            COMMAND svp-package-equivalence-tests
                    ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
 
+  add_executable(svp-schema-fixture-tests
+    tests/schema_fixture_tests.cpp
+  )
+  target_compile_features(svp-schema-fixture-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-schema-fixture-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_definitions(svp-schema-fixture-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
+  add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
+
   foreach(embedding_test IN ITEMS record coverage index)
     set(embedding_test_target svp-embedding-${embedding_test}-validation-tests)
     add_executable(${embedding_test_target}
