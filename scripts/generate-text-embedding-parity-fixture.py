@@ -73,9 +73,10 @@ MEAN_POOL_MASK_FLOOR = 1e-9
 LAYER_NORM_EPS = 1e-5
 L2_EPS = 1e-12
 
-# Current SVP text path: kTextEmbeddingMaxTokens in
-# packages/svp-vision/include/svp/vision/text_embedding_work.hpp. Content is
-# truncated so content plus [CLS] and [SEP] fits, no prefix, mean pooling, L2.
+# The `current_svp` recipe is SVP's text path before the
+# nomic_text_v1_5_search_v1 contract, kept as a historical baseline that no
+# SVP code produces any more: content truncated to 512 tokens including
+# [CLS] and [SEP], no prefix, mean pooling, then L2.
 SVP_CURRENT_MAX_TOKENS = 512
 SPECIAL_TOKENS_PER_SEQUENCE = 2
 
