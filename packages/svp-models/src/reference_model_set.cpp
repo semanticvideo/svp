@@ -32,14 +32,47 @@ constexpr std::string_view kAspectPreservingResize = "aspect_preserving_fit";
 constexpr std::size_t kRgbChannelCount = 3;
 constexpr std::int64_t kMaxRgb8Value = 255;
 
-// SVP RC2 Section 5.10 text contract. Each value names a word-length rule or
-// overflow algorithm the reference text embedder carries out, so a contract
-// naming any other rule cannot be run and is rejected.
-constexpr std::string_view kWordLengthUnitUnicodeCharacter = "unicode_character";
-constexpr std::string_view kOverflowContiguousSegmentsTokenCountWeighted =
-    "contiguous_segments_token_count_weighted";
 constexpr std::array<std::string_view, 4> kTextInputBooleans = {
     "clean_text", "lowercase", "strip_accents", "split_cjk_characters"};
+
+// SVP RC2 Section 5.10 defines each of these contract values. Each names a
+// tokenizer, transform, layout, or algorithm the reference embedders carry
+// out, so a contract naming any other value cannot be run and is rejected.
+struct AllowedStringProperty {
+  std::string_view property;
+  std::span<const std::string_view> allowed;
+};
+
+constexpr std::array<std::string_view, 1> kTextTokenizers = {"bert_wordpiece"};
+constexpr std::array<std::string_view, 1> kTextWordLengthUnits = {"unicode_character"};
+constexpr std::array<std::string_view, 1> kTextTokenTypeIds = {"all_zero"};
+constexpr std::array<std::string_view, 1> kTextOverflowRules = {
+    "contiguous_segments_token_count_weighted"};
+constexpr std::array<std::string_view, 1> kVisionColorSpaces = {"srgb8"};
+constexpr std::array<std::string_view, 2> kVisionResizes = {"stretch",
+                                                            kAspectPreservingResize};
+constexpr std::array<std::string_view, 1> kVisionInterpolations = {"bilinear"};
+constexpr std::array<std::string_view, 1> kVisionLayouts = {"nchw"};
+constexpr std::array<std::string_view, 1> kVoiceSampleFormats = {"float32"};
+constexpr std::array<std::string_view, 1> kVoiceFeatureFrontEnds = {
+    "extractor_internal"};
+
+constexpr std::array<AllowedStringProperty, 4> kTextInputAllowedStrings = {{
+    {"tokenizer", kTextTokenizers},
+    {"word_length_unit", kTextWordLengthUnits},
+    {"token_type_ids", kTextTokenTypeIds},
+    {"overflow", kTextOverflowRules},
+}};
+constexpr std::array<AllowedStringProperty, 4> kVisionInputAllowedStrings = {{
+    {"color_space", kVisionColorSpaces},
+    {"resize", kVisionResizes},
+    {"interpolation", kVisionInterpolations},
+    {"layout", kVisionLayouts},
+}};
+constexpr std::array<AllowedStringProperty, 2> kVoiceInputAllowedStrings = {{
+    {"sample_format", kVoiceSampleFormats},
+    {"feature_front_end", kVoiceFeatureFrontEnds},
+}};
 
 // The property lists of each embedding modality's contract. Every listed
 // required property must be present, and no unlisted property is accepted.
@@ -48,7 +81,9 @@ struct EmbeddingModalityProperties {
   std::span<const std::string_view> input_required;
   std::span<const std::string_view> input_optional;
   std::span<const std::string_view> input_positive_integers;
+  std::span<const AllowedStringProperty> input_allowed_strings;
   std::span<const std::string_view> postprocessing_required;
+  std::span<const std::string_view> postprocessing_positive_numbers;
 };
 
 constexpr std::array<std::string_view, 19> kTextInputRequired = {
@@ -63,6 +98,8 @@ constexpr std::array<std::string_view, 5> kTextInputPositiveIntegers = {
     "max_sequence_tokens", "trained_positions"};
 constexpr std::array<std::string_view, 4> kTextPostprocessingRequired = {
     "steps", "mean_pool_mask_floor", "layer_norm_eps", "l2_eps"};
+constexpr std::array<std::string_view, 3> kTextPostprocessingPositiveNumbers = {
+    "mean_pool_mask_floor", "layer_norm_eps", "l2_eps"};
 
 constexpr std::array<std::string_view, 9> kVisionInputRequired = {
     "color_space", "input_width_px", "input_height_px", "resize",
@@ -83,10 +120,12 @@ constexpr std::array<std::string_view, 1> kStepsOnly = {"steps"};
 
 constexpr std::array<EmbeddingModalityProperties, 3> kEmbeddingModalities = {{
     {"text", kTextInputRequired, {}, kTextInputPositiveIntegers,
-     kTextPostprocessingRequired},
+     kTextInputAllowedStrings, kTextPostprocessingRequired,
+     kTextPostprocessingPositiveNumbers},
     {"vision", kVisionInputRequired, kVisionInputOptional,
-     kVisionInputPositiveIntegers, kStepsOnly},
-    {"voice", kVoiceInputRequired, {}, kVoiceInputPositiveIntegers, kStepsOnly},
+     kVisionInputPositiveIntegers, kVisionInputAllowedStrings, kStepsOnly, {}},
+    {"voice", kVoiceInputRequired, {}, kVoiceInputPositiveIntegers,
+     kVoiceInputAllowedStrings, kStepsOnly, {}},
 }};
 
 [[noreturn]] void schema_error(const std::string& message) {
@@ -209,12 +248,27 @@ void check_postprocessing_steps(const nlohmann::json& postprocessing,
 }
 
 void require_allowed_string(const nlohmann::json& value,
-                            std::string_view property,
-                            std::string_view allowed,
+                            const AllowedStringProperty& rule,
                             const std::string& source) {
-  if (detail::require_string(value, property, source) != allowed) {
-    schema_error(source + "." + std::string(property) + " must be " +
-                 std::string(allowed));
+  if (contains(rule.allowed, detail::require_string(value, rule.property, source))) {
+    return;
+  }
+  std::string allowed;
+  for (const auto& name : rule.allowed) {
+    allowed += (allowed.empty() ? "" : ", ") + std::string(name);
+  }
+  schema_error(source + "." + std::string(rule.property) + " must be one of: " +
+               allowed);
+}
+
+void require_positive_finite_number(const nlohmann::json& value,
+                                    std::string_view property,
+                                    const std::string& source) {
+  const auto& number = detail::require_property(value, property, source);
+  if (!number.is_number() || !std::isfinite(number.get<double>()) ||
+      number.get<double>() <= 0.0) {
+    schema_error(source + "." + std::string(property) +
+                 " must be a finite number greater than zero");
   }
 }
 
@@ -234,10 +288,6 @@ void check_text_input(const nlohmann::json& input,
       detail::require_non_empty_string(input, "query_prefix", source)) {
     schema_error(source + " must use different document and query prefixes");
   }
-  require_allowed_string(input, "word_length_unit", kWordLengthUnitUnicodeCharacter,
-                         source);
-  require_allowed_string(input, "overflow",
-                         kOverflowContiguousSegmentsTokenCountWeighted, source);
   const auto reserved = require_positive_integer(input, "prefix_token_count", source) +
                         require_positive_integer(input, "special_token_count", source);
   if (reserved >= require_positive_integer(input, "max_sequence_tokens", source)) {
@@ -332,6 +382,9 @@ EmbeddingContract parse_embedding_contract(
   for (const auto& name : properties.input_positive_integers) {
     (void)require_positive_integer(contract.input, name, input_source);
   }
+  for (const auto& rule : properties.input_allowed_strings) {
+    require_allowed_string(contract.input, rule, input_source);
+  }
   if (contract.modality == "text") {
     check_text_input(contract.input, files, input_source);
   } else if (contract.modality == "vision") {
@@ -345,6 +398,10 @@ EmbeddingContract parse_embedding_contract(
   check_property_lists(contract.postprocessing, properties.postprocessing_required,
                        {}, postprocessing_source);
   check_postprocessing_steps(contract.postprocessing, postprocessing_source);
+  for (const auto& name : properties.postprocessing_positive_numbers) {
+    require_positive_finite_number(contract.postprocessing, name,
+                                   postprocessing_source);
+  }
 
   contract.output = parse_embedding_output(
       detail::require_property(value, "output", source), source + ".output");

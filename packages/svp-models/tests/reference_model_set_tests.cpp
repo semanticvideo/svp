@@ -284,6 +284,50 @@ void test_contract_rejections(const nlohmann::json& registry) {
   }, "an overflow rule the text embedder does not implement is rejected");
 
   expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["postprocessing"]["mean_pool_mask_floor"] = 0;
+  }, "a zero pooling mask floor is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["postprocessing"]["layer_norm_eps"] = -1e-05;
+  }, "a negative layer normalization epsilon is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["postprocessing"]["l2_eps"] = "1e-12";
+  }, "a non-numeric L2 epsilon is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["tokenizer"] = "sentencepiece";
+  }, "an unknown tokenizer is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["token_type_ids"] = "alternating";
+  }, "an unknown token type ID rule is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_frame_stretch_v1")["input"]["interpolation"] = "bicubic";
+  }, "an unknown interpolation is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_frame_stretch_v1")["input"]["layout"] = "nhwc";
+  }, "an unknown tensor layout is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_crop_fit_v1")["input"]["color_space"] = "display_p3";
+  }, "an unknown color space is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_frame_stretch_v1")["input"]["resize"] = "center_crop";
+  }, "an unknown resize is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "sherpa_eres2net_pcm16k_v1")["input"]["sample_format"] = "int16";
+  }, "an unknown voice sample format is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "sherpa_eres2net_pcm16k_v1")["input"]["feature_front_end"] = "kaldi_fbank";
+  }, "an unknown voice feature front end is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
     auto& input = contract_entry(value, "sherpa_eres2net_pcm16k_v1")["input"];
     input["readiness_floor_samples"] =
         input["minimum_content_samples"].get<std::int64_t>() + 1;
