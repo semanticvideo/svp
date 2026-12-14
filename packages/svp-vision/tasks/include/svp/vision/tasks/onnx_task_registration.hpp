@@ -11,7 +11,7 @@
 
 namespace svp::vision::tasks {
 
-// Registers embed.text_batch version 1. For each item, in parameter order,
+// Registers embed.text_batch version 2. For each item, in parameter order,
 // runs embed_text_item (svp/vision/text_embedding_work.hpp) with the text
 // model and its tokenizer, and returns one record per item
 // (kEmbedTextRecordsRole: ordinal, and either the vector's byte range or the

@@ -527,7 +527,10 @@ The coordinator reaches paired
 workers while the build runs, checks macOS and the thread plan, and supplies
 the runtime, model bundles, and source media they lack. In an uncapped fleet,
 a calibrated worker can take ASR, diarization, and text-embedding tasks with
-their own inputs while its video copy is in flight. Video tasks and all
+their own inputs while its video copy is in flight. Text-embedding tasks name
+the text embedding contract (`nomic_text_v1_5_search_v1`) and the producer of
+their texts, so a worker embeds under the same contract as this Mac and each
+producer's tasks keep their own IDs. Video tasks and all
 worker tasks under `--max-workers` wait for the worker's verified copy.
 Each Mac runs as many
 tasks of each kind at once as its calibration found worthwhile (tracking is

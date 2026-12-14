@@ -24,6 +24,13 @@ namespace svp::vision::tasks::detail {
 // given plan.
 [[nodiscard]] std::string item_batch_task_id(std::string_view task_type, const ItemBatch& batch);
 
+// "task.<type>.<producer>.items_<first>_<last>": the same, for a type whose
+// items several producers dispatch, so each producer's tasks keep distinct
+// IDs. `producer` is the producer's deterministic identity, a non-empty
+// [a-z0-9_] token. Throws std::invalid_argument otherwise.
+[[nodiscard]] std::string item_batch_task_id(std::string_view task_type,
+                                             std::string_view producer, const ItemBatch& batch);
+
 [[nodiscard]] svp::exec::TaskOrderKey item_batch_order_key(std::string_view lane,
                                                            const ItemBatch& batch);
 

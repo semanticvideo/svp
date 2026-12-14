@@ -327,8 +327,31 @@ void test_text_parameters_and_spec() {
                                                .batch_policy = measured_policy(0.02)};
   const exec::TaskSpec spec =
       tasks::make_embed_text_batch_task_spec(inputs, items, {.first = 1, .count = 2});
-  require(spec.inputs.empty() && spec.task_id == "task.embed.text_batch.items_000001_000002",
-          "text spec takes no inputs");
+  require(spec.inputs.empty() &&
+              spec.task_id == "task.embed.text_batch." +
+                                  std::string(vision::kTextObservationInputKind) +
+                                  ".items_000001_000002" &&
+              spec.task_type_version == tasks::kEmbedTextBatchTaskTypeVersion,
+          "text spec takes no inputs and is named by its producer");
+
+  // Another producer's dispatch of the same positions keeps its own ID; the
+  // work itself, and so the cache key, does not depend on who asked.
+  tasks::EmbedTextBatchTaskInputs other_producer = inputs;
+  other_producer.producer = "transcript_chunk";
+  const exec::TaskSpec other =
+      tasks::make_embed_text_batch_task_spec(other_producer, items, {.first = 1, .count = 2});
+  require(other.task_id != spec.task_id && other.cache_key == spec.cache_key,
+          "producers namespace text task IDs");
+  for (const std::string producer : {"", "Transcript", "text.observation"}) {
+    tasks::EmbedTextBatchTaskInputs invalid = inputs;
+    invalid.producer = producer;
+    require_throws<std::invalid_argument>(
+        [&] {
+          (void)tasks::make_embed_text_batch_task_spec(invalid, items, {.first = 1, .count = 2});
+        },
+        "a producer is a non-empty [a-z0-9_] token");
+  }
+
   const tasks::EmbedTextBatchParameters parameters =
       tasks::embed_text_batch_parameters_from_json(spec.parameters);
   require(parameters.items.size() == 2 && parameters.items[0].ordinal == 1 &&
@@ -343,6 +366,16 @@ void test_text_parameters_and_spec() {
   bad["model_id"] = "../escape";
   require(tasks::validate_embed_text_batch_parameters(bad).has_value(),
           "text parameters need a canonical model id");
+  require(spec.parameters.at("preprocessing_id") == vision::kTextEmbeddingPreprocessingId,
+          "text parameters name the text contract");
+  bad = spec.parameters;
+  bad["preprocessing_id"] = std::string(vision::kTextEmbeddingPreprocessingId) + "_other";
+  require(tasks::validate_embed_text_batch_parameters(bad).has_value(),
+          "an executor refuses a text contract it does not implement");
+  bad = spec.parameters;
+  bad.erase("preprocessing_id");
+  require(tasks::validate_embed_text_batch_parameters(bad).has_value(),
+          "text parameters must name the text contract");
 
   // Two items: one vector, one stage blocker.
   const std::vector<float> vector = {0.5f, -0.5f, 0.5f, -0.5f};
