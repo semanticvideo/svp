@@ -876,7 +876,7 @@ if(BUILD_TESTING)
       ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
     )
     target_link_libraries(svp-builder-supply-overlap-tests PRIVATE
-      svp::builder svp::exec svp::audio_tasks svp::vision_tasks)
+      svp::builder svp::exec svp::exec_remote svp::audio_tasks svp::vision_tasks)
     add_test(NAME svp-builder-supply-overlap-tests COMMAND svp-builder-supply-overlap-tests)
 
     # --max-workers (workers/worker_cap.hpp): filling up to N ready workers in
