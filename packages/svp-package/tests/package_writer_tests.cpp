@@ -529,8 +529,7 @@ void write_embedding_rows(const std::filesystem::path& staging_dir,
   }
 }
 
-// Checks that hold in every build type (this target keeps NDEBUG in
-// release builds, which removes assert).
+// Checks that report what failed before aborting.
 void require(bool condition, const char* what) {
   if (!condition) {
     std::cerr << "check failed: " << what << "\n";
