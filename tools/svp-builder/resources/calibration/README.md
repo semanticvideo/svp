@@ -6,10 +6,13 @@ Mac measures the same bytes, so the measurements of different Macs compare
 like for like.
 
 ASR calibration records the cost outside chunk processing on the first and
-repeat batches. The transcript planner uses these costs with measured slots
-and throughput to estimate whether splitting a build's transcript batches
-will finish sooner. Existing records without the extra timings still load and
-keep the normal batch sizing.
+repeat batches, and records the calibration WAV size. Calibration jobs ask
+for the chunk timing through the optional boolean `measure_chunks`. Normal
+build tasks omit it. The planner uses the timings, available slots, throughput,
+and input bytes to estimate whether splitting reduces the total time. Older
+timing records can still be read, but a record without the WAV size cannot
+price a split. The calibration settings key selects fresh ASR measurements
+when an older policy was used.
 
 This recording was made for SVP's capacity calibration and is included with
 permission. It is licensed under the Apache License 2.0, like the rest of

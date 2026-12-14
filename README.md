@@ -693,6 +693,7 @@ every Mac once; later builds reuse the saved numbers.
 The scheduler gives eligible idle Macs work before using another slot on a
 busy Mac. Transcript scheduling also uses measured per-Mac startup, batch,
 and chunk costs to split batches when the split is expected to finish sooner.
+If ready worker timings are unavailable, it keeps the initial batches.
 
 ### Batches of videos
 

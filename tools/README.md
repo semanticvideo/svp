@@ -506,6 +506,8 @@ Mac's measured slots, startup cost, repeat batch overhead, and per-chunk cost.
 It increases the remote startup estimate when the build supplies more audio
 bytes than the calibration did. If the provider lacks usable worker timings
 or no split improves the estimate, the planner keeps the initial batches.
+The estimate works with the ready fleet at planning time. It uses the total
+size of the distinct WAV inputs that a remote ASR session would receive.
 Workers only compute: IDs, files, and blocks are written on this
 Mac in the local build's order, and any item or tracking window a worker
 could not compute cleanly is computed again on this Mac, so a package

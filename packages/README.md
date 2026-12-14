@@ -21,6 +21,9 @@ boundaries, and diarization fallback reporting.
 The full `.svp` build path may stage extracted audio streams and analysis WAV
 files because SVP is a self-contained package. SVPI sidecars must not package
 replayable source-derived audio; that filtering happens in `svp-package`.
+In `svp-audio/tasks`, ASR calibration tasks can request chunk timings with the
+optional boolean `measure_chunks`. Ordinary ASR tasks keep their original
+parameter shape.
 
 ## svp-vision
 
