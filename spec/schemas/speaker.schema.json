@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/speaker.schema.json",
+  "title": "speaker",
+  "description": "One record of transcript/speakers.jsonl (SVP RC2 Section 11.4). voice_embedding is required on every row of a package whose embedding coverage record lists speaker_voice; embedding_ref is present exactly when voice_embedding.status is embedded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "display_name",
+    "total_speech_us",
+    "confidence",
+    "processor_id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^speaker_[0-9]{4,}$"
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "embedding_ref": {
+      "type": "string",
+      "pattern": "^embed_voice_speaker_[0-9]{4,}$"
+    },
+    "total_speech_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    },
+    "diarization_status": {
+      "description": "Equals transcript.json diarization.status (SVP RC2 Section 11.2).",
+      "type": "string",
+      "enum": [
+        "ran",
+        "unavailable",
+        "planned",
+        "fallback_one_speaker",
+        "user_declared_single_speaker",
+        "microphone_stream_assignment"
+      ]
+    },
+    "source_audio_stream_id": {
+      "description": "Canonical audio stream ID of the speaker's primary microphone stream in microphone mode.",
+      "type": "string",
+      "pattern": "^astream_[0-9]{4,}$"
+    },
+    "voice_embedding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "embedded",
+            "insufficient_speech",
+            "omitted_by_request",
+            "diarization_fallback"
+          ]
+        },
+        "selection_policy_id": {
+          "type": "string",
+          "enum": [
+            "bounded_final_speaker_pcm_v1"
+          ]
+        },
+        "evidence_kind": {
+          "type": "string",
+          "enum": [
+            "diarization_segments",
+            "microphone_stream_words",
+            "declared_single_speaker_words"
+          ]
+        },
+        "source_audio_ref": {
+          "type": "string",
+          "pattern": "^media/audio/[A-Za-z0-9_.-]+$"
+        },
+        "eligible_sample_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selected_sample_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selected_sample_ranges": {
+          "description": "Integer half-open [start, end) sample ranges on source_audio_ref, in source order.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "processor_id": {
+          "type": "string",
+          "pattern": "^proc_[a-z0-9_]+$"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "id": "speaker_0001",
+      "display_name": "Speaker 1",
+      "embedding_ref": "embed_voice_speaker_0001",
+      "total_speech_us": 2814400000,
+      "confidence": 0.91,
+      "processor_id": "proc_sherpa_diar_0001",
+      "diarization_status": "ran",
+      "voice_embedding": {
+        "status": "embedded",
+        "selection_policy_id": "bounded_final_speaker_pcm_v1",
+        "evidence_kind": "diarization_segments",
+        "source_audio_ref": "media/audio/analysis_mono_16k.wav",
+        "eligible_sample_count": 2140800,
+        "selected_sample_count": 160000,
+        "selected_sample_ranges": [[1345920, 1425920], [6912000, 6992000]],
+        "processor_id": "proc_voice_embedding_0001"
+      }
+    }
+  ]
+}

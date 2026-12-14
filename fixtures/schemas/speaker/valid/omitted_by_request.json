@@ -1,0 +1,11 @@
+{
+  "id": "speaker_0001",
+  "display_name": "Speaker 1",
+  "total_speech_us": 2814400000,
+  "confidence": 0.91,
+  "processor_id": "proc_sherpa_diar_0001",
+  "diarization_status": "ran",
+  "voice_embedding": {
+    "status": "omitted_by_request"
+  }
+}

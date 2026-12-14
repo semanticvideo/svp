@@ -1,0 +1,18 @@
+{
+  "sets": [
+    {
+      "id": "embedset_text_nomic_v15",
+      "modality": "text",
+      "model_id": "model_nomic_embed_text_v1_5",
+      "model_bundle_id": "model_nomic_embed_text_v1_5@ac6fcd7-fp32+blake3_52382b910102",
+      "model_blake3": "blake3:52382b91010238b3316480854c931020637fdae19f4fca7bb027f9d9b2f4ccde",
+      "model_file_blake3": "34f5f98a1bb6ecd9e6095ec8d4da7b3491517dcf1d6dd5bd57c0171bf744b749",
+      "preprocessing_id": "nomic_text_v1_5_search_v1",
+      "dimension": 768,
+      "dtype": "float32",
+      "normalized": true,
+      "normalization": "l2",
+      "source_slug": "nomic-ai/nomic-embed-text-v1.5"
+    }
+  ]
+}

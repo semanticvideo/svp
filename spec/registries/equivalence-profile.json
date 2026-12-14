@@ -11,6 +11,40 @@
     "original_media": "exact_blake3",
     "lossless_audio": "exact_blake3",
     "canonical_json_jsonl": "exact_canonicalized_blake3",
+    "canonical_json_jsonl_exceptions": {
+      "index/index_manifest.json": {
+        "derived_fields": [
+          "/sqlite_file_blake3",
+          "/logical_rows_blake3",
+          "/created_from/manifest_blake3",
+          "/created_from/embedding_sets_blake3",
+          "/created_from/binary_blocks_manifest_blake3"
+        ]
+      },
+      "spatial/depth.index.jsonl": {
+        "derived_fields": [
+          "/payload_blake3",
+          "/block_blake3"
+        ]
+      },
+      "spatial/masks.index.jsonl": {
+        "derived_fields": [
+          "/payload_blake3",
+          "/block_blake3"
+        ]
+      },
+      "embeddings/embeddings.index.jsonl": {
+        "derived_fields": [
+          "/payload_blake3",
+          "/block_blake3",
+          "/block_offset",
+          "/block_length",
+          "/payload_offset",
+          "/compressed_size"
+        ],
+        "comparison": "field_by_field_under_embeddings_rule"
+      }
+    },
     "sqlite_index": "source_layer_aware_logical_reproducibility",
     "ids_references": "exact_string_match",
     "shot_boundaries": "exact_frame_index_match",
@@ -21,7 +55,27 @@
       "spearman_rank_correlation_min": 0.995
     },
     "embeddings": {
-      "cosine_similarity_min": 0.999
+      "cosine_similarity_min": 0.999,
+      "pairing_key": [
+        "input_kind",
+        "input_ref",
+        "embedding_set_id"
+      ],
+      "vector_index_pairing_key": [
+        "object_type",
+        "object_id",
+        "embedding_set_id"
+      ],
+      "derived_fields": [
+        "block_offset",
+        "block_length",
+        "payload_offset",
+        "compressed_size",
+        "payload_blake3",
+        "header_blake3",
+        "block_blake3"
+      ],
+      "other_fields": "exact"
     },
     "masks": {
       "iou_min": 0.995,
