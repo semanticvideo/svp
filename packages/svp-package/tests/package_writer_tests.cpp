@@ -1,3 +1,4 @@
+#include "svp/package/vector_index_table.hpp"
 #include "svp/package/package_writer.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
@@ -1154,6 +1155,8 @@ void test_write_index_foundation() {
     assert(sqlite3_open_v2(sqlite_path.string().c_str(), &raw_db,
                            SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
     assert(raw_db != nullptr);
+    // vector_index is a vec0 table: this connection needs sqlite-vec.
+    svp::package::register_vector_index_module(*raw_db);
 
     sqlite3_stmt* stmt = nullptr;
     assert(sqlite3_prepare_v2(raw_db,

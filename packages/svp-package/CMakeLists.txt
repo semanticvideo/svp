@@ -187,6 +187,8 @@ if(BUILD_TESTING)
   )
 
   target_compile_features(svp-package-tests PRIVATE cxx_std_20)
+  # The tests check with assert, which the release preset compiles out.
+  target_compile_options(svp-package-tests PRIVATE -UNDEBUG)
   target_compile_features(svp-svpi-tests PRIVATE cxx_std_20)
   target_compile_features(svp-relationship-type-policy-tests PRIVATE cxx_std_20)
   target_compile_features(svp-visual-entity-artifact-writer-tests PRIVATE cxx_std_20)
