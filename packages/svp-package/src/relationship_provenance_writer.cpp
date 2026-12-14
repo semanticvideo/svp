@@ -1,6 +1,8 @@
 #include "svp/package/relationship_provenance_writer.hpp"
 #include "package_measure.hpp"
 
+#include "svp/package/embedding_input_kind.hpp"
+
 #include "svp/blocks/block_stream.hpp"
 #include "svp/vision/visual_entity_tracker.hpp"
 
@@ -12,7 +14,9 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -138,6 +142,8 @@ struct KnownIds {
   std::set<std::string> speaker_ids;
   std::set<std::string> speaker_segment_ids;
   std::set<std::string> word_ids;
+  std::set<std::string> transcript_chunk_ids;
+  std::set<std::string> speaker_voice_observation_ids;
   std::set<std::string> embedding_ids;
   std::set<std::string> depth_ids;
   std::set<std::string> frame_ids;
@@ -190,6 +196,17 @@ KnownIds collect_known_ids(const std::filesystem::path& staging_dir) {
   for (const auto& rec : read_jsonl(staging_dir / "transcript" / "speakers.jsonl")) {
     const std::string id = string_value(rec, "id");
     if (!id.empty()) ids.speaker_ids.insert(id);
+  }
+
+  for (const auto& rec : read_jsonl(staging_dir / "transcript" / "chunks.jsonl")) {
+    const std::string id = string_value(rec, "id");
+    if (!id.empty()) ids.transcript_chunk_ids.insert(id);
+  }
+
+  for (const auto& rec :
+       read_jsonl(staging_dir / "transcript" / "speaker_voice_observations.jsonl")) {
+    const std::string id = string_value(rec, "id");
+    if (!id.empty()) ids.speaker_voice_observation_ids.insert(id);
   }
 
   for (const auto& rec : read_jsonl(staging_dir / "transcript" / "speaker_segments.jsonl")) {
@@ -493,6 +510,29 @@ void build_depth_frame_relationships(
   }
 }
 
+// The layer that owns an embedding row's input_ref, by input kind (RC2
+// §16.2.2). Every registered kind resolves against its own layer, so an
+// unregistered kind or a ref missing from its layer is dangling.
+const std::set<std::string>& embedding_source_layer(const KnownIds& ids,
+                                                    EmbeddingInputKind kind) {
+  switch (kind) {
+    case EmbeddingInputKind::transcript_chunk: return ids.transcript_chunk_ids;
+    case EmbeddingInputKind::text_observation: return ids.text_region_ids;
+    case EmbeddingInputKind::shot_keyframe: return ids.shot_ids;
+    case EmbeddingInputKind::scene_transcript_window:
+    case EmbeddingInputKind::scene_visual: return ids.scene_ids;
+    case EmbeddingInputKind::entity_primary_crop: return ids.entity_ids;
+    case EmbeddingInputKind::speaker_voice: return ids.speaker_ids;
+    case EmbeddingInputKind::speaker_voice_observation:
+      return ids.speaker_voice_observation_ids;
+  }
+  throw std::logic_error("unknown embedding input kind");
+}
+
+// embedding_source_is support edges. They are built after every base
+// relationship, so their IDs follow the base graph's and adding or removing
+// embedding rows never renumbers a base relationship. Point kinds carry their
+// sample time at both ends.
 void build_embedding_source_relationships(
     RelationshipBuilder& builder,
     const std::filesystem::path& staging_dir) {
@@ -500,32 +540,21 @@ void build_embedding_source_relationships(
   for (const auto& emb : embeddings) {
     const std::string emb_id = string_value(emb, "id");
     const std::string input_ref = string_value(emb, "input_ref");
-    const std::string input_kind = string_value(emb, "input_kind");
-    if (emb_id.empty() || input_ref.empty()) continue;
-
-    bool source_exists = false;
-    if (input_kind == "text_observation") {
-      source_exists = builder.ids.text_observation_ids.count(input_ref) > 0 ||
-                      builder.ids.text_region_ids.count(input_ref) > 0;
-    } else if (input_kind == "text_region") {
-      source_exists = builder.ids.text_region_ids.count(input_ref) > 0;
-    } else if (input_kind == "transcript" || input_kind == "word") {
-      source_exists = builder.ids.word_ids.count(input_ref) > 0;
-    } else {
-      source_exists = true;
-    }
-
-    if (source_exists) {
-      builder.add("rel_emb_source_", "embedding_source_is",
-                  emb_id, input_ref,
-                  int_value_or_zero(emb, "start_us"),
-                  int_value_or_zero(emb, "end_us"),
-                  1.0,
-                  "embeddings/embeddings.index.jsonl");
-      ++builder.counts.embedding_source;
-    } else {
+    const std::optional<EmbeddingInputKind> kind =
+        parse_embedding_input_kind(string_value(emb, "input_kind"));
+    if (emb_id.empty() || input_ref.empty() || !kind.has_value() ||
+        embedding_source_layer(builder.ids, *kind).count(input_ref) == 0) {
       ++builder.counts.skipped_dangling;
+      continue;
     }
+    const bool point = embedding_input_kind_is_point(*kind);
+    builder.add("rel_emb_source_", "embedding_source_is",
+                emb_id, input_ref,
+                int_value_or_zero(emb, point ? "sample_time_us" : "start_us"),
+                int_value_or_zero(emb, point ? "sample_time_us" : "end_us"),
+                1.0,
+                "embeddings/embeddings.index.jsonl");
+    ++builder.counts.embedding_source;
   }
 }
 
@@ -1796,8 +1825,6 @@ std::vector<nlohmann::json> build_relationships(const std::filesystem::path& sta
   timing.mark("color_observation");
   build_depth_frame_relationships(builder, staging_dir);
   timing.mark("depth_frame");
-  build_embedding_source_relationships(builder, staging_dir);
-  timing.mark("embedding_source");
   build_spatial_region_relationships(builder, staging_dir);
   timing.mark("spatial_region");
   build_spatial_region_pair_relationships(builder, staging_dir);
@@ -1822,6 +1849,9 @@ std::vector<nlohmann::json> build_relationships(const std::filesystem::path& sta
   timing.mark("depth_foreground");
   build_motion_relationships(builder, staging_dir);
   timing.mark("motion");
+  // Support edges last: base relationship IDs never depend on embedding rows.
+  build_embedding_source_relationships(builder, staging_dir);
+  timing.mark("embedding_source");
 
   counts = builder.counts;
 
@@ -1837,7 +1867,7 @@ nlohmann::json make_relationship_processor_record(const RelationshipTypeCounts& 
   return {
       {"id", kRelationshipProcessorId},
       {"name", "svp package relationship writer"},
-      {"version", "svp-package-relationship-writer-v5"},
+      {"version", "svp-package-relationship-writer-v6"},
       {"input_refs", {
           "text/text_regions.jsonl",
           "text/text_observations.jsonl",
