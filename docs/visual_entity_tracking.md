@@ -1,10 +1,21 @@
 # Visual Entity Tracking
 
-SVP visual entity tracking uses a bounded 5 Hz RGB sampling plan, five-second
-decode windows with one-second overlap, RF-DETR Nano object proposals, motion
-and depth support, appearance embeddings, and conservative cross-window
-identity reconciliation. Detector categories are internal supporting evidence;
-the pipeline does not require or emit user-facing object labels.
+SVP visual entity tracking uses RGB samples at 2 Hz (`low`), approximately
+3 Hz (`medium`, the default), or 5 Hz (`high`). Each quality uses decode
+windows of at most 20 seconds with one second of overlap for identity handoff.
+Tracking combines RF-DETR Nano object proposals, motion and depth evidence,
+and appearance embeddings. Detector categories support tracking internally.
+
+The decoder rounds the end of video to the nearest sampling tick relative to
+each window and excludes that tick. The planner keeps only samples with at
+least half a cadence interval of video remaining, including samples in an
+interior window near the source end. Sample gaps within a window are bounded
+by the selected cadence. A clip shorter than half an interval has no planned
+samples, and a window needs at least two decoded frames to run tracking.
+A decoder error or any missed planned frame fails the window even if some
+frames decoded. For a dispatched window, a worker reports a retryable failure
+and the coordinator can commit the failed-window outcome. Tracking processor
+provenance records the cadence, window bounds policy, and EOF rule.
 
 Production package builds stream finalized regions and masks to staging as each
 window closes. Only the next-window overlap, sixteen compact identity-evidence

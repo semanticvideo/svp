@@ -410,7 +410,8 @@ void test_resume_follows_the_journal() {
 // The calibration sweep's windows run on workers, which return only clean
 // windows: with the models and ffmpeg (SVP_MODEL_CACHE_ROOT,
 // SVP_TRACK_WINDOW_TEST_FFMPEG), the warm-up and the timed window both
-// succeed as a worker runs them. Skips without them.
+// succeed and return identical bytes in both worker and coordinator roles.
+// Skips without these inputs.
 void test_calibration_windows_are_clean_on_a_worker() {
   const char* models = std::getenv("SVP_MODEL_CACHE_ROOT");
   const char* ffmpeg = std::getenv("SVP_TRACK_WINDOW_TEST_FFMPEG");
@@ -446,29 +447,36 @@ void test_calibration_windows_are_clean_on_a_worker() {
       .ffmpeg_build = svp::vision::tasks::ffmpeg_build_identity(ffmpeg).value_or(""),
       .cost = {}};
   const auto workload = svp::builder::calibration::track_window_calibration_workload(inputs);
-  svp::exec::TaskTypeRegistry registry;
-  svp::vision::tasks::register_track_window_task(
-      registry, svp::vision::tasks::TrackWindowWorkerEnvironment{
-                    .model_cache_root = models,
-                    .ffmpeg_path = ffmpeg,
-                    .write_output =
-                        [](std::span<const std::byte> bytes, std::string media_type,
-                           std::string role) {
-                          return svp::exec::make_artifact_ref(bytes, std::move(media_type),
-                                                              std::move(role));
-                        },
-                    .model_cache_for = {},
-                    .record_start_failures = false});
   svp::exec::ResolvedInputs resolved;
   resolved.emplace(std::string(svp::vision::tasks::kTrackWindowSourceInput),
                    svp::exec::ResolvedInput{.ref = inputs.source, .path = clip});
   const svp::exec::CancellationToken cancellation;
-  for (const svp::exec::TaskSpec* spec : {&workload.warm_up, &workload.batch}) {
-    const svp::exec::TaskResult result = registry.execute(*spec, resolved, cancellation);
-    require(result.status == svp::exec::TaskStatus::succeeded,
-            std::string(spec == &workload.warm_up ? "the warm-up" : "the timed") +
-                " calibration window is a clean result on a worker" +
+  const auto run = [&](const svp::exec::TaskSpec& spec, bool coordinator) {
+    std::vector<std::byte> payload;
+    svp::exec::TaskTypeRegistry registry;
+    svp::vision::tasks::register_track_window_task(
+        registry, svp::vision::tasks::TrackWindowWorkerEnvironment{
+                      .model_cache_root = models,
+                      .ffmpeg_path = ffmpeg,
+                      .write_output =
+                          [&](std::span<const std::byte> bytes, std::string media_type,
+                              std::string role) {
+                            payload.assign(bytes.begin(), bytes.end());
+                            return svp::exec::make_artifact_ref(bytes, std::move(media_type),
+                                                                std::move(role));
+                          },
+                      .model_cache_for = {},
+                      .record_start_failures = coordinator});
+    const svp::exec::TaskResult result = registry.execute(spec, resolved, cancellation);
+    require(result.status == svp::exec::TaskStatus::succeeded && !payload.empty(),
+            spec.task_id + (coordinator ? " succeeds on the coordinator" : " succeeds on a worker") +
                 (result.error ? ": " + result.error->message : std::string()));
+    return payload;
+  };
+  for (const svp::exec::TaskSpec* spec : {&workload.warm_up, &workload.batch}) {
+    const auto worker = run(*spec, false);
+    const auto coordinator = run(*spec, true);
+    require(worker == coordinator, spec->task_id + " returns the same bytes in both roles");
   }
   std::filesystem::remove_all(directory);
 }

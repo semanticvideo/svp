@@ -89,8 +89,9 @@ struct VisualEntityWindowFailure {
 };
 
 enum class VisualEntityWindowStatus {
-  // Fewer than two frames decoded: the window contributes only its decode
-  // counters and one frame_decode failure.
+  // The decoder failed, missed a planned frame, or returned fewer than two
+  // frames. The window contributes its decode counters and one frame_decode
+  // failure.
   decode_failed,
   // The tracker threw: failures (and cut evidence) only.
   tracker_failed,
