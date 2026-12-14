@@ -194,7 +194,14 @@ if(BUILD_TESTING)
   target_compile_features(svp-entity-record-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-capture-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-runtime-resource-tests PRIVATE cxx_std_20)
-  target_compile_options(svp-runtime-resource-tests PRIVATE -UNDEBUG)
+  # These tests check with assert, so they keep it in every build type.
+  foreach(assert_test IN ITEMS
+      svp-diarization-validation-tests
+      svp-entity-record-validation-tests
+      svp-capture-validation-tests
+      svp-runtime-resource-tests)
+    target_compile_options(${assert_test} PRIVATE -UNDEBUG)
+  endforeach()
   target_compile_definitions(svp-runtime-resource-tests PRIVATE
     SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     SVP_RUNTIME_RESOURCE_DIR="${SVP_RUNTIME_RESOURCE_ROOT}"
