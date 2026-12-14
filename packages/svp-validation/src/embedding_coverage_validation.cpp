@@ -120,6 +120,9 @@ void check_expected_sources(ValidationReport& report,
     return;
   }
 
+  if (!records.rows_readable) {
+    return;  // The unreadable embedding index is the primary finding (§23.6).
+  }
   std::set<std::pair<EmbeddingInputKind, std::string>> present;
   for (const auto& row : records.rows) {
     if (row.kind.has_value()) {

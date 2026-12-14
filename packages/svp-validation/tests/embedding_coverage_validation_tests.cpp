@@ -9,6 +9,7 @@
 #include "embedding_records.hpp"
 #include "embedding_source_layers.hpp"
 #include "svp/package/package_layout.hpp"
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 #include "svp/validation/code_registry.hpp"
 
@@ -143,6 +144,19 @@ void test_invalid_coverage_record_records_no_omission() {
           "an invalid record does not excuse a missing keyframe vector");
 }
 
+void test_unreadable_index_reports_only_the_read_error() {
+  const auto findings = embedding_findings(build_and_validate(
+      "unreadable-index", {.rows = complete_rows(), .edit_after_index = [](const fs::path& staging) {
+                             std::ofstream(staging / svp::package::kEmbeddingIndexPath,
+                                           std::ios::trunc)
+                                 << "{not json\n";
+                           }}));
+  require(has_finding(findings, kCodeEmbeddingRecordInvalid, kIndexPath),
+          "the unreadable embedding index is reported");
+  require(!has_code(findings, kCodeEmbeddingRequiredCoverageMissing),
+          "an unreadable index adds no coverage findings");
+}
+
 }  // namespace
 
 int main() {
@@ -153,6 +167,7 @@ int main() {
     test_recorded_omission_is_info_until_the_record_is_removed();
     test_output_for_an_omitted_category_is_invalid();
     test_invalid_coverage_record_records_no_omission();
+    test_unreadable_index_reports_only_the_read_error();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
