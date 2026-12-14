@@ -649,6 +649,27 @@ if(BUILD_TESTING)
            COMMAND svp-vision-text-embedding-transform-tests
                    ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
 
+  add_executable(svp-vision-text-tokenizer-tests
+    tests/text_tokenizer_tests.cpp
+  )
+
+  target_compile_features(svp-vision-text-tokenizer-tests PRIVATE
+    cxx_std_20
+  )
+
+  target_include_directories(svp-vision-text-tokenizer-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+
+  target_link_libraries(svp-vision-text-tokenizer-tests
+    PRIVATE
+      svp::vision
+  )
+
+  add_test(NAME svp-vision-text-tokenizer-tests
+           COMMAND svp-vision-text-tokenizer-tests
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+
   # Reference parity of the text contract on the Wave 0 fixture. Needs the
   # model cache; skips without the pinned text bundle. Links svp::package for
   # the stored-vector check the package writer applies.
