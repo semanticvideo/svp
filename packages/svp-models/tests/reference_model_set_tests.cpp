@@ -241,6 +241,55 @@ void test_contract_rejections(const nlohmann::json& registry) {
   }, "a contract without its recorded basis is rejected");
 
   expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_frame_stretch_v1")["input"]
+                  ["channel_mean"] = nlohmann::json::array({0.48, 0.45});
+  }, "a channel mean without three values is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_crop_fit_v1")["input"]["channel_mean"] =
+        nlohmann::json::array({0.48, "0.45", 0.40});
+  }, "a non-numeric channel mean is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_frame_stretch_v1")["input"]
+                  ["channel_std"] = nlohmann::json::array({0.26, 0.0, 0.27});
+  }, "a zero channel standard deviation is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_vision_v1_5_crop_fit_v1")["input"]["channel_std"] =
+        nlohmann::json::array({0.26, 0.26, -0.27});
+  }, "a negative channel standard deviation is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["lowercase"] = "true";
+  }, "a text normalizer switch that is not a boolean is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["document_prefix"] = "";
+  }, "an empty document prefix is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    auto& input = contract_entry(value, "nomic_text_v1_5_search_v1")["input"];
+    input["query_prefix"] = input["document_prefix"];
+  }, "identical document and query prefixes are rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["word_length_unit"] =
+        "utf8_byte";
+  }, "a word length unit other than Unicode characters is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    contract_entry(value, "nomic_text_v1_5_search_v1")["input"]["overflow"] =
+        "truncate";
+  }, "an overflow rule the text embedder does not implement is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
+    auto& input = contract_entry(value, "sherpa_eres2net_pcm16k_v1")["input"];
+    input["readiness_floor_samples"] =
+        input["minimum_content_samples"].get<std::int64_t>() + 1;
+  }, "a voice readiness floor above the content minimum is rejected");
+
+  expect_rejected(registry, [](nlohmann::json& value) {
     model_entry(value, "model_nomic_embed_text_v1_5")["embedding_contracts"] =
         nlohmann::json::array();
   }, "an empty embedding_contracts array is rejected");

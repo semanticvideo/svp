@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <set>
@@ -30,6 +31,15 @@ constexpr std::string_view kL2NormalizeStep = "l2_normalize";
 constexpr std::string_view kAspectPreservingResize = "aspect_preserving_fit";
 constexpr std::size_t kRgbChannelCount = 3;
 constexpr std::int64_t kMaxRgb8Value = 255;
+
+// SVP RC2 Section 5.10 text contract. Each value names a word-length rule or
+// overflow algorithm the reference text embedder carries out, so a contract
+// naming any other rule cannot be run and is rejected.
+constexpr std::string_view kWordLengthUnitUnicodeCharacter = "unicode_character";
+constexpr std::string_view kOverflowContiguousSegmentsTokenCountWeighted =
+    "contiguous_segments_token_count_weighted";
+constexpr std::array<std::string_view, 4> kTextInputBooleans = {
+    "clean_text", "lowercase", "strip_accents", "split_cjk_characters"};
 
 // The property lists of each embedding modality's contract. Every listed
 // required property must be present, and no unlisted property is accepted.
@@ -198,6 +208,16 @@ void check_postprocessing_steps(const nlohmann::json& postprocessing,
   }
 }
 
+void require_allowed_string(const nlohmann::json& value,
+                            std::string_view property,
+                            std::string_view allowed,
+                            const std::string& source) {
+  if (detail::require_string(value, property, source) != allowed) {
+    schema_error(source + "." + std::string(property) + " must be " +
+                 std::string(allowed));
+  }
+}
+
 void check_text_input(const nlohmann::json& input,
                       const std::vector<ReferenceModelFile>& files,
                       const std::string& source) {
@@ -205,6 +225,19 @@ void check_text_input(const nlohmann::json& input,
                     detail::require_non_empty_string(input, "vocabulary_file_role",
                                                      source),
                     source + ".vocabulary_file_role");
+  for (const auto& name : kTextInputBooleans) {
+    if (!input.at(name).is_boolean()) {
+      schema_error(source + "." + std::string(name) + " must be a boolean");
+    }
+  }
+  if (detail::require_non_empty_string(input, "document_prefix", source) ==
+      detail::require_non_empty_string(input, "query_prefix", source)) {
+    schema_error(source + " must use different document and query prefixes");
+  }
+  require_allowed_string(input, "word_length_unit", kWordLengthUnitUnicodeCharacter,
+                         source);
+  require_allowed_string(input, "overflow",
+                         kOverflowContiguousSegmentsTokenCountWeighted, source);
   const auto reserved = require_positive_integer(input, "prefix_token_count", source) +
                         require_positive_integer(input, "special_token_count", source);
   if (reserved >= require_positive_integer(input, "max_sequence_tokens", source)) {
@@ -214,7 +247,30 @@ void check_text_input(const nlohmann::json& input,
   }
 }
 
+// channel_mean and channel_std hold one finite value per RGB channel. A
+// standard deviation divides the channel, so it must also be positive.
+void check_channel_values(const nlohmann::json& input,
+                          std::string_view property,
+                          bool require_positive,
+                          const std::string& source) {
+  const auto& values = detail::require_property(input, property, source);
+  const std::string name = source + "." + std::string(property);
+  if (!values.is_array() || values.size() != kRgbChannelCount) {
+    schema_error(name + " must hold three channel values");
+  }
+  for (const auto& channel : values) {
+    if (!channel.is_number() || !std::isfinite(channel.get<double>())) {
+      schema_error(name + " values must be finite numbers");
+    }
+    if (require_positive && channel.get<double>() <= 0.0) {
+      schema_error(name + " values must be greater than zero");
+    }
+  }
+}
+
 void check_vision_input(const nlohmann::json& input, const std::string& source) {
+  check_channel_values(input, "channel_mean", false, source);
+  check_channel_values(input, "channel_std", true, source);
   const bool aspect_preserving =
       detail::require_string(input, "resize", source) == kAspectPreservingResize;
   const bool has_fill = input.contains("fill_rgb");
@@ -233,6 +289,16 @@ void check_vision_input(const nlohmann::json& input, const std::string& source) 
         channel.get<std::int64_t>() > kMaxRgb8Value) {
       schema_error(source + ".fill_rgb values must be 8-bit integers");
     }
+  }
+}
+
+// The extractor reports readiness before it produces content vectors, so the
+// content minimum can never sit below the readiness floor (Section 5.10).
+void check_voice_input(const nlohmann::json& input, const std::string& source) {
+  if (require_positive_integer(input, "readiness_floor_samples", source) >
+      require_positive_integer(input, "minimum_content_samples", source)) {
+    schema_error(source +
+                 ".readiness_floor_samples must not exceed minimum_content_samples");
   }
 }
 
@@ -270,6 +336,8 @@ EmbeddingContract parse_embedding_contract(
     check_text_input(contract.input, files, input_source);
   } else if (contract.modality == "vision") {
     check_vision_input(contract.input, input_source);
+  } else {
+    check_voice_input(contract.input, input_source);
   }
 
   const std::string postprocessing_source = source + ".postprocessing";
