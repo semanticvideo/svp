@@ -17,6 +17,7 @@
         "cli11",
         "nlohmann-json",
         "sqlite3",
+        "sqlite-vec",
         "libzip",
         "onnxruntime",
         {
