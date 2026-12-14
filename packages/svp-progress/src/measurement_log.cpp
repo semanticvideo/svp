@@ -49,8 +49,8 @@ void measurement_log(std::string_view event, std::string_view payload) {
     // of terminating the build. This mask applies only to the writer thread.
     static thread_local const bool safe_pipe = [] {
       sigset_t signals;
-      ::sigemptyset(&signals);
-      ::sigaddset(&signals, SIGPIPE);
+      sigemptyset(&signals);
+      sigaddset(&signals, SIGPIPE);
       return ::pthread_sigmask(SIG_BLOCK, &signals, nullptr) == 0;
     }();
     if (!safe_pipe) return false;
