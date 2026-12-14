@@ -2,7 +2,9 @@
 
 // One digest over everything that decides a build's output: the source bytes,
 // the ingest plan probed from them, every output-affecting option, the
-// runtime tools, the thread plan, and the builder version. It is part of every
+// runtime tools, the thread plan, the embedding models' resolved bundles and
+// embedding policy versions (embedding_build_identity.hpp), and the builder
+// version. It is part of every
 // task's parameters, so a recovery journal recorded for other inputs never
 // matches the graph of this build and is refused on --resume.
 

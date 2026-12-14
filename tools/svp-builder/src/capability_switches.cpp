@@ -1,5 +1,7 @@
 #include "svp/builder/capability_switches.hpp"
 
+#include "svp/package/embedding_coverage_category.hpp"
+
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -8,25 +10,28 @@
 namespace svp::builder {
 namespace {
 
+// Each switch's option and settings name are the shared coverage table's
+// (svp/package/embedding_coverage_category.hpp), which the coverage record
+// and its validator name.
 constexpr std::array kFields{
     CapabilitySwitchField{
-        .flag = "--entity-crop-embeddings",
-        .name = "entity_crop_embeddings",
+        .flag = svp::package::kEntityCropEmbeddingsSwitch.flag,
+        .name = svp::package::kEntityCropEmbeddingsSwitch.name,
         .help = "Entity primary crop embeddings: on or off (default on)",
         .member = &CapabilitySwitches::entity_crop_embeddings},
     CapabilitySwitchField{
-        .flag = "--scene-embeddings",
-        .name = "scene_embeddings",
+        .flag = svp::package::kSceneEmbeddingsSwitch.flag,
+        .name = svp::package::kSceneEmbeddingsSwitch.name,
         .help = "Scene transcript and scene visual embeddings: on or off (default on)",
         .member = &CapabilitySwitches::scene_embeddings},
     CapabilitySwitchField{
-        .flag = "--transcript-chunk-embeddings",
-        .name = "transcript_chunk_embeddings",
+        .flag = svp::package::kTranscriptChunkEmbeddingsSwitch.flag,
+        .name = svp::package::kTranscriptChunkEmbeddingsSwitch.name,
         .help = "Transcript chunk records and embeddings: on or off (default on)",
         .member = &CapabilitySwitches::transcript_chunk_embeddings},
     CapabilitySwitchField{
-        .flag = "--voice-embeddings",
-        .name = "voice_embeddings",
+        .flag = svp::package::kVoiceEmbeddingsSwitch.flag,
+        .name = svp::package::kVoiceEmbeddingsSwitch.name,
         .help = "Speaker voice embeddings: on or off (default on)",
         .member = &CapabilitySwitches::voice_embeddings},
 };

@@ -1,6 +1,7 @@
 #include "engine/canonical_frames_codec.hpp"
 #include "engine/frame_catalog_delta.hpp"
 #include "engine/ocr_frame_batch_plan.hpp"
+#include "engine/produced_embeddings_codec.hpp"
 #include "engine/tracking_window_plan.hpp"
 #include "engine/tracking_window_progress.hpp"
 #include "engine/stage_tasks.hpp"
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <stdexcept>
+#include <utility>
 
 namespace svp::builder::engine {
 namespace {
@@ -195,6 +197,10 @@ StageStates run_text_embeddings_task(const StageTaskEnvironment& environment) {
   StageStates states;
   states[vision_state::kTextEmbeddings] =
       json_state_bytes(svp::package::to_json(embeddings));
+  // The vectors go to the package embedding join, which commits them.
+  ProducedEmbeddingStates produced = encode_produced_embeddings(embeddings.produced);
+  states[vision_state::kProducedEmbeddings] = json_state_bytes(produced.metadata);
+  states[vision_state::kProducedEmbeddingVectors] = std::move(produced.vectors);
   return states;
 }
 

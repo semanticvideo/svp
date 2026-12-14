@@ -1,5 +1,7 @@
 #include "engine/build_inputs_digest.hpp"
 
+#include "engine/embedding_build_identity.hpp"
+
 #include "svp/core/version.hpp"
 #include "svp/exec/blake3_digest.hpp"
 
@@ -30,6 +32,7 @@ nlohmann::json describe_build_inputs(const BuildPipelineOptions& options,
         {"ffprobe", options.ffprobe_path},
         {"sherpa_lib", options.sherpa_lib_path}}},
       {"thread_plan", svp::models::thread_plan_to_json(thread_plan)},
+      {"embedding_identity", describe_embedding_build_identity(options.model_cache_dir)},
   };
   // The published artifact. interlace create builds its package at a
   // temporary staging path, which therefore stays out of the digest.

@@ -25,6 +25,8 @@ BuildPipelineOptions interlace_pipeline_options(const InterlaceCreateOptions& op
   pipeline_opts.serial_pipeline = options.serial_pipeline;
   pipeline_opts.distributed = options.distributed;
   pipeline_opts.thread_plan = options.thread_plan;
+  pipeline_opts.embedding_generator = options.embedding_generator;
+  pipeline_opts.draft_verdict = options.draft_verdict;
   pipeline_opts.reset_staging_before_stages = true;
   pipeline_opts.participation = options.participation;
   pipeline_opts.quiet = options.quiet;

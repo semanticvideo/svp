@@ -59,9 +59,12 @@ struct SpatialEmbeddingPlaceholderSummary {
  * - spatial/depth.blocks.svpdz: zero-length placeholder
  * - spatial/masks.index.jsonl: empty (no mask observations)
  * - spatial/masks.blocks.svpmz: zero-length valid empty mask block stream
- * - embeddings/embedding_sets.json: {"sets": []} (no embedding sets generated)
- * - embeddings/embeddings.index.jsonl: empty (no embedding index entries)
- * - embeddings/embeddings.blocks.svpez: zero-length placeholder
+ *
+ * The embedding files hold exactly the vectors that were produced, committed
+ * through the embedding block writer: with nothing produced, an empty sets
+ * list, an empty index and a zero-length block stream. They are never a
+ * placeholder for missing vectors; a build's package embedding join checks
+ * coverage before it commits.
  *
  * Also appends honest provenance processor records to
  * provenance/processors.jsonl.

@@ -112,6 +112,9 @@ SpatialEmbeddingPlaceholderSummary write_spatial_and_embedding_placeholders(
   }
   const VisionTextEmbeddingStageResult embeddings =
       run_vision_text_embedding_stage(settings, on_progress);
+  // This composite has no package embedding join, so it commits what the
+  // stage produced itself.
+  (void)commit_package_embeddings(staging_dir, embeddings.produced);
   if (depth_future.has_value()) {
     depth = depth_future->get();
   }
