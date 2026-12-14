@@ -172,7 +172,10 @@ plan, attempts and verified results. Each result line is followed immediately
 by its raw output payloads in the listed order and lengths. The terminal
 record includes commit counts. Inline windows use the distributed window
 codec and emit an `inline_window` receipt with the requested and decoded
-timestamps. Discard a capture if any receipt, ordinal, byte or digest is
+timestamps. The `embeddings` stage emits `embedding_join` lines with the
+seconds each phase took: `producer` per category checked (with `category` and
+its vector count in `rows`), `writer` for committing every vector, and
+`coverage_record` for the coverage record. Discard a capture if any receipt, ordinal, byte or digest is
 missing. A `capture-*` file becomes visible only once its data is complete.
 
 Each JSON line is one event:
@@ -224,13 +227,14 @@ per task type measured), and not every build emits every stage.
 | `ocr` | Text recognition on frames |
 | `ocr_evidence_crops` | Writing the image crops OCR evidence points to. Independent crops at the same timestamp share a decode, and progress counts crops |
 | `depth` | Depth observations |
-| `text_embeddings` | Preparing the embedding model and embedding recognized text and keyframes |
+| `text_embeddings` | Preparing the embedding models and embedding recognized text and shot keyframes. Writes nothing into the package; the vectors go to `embeddings` |
 | `visual_tracking` | Tracking objects across frames |
 | `entities` | Building entities |
-| `relationships` | Building relationships |
-| `index` | Writing the package index |
+| `embeddings` | Committing the package's required embeddings once both lanes have finished: every required source must have its vector, or the build fails (a missing model runtime, a failed decode and a missing vector all count; a category with no sources does not). Writes the embedding files and `provenance/embedding_coverage.json`, and leaves neither behind when it fails |
+| `relationships` | Building relationships. Links from each embedding to its source are numbered after every other relationship |
+| `index` | Writing the package index. A failed index fails the build |
 | `package_write` | Writing the private `.svp` draft before validation |
-| `validate` | Validating the package or SVPI written |
+| `validate` | Validating the package or SVPI written. A draft that fails validation is never published: an existing package or SVPI at the destination is left unchanged, and the build ends with the validator's exit code |
 | `validation_report` | Storing the validation report for the final package |
 | `repackage` | Adding the report and atomically publishing the `.svp`. A resume that already completed validation writes from verified staging |
 | `media_binding` | SVPI: binding the sidecar to its media, or checking that binding |
@@ -242,7 +246,7 @@ per task type measured), and not every build emits every stage.
 | `batch_scan` | `interlace` batch commands: finding the files to process |
 | `batch_item` | `interlace` batch commands: one file |
 | `identity` | `interlace complete-identity`: completing an SVPI's pending full-file BLAKE3 identity |
-| `embeddings`, `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
+| `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
 
 ### Run report (`--run-report`)
 
