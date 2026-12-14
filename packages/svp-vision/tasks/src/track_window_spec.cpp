@@ -48,7 +48,8 @@ std::string padded_ordinal(std::uint64_t ordinal) {
 std::uint64_t estimated_peak_rss_mb(const TrackWindowParameters& parameters) {
   return track_window_estimated_peak_rss_mb(parameters.window.timestamps_us.size(),
                                             parameters.frame_width, parameters.frame_height,
-                                            parameters.detector.maximum_detections);
+                                            parameters.detector.maximum_detections,
+                                             parameters.embedding_threads.intra_op);
 }
 
 // The window's phases (detection, depth, embedding) run one after another,
@@ -71,12 +72,16 @@ std::uint64_t estimated_seconds(const TrackWindowCostPolicy& cost, std::size_t f
 }  // namespace
 
 std::uint64_t track_window_estimated_peak_rss_mb(std::size_t frames, int width, int height,
-                                                 std::size_t maximum_detections) {
+                                                 std::size_t maximum_detections,
+                                                 int embedding_threads) {
   const std::uint64_t pixels = static_cast<std::uint64_t>(std::max(width, 0)) *
                                static_cast<std::uint64_t>(std::max(height, 0));
   const std::uint64_t bytes_per_pixel = kTrackWindowFrameBytesPerPixel + maximum_detections;
   const std::uint64_t window_bytes = frames * pixels * bytes_per_pixel;
-  return kTrackWindowRuntimeResidentMb + (window_bytes + kBytesPerMiB - 1) / kBytesPerMiB;
+  const auto outline_bytes = pixels * kOutlineScratchBytesPerPixel *
+                             static_cast<std::uint64_t>(std::max(1, embedding_threads));
+  return kTrackWindowRuntimeResidentMb +
+         (window_bytes + outline_bytes + kBytesPerMiB - 1) / kBytesPerMiB;
 }
 
 std::vector<svp::exec::TaskModelRef> track_window_model_refs(
@@ -108,6 +113,7 @@ svp::exec::TaskSpec make_track_window_task_spec(const TrackWindowTaskInputs& inp
     throw std::invalid_argument("track.window window is outside the tracking plan");
   }
   TrackWindowParameters parameters;
+  parameters.calibration_outlines = inputs.calibration_outlines;
   parameters.window_ordinal = window_index;
   parameters.window = plan.windows[window_index];
   for (const std::int64_t timestamp_us : parameters.window.timestamps_us) {

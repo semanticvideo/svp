@@ -9,9 +9,11 @@
 //         ├─ task.tracking.vstream_000.window_000001 ─┼─ task.tracking.vstream_000
 //         └─ ...                                      ┘   (fold, artifacts)
 //
-// Windows depend on exactly what the whole tracking stage depended on, so
-// lane order and concurrency are unchanged; the fold depends on every
-// window. A window is the plan's own unit (its length and cadence belong to
+// In a parallel build, source video, model bundles and planned parameters
+// are supplied directly to each window. The fold waits for the committed
+// windows and the color stage's shot timeline. Serial builds and journals
+// recorded with the old graph preserve the original stage order.
+// A window is the plan's own unit (its length and cadence belong to
 // the tracking quality policy), so the task count is the window count and
 // grows with the video's duration and the quality's window plan. Output is
 // the same bytes whatever ran each window or in what order (each window is
@@ -95,19 +97,21 @@ struct TrackingWorkPlanInputs {
 [[nodiscard]] bool tracking_runtimes_load(const std::filesystem::path& model_cache_root,
                                           const svp::vision::VisualEntityPipelineOptions& options);
 
+enum class TrackingWindowSchedule { independent, stage_ordered };
+
 // The window tasks of one build, in window (canonical) order.
 struct TrackingWindowPlan {
   TrackingWorkPlan work;
   std::vector<svp::exec::TaskNode> nodes;
+  TrackingWindowSchedule schedule = TrackingWindowSchedule::independent;
 };
 
-// One task per window of `work.plan`, each depending on `depends_on` (the
-// tracking stage task's own dependencies), with frame IDs from
-// `planned_catalog` (the build's locked frame plan).
+// One task per window of `work.plan`, with frame IDs from the locked frame
+// plan. Stage-ordered windows also wait for the original vision lane.
 [[nodiscard]] TrackingWindowPlan make_tracking_window_plan(
     TrackingWorkPlan work, const svp::vision::tasks::TrackWindowCostPolicy& cost,
-    const std::string& build_session_id, const std::vector<std::string>& depends_on,
-    const svp::vision::FrameCatalog& planned_catalog);
+    const std::string& build_session_id, const svp::vision::FrameCatalog& planned_catalog,
+    TrackingWindowSchedule schedule, const std::vector<PlannedStageTask>& tasks);
 
 // The tracking stage task's dependencies, as task IDs.
 [[nodiscard]] std::vector<std::string> tracking_stage_dependencies(

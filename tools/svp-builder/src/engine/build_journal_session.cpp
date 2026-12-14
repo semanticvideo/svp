@@ -105,6 +105,11 @@ std::vector<std::string> BuildJournalSession::recorded_task_ids() const {
   return ids;
 }
 
+std::vector<std::string> BuildJournalSession::recorded_task_dependencies(
+    std::string_view task_id) const {
+  return opened_ ? opened_->recorded_task_dependencies(task_id) : std::vector<std::string>{};
+}
+
 svp::exec::RecoveryJournal BuildJournalSession::create_new(
     std::span<const svp::exec::SourceFingerprintRecord> sources) const {
   const svp::exec::BuildSessionRecord session{

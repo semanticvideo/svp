@@ -77,6 +77,8 @@ class RecoveryJournal {
   // Every recorded task's ID and type, in task ID order (read-only; a
   // resuming build reads the partition an interrupted run planned).
   [[nodiscard]] std::vector<std::pair<std::string, std::string>> recorded_tasks() const;
+  [[nodiscard]] std::vector<std::string> recorded_task_dependencies(
+      std::string_view task_id) const;
 
   // result_received -> committed. Every artifact is staged and verified
   // before any row changes; a mismatch throws (artifact_mismatch) and leaves

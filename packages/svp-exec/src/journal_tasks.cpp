@@ -126,6 +126,18 @@ std::vector<std::pair<std::string, std::string>> RecoveryJournal::recorded_tasks
   return tasks;
 }
 
+std::vector<std::string> RecoveryJournal::recorded_task_dependencies(
+    std::string_view task_id) const {
+  auto query = state().database.prepare(
+      "SELECT depends_on_task_id FROM task_dependency WHERE task_id = ?1 ORDER BY depends_on_task_id");
+  query.bind(1, task_id);
+  std::vector<std::string> dependencies;
+  while (query.step()) {
+    dependencies.push_back(query.text(0));
+  }
+  return dependencies;
+}
+
 std::optional<TaskState> RecoveryJournal::task_state(std::string_view task_id) const {
   return read_task_state(state().database, task_id);
 }

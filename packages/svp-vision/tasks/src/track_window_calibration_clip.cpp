@@ -69,6 +69,25 @@ std::string shell_quoted(const std::string& text) {
 
 }  // namespace
 
+std::vector<ExternalEntityProposal> calibration_outline_proposals(
+    const std::vector<std::string>& frame_ids) {
+  std::vector<ExternalEntityProposal> proposals;
+  constexpr int lane = kTrackWindowCalibrationFrameHeight / kObjectCount;
+  // Each stationary target occupies the strip above its moving neighbour.
+  // Span the lane so it clears the same area filter as a real detection.
+  constexpr int strip = (lane - kObjectHeight) / 2;
+  for (const auto& frame : frame_ids) {
+    for (int object = 0; object < kObjectCount; ++object) {
+      const int top = object * lane;
+      proposals.push_back({.frame_id = frame,
+                           .box_px = {0, top, kTrackWindowCalibrationFrameWidth, top + strip},
+                           .confidence = 1.0,  // Known synthetic geometry.
+                           .source = "objectness_detector"});
+    }
+  }
+  return proposals;
+}
+
 std::vector<std::int64_t> track_window_calibration_timestamps_us(std::int64_t sample_interval_us) {
   if (sample_interval_us <= 0) {
     throw std::invalid_argument("a tracking calibration needs a positive sample interval");

@@ -81,6 +81,7 @@ target_link_libraries(svp-vision
     svp::media
     svp::models
   PRIVATE
+    svp::progress
     opencv_core
     opencv_imgproc
     # vcpkg's opencv_video target pulls opencv_dnn into this static binary,

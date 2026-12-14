@@ -27,7 +27,8 @@ inline constexpr std::string_view kTrackWindowLane = "track.window";
 // Admission estimate of one window's peak resident memory (plan §4.4):
 //   kTrackWindowRuntimeResidentMb
 //     + frames x raster pixels x (kTrackWindowFrameBytesPerPixel
-//                                 + detector maximum_detections).
+//                                 + detector maximum_detections)
+//     + raster pixels x embedding threads x kOutlineScratchBytesPerPixel.
 // kTrackWindowRuntimeResidentMb: measured peak resident memory of a
 // one-window tracking run is a little over 1.1 GB, nearly all of it the
 // loaded detector, depth, and embedding sessions (which do not grow with the
@@ -37,7 +38,12 @@ inline constexpr std::string_view kTrackWindowLane = "track.window";
 // for the frame, bounded by the detector's maximum_detections (motion and
 // depth candidates that overlap a detector box fuse with it rather than
 // adding a region). The estimate sizes admission and slots only; it never
-// affects output.
+// affects output. Also reserve scratch for each concurrent refinement.
+// OpenCV 4.12 GCGraph<double> stores a vertex (40 bytes) and up to eight
+// directed edges (16 bytes each) per pixel, four double weight maps,
+// component labels, mask and retained RGB. Round up to the next power of
+// two for graph queues and alignment. The finished masks are counted above.
+inline constexpr std::uint64_t kOutlineScratchBytesPerPixel = 256;
 inline constexpr std::uint64_t kTrackWindowRuntimeResidentMb = 1200;
 inline constexpr std::uint64_t kTrackWindowFrameBytesPerPixel = 3 + 2;
 
@@ -54,7 +60,8 @@ inline constexpr double kTrackWindowDefaultSecondsPerFrame = 0.81;
 // own window slots with it for the build's largest window.
 [[nodiscard]] std::uint64_t track_window_estimated_peak_rss_mb(std::size_t frames, int width,
                                                                int height,
-                                                               std::size_t maximum_detections);
+                                                               std::size_t maximum_detections,
+                                                               int embedding_threads);
 
 struct TrackWindowCostPolicy {
   double estimated_seconds_per_frame = kTrackWindowDefaultSecondsPerFrame;
@@ -75,6 +82,8 @@ struct TrackWindowTaskInputs {
   // ffmpeg_build_identity() of the coordinator's ffmpeg.
   std::string ffmpeg_build;
   TrackWindowCostPolicy cost;
+  // Only the synthetic calibration recipe requests extra known boxes.
+  bool calibration_outlines = false;
 };
 
 // TaskModelRefs for the detector, depth, and embedding bundles `options`

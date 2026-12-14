@@ -124,6 +124,12 @@ void test_parameters() {
   }
 
   nlohmann::json bad = value;
+  check(!parameters.calibration_outlines && !value.contains("calibration_outlines") &&
+            spec.task_type_version == 1,
+        "ordinary windows preserve the version and parameters of journaled window tasks");
+  bad["calibration_outlines"] = true;
+  check(rejects(bad), "synthetic targets are invalid outside the calibration frame budget");
+  bad = value;
   bad["detector"]["threads"]["intra_op"] = 0;
   check(rejects(bad), "a thread count the worker would choose is refused");
   bad = value;
@@ -186,8 +192,14 @@ void test_specs_follow_the_plan() {
         "the estimate covers the loaded runtimes");
   check(large.resources.est_peak_rss_mb ==
             track_window_estimated_peak_rss_mb(plan.windows[0].timestamps_us.size(), 640, 360,
-                                               options.detector.maximum_detections),
+                                               options.detector.maximum_detections,
+                                               options.embedding_threads.intra_op),
         "a coordinator sizing its slots for a window uses the spec's own estimate");
+  auto wider = options;
+  ++wider.embedding_threads.intra_op;
+  check(make_track_window_task_spec(inputs_for(wider, 640, 360), plan, 0, catalog)
+                .resources.est_peak_rss_mb > large.resources.est_peak_rss_mb,
+        "concurrent outlines reserve additional graph memory");
   check(track_window_task_id(7) == "task.tracking.vstream_000.window_000007",
         "window task IDs are stable");
   check(large.depends_on == std::vector<std::string>{"task.a", "task.b"}, "deps are sorted");

@@ -36,6 +36,7 @@ inline constexpr std::string_view kTrackWindowOutcomeMediaType = "application/cb
 // included (plan §2.4 item 5). Workers never fill a value from their own
 // host. Values only the fold uses (window assembly) are not sent.
 struct TrackWindowParameters {
+  bool calibration_outlines = false;
   std::uint64_t window_ordinal = 0;
   VisualEntitySamplingWindow window;
   // One per window timestamp: the build's planned frame ID and catalog index.
@@ -80,6 +81,8 @@ struct TrackWindowParameters {
 //    "execution_provider",
 //    "window":{"end_us","frame_ids":[...],"frame_indices":[...],"ordinal",
 //              "start_us","timestamps_us":[...]}}
+// Calibration may add "calibration_outlines":true for synthetic fixtures.
+// Production windows retain their original parameter digest and task version.
 // Throws std::invalid_argument when the values break the schema (for example
 // a thread count left at kRuntimeChoosesThreadCount, which would let each
 // worker pick its own).

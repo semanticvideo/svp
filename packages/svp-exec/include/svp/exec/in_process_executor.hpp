@@ -6,6 +6,7 @@
 #include "svp/exec/task_registry.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -22,6 +23,8 @@ struct InProcessExecutorOptions {
   // Stamped into TaskResult.execution.
   std::string worker_session_id = "ws_in_process";
   Blake3Digest runtime_id{};
+  // Optional scheduler-side admission check, evaluated before each lease.
+  std::function<bool()> available;
 };
 
 // Runs registry task functions on a fixed pool of threads in this process
@@ -44,6 +47,7 @@ class InProcessExecutor final : public Executor {
 
   [[nodiscard]] std::string_view id() const override;
   [[nodiscard]] std::size_t slots() const override;
+  [[nodiscard]] bool accepts(const TaskSpec& spec) const override;
   [[nodiscard]] LossQuarantine loss_quarantine() const override;
   void start(ExecutorEvents& events) override;
   void assign(const TaskSpec& spec, const Lease& lease) override;

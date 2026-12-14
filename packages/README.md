@@ -32,6 +32,9 @@ frame sampling, depth generation, embeddings, masks, and visual entity support.
 `visual_entity_sampling.cpp` plans cadence-aligned windows up to the decoder's
 exclusive rounded EOF. `visual_entity_window.cpp` requires a complete decode
 before tracking. See [Visual Entity Tracking](../docs/visual_entity_tracking.md).
+`visual_entity_grabcut.cpp` runs independent outlines from a bounded queue
+and returns masks in region order. The builder's `tracking_window_plan.cpp`
+creates the distributed window graph and preserves older schedules on resume.
 
 ## svp-models
 

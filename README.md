@@ -687,6 +687,8 @@ svp-builder build "$SVP_VIDEO_PATH" \
   source media (for a resize, only the pieces they encode) and models they
   need and verify them by BLAKE3 before use. Workers join as their required
   inputs and calibration become available.
+- Ready workers can start tracking windows while the coordinator reads text.
+  The coordinator still folds the results in window order.
 - Output does not depend on how many Macs ran a build or which ones. Compare
   two outputs with `svp-validator validate --equivalent <a> <b>`.
 - `--run-report <path>` writes a JSON report with per-stage wall time and

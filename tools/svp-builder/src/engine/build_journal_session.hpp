@@ -65,6 +65,8 @@ class BuildJournalSession {
   // After prepare() in resume mode: the IDs of every task the journal
   // recorded. Empty for a new journal.
   [[nodiscard]] std::vector<std::string> recorded_task_ids() const;
+  [[nodiscard]] std::vector<std::string> recorded_task_dependencies(
+      std::string_view task_id) const;
 
   [[nodiscard]] const std::filesystem::path& journal_root() const noexcept {
     return journal_root_;

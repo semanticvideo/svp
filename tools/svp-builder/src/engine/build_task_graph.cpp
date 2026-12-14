@@ -26,9 +26,13 @@ svp::exec::TaskGraph make_split_build_task_graph(const std::vector<PlannedStageT
   std::vector<svp::exec::TaskNode> nodes;
   for (std::size_t index = 0; index < stages.size(); ++index) {
     svp::exec::TaskNode node = stages.node(index);
+    if (split.tracking_windows != nullptr &&
+        split.tracking_windows->schedule == TrackingWindowSchedule::independent &&
+        node.spec.task_id == stage_task_id(StageTaskKind::tracking)) {
+      // The fold's stage wrapper reads the color stage's shot timeline.
+      node.spec.depends_on = {std::string(stage_task_id(StageTaskKind::color))};
+    }
     if (const auto found = subtasks.find(node.spec.task_id); found != subtasks.end()) {
-      // Subtasks run where the stage would have started; the reducer waits
-      // for all of them.
       nodes.insert(nodes.end(), found->second->begin(), found->second->end());
       for (const svp::exec::TaskNode& subtask : *found->second) {
         node.spec.depends_on.push_back(subtask.spec.task_id);

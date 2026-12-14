@@ -62,6 +62,7 @@ target_link_libraries(svp-vision-tasks
     svp::exec
     svp::vision
   PRIVATE
+    svp::progress
     opencv_core
     opencv_imgproc
 )

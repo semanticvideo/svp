@@ -232,7 +232,8 @@ DistributedTrackingWork distributed_tracking_work(const engine::TrackingWorkPlan
       .options = tracking.options,
       .window_peak_rss_mb = svp::vision::tasks::track_window_estimated_peak_rss_mb(
           largest_window, tracking.frame_width, tracking.frame_height,
-          tracking.options.detector.maximum_detections)};
+          tracking.options.detector.maximum_detections,
+          tracking.options.embedding_threads.intra_op)};
 }
 
 PlannedSplitExecution plan_split_execution(
@@ -335,9 +336,17 @@ PlannedSplitExecution plan_split_execution(
                                          journal_session);
   }
   if (tracking) {
+    // Journals created before windows could start independently recorded the
+    // old dependencies on every window. Keep that graph when resuming one.
+    const bool stage_ordered =
+        options.serial_pipeline ||
+        !journal_session.recorded_task_dependencies(
+             svp::vision::tasks::track_window_task_id(0)).empty();
     execution.windows = engine::make_tracking_window_plan(
-        std::move(*tracking), window_cost, build_session_id,
-        engine::tracking_stage_dependencies(tasks), planned_catalog);
+        std::move(*tracking), window_cost, build_session_id, planned_catalog,
+        stage_ordered ? engine::TrackingWindowSchedule::stage_ordered
+                      : engine::TrackingWindowSchedule::independent,
+        tasks);
   }
   return execution;
 }
@@ -705,7 +714,16 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                   .executor_id = "in-process-tracking",
                                   .threads = ocr_execution.coordinator_tracking_slots,
                                   .worker_session_id = "ws_" + build_session_id + "_tracking",
-                                  .runtime_id = {}});
+                                  .runtime_id = {},
+                                  // In-process slots are sized before the build
+                                  // and have no per-lease memory check. Keep the
+                                  // coordinator's existing vision lane budget.
+                                  .available = [&results, deps = engine::tracking_stage_dependencies(tasks)] {
+                                    return std::all_of(deps.begin(), deps.end(),
+                                                       [&results](const auto& id) {
+                                                         return results.contains(id);
+                                                       });
+                                  }});
       windows_only.emplace(*window_executor, window_types);
       executors.push_back(&*windows_only);
       if (ocr_execution.local_load) {
