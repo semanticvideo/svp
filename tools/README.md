@@ -12,6 +12,13 @@ Historically the tools were built in this order:
 The validator remains the spine of the project. Builder output is not complete
 until it is inspectable and validator-clean for the target artifact type.
 
+## svp-bench
+
+The [fast performance benchmark](svp-bench/README.md) records full builds,
+re-executes affected tasks against the capture, and scores sealed scheduler
+predictions against real builds. It supports a single Mac and eligible paired
+workers. The benchmark is a developer tool with its own Python driver.
+
 ## svp-validator
 
 Validates package structure, schemas, binary blocks, hashes, SQLite logical row streams, validation code usage, and equivalence behavior.
