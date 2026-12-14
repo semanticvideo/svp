@@ -3,6 +3,7 @@
 #include "svp/builder/interlace_batch.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "interlace_batch_internal.hpp"
+#include "interlace_batch_item_options.hpp"
 
 #include "../batch/batch_dispatch.hpp"
 
@@ -64,44 +65,17 @@ nlohmann::json make_svpi_manifest(
 }
 
 bool create_single_svpi(
+    const BatchCreateOptions& options,
     const std::filesystem::path& source_path,
     const std::filesystem::path& svpi_output_path,
-    const std::string& ffprobe_path,
-    const std::string& ffmpeg_path,
-    bool compute_full_blake3,
     const std::string& staging_dir_override,
-    const std::string& model_cache_dir,
-    const std::string& sherpa_lib_path,
-    const svp::vision::InferencePerformanceOptions& performance,
-    const std::string& visual_tracking_quality,
-    const CapabilitySwitches& capability_switches,
-    bool core_only_diagnostic,
-    bool allow_fallback_diarization,
-    bool force_single_speaker,
-    bool serial_pipeline,
     std::string& error_message,
     std::string& blake3_state_out,
-    const std::shared_ptr<BuildProgressSink>& progress_sink,
-    const std::function<std::shared_ptr<DistributedExecution>()>& make_distributed) {
-
-  svp::builder::InterlaceCreateOptions opts;
-  opts.source_path = source_path.string();
-  opts.output_path = svpi_output_path.string();
-  opts.ffprobe_path = ffprobe_path;
-  opts.ffmpeg_path = ffmpeg_path;
-  opts.compute_full_blake3 = compute_full_blake3;
-  opts.staging_dir = staging_dir_override;
-  opts.model_cache_dir = model_cache_dir;
-  opts.sherpa_lib_path = sherpa_lib_path;
-  opts.performance = performance;
-  opts.visual_tracking_quality = visual_tracking_quality;
-  opts.capability_switches = capability_switches;
-  opts.core_only_diagnostic = core_only_diagnostic;
-  opts.allow_fallback_diarization = allow_fallback_diarization;
-  opts.force_single_speaker = force_single_speaker;
-  opts.serial_pipeline = serial_pipeline;
+    const std::shared_ptr<BuildProgressSink>& progress_sink) {
+  svp::builder::InterlaceCreateOptions opts =
+      svpi_batch_item_options(options, source_path, svpi_output_path, staging_dir_override);
   opts.progress_sink = progress_sink;
-  if (make_distributed) opts.distributed = make_distributed();
+  if (options.make_distributed) opts.distributed = options.make_distributed();
 
   auto result = svp::builder::interlace_create(opts);
   blake3_state_out = result.blake3_state;
@@ -284,16 +258,8 @@ BatchCreateResult interlace_create_batch(const BatchCreateOptions& options) {
         options.coordinators.empty() ? media_path : std::filesystem::absolute(media_path);
     const bool created =
         options.output_format == BatchOutputFormat::svpi
-            ? create_single_svpi(source, artifact_path, options.ffprobe_path,
-                                 options.ffmpeg_path, !options.no_blake3, staging_dir,
-                                 options.model_cache_dir, options.sherpa_lib_path,
-                                 options.performance, options.visual_tracking_quality,
-                                 options.capability_switches,
-                                 options.core_only_diagnostic,
-                                 options.allow_fallback_diarization,
-                                 options.force_single_speaker, options.serial_pipeline,
-                                 error_message, blake3_state, item_sink,
-                                 options.make_distributed)
+            ? create_single_svpi(options, source, artifact_path, staging_dir, error_message,
+                                 blake3_state, item_sink)
             : create_embedded_batch_artifact(options, source, artifact_path, staging_dir,
                                              error_message, blake3_state, item_sink,
                                              overwrite_output);

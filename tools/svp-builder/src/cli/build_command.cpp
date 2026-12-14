@@ -1,4 +1,5 @@
 #include "cli_context.hpp"
+#include "cli_build_options.hpp"
 #include "cli_completion.hpp"
 #include "build_selected_output.hpp"
 #include "transport/embedded_output_preflight.hpp"
@@ -159,15 +160,7 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
     svp::builder::batch::VideoBuildParameters parameters = coordinators->parameters;
     parameters.output_format = *format;
     parameters.source_name = std::filesystem::path(options.source_path).filename().string();
-    parameters.performance = options.performance;
-    parameters.visual_tracking_quality = options.visual_tracking_quality;
-    parameters.capability_switches = options.capability_switches;
-    parameters.allow_fallback_diarization = options.allow_fallback_diarization;
-    parameters.force_single_speaker = options.force_single_speaker;
-    parameters.serial_pipeline = options.serial_pipeline;
-    parameters.distributed = options.distributed;
-    parameters.require_workers = options.require_workers;
-    parameters.run_report = !options.run_report_path.empty();
+    apply_build_parameters(options, parameters);
     // Another Mac gets only the resized copy, so it records the capture
     // metadata read here from the source as given, as a build here would.
     std::optional<svp::media::CaptureMetadata> capture;
@@ -251,30 +244,10 @@ int run_build_command(const BuildCliOptions& requested, CLI::App* build_subcomma
     return exit_code;
   }
 
-  svp::builder::BuildPipelineOptions pipeline_options;
-  pipeline_options.source_path = options.source_path;
-  pipeline_options.capture_source_path = requested.source_path;
-  pipeline_options.probe_json_path = options.probe_json_path;
-  pipeline_options.ffprobe_path = options.ffprobe_path;
-  pipeline_options.ffmpeg_path = options.ffmpeg_path;
-  pipeline_options.output_path = options.output_path;
-  pipeline_options.staging_dir = options.staging_dir;
-  pipeline_options.model_cache_dir = options.model_cache_dir;
-  pipeline_options.stop_after = *parsed_stage;
-  pipeline_options.performance = options.performance;
-  pipeline_options.visual_tracking_quality = options.visual_tracking_quality;
-  pipeline_options.capability_switches = options.capability_switches;
-  pipeline_options.sherpa_lib_path = options.sherpa_lib_path;
-  pipeline_options.allow_fallback_diarization = options.allow_fallback_diarization;
-  pipeline_options.force_single_speaker = options.force_single_speaker;
-  pipeline_options.serial_pipeline = options.serial_pipeline;
-  pipeline_options.journal_mode =
-      journal_mode_from_flags(options.resume, options.fresh);
+  svp::builder::BuildPipelineOptions pipeline_options =
+      build_pipeline_options(options, requested.source_path, *parsed_stage);
   pipeline_options.progress_sink = progress_sink;
   pipeline_options.participation = telemetry.participation();
-  pipeline_options.runtime_tools = options.runtime_tools;
-  pipeline_options.quiet = options.quiet;
-  pipeline_options.verbose = options.verbose;
   pipeline_options.distributed = distributed;
 
   const svp::builder::BuildPipelineResult result =

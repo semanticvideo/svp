@@ -1,6 +1,7 @@
 #include "build_selected_output.hpp"
 
 #include "cli_context.hpp"
+#include "cli_build_options.hpp"
 
 #include "svp/builder/embedded_svpi_transport.hpp"
 #include "svp/builder/interlace.hpp"
@@ -17,24 +18,8 @@ svp::builder::InterlaceCreateOptions make_create_options(
     const std::shared_ptr<svp::builder::BuildProgressSink>& progress_sink,
     const std::shared_ptr<svp::builder::BuildParticipation>& participation,
     const std::shared_ptr<svp::builder::DistributedExecution>& distributed) {
-  svp::builder::InterlaceCreateOptions create;
-  create.source_path = options.source_path;
-  create.capture_source_path = capture_source_path;
-  create.output_path = output_path.string();
-  create.staging_dir = options.staging_dir;
-  create.model_cache_dir = options.model_cache_dir;
-  create.ffprobe_path = options.ffprobe_path;
-  create.ffmpeg_path = options.ffmpeg_path;
-  create.probe_json_path = options.probe_json_path;
-  create.sherpa_lib_path = options.sherpa_lib_path;
-  create.performance = options.performance;
-  create.visual_tracking_quality = options.visual_tracking_quality;
-  create.capability_switches = options.capability_switches;
-  create.allow_fallback_diarization = options.allow_fallback_diarization;
-  create.force_single_speaker = options.force_single_speaker;
-  create.serial_pipeline = options.serial_pipeline;
-  create.journal_mode = journal_mode_from_flags(options.resume, options.fresh);
-  create.quiet = options.quiet;
+  svp::builder::InterlaceCreateOptions create =
+      build_interlace_options(options, capture_source_path, output_path);
   create.progress_sink = progress_sink;
   create.participation = participation;
   create.distributed = distributed;

@@ -82,6 +82,7 @@ add_library(svp-builder-lib
   src/source_fingerprint_progress.cpp
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
+  src/interlace/interlace_pipeline_options.cpp
   src/interlace/svpi_publication.cpp
   src/interlace/svpi_strict_outcome.cpp
   src/interlace/interlace_validate.cpp
@@ -103,11 +104,13 @@ add_library(svp-builder-lib
   src/batch/existing_output_check.cpp
   src/batch/video_build_parameters.cpp
   src/batch/video_build_run.cpp
+  src/batch/video_build_run_options.cpp
   src/batch/video_placement.cpp
   src/interlace/interlace_batch_discovery.cpp
   src/interlace/interlace_batch_sidecar.cpp
   src/interlace/interlace_batch_output.cpp
   src/interlace/interlace_batch_embedded.cpp
+  src/interlace/interlace_batch_item_options.cpp
   src/interlace/interlace_batch_create.cpp
   src/interlace/interlace_batch_scan.cpp
   src/interlace/interlace_batch_validate.cpp
@@ -159,6 +162,8 @@ add_dependencies(svp-builder-lib svp-runtime-resources)
 add_executable(svp-builder
   src/main.cpp
   src/cli/cli_register.cpp
+  src/cli/capability_switch_options.cpp
+  src/cli/cli_build_options.cpp
   src/cli/cli_elapsed.cpp
   src/cli/cli_progress.cpp
   src/cli/cli_run_telemetry.cpp
@@ -506,7 +511,31 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-capability-switches-tests
            COMMAND svp-builder-capability-switches-tests)
-  # Every capability switch on every build command, and only on or off.
+  # Every capability switch through every adapter that hands build settings on.
+  add_executable(svp-builder-capability-switch-routes-tests
+    tests/capability_switch_routes_tests.cpp
+    src/cli/capability_switch_options.cpp
+    src/cli/cli_build_options.cpp
+  )
+  target_include_directories(svp-builder-capability-switch-routes-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-capability-switch-routes-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-capability-switch-routes-tests
+    PRIVATE
+      svp::builder
+      svp::package
+      svp::validation
+      CLI11::CLI11
+  )
+  if(APPLE)
+    # cli_context.hpp declares the worker commands' options.
+    target_link_libraries(svp-builder-capability-switch-routes-tests PRIVATE svp::exec_worker)
+  endif()
+  add_test(NAME svp-builder-capability-switch-routes-tests
+           COMMAND svp-builder-capability-switch-routes-tests)
+  # Every capability switch on every build command, defaulting to on, and only
+  # on or off.
   foreach(svp_switch_command IN ITEMS "build" "build-batch" "interlace;create"
                                       "interlace;create-batch")
     string(REPLACE ";" "-" svp_switch_test_name "${svp_switch_command}")
@@ -515,7 +544,7 @@ if(BUILD_TESTING)
       add_test(NAME svp-builder-${svp_switch_test_name}-offers-${svp_switch}
                COMMAND svp-builder ${svp_switch_command} --help)
       set_tests_properties(svp-builder-${svp_switch_test_name}-offers-${svp_switch} PROPERTIES
-        PASS_REGULAR_EXPRESSION "--${svp_switch}"
+        PASS_REGULAR_EXPRESSION "--${svp_switch} BOOLEAN:{on,off} \\[on\\]"
         ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
     endforeach()
   endforeach()

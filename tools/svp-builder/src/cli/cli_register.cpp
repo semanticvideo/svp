@@ -1,4 +1,5 @@
 #include "cli_context.hpp"
+#include "capability_switch_options.hpp"
 #include "batch_coordinators_cli.hpp"
 #include "distributed_cli.hpp"
 #include "resize/resize_geometry.hpp"
@@ -56,18 +57,6 @@ void add_visual_tracking_quality_option(
       .add_option("--visual-tracking-quality", quality,
                   "Visual tracking quality: off, low, medium, or high")
       ->check(CLI::IsMember({"off", "low", "medium", "high"}));
-}
-
-void add_capability_switch_options(
-    CLI::App& command,
-    svp::builder::CapabilitySwitches& switches) {
-  for (const svp::builder::CapabilitySwitchField& field :
-       svp::builder::capability_switch_fields()) {
-    command
-        .add_option(std::string(field.flag), switches.*field.member, std::string(field.help))
-        ->check(CLI::IsMember({std::string(svp::builder::kCapabilitySwitchOn),
-                               std::string(svp::builder::kCapabilitySwitchOff)}));
-  }
 }
 
 }  // namespace
