@@ -2,20 +2,20 @@
   "schema": "svp.fixture.crop_pixel_equality/1",
   "fixture": "nonaligned_seek_long_gop",
   "media": "nonaligned_seek_long_gop.mp4",
-  "media_sha256": "53ac16102fc36e46d9833b6e7e78e7939b0f18f293cf2e2510b32c9727da39a3",
-  "media_bytes": 127800,
-  "risk": "nonaligned seek: constant 30000/1001 rate, requested times between frames, and a window seek far from any keyframe",
+  "media_sha256": "5f70a1983f4a133f4656d23e4d61e0afbc949918b180ed502d1df48dff1e11b4",
+  "media_bytes": 127648,
+  "risk": "nonaligned seek: constant 15000/1001 rate, requested times between frames, and frame 0 as the only keyframe, so the second window's seek and owned frames decode far past it",
   "generator": {
     "script": "scripts/generate-crop-pixel-equality-fixtures.py",
     "ffmpeg": {"origin": "svp_runtime_bundle", "version": "ffmpeg version 9.0.2"},
     "ffprobe": {"origin": "svp_runtime_bundle", "version": "ffprobe version 9.0.2"},
-    "encode_command": ["{ffmpeg}", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "128x72", "-framerate", "15000/1001", "-i", "pipe:0", "-fps_mode", "passthrough", "-c:v", "mpeg4", "-q:v", "12", "-bf", "0", "-threads", "1", "-pix_fmt", "yuv420p", "-video_track_timescale", "15000", "-g", "150", "-map_metadata", "-1", "-flags", "+bitexact", "-fflags", "+bitexact", "-y", "{source}"],
+    "encode_command": ["{ffmpeg}", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "128x72", "-framerate", "15000/1001", "-i", "pipe:0", "-fps_mode", "passthrough", "-c:v", "mpeg4", "-q:v", "12", "-bf", "0", "-threads", "1", "-pix_fmt", "yuv420p", "-video_track_timescale", "15000", "-g", "315", "-map_metadata", "-1", "-flags", "+bitexact", "-fflags", "+bitexact", "-y", "{source}"],
     "encode_filter_note": null,
     "post_encode": null
   },
   "rasters": {"source": [128, 72], "canonical": [640, 360], "canonical_scale_from_source": 5, "ocr": [128, 72], "ocr_note": "Source edges are at most kOcrMaxFrameDimension (1920), so OCR samples and OCR evidence crops use the stored source raster."},
   "timing": {"timebase": [1, 15000], "duration_ts": 315315, "duration_us": 21021000, "pts_us_rule": "pts * timebase * 1e6, exact rational, round half to even"},
-  "codec": {"codec_name": "mpeg4", "profile": "Simple Profile", "pix_fmt": "yuv420p", "b_frames": 0, "gop": "fixed 150-frame GOP", "keyframe_indices": [0, 150, 300]},
+  "codec": {"codec_name": "mpeg4", "profile": "Simple Profile", "pix_fmt": "yuv420p", "b_frames": 0, "gop": "315-frame GOP spanning the clip: frame 0 is the only keyframe", "keyframe_indices": [0]},
   "identity_encoding": {
     "source_raster": [128, 72],
     "identity_bits": 12,
@@ -46,18 +46,27 @@
     {
       "case": "spatial_crop_off_keyframe_window",
       "path": "tracker window replay",
-      "targets": {"window_index": 1, "start_us": 19000000, "ordinals": [4, 5]},
-      "expectation": "Window 1 seeks -ss 19.000000, which falls between frames and 8.99 s past the nearest keyframe. Replaying it from its start yields decoded_identity at each ordinal; the crop equals the evidence frame pixels."
+      "window_index": 1,
+      "seek": "19.000000",
+      "seek_between_frames": [284, 285],
+      "keyframe_indices": [0],
+      "seek_nearest_prior_keyframe": 0,
+      "seek_us_past_nearest_prior_keyframe": 19000000,
+      "owned_ordinals": [
+        {"ordinal": 4, "requested_us": 20333332, "decoded_identity": 307, "decoded_source_pts_us": 20487133, "nearest_prior_keyframe": 0, "us_past_nearest_prior_keyframe": 20487133, "panel_box_canonical": [40, 195, 280, 315]},
+        {"ordinal": 5, "requested_us": 20666665, "decoded_identity": 312, "decoded_source_pts_us": 20820800, "nearest_prior_keyframe": 0, "us_past_nearest_prior_keyframe": 20820800, "panel_box_canonical": [140, 100, 380, 220]}
+      ],
+      "expectation": "Window 1 seeks -ss 19.000000, between frames 284 and 285 and 19000000 us past keyframe 0, the nearest keyframe at or before it, so its decode runs from that keyframe through every frame up to its owned ordinals. Replaying it from its start yields decoded_identity at each owned ordinal; the crop equals the evidence frame pixels."
     },
     {"case": "tracker_vs_seek_between_frames", "path": "tracker window replay versus OCR sample seek", "expectation": "Requested times lie between frames, so the fps filter and an independent -ss seek can deliver different source frames for the same requested time. A spatial crop must never use the seek path.", "tracker_vs_ocr_identity_disagree": 63, "owned_ordinals": 63, "disagreeing_requested_us": [0, 333333, 666666, 999999, 1333332, 1666665, 1999998, 2333331, 2666664, 2999997, 3333330, 3666663, 3999996, 4333329, 4666662, 4999995, 5333328, 5666661, 5999994, 6333327, 6666660, 6999993, 7333326, 7666659, 7999992, 8333325, 8666658, 8999991, 9333324, 9666657, 9999990, 10333323, 10666656, 10999989, 11333322, 11666655, 11999988, 12333321, 12666654, 12999987, 13333320, 13666653, 13999986, 14333319, 14666652, 14999985, 15333318, 15666651, 15999984, 16333317, 16666650, 16999983, 17333316, 17666649, 17999982, 18333315, 18666648, 18999981, 19333314, 19666647, 19999980, 20333332, 20666665]}
   ],
   "ffprobe_evidence": {
     "ffprobe_commands": ["ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,pix_fmt,width,height,time_base,r_frame_rate,avg_frame_rate,start_pts,duration_ts,duration,nb_frames,has_b_frames:format=format_name,duration,size -of json {source}", "ffprobe -v error -select_streams v:0 -show_entries packet=pts,dts,duration,flags -of json {source}", "ffprobe -v error -select_streams v:0 -show_entries frame=pts,key_frame,pict_type -of json {source}"],
     "stream": {"codec_name": "mpeg4", "profile": "Simple Profile", "width": 128, "height": 72, "has_b_frames": 0, "pix_fmt": "yuv420p", "r_frame_rate": "15000/1001", "avg_frame_rate": "15000/1001", "time_base": "1/15000", "start_pts": 0, "duration_ts": 315315, "duration": "21.021000", "nb_frames": "315"},
-    "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "21.021000", "size": "127800"},
+    "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "21.021000", "size": "127648"},
     "packet_count": 315,
     "pts_equals_dts": true,
-    "keyframe_indices": [0, 150, 300],
+    "keyframe_indices": [0],
     "decodable_frames": 315,
     "identity_verified_frames": 315
   },
@@ -377,7 +386,7 @@
     {"index": 147, "pts": 147147, "pts_us": 9809800, "keyframe": false, "identity_verified": true},
     {"index": 148, "pts": 148148, "pts_us": 9876533, "keyframe": false, "identity_verified": true},
     {"index": 149, "pts": 149149, "pts_us": 9943267, "keyframe": false, "identity_verified": true},
-    {"index": 150, "pts": 150150, "pts_us": 10010000, "keyframe": true, "identity_verified": true},
+    {"index": 150, "pts": 150150, "pts_us": 10010000, "keyframe": false, "identity_verified": true},
     {"index": 151, "pts": 151151, "pts_us": 10076733, "keyframe": false, "identity_verified": true},
     {"index": 152, "pts": 152152, "pts_us": 10143467, "keyframe": false, "identity_verified": true},
     {"index": 153, "pts": 153153, "pts_us": 10210200, "keyframe": false, "identity_verified": true},
@@ -527,7 +536,7 @@
     {"index": 297, "pts": 297297, "pts_us": 19819800, "keyframe": false, "identity_verified": true},
     {"index": 298, "pts": 298298, "pts_us": 19886533, "keyframe": false, "identity_verified": true},
     {"index": 299, "pts": 299299, "pts_us": 19953267, "keyframe": false, "identity_verified": true},
-    {"index": 300, "pts": 300300, "pts_us": 20020000, "keyframe": true, "identity_verified": true},
+    {"index": 300, "pts": 300300, "pts_us": 20020000, "keyframe": false, "identity_verified": true},
     {"index": 301, "pts": 301301, "pts_us": 20086733, "keyframe": false, "identity_verified": true},
     {"index": 302, "pts": 302302, "pts_us": 20153467, "keyframe": false, "identity_verified": true},
     {"index": 303, "pts": 303303, "pts_us": 20220200, "keyframe": false, "identity_verified": true},

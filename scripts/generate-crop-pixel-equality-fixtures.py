@@ -17,8 +17,9 @@ Fixtures:
 
 - vfr_irregular_pts: irregular source PTS, so requested sample times and the
   PTS of the frame each transform delivers disagree.
-- nonaligned_seek_long_gop: constant 30000/1001 rate, requested times fall
-  between frames, and the second tracking window seeks off a keyframe.
+- nonaligned_seek_long_gop: constant NONALIGNED_RATE, requested times fall
+  between frames, and frame 0 is the only keyframe, so the second tracking
+  window's seek and its owned frames lie far past it.
 - failed_overlap_window: the first tracking window's decode fails, so the
   fold hands the overlap's frames to the second window.
 
@@ -122,13 +123,14 @@ VFR_TIMEBASE_DEN = 60000
 VFR_INTERVALS_TICKS = (1001, 4000, 2002, 7000, 1500, 3003, 5500)
 VFR_CYCLES = 15
 
-# nonaligned_seek_long_gop: half-NTSC rate, 150-frame (10.01 s) GOP. 315
-# frames (21.021 s) reach past the second tracking window's start (19 s),
-# which lands between frames 284 and 285 and 8.99 s after the keyframe at
-# frame 150.
+# nonaligned_seek_long_gop: half-NTSC rate. 315 frames (21.021 s) reach past
+# the second tracking window's start (19 s), which lands between frames. The
+# GOP spans the whole clip, so frame 0 is the only keyframe and every seek
+# and owned frame of the second window decodes from it; the manifest records
+# the computed distances.
 NONALIGNED_RATE = Fraction(15000, 1001)
 NONALIGNED_FRAMES = 315
-NONALIGNED_GOP = 150
+NONALIGNED_GOP = NONALIGNED_FRAMES
 
 # failed_overlap_window: 5 fps for 22 s gives two tracking windows. A
 # keyframe is forced at the second window's start and every packet before it
@@ -358,7 +360,7 @@ def replay_tracker(ffmpeg, source, windows, canonical, identity_pts_us):
         result = subprocess.run(command, capture_output=True)
         frames = split_frames(result.stdout, width, height)
         decoded = len(frames) == len(timestamps)
-        # visual_entity_window.cpp:236-247: a nonzero exit, any short read or
+        # visual_entity_window.cpp:249-259: a nonzero exit, any short read or
         # fewer than two frames fails the window before tracking.
         tracked = result.returncode == 0 and decoded and len(frames) >= 2
         ordinals = []
@@ -681,16 +683,48 @@ def nonaligned_cases(tracker, ocr, owners, frames):
     rows = disagreements(tracker)
     path_mismatch = [r for r in rows if r["tracker_identity"] != r["ocr_seek_identity"]]
     second = tracker[1]
+    start = second["start_us"]
+    keyframes = [f for f in frames if f["keyframe"]]
+
+    def keyframe_before(pts_us):
+        return max((f for f in keyframes if f["pts_us"] <= pts_us),
+                   key=lambda f: f["pts_us"])
+
+    before = max((f for f in frames if f["pts_us"] <= start), key=lambda f: f["pts_us"])
+    after = min((f for f in frames if f["pts_us"] > start), key=lambda f: f["pts_us"])
+    seek_key = keyframe_before(start)
+    owned = []
+    for row in second["ordinals"]:
+        if not row["owned"]:
+            continue
+        pts_us = row["decoded_source_pts_us"]
+        key = keyframe_before(pts_us)
+        owned.append({"ordinal": row["ordinal"], "requested_us": row["requested_us"],
+                      "decoded_identity": row["decoded_identity"],
+                      "decoded_source_pts_us": pts_us,
+                      "nearest_prior_keyframe": key["index"],
+                      "us_past_nearest_prior_keyframe": pts_us - key["pts_us"],
+                      "panel_box_canonical": panel_box(row["decoded_identity"],
+                                                       CANONICAL_SCALE)})
     return [
         {
             "case": "spatial_crop_off_keyframe_window",
             "path": "tracker window replay",
-            "targets": {"window_index": 1, "start_us": second["start_us"],
-                        "ordinals": [r["ordinal"] for r in second["ordinals"] if r["owned"]]},
-            "expectation": "Window 1 seeks -ss 19.000000, which falls between "
-                           "frames and 8.99 s past the nearest keyframe. Replaying "
-                           "it from its start yields decoded_identity at each "
-                           "ordinal; the crop equals the evidence frame pixels.",
+            "window_index": 1,
+            "seek": seconds(start),
+            "seek_between_frames": [before["index"], after["index"]],
+            "keyframe_indices": [f["index"] for f in keyframes],
+            "seek_nearest_prior_keyframe": seek_key["index"],
+            "seek_us_past_nearest_prior_keyframe": start - seek_key["pts_us"],
+            "owned_ordinals": owned,
+            "expectation": f"Window 1 seeks -ss {seconds(start)}, between frames "
+                           f"{before['index']} and {after['index']} and "
+                           f"{start - seek_key['pts_us']} us past keyframe "
+                           f"{seek_key['index']}, the nearest keyframe at or before "
+                           "it, so its decode runs from that keyframe through every "
+                           "frame up to its owned ordinals. Replaying it from its "
+                           "start yields decoded_identity at each owned ordinal; "
+                           "the crop equals the evidence frame pixels.",
         },
         {
             "case": "tracker_vs_seek_between_frames",
@@ -731,7 +765,7 @@ def failed_cases(tracker, ocr, owners, frames):
                        f"{first['observed']['exit_status']} because the decode "
                        "error rate exceeds its default maximum (stderr_tail). "
                        "Either the short read or the nonzero exit marks the "
-                       "window decode_failed (visual_entity_window.cpp:236-247), "
+                       "window decode_failed (visual_entity_window.cpp:249-259), "
                        "and the fold skips it without advancing the ownership "
                        "boundary (visual_entity_window_fold.cpp:156-162).",
             },
@@ -781,13 +815,16 @@ FIXTURES = [
     },
     {
         "name": "nonaligned_seek_long_gop",
-        "risk": "nonaligned seek: constant 30000/1001 rate, requested times "
-                "between frames, and a window seek far from any keyframe",
+        "risk": f"nonaligned seek: constant {NONALIGNED_RATE.numerator}/"
+                f"{NONALIGNED_RATE.denominator} rate, requested times between "
+                "frames, and frame 0 as the only keyframe, so the second "
+                "window's seek and owned frames decode far past it",
         "frame_count": NONALIGNED_FRAMES,
         "input_rate": f"{NONALIGNED_RATE.numerator}/{NONALIGNED_RATE.denominator}",
         "codec_args": ["-video_track_timescale", str(NONALIGNED_RATE.numerator),
                        "-g", str(NONALIGNED_GOP)],
-        "gop_note": f"fixed {NONALIGNED_GOP}-frame GOP",
+        "gop_note": f"{NONALIGNED_GOP}-frame GOP spanning the clip: frame 0 is "
+                    "the only keyframe",
         "cases": nonaligned_cases,
     },
     {
