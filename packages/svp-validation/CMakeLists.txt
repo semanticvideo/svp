@@ -13,6 +13,19 @@ add_library(svp-validation
   src/entity_record_validation.cpp
   src/embedded_svpi_transport_validator.cpp
   src/embedded_media_binding_validation.cpp
+  src/embedding_coverage_category.cpp
+  src/embedding_coverage_enumerators.cpp
+  src/embedding_coverage_record.cpp
+  src/embedding_coverage_validation.cpp
+  src/embedding_finding_aggregator.cpp
+  src/embedding_index_validation.cpp
+  src/embedding_kind_rules.cpp
+  src/embedding_record_validation.cpp
+  src/embedding_records.cpp
+  src/embedding_reference_validation.cpp
+  src/embedding_source_layers.cpp
+  src/embedding_validation.cpp
+  src/embedding_vector_reader.cpp
   src/equivalence/block_compare.cpp
   src/equivalence/block_payload_rules.cpp
   src/equivalence/build_metadata_registry.cpp
@@ -46,7 +59,9 @@ add_library(svp-validation
   src/sqlite_index_access.cpp
   src/text_record_validation.cpp
   src/validator.cpp
+  src/vec0_storage_tables.cpp
   src/svpi_validator.cpp
+  src/zip_entry_reader.cpp
 )
 
 add_library(svp::validation ALIAS svp-validation)
@@ -68,6 +83,7 @@ target_link_libraries(svp-validation
     libzip::zip
     SQLite::SQLite3
     ${BLAKE3_LIBRARY}
+    svp::audio_voice_selection
     svp::blocks
     svp::core
     svp::exec
@@ -131,6 +147,30 @@ if(BUILD_TESTING)
   add_test(NAME svp-package-equivalence-tests
            COMMAND svp-package-equivalence-tests
                    ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
+
+  foreach(embedding_test IN ITEMS record coverage index)
+    set(embedding_test_target svp-embedding-${embedding_test}-validation-tests)
+    add_executable(${embedding_test_target}
+      tests/embedding_${embedding_test}_validation_tests.cpp
+      tests/embedding_test_package.cpp
+    )
+    target_compile_features(${embedding_test_target} PRIVATE cxx_std_20)
+    target_include_directories(${embedding_test_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    )
+    target_compile_definitions(${embedding_test_target} PRIVATE
+      SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(${embedding_test_target} PRIVATE
+      svp::validation
+      svp::blocks
+      svp::exec
+      svp::package
+      SQLite::SQLite3
+    )
+    add_test(NAME ${embedding_test_target} COMMAND ${embedding_test_target})
+  endforeach()
 
   target_compile_features(svp-diarization-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-embedded-svpi-validation-tests PRIVATE cxx_std_20)

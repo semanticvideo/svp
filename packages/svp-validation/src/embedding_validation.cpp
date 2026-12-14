@@ -1,0 +1,48 @@
+#include "embedding_validation.hpp"
+
+#include "embedding_coverage_record.hpp"
+#include "embedding_coverage_validation.hpp"
+#include "embedding_record_validation.hpp"
+#include "embedding_reference_validation.hpp"
+#include "json_record_fields.hpp"
+
+#include <exception>
+#include <set>
+#include <string>
+
+namespace svp::validation {
+
+EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
+                                          const ValidationCodeRegistry& registry,
+                                          const std::filesystem::path& package_path,
+                                          const svp::package::PackageLayout& layout,
+                                          const EmbeddingBlockEvidence& blocks,
+                                          EmbeddingSourceLayers& layers,
+                                          const EmbeddingSchemas& schemas) {
+  EmbeddingRecordSet records;
+  // Package content never makes the package unreadable: a check that cannot
+  // finish is an embedding finding, and the rest of the validator still runs.
+  try {
+    records = read_embedding_records(report, registry, package_path, layout, schemas);
+    add_embedding_record_findings(report, registry, package_path, blocks, layers, records);
+
+    const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,
+                                                         schemas.embedding_coverage);
+    std::set<EmbeddingCoverageCategory> omitted;
+    for (const auto category : kEmbeddingCoverageCategories) {
+      if (coverage.state(category) == EmbeddingCategoryState::omitted_by_request) {
+        omitted.insert(category);
+      }
+    }
+    add_embedding_reference_findings(report, registry, records, layers, omitted);
+    add_embedding_coverage_findings(report, registry, records, layers, coverage, schemas);
+  } catch (const std::exception& error) {
+    add_finding(report, make_finding(registry, kCodeEmbeddingRecordInvalid,
+                                     entry_report_path(kEmbeddingIndexEntry),
+                                     std::string{"embedding checks could not finish: "} +
+                                         error.what()));
+  }
+  return records;
+}
+
+}  // namespace svp::validation

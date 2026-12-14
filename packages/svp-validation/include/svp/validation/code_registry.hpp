@@ -86,6 +86,16 @@ inline constexpr std::string_view kCodeMediaInvalidSpectrumSummary =
     "ERR_MEDIA_INVALID_SPECTRUM_SUMMARY";
 inline constexpr std::string_view kCodeProvenanceInvalidCapture =
     "ERR_PROVENANCE_INVALID_CAPTURE";
+inline constexpr std::string_view kCodeEmbeddingRequiredCoverageMissing =
+    "ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING";
+inline constexpr std::string_view kCodeEmbeddingUnresolvedReference =
+    "ERR_EMBEDDING_UNRESOLVED_REFERENCE";
+inline constexpr std::string_view kCodeEmbeddingRecordInvalid = "ERR_EMBEDDING_RECORD_INVALID";
+inline constexpr std::string_view kCodeEmbeddingIndexMismatch = "ERR_EMBEDDING_INDEX_MISMATCH";
+inline constexpr std::string_view kCodeEmbeddingOmittedByRequest =
+    "INFO_EMBEDDING_OMITTED_BY_REQUEST";
+inline constexpr std::string_view kCodeSpeakerVoiceEvidenceInvalid =
+    "ERR_SPEAKER_VOICE_EVIDENCE_INVALID";
 
 inline constexpr std::string_view kTempCodeInputMissing = "X_VALIDATOR_INPUT_MISSING";
 inline constexpr std::string_view kTempCodeInputNotRegularFile = "X_VALIDATOR_INPUT_NOT_REGULAR_FILE";

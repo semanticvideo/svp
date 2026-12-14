@@ -1,0 +1,130 @@
+// RC2 §17.2, §17.3, §17.5 step 4 and §23.6 rule 6: SQLite embedding rows
+// against the authoritative records, and vec0 storage-table exclusion.
+
+#include "embedding_test_package.hpp"
+
+#include "sqlite_index_access.hpp"
+#include "svp/package/vector_index_table.hpp"
+#include "svp/validation/code_registry.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include <memory>
+
+namespace {
+
+using namespace svp::validation;
+using namespace svp::validation::test;
+
+const std::string kSqlitePath = "/index/index.sqlite#";
+
+void execute(sqlite3& database, const std::string& sql) {
+  char* error = nullptr;
+  const int status = sqlite3_exec(&database, sql.c_str(), nullptr, nullptr, &error);
+  const std::string message = error == nullptr ? "" : error;
+  sqlite3_free(error);
+  require(status == SQLITE_OK, sql + ": " + message);
+}
+
+std::vector<ValidationFinding> findings_after(const std::string& name, const std::string& sql) {
+  return embedding_findings(build_and_validate(
+      name, {.rows = complete_rows(), .edit_index = [sql](sqlite3& database) {
+               execute(database, sql);
+             }}));
+}
+
+void test_written_index_matches_its_records() {
+  const auto report = build_and_validate("index-complete", {.rows = complete_rows()});
+  require(!has_code(embedding_findings(report), kCodeEmbeddingIndexMismatch),
+          "the written index matches its records");
+  require(std::none_of(report.errors.begin(), report.errors.end(),
+                       [](const ValidationFinding& finding) {
+                         return finding.code == kCodeIndexLogicalMismatch;
+                       }),
+          "vec0 storage tables do not disturb the logical row stream");
+}
+
+void test_index_rows_differing_from_records_mismatch() {
+  const auto text_id = text_observation_row().row.id;
+  const auto shot_id = shot_keyframe_row().row.id;
+
+  require(has_finding(findings_after("objects-time", "UPDATE objects SET end_us = end_us + 1 "
+                                                     "WHERE object_id = '" + text_id + "'"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "objects"),
+          "an objects row with another time mismatches");
+  require(has_finding(findings_after("spans-missing", "DELETE FROM temporal_spans "
+                                                      "WHERE object_id = '" + shot_id + "'"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "temporal_spans"),
+          "a missing temporal_spans row mismatches");
+  require(has_finding(findings_after("blocks-frame", "UPDATE binary_blocks SET start_frame = 0, "
+                                                     "frame_count = 1 WHERE block_type = "
+                                                     "'embedding'"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "binary_blocks"),
+          "frame columns on an embedding block row mismatch");
+  require(has_finding(findings_after("vector-missing", "DELETE FROM vector_index WHERE rowid = 2"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
+          "a missing vector row mismatches");
+  require(has_finding(findings_after("vector-ref", "UPDATE vector_index SET object_id = "
+                                                   "'shot_000009' WHERE rowid = 1"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
+          "a vector row naming another input mismatches");
+  require(has_finding(findings_after("vector-extra",
+                                     "INSERT INTO vector_index (rowid, embedding, object_id, "
+                                     "object_type, embedding_set_id, start_us, end_us) SELECT 3, "
+                                     "embedding, object_id, object_type, embedding_set_id, "
+                                     "start_us, end_us FROM vector_index WHERE rowid = 1"),
+                      kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
+          "a vector row past the records of the table's dimension mismatches");
+}
+
+void test_vector_differing_from_its_block_mismatches() {
+  const auto other = unit_vector(svp::package::kVectorIndexDimension, 99);
+  const auto findings = embedding_findings(build_and_validate(
+      "vector-bytes", {.rows = complete_rows(), .edit_index = [&](sqlite3& database) {
+                         sqlite3_stmt* raw = nullptr;
+                         require(sqlite3_prepare_v2(&database,
+                                                    "UPDATE vector_index SET embedding = ? "
+                                                    "WHERE rowid = 1",
+                                                    -1, &raw, nullptr) == SQLITE_OK,
+                                 "prepare vector update");
+                         sqlite3_bind_blob(raw, 1, other.data(),
+                                           static_cast<int>(other.size() * sizeof(float)),
+                                           SQLITE_TRANSIENT);
+                         const int status = sqlite3_step(raw);
+                         sqlite3_finalize(raw);
+                         require(status == SQLITE_DONE, "update vector");
+                       }}));
+  require(has_finding(findings, kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
+          "a vector differing from its decoded block mismatches");
+}
+
+void test_only_vec0_vector_storage_tables_are_excluded() {
+  sqlite3* raw = nullptr;
+  require(sqlite3_open(":memory:", &raw) == SQLITE_OK, "open database");
+  std::unique_ptr<sqlite3, SqliteDeleter> database{raw};
+  svp::package::register_vector_index_module(*database);
+  execute(*database, svp::package::vector_index_create_sql());
+  // A regular table that only looks like a storage table of a second vector
+  // column the declaration does not have.
+  execute(*database, "CREATE TABLE vector_index_vector_chunks01 (value INTEGER)");
+
+  const auto names = read_user_table_names(*database);
+  require(names.contains("vector_index"), "the vec0 table itself is listed");
+  require(!names.contains("vector_index_vector_chunks00"), "its vector storage table is not");
+  require(names.contains("vector_index_vector_chunks01"), "a planted look-alike table still is");
+}
+
+}  // namespace
+
+int main() {
+  try {
+    test_written_index_matches_its_records();
+    test_index_rows_differing_from_records_mismatch();
+    test_vector_differing_from_its_block_mismatches();
+    test_only_vec0_vector_storage_tables_are_excluded();
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+  return 0;
+}
