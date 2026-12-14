@@ -43,6 +43,8 @@ add_library(svp-package
   src/vision_tracking_stage.cpp
   src/vision_lane_stage_json.cpp
   src/timeline_writer.cpp
+  src/transcript_chunk_policy.cpp
+  src/transcript_chunk_records.cpp
   src/validation_report_storage.cpp
   src/visual_entity_artifact_writer.cpp
   src/media_binding.cpp
@@ -118,6 +120,13 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-embedding-block-writer-tests PRIVATE svp::package svp::blocks)
   add_test(NAME svp-embedding-block-writer-tests COMMAND svp-embedding-block-writer-tests)
+
+  add_executable(svp-transcript-chunk-policy-tests
+    tests/transcript_chunk_policy_tests.cpp
+  )
+  target_compile_features(svp-transcript-chunk-policy-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-transcript-chunk-policy-tests PRIVATE svp::package svp::media)
+  add_test(NAME svp-transcript-chunk-policy-tests COMMAND svp-transcript-chunk-policy-tests)
 
   add_executable(svp-embedded-svpi-tests
     tests/embedded_svpi_tests_main.cpp
