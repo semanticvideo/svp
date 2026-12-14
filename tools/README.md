@@ -517,8 +517,11 @@ records only failures a local build would. A build without `--distributed`
 runs tracking as one stage, exactly as before. Workers decode with the
 coordinator's ffmpeg build only (a different `ffmpeg -version` is refused).
 A worker that cannot be reached is reported and skipped. `--require-workers`
-checks for the requested number eligible for tasks before starting the graph
-and checks completed preparation before package writing. Batches from a
+checks for the requested number eligible for tasks before starting the graph.
+The package and SVPI write stages wait for worker preparation to finish and
+check that minimum again before writing. Candidate workers can be included
+in dispatch while preparation is ongoing. Their executors grant leases only
+for task types the worker is ready to run. Batches from a
 worker lost mid-build can run elsewhere. `--resume --distributed` continues
 from the journal. Output does not depend on which or how many Macs ran a build.
 Without `--distributed` nothing above is loaded and no socket is opened.
@@ -573,8 +576,8 @@ refuses the session) is replaced by the next pairing, until `n` are ready or
 none is left. A pairing never started gets no build session and no source
 copy; one that fails part way through its copy has cost that partial copy.
 Offline Macs are tried one after another within a slot, so several early in
-pairing order can each add a connect window before the build starts (without
-a cap they are all tried at once).
+pairing order can each delay the next candidate's preparation. Without a cap
+the coordinator tries them all at once.
 The workers used first share one copy of the source: a source relay passes it
 from worker to worker (see below), so this Mac's link carries it once. A
 worker that replaces one not ready is sent its own copy. The default, 0, uses
@@ -590,9 +593,8 @@ that Mac's workers, since the cap is not sent with the video.
 The source relay: once the workers started first have their runtime and
 models, those that lack the source and speak worker protocol 1.3 or later
 form a chain in pairing id order. This Mac sends the source to the first;
-each passes every chunk on to the next as it arrives, before storing its
-own copy, and every worker verifies each chunk and the whole source before
-using it. Each hop uses a one-time key this build makes and sends only over
+workers can forward one verified chunk while receiving the next. Every
+worker verifies each chunk and the whole source before using it. Each hop uses a one-time key this build makes and sends only over
 its own sessions to the two workers of that hop; the connection it opens can
 only pass that source, never start a session or run a task. Whatever the relay does not deliver (a worker that
 cannot reach the next, a link that breaks part way, an older worker) is

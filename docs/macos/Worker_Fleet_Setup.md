@@ -187,10 +187,11 @@ launchd starts it again.
 The coordinator runs its own tasks while workers prepare and receive the
 source. An uncapped fleet can run calibrated audio or text-embedding tasks
 using their own inputs while the video is still travelling. Video tasks and
-all tasks in a capped fleet wait for the worker's verified copy. With `--require-workers`, the
-coordinator first waits for the requested number of workers eligible for
-tasks, then requires that many workers to finish preparation before it
-publishes the package. Cancelling the build also closes active supply connections.
+all tasks in a capped fleet wait for verified video and completed
+preparation. With `--require-workers`, the coordinator first waits for the
+requested number of workers eligible for tasks. Before writing a package or
+SVPI it waits for supply to settle and checks the minimum again. Cancelling
+the build also closes active supply connections.
 
 Workers pass the source along a chain. Each can forward a chunk while
 receiving the next, so the coordinator normally sends one copy. Workers
