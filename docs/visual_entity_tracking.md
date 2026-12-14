@@ -22,12 +22,17 @@ as it has the verified video, models, and tracking capacity. These workers
 can run windows while the coordinator reads text. The coordinator keeps its
 own windows within its existing vision-stage order. Serial builds and
 journals with the earlier stage-ordered window graph retain that schedule.
-The coordinator folds window results in window order and assigns IDs there.
+The coordinator waits for the color stage's shot timeline and the window
+results, then folds the results in window order and assigns IDs there.
+Production `track.window` specs keep their original version and parameter
+shape. The synthetic capacity workload can request an outline with the
+optional `calibration_outlines` parameter.
 
 Outline refinement within a window uses a bounded queue of independent
 GrabCut jobs. It starts larger work earlier and shares the queue among lanes
-within the window's embedding-thread budget. Overlapping windows in a process
-reserve their lanes against the host's outline thread limit.
+within the window's embedding-thread budget. Each window rechecks its
+share immediately before dispatch and reserves lanes from the process-wide
+limit, bounded by the host's logical CPUs and OpenCV's thread count.
 Each job uses the same seed and falls back to the outline box if GrabCut
 fails. Masks return to their original region order before the fold.
 
