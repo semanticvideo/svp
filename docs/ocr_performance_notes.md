@@ -2,7 +2,31 @@
 
 This note records OCR performance experiments for the SVP builder. The goal is to make OCR meaningfully faster without changing OCR behavior, reducing quality, running ASR, or allowing memory use to drift outside a conservative runtime envelope.
 
-## Current Read
+## Evidence crop extraction
+
+When evidence crop limits allow independent work, the builder groups crops
+with the same source timestamp and shares one FFmpeg seek and decode. Each
+crop keeps its own filter chain and encoder. A group handles up to 16 outputs
+to bound FFmpeg filter and encoder fan-out. A failed shared invocation retries
+its crops individually. Batched extraction, its individual retries, and the
+ROI image decode use one thread per FFmpeg codec or filter pool.
+
+Local CPU runs can process several timestamp groups at once using the CPUs
+left after accounting for the OCR session's thread pools. The additional
+lanes check macOS memory pressure before each new group. The original lane
+continues draining the queue. Other providers and dispatched tasks use one
+group at a time per invocation. Local crops stay in private scratch outside
+staging until ordered publication. Dispatched tasks pack their encoded images
+into an ordered binary payload. Finite crop budgets keep ordered extraction
+because an earlier image can change the quality or availability of later
+crops. Progress counts crops.
+
+## Historical recognition experiments
+
+The following experiments describe the revisions and settings used at the
+time. The timings are historical OCR observations.
+
+### Dynamic recognition width
 
 The best proven CPU path is bounded recognition parallelism.
 
@@ -13,32 +37,31 @@ padding, reduced the measured CPU path from 42.37 seconds and 878 MB peak RSS
 to 27.32 seconds and 702 MB peak RSS, and improved obvious text reads in the
 measured sample.
 
-Both measurements used `/Users/domesposito/Projects/samples/test-30.mp4`, a
+Both measurements used `$SVP_SAMPLE_DIR/test-30.mp4`, a
 34-frame OCR sampling pass over 3840x2160 source media, on an Apple M4 Max with
 48 GB unified memory. The builder used the default `background` OCR profile:
 two recognition workers with the parallel threshold left at 16 boxes. The
 baseline was the parent implementation, which padded every recognition crop to
-48x3200; the comparison used this branch's aligned dynamic-width canvases. Each
+48x3200; the comparison used the revised aligned dynamic-width canvases. Each
 revision was measured with the same command, changing only the output and
 diagnostic paths between runs:
 
 ```sh
-SVP_BUILDER_DIAG_LOG=/tmp/svp-ocr-width.jsonl \
+mkdir -p build/diagnostics
+SVP_BUILDER_DIAG_LOG=build/diagnostics/svp-ocr-width.jsonl \
 SVP_BUILDER_MEMORY_LIMIT_MB=2048 \
 /usr/bin/time -l ./build/tools/svp-builder/svp-builder build \
-  /Users/domesposito/Projects/samples/test-30.mp4 \
-  --out /tmp/svp-ocr-width.svp \
-  --staging-dir /tmp/svp-ocr-width-stage \
-  --model-cache /Users/domesposito/Projects/svp-model-cache \
-  --ffmpeg /opt/homebrew/bin/ffmpeg \
-  --ffprobe /opt/homebrew/bin/ffprobe \
+  "$SVP_SAMPLE_DIR/test-30.mp4" \
+  --out build/diagnostics/svp-ocr-width.svp \
+  --staging-dir build/diagnostics/svp-ocr-width-stage \
+  --model-cache "$SVP_MODEL_CACHE" \
   --stop-after foundation-ocr \
   --progress none
 ```
 
 - Workers 6 is the conservative fast candidate:
   - About 35.5% faster than the default heavy-frame control.
-  - Peak RSS about 1.50 GB on the `ultimate-2.mp4` heavy-frame sweep.
+  - Peak RSS about 1.50 GB on the `recognition-sample.mp4` heavy-frame sweep.
   - Staged OCR outputs were byte-identical to the default control.
 - Workers 8 is the fastest tested candidate:
   - About 37.9% faster than the default heavy-frame control.
@@ -51,7 +74,7 @@ The open issue is CPU pressure. Workers 6 preserves the speedup and memory behav
 
 ## Machine Context
 
-The current test machine is an Apple M4 Max laptop with 48 GB unified memory.
+The early recognition experiments used an Apple M4 Max with 48 GB of unified memory.
 
 Apple publishes M4 Max MacBook Pro configurations with up to:
 
@@ -76,7 +99,7 @@ Sources:
   - No downscaling as a speed fix.
   - No semantic recognition changes.
   - No output-changing shortcuts. The one deliberate exception is per-box
-    recognition reuse (below), measured against compliance results before it
+    recognition reuse (below), measured against the downstream results before it
     was adopted. Readable-text fixes (below) change output on purpose: they
     correct decoding and grouping, not speed.
 - Keep runtime memory conservative:
@@ -86,7 +109,7 @@ Sources:
 
 ## Key Implementation Knobs
 
-The tested branch currently includes instrumentation and runtime knobs for OCR performance investigation:
+The early OCR experiments used the following instrumentation and runtime controls:
 
 - `SVP_OCR_RECOGNITION_PARALLEL_WORKERS`
 - `SVP_OCR_RECOGNITION_PARALLEL_MIN_BOXES`
@@ -115,7 +138,7 @@ CPU diagnostics were added to memory diagnostics so each diagnostics event can r
 
 Source:
 
-- `/Users/domesposito/Projects/samples/ultimate-2.mp4`
+- `$SVP_SAMPLE_DIR/recognition-sample.mp4`
 
 Diagnostic timestamps:
 
@@ -125,7 +148,7 @@ These timestamps target known OCR-heavy regions with many text boxes.
 
 Default complete control:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/ultimate-2-ocr-heavy-default-complete-20260703-113320`
+- Run root: `build/diagnostics/recognition-2-ocr-heavy-default-complete-20260703-113320`
 - Frame sum: 45,938.04 ms.
 - Recognition sum: 45,127.96 ms.
 - Peak RSS: 850,640,896 bytes.
@@ -137,13 +160,13 @@ All rows below used OCR-only builder runs, the same five heavy timestamps, `--st
 
 | Setting | Run root | Frame sum | Recognition sum | Peak RSS | Output identity |
 | --- | --- | ---: | ---: | ---: | --- |
-| Default | `ultimate-2-ocr-heavy-default-complete-20260703-113320` | 45,938.04 ms | 45,127.96 ms | 850,640,896 bytes | Control |
-| Workers 2 | `ultimate-2-ocr-heavy-parw2-20260703-113016` | 39,057.70 ms | 38,240.21 ms | 1,004,109,824 bytes | Byte-identical |
-| Workers 3 | `ultimate-2-ocr-heavy-parw3-20260703-113654` | 33,567.80 ms | 32,762.48 ms | 1,195,376,640 bytes | Byte-identical |
-| Workers 4 | `ultimate-2-ocr-heavy-parw4-20260703-113946` | 30,872.63 ms | 30,030.02 ms | 1,267,957,760 bytes | Byte-identical |
-| Workers 5 | `ultimate-2-ocr-heavy-parw5-20260703-114237` | 30,510.63 ms | 29,689.81 ms | 1,437,073,408 bytes | Byte-identical |
-| Workers 6 | `ultimate-2-ocr-heavy-parw6-20260703-114524` | 29,609.09 ms | 28,794.03 ms | 1,494,941,696 bytes | Byte-identical |
-| Workers 8 | `ultimate-2-ocr-heavy-parw8-20260703-114810` | 28,533.92 ms | 27,674.96 ms | 1,904,377,856 bytes | Byte-identical |
+| Default | `recognition-sample-ocr-heavy-default-complete-20260703-113320` | 45,938.04 ms | 45,127.96 ms | 850,640,896 bytes | Control |
+| Workers 2 | `recognition-sample-ocr-heavy-parw2-20260703-113016` | 39,057.70 ms | 38,240.21 ms | 1,004,109,824 bytes | Byte-identical |
+| Workers 3 | `recognition-sample-ocr-heavy-parw3-20260703-113654` | 33,567.80 ms | 32,762.48 ms | 1,195,376,640 bytes | Byte-identical |
+| Workers 4 | `recognition-sample-ocr-heavy-parw4-20260703-113946` | 30,872.63 ms | 30,030.02 ms | 1,267,957,760 bytes | Byte-identical |
+| Workers 5 | `recognition-sample-ocr-heavy-parw5-20260703-114237` | 30,510.63 ms | 29,689.81 ms | 1,437,073,408 bytes | Byte-identical |
+| Workers 6 | `recognition-sample-ocr-heavy-parw6-20260703-114524` | 29,609.09 ms | 28,794.03 ms | 1,494,941,696 bytes | Byte-identical |
+| Workers 8 | `recognition-sample-ocr-heavy-parw8-20260703-114810` | 28,533.92 ms | 27,674.96 ms | 1,904,377,856 bytes | Byte-identical |
 
 Output identity means these staged OCR outputs matched the default control byte-for-byte:
 
@@ -160,7 +183,7 @@ Output identity means these staged OCR outputs matched the default control byte-
 
 Source:
 
-- `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- `$SVP_SAMPLE_DIR/long-webinar.mp4`
 - 1920x1080.
 - 25 fps.
 - Duration: 9,521.002667 seconds, about 2:38:41.
@@ -168,7 +191,7 @@ Source:
 
 Partial full-video OCR run:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/gator-full-ocr-parw6-20260703-121549`
+- Run root: `build/diagnostics/webinar-full-ocr-parw6-20260703-121549`
 - `SVP_OCR_RECOGNITION_PARALLEL_WORKERS=6`
 - `SVP_OCR_RECOGNITION_PARALLEL_MIN_BOXES=16`
 - `SVP_BUILDER_MEMORY_LIMIT_MB=2048`
@@ -206,18 +229,18 @@ Interpretation:
 - The local 1,202% region is about 12 fully busy cores, which lines up with the top M4 Max performance-core count.
 - Workers 6 is a good foreground speed candidate, but it may be too aggressive as the default for future background operation.
 
-## Gator Targeted Window
+## Targeted Webinar Window
 
 Target:
 
-- Source: `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- Source: `$SVP_SAMPLE_DIR/long-webinar.mp4`
 - User timestamp: `01:54:53:20`.
 - At 25 fps, frame 20 is 0.8 seconds, so the target is 6,893.8 seconds.
 - Diagnostic window: 21 one-second samples from target minus 10 seconds through target plus 10 seconds.
 
 Run:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/gator-ocr-window-parw6-20260703-120447`
+- Run root: `build/diagnostics/webinar-ocr-window-parw6-20260703-120447`
 - Workers 6.
 - OCR-only, no ASR, `--stop-after foundation-ocr`.
 
@@ -257,7 +280,7 @@ Batching was rejected because it did not improve speed and increased memory.
 
 CoreML was tested through a temp ONNX Runtime build under:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/coreml-temp`
+- `build/diagnostics/coreml-temp`
 
 The temp build proved:
 
@@ -267,7 +290,7 @@ The temp build proved:
 
 OCR test:
 
-- Run root: `/Users/domesposito/Projects/svp/build/diagnostics/ultimate-2-ocr-heavy-coreml-20260703-112910`
+- Run root: `build/diagnostics/recognition-2-ocr-heavy-coreml-20260703-112910`
 - `SVP_OCR_EXECUTION_PROVIDER=coreml`
 - Same five heavy OCR timestamps.
 - 2 GB memory limit.
@@ -300,7 +323,7 @@ The next tests should preserve OCR output identity while reducing CPU pressure.
 
 Recommended order:
 
-1. Compare workers 4 and workers 6 on the same gator partial/full diagnostic shape with CPU diagnostics enabled.
+1. Compare workers 4 and workers 6 on the same webinar partial/full diagnostic shape with CPU diagnostics enabled.
 2. Split detector and recognizer ONNX thread settings so a recognizer-only thread cap can be tested without slowing detector inference.
 3. Test workers 6 with a recognizer-only thread cap.
 4. Decide whether the product should expose separate foreground and background profiles:
@@ -311,20 +334,20 @@ Recommended order:
 
 Purpose:
 
-- Re-test only the gator region that showed the highest CPU pressure in the partial full-video run.
+- Re-test only the webinar region that showed the highest CPU pressure in the partial full-video run.
 - Avoid waiting for broad OCR sampling to drift into the heavy region.
 - Preserve quality and behavior.
 - Keep the test bounded.
 
 Source:
 
-- `/Users/domesposito/Desktop/gator/new-gator.mp4`
+- `$SVP_SAMPLE_DIR/long-webinar.mp4`
 
 Derivation:
 
 - The previous partial full-video run showed the worst local CPU pressure around `frame_000157` through `frame_000161`.
 - That local region averaged about 1,202% process CPU.
-- The gator file duration is 9,521,002,667 us.
+- The webinar file duration is 9,521,002,667 us.
 - The OCR sampler safe end is 9,520,902,667 us.
 - With `target_max_samples=600`, the effective gap is 15,868,171 us.
 - The targeted diagnostic window used sample indices 146 through 161:
@@ -343,11 +366,11 @@ Results:
 
 | Setting | Run root | Wall to last OCR frame | Avg CPU | Peak RSS | Frame sum | Recognition sum | Output identity |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Workers 6 | `gator-heavycpu-parw6-default-20260703-124855` | 35,096 ms | 1,082.91% | 1,364,525,056 bytes | 33,086.10 ms | 30,477.71 ms | Control |
-| Workers 6, recognizer intra-op 1 | `gator-heavycpu-parw6-recintra1-20260703-125008` | 78,710 ms | 389.81% | 1,534,214,144 bytes | 76,708.87 ms | 74,129.90 ms | Incomplete output run; rejected on speed |
-| Workers 6, recognizer intra-op 2 | `gator-heavycpu-parw6-recintra2-20260703-125304` | 63,754 ms | 543.00% | 1,393,131,520 bytes | 61,739.25 ms | 59,160.38 ms | Differs |
-| Workers 4 | `gator-heavycpu-parw4-default-20260703-125522` | 38,128 ms | 963.17% | 1,178,845,184 bytes | 36,102.22 ms | 33,510.38 ms | Byte-identical |
-| Workers 3 | `gator-heavycpu-parw3-default-20260703-125729` | 39,278 ms | 895.11% | 1,151,025,152 bytes | 37,290.19 ms | 34,713.16 ms | Byte-identical |
+| Workers 6 | `webinar-heavycpu-parw6-default-20260703-124855` | 35,096 ms | 1,082.91% | 1,364,525,056 bytes | 33,086.10 ms | 30,477.71 ms | Control |
+| Workers 6, recognizer intra-op 1 | `webinar-heavycpu-parw6-recintra1-20260703-125008` | 78,710 ms | 389.81% | 1,534,214,144 bytes | 76,708.87 ms | 74,129.90 ms | Incomplete output run; rejected on speed |
+| Workers 6, recognizer intra-op 2 | `webinar-heavycpu-parw6-recintra2-20260703-125304` | 63,754 ms | 543.00% | 1,393,131,520 bytes | 61,739.25 ms | 59,160.38 ms | Differs |
+| Workers 4 | `webinar-heavycpu-parw4-default-20260703-125522` | 38,128 ms | 963.17% | 1,178,845,184 bytes | 36,102.22 ms | 33,510.38 ms | Byte-identical |
+| Workers 3 | `webinar-heavycpu-parw3-default-20260703-125729` | 39,278 ms | 895.11% | 1,151,025,152 bytes | 37,290.19 ms | 34,713.16 ms | Byte-identical |
 
 Output identity comparison:
 
@@ -371,7 +394,7 @@ Interpretation:
   - Workers 3 keeps output identity, reduces peak RSS by about 214 MB versus workers 6, and cuts average CPU by about 188 percentage points on the spike window.
   - Workers 3 is only about 3.0% slower than workers 4 on this window while using less CPU and memory.
 
-Current recommendation:
+Recommendation from the targeted sweep:
 
 - Keep workers 6 as the foreground fast candidate.
 - Treat workers 2 as the default background-safe candidate.
@@ -404,17 +427,17 @@ Results:
 
 | File | Profile | Workers | Wall to last OCR frame | Avg CPU | Peak RSS | Output identity |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `ultimate-2.mp4` | conservative | 3 | 37,374 ms | 930.06% | 1,195,687,936 bytes | Control |
-| `ultimate-2.mp4` | fast | 6 | 33,022 ms | 1,174.23% | 1,464,188,928 bytes | Byte-identical |
-| `new-gator.mp4` | conservative | 3 | 39,325 ms | 895.68% | 1,152,909,312 bytes | Control |
-| `new-gator.mp4` | fast | 6 | 35,574 ms | 1,087.11% | 1,362,001,920 bytes | Byte-identical |
+| `recognition-sample.mp4` | conservative | 3 | 37,374 ms | 930.06% | 1,195,687,936 bytes | Control |
+| `recognition-sample.mp4` | fast | 6 | 33,022 ms | 1,174.23% | 1,464,188,928 bytes | Byte-identical |
+| `long-webinar.mp4` | conservative | 3 | 39,325 ms | 895.68% | 1,152,909,312 bytes | Control |
+| `long-webinar.mp4` | fast | 6 | 35,574 ms | 1,087.11% | 1,362,001,920 bytes | Byte-identical |
 
 Run roots:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-conservative-20260703-130654`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-fast-20260703-130929`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-conservative-20260703-131157`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-fast-20260703-131313`
+- `build/diagnostics/profile-recognition-conservative-20260703-130654`
+- `build/diagnostics/profile-recognition-fast-20260703-130929`
+- `build/diagnostics/profile-webinar-conservative-20260703-131157`
+- `build/diagnostics/profile-webinar-fast-20260703-131313`
 
 Initial conclusion:
 
@@ -438,8 +461,8 @@ Profiles:
 Validation plan:
 
 - Validate `serial` and `background` on the known heavy windows for:
-  - `/Users/domesposito/Projects/samples/ultimate-2.mp4`
-  - `/Users/domesposito/Desktop/gator/new-gator.mp4`
+  - `$SVP_SAMPLE_DIR/recognition-sample.mp4`
+  - `$SVP_SAMPLE_DIR/long-webinar.mp4`
 - OCR-only.
 - `--stop-after foundation-ocr`.
 - No ASR and no full build.
@@ -450,17 +473,17 @@ Validation results:
 
 | File | Profile | Workers | OCR stage wall | Frame sum | Recognition sum | Avg OCR CPU | Peak RSS | Peak footprint | Output identity |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `ultimate-2.mp4` | serial | 1 | 161,936 ms | 46,712.11 ms | 45,894.82 ms | 352.85% | 815.83 MB | 799.95 MB | Byte-identical |
-| `ultimate-2.mp4` | background | 2 | 153,410 ms | 38,348.24 ms | 37,538.48 ms | 367.06% | 949.80 MB | 934.02 MB | Byte-identical |
-| `new-gator.mp4` | serial | 1 | 83,824 ms | 46,404.40 ms | 43,853.72 ms | 555.92% | 810.78 MB | 794.92 MB | Byte-identical |
-| `new-gator.mp4` | background | 2 | 77,289 ms | 39,877.84 ms | 37,297.11 ms | 601.58% | 931.03 MB | 915.27 MB | Byte-identical |
+| `recognition-sample.mp4` | serial | 1 | 161,936 ms | 46,712.11 ms | 45,894.82 ms | 352.85% | 815.83 MB | 799.95 MB | Byte-identical |
+| `recognition-sample.mp4` | background | 2 | 153,410 ms | 38,348.24 ms | 37,538.48 ms | 367.06% | 949.80 MB | 934.02 MB | Byte-identical |
+| `long-webinar.mp4` | serial | 1 | 83,824 ms | 46,404.40 ms | 43,853.72 ms | 555.92% | 810.78 MB | 794.92 MB | Byte-identical |
+| `long-webinar.mp4` | background | 2 | 77,289 ms | 39,877.84 ms | 37,297.11 ms | 601.58% | 931.03 MB | 915.27 MB | Byte-identical |
 
 Run roots:
 
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-serial-20260703-145351`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-ultimate-background-20260703-145634`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-serial-20260703-145908`
-- `/Users/domesposito/Projects/svp/build/diagnostics/profile-gator-background-20260703-150032`
+- `build/diagnostics/profile-recognition-serial-20260703-145351`
+- `build/diagnostics/profile-recognition-background-20260703-145634`
+- `build/diagnostics/profile-webinar-serial-20260703-145908`
+- `build/diagnostics/profile-webinar-background-20260703-150032`
 
 Validation comparison:
 
@@ -489,8 +512,8 @@ and passed to each consumer: ONNX Runtime intra/inter-op per model role, PP-OCR
 recognition workers, whisper.cpp decode and VAD threads, and sherpa-onnx
 threads. OpenCV is recorded as `auto` because SVP never calls
 `cv::setNumThreads`. A local build resolves the plan from the host so its values
-equal what each runtime chose before; a supplied plan (a future distributed
-coordinator's) is used as given, so output does not depend on a worker's cores.
+equal what each runtime chose before. Distributed workers use the
+coordinator's plan, so output does not depend on a worker's cores.
 
 ONNX Runtime default thread count, measured on an Apple M4 (10 logical CPUs,
 4 performance + 6 efficiency cores), ONNX Runtime 1.23.2 from vcpkg:
@@ -500,7 +523,7 @@ ONNX Runtime default thread count, measured on an Apple M4 (10 logical CPUs,
   `__APPLE__` (`onnxruntime/core/platform/posix/env.cc`), so the value is
   `max(1, hardware_concurrency() / 2)`: 5 here. It is not the physical,
   performance, or total core count.
-- Evidence: OCR-only builds on the 8 heaviest Gator frames (timestamps
+- Evidence: OCR-only builds on the 8 heaviest webinar frames (timestamps
   235, 255, 265, 355, 515, 525, 565, 575 s; 494 observations):
 
 | `SVP_OCR_ONNX_INTRA_OP_THREADS` | Peak process threads | User CPU | OCR outputs vs unset |
@@ -543,24 +566,23 @@ time span, box): the box was detected on that frame. Confidence, the
 single-sighting filter, and the +0.1 repeated-reading bonus count only
 recognized readings, so a copied reading never corroborates itself.
 
-Validation builds (local, non-distributed, compliance flags, Apple M4 with
+Validation builds (local, non-distributed, fixed downstream settings, Apple M4 with
 16 GB, run one at a time; the baseline is the parent commit):
 
 | Video | OCR stage (s) | Whole build (s) | Boxes reused | Text observations |
 | --- | ---: | ---: | ---: | ---: |
-| Gator 9-25 (1080p, 620 s) | 2075 → 1136 (-45%) | 2597 → 1636 (-37%) | 57% of 28,899 | 1,912 → 1,852 |
-| Gator 8-21 (1080p, 778 s) | 1291 → 860 (-33%) | 1825 → 1369 (-25%) | 50% of 15,478 | 2,108 → 1,997 |
-| RV Park (4K whiteboard, 1031 s) | 1349 → 1119 (-17%) | 2534 → 2220 (-12%) | 36% of 8,685 | 1,413 → 1,317 |
-| Gator 9-1-26 (1080p, 1180 s) | 557 → 495 (-11%) | 725 → 653 (-10%) | 37% of 2,367 | 435 → 396 |
-| Gator Arbor St WIDE (1080p, 53 s) | 43 → 43 | 64 → 64 | 3% of 105 | 52 → 52 |
+| Long webinar A (1080p, 620 s) | 2075 → 1136 (-45%) | 2597 → 1636 (-37%) | 57% of 28,899 | 1,912 → 1,852 |
+| Long webinar B (1080p, 778 s) | 1291 → 860 (-33%) | 1825 → 1369 (-25%) | 50% of 15,478 | 2,108 → 1,997 |
+| Whiteboard presentation (4K whiteboard, 1031 s) | 1349 → 1119 (-17%) | 2534 → 2220 (-12%) | 36% of 8,685 | 1,413 → 1,317 |
+| Long webinar C (1080p, 1180 s) | 557 → 495 (-11%) | 725 → 653 (-10%) | 37% of 2,367 | 435 → 396 |
+| Short webinar excerpt (1080p, 53 s) | 43 → 43 | 64 → 64 | 3% of 105 | 52 → 52 |
 | All five | 5315 → 3653 (-31%) | 7745 → 5942 (-23%) | 51% | |
 
 Time saved follows recognition's share of OCR time, which is high only on
 text-heavy video: where there is little text, per-sample decoding and
 detection dominate and reuse saves little. The readings only the baseline had
 were OCR variants of text the branch still read (for example `su8to` for
-`subto`, `elips:544` for `flips:544`) or junk. Compliance (Jev only, OSS
-escalation off) kept every on-screen comment it made on the baseline packages
+`subto`, `elips:544` for `flips:544`) or junk. The downstream comparison with fixed settings kept every on-screen comment it made on the baseline packages
 (17 over the five videos) and every flagged on-screen line was still in the
 branch packages; it also made a few comments on the branch packages that it
 did not make on the baseline.
@@ -590,14 +612,14 @@ Three fixes so a reading holds what the screen says, once:
   and its span, frames and box cover every reading.
 
 None of them adds work. Measured on short slices (local builds, one at a time;
-before is this branch with reuse only, except the comments-screenshot slice,
+before is the prior revision with reuse only, except the comments-screenshot slice,
 whose before already decoded spaces, which changes neither time nor counts):
 
 | Slice | Whole build (s) | OCR (s) | Evidence crops (s) | Text observations |
 | --- | ---: | ---: | ---: | ---: |
-| RV Park 5:25-6:25 (whiteboard) | 322 → 244 | 143 → 138 | 142 → 74 | 239 → 130 |
-| RV Park 0:00-0:40 (comments screenshot) | 138 → 115 | 54 → 52 | 55 → 35 | 95 → 64 |
-| Gator 9-25 9:00-10:00 (app screens) | 387 → 365 | 227 → 218 | 131 → 119 | 565 → 530 |
+| Whiteboard presentation 5:25-6:25 (whiteboard) | 322 → 244 | 143 → 138 | 142 → 74 | 239 → 130 |
+| Whiteboard presentation 0:00-0:40 (comments screenshot) | 138 → 115 | 54 → 52 | 55 → 35 | 95 → 64 |
+| Long webinar A 9:00-10:00 (app screens) | 387 → 365 | 227 → 218 | 131 → 119 | 565 → 530 |
 
 On the app-screen slice, 172 of 173 distinct numbers read before are still
 read (the one gone is a map-pin label string).
@@ -617,13 +639,13 @@ a 5. Everything else is unchanged: a merge still needs the same place, 5 s and
 near-identical text, the digits must still match, and the most-read text names
 the line (`read_digit_lookalikes` in `ocr_generation/reconciliation.cpp`).
 
-Measured once each on the Gator 9-25 9:00-10:00 app-screen slice (re-encoded,
+Measured once each on the Long webinar A 9:00-10:00 app-screen slice (re-encoded,
 59.9 s; local builds, one at a time, `--visual-tracking-quality off`; before is
 main):
 
 | Slice | Text observations | Named with a look-alike in a number | Numbers lost |
 | --- | ---: | ---: | ---: |
-| Gator 9-25 9:00-10:00 (app screens) | 503 → 498 | 20 → 15 | 0 |
+| Long webinar A 9:00-10:00 (app screens) | 503 → 498 | 20 → 15 | 0 |
 
 Every other observation is identical (text and frames). Five lines joined
 (for example `Avg. Gross Profit: $48.O45` with `$48.045`), and every number

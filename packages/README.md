@@ -35,6 +35,9 @@ before tracking. See [Visual Entity Tracking](../docs/visual_entity_tracking.md)
 `visual_entity_grabcut.cpp` runs independent outlines from a bounded queue
 and returns masks in region order. The builder's `tracking_window_plan.cpp`
 creates the distributed window graph and preserves older schedules on resume.
+`evidence_crop_batch.cpp` shares decoding across same-timestamp crops and
+keeps results in input order. `ocr_generation/crop_hardening.cpp` selects
+local parallelism or the ordered path required by a finite crop budget.
 
 ## svp-models
 

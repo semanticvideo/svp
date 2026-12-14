@@ -1,17 +1,22 @@
 #include "ocr_generation_internal.hpp"
 
 #include "svp/media/media_ingest_plan.hpp"
+#include "svp/models/thread_plan.hpp"
 #include "svp/vision/dispatched_work.hpp"
 #include "svp/vision/evidence_crop.hpp"
 #include "svp/vision/evidence_crop_work.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
-#include <sys/wait.h>
+
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#include <sys/sysctl.h>
+#endif
 
 namespace svp::vision::ocr_generation_internal {
 namespace {
@@ -113,14 +118,49 @@ struct DispatchedCrops {
   std::vector<std::optional<EvidenceCropJobOutcome>> outcomes;
   // Set by the image writer: input i's crop file holds the dispatched bytes.
   std::vector<bool> written;
+  std::unique_ptr<EvidenceCropScratch> local_images;
 };
+
+bool can_start_parallel_crop_group() {
+#ifdef __APPLE__
+  // Stop starting extra groups if the kernel begins reclaiming memory.
+  int pressure = 0;
+  std::size_t pressure_size = sizeof(pressure);
+  return ::sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &pressure_size,
+                         nullptr, 0) != 0 || pressure <= DISPATCH_MEMORYPRESSURE_NORMAL;
+#else
+  return true;
+#endif
+}
+
+std::size_t local_crop_lanes(const PpOcrOptions& options) {
+  // CPU recognition runs can share the session's already configured pools.
+  // Reserve their helper threads and let each remaining CPU host a group
+  // caller. Keep other execution providers on a single caller.
+  if (options.execution_provider != "cpu" || !can_start_parallel_crop_group()) return 1;
+  const auto host = svp::models::detect_host_cpu_topology();
+  const auto helpers = [&host](int threads) {
+    if (threads == svp::models::kRuntimeChoosesThreadCount) {
+      threads = svp::models::onnx_runtime_default_pool_threads(host);
+    }
+    return std::max(0, threads - 1);
+  };
+  const auto intra_op = helpers(options.rec_threads.intra_op);
+  const auto inter_op = options.rec_execution_mode == "parallel"
+      ? helpers(options.rec_threads.inter_op) : 0;
+  return static_cast<std::size_t>(
+      std::max<std::int64_t>(1, static_cast<std::int64_t>(host.logical_cpus) - intra_op - inter_op));
+}
 
 std::optional<DispatchedCrops> dispatch_evidence_crops(
     const OcrGenerationOptions& options,
     const EvidenceCropOptions& crop_options,
     const std::vector<CropGenerationInput>& crop_inputs,
+    const PpOcrSession& roi_session,
     const PpOcrOptions& roi_options) {
-  if (!options.evidence_crop_dispatcher || !evidence_crop_caps_never_bind(crop_options)) {
+  // A finite budget can change the quality for any subsequent crop. Keep
+  // that entire extraction and retry path in the existing ordered reducer.
+  if (!evidence_crop_caps_never_bind(crop_options)) {
     return std::nullopt;
   }
   const std::vector<EvidenceCropJob> jobs = plan_evidence_crop_jobs(crop_options, crop_inputs);
@@ -131,16 +171,33 @@ std::optional<DispatchedCrops> dispatch_evidence_crops(
       options.on_evidence_crop_progress(done * input_count / total, input_count);
     }
   };
-  std::optional<std::vector<EvidenceCropJobOutcome>> outcomes =
-      options.evidence_crop_dispatcher(jobs, roi_options, report);
+  std::optional<std::vector<EvidenceCropJobOutcome>> outcomes;
+  DispatchedCrops dispatched;
+  if (options.evidence_crop_dispatcher) {
+    outcomes = options.evidence_crop_dispatcher(jobs, roi_options, report);
+  }
   if (!outcomes) {
-    return std::nullopt;
+    try {
+      // Scratch stays outside the package staging tree: other stage tasks
+      // walk that whole tree when they capture their results.
+      const auto scratch_parent = std::filesystem::temp_directory_path();
+      dispatched.local_images = std::make_unique<EvidenceCropScratch>(scratch_parent);
+      outcomes = run_evidence_crop_batch(
+          crop_options.ffmpeg_path, crop_options.source_media_path, roi_session, roi_options,
+          jobs, scratch_parent, {.parallel_groups = local_crop_lanes(roi_options),
+                                 .on_progress = report,
+                                 .can_start_parallel_group = can_start_parallel_crop_group,
+                                 .retained_images = dispatched.local_images.get()});
+    } catch (const std::exception&) {
+      // Scratch or local pool setup failed. Preserve the ordered in-place
+      // crop generation path, which can still complete without either.
+      return std::nullopt;
+    }
   }
   if (outcomes->size() != jobs.size()) {
     throw DispatchedWorkError("evidence crops: " + std::to_string(outcomes->size()) +
                               " outcomes for " + std::to_string(jobs.size()) + " crops");
   }
-  DispatchedCrops dispatched;
   dispatched.jobs.resize(input_count);
   dispatched.outcomes.resize(input_count);
   dispatched.written.assign(input_count, false);
@@ -171,6 +228,17 @@ bool write_image_bytes(const std::vector<std::byte>& bytes, const std::filesyste
   return static_cast<bool>(out);
 }
 
+bool write_batch_image(const DispatchedCrops& dispatched, const EvidenceCropJobOutcome& outcome,
+                       const std::filesystem::path& path) {
+  if (!dispatched.local_images) return write_image_bytes(outcome.image, path);
+  const auto source = dispatched.local_images->image_path(outcome.ordinal);
+  std::error_code error;
+  if (!std::filesystem::copy_file(source, path, std::filesystem::copy_options::overwrite_existing,
+                                  error)) return false;
+  std::filesystem::remove(source, error);
+  return true;
+}
+
 EvidenceCropImageWriter dispatched_image_writer(const EvidenceCropOptions& crop_options,
                                                 DispatchedCrops& dispatched) {
   return [&crop_options, &dispatched](const EvidenceCropJob& job,
@@ -179,7 +247,7 @@ EvidenceCropImageWriter dispatched_image_writer(const EvidenceCropOptions& crop_
     if (index < dispatched.outcomes.size()) {
       dispatched.written[index] = false;
       if (dispatched.outcomes[index] && dispatched.jobs[index] == job &&
-          write_image_bytes(dispatched.outcomes[index]->image, path)) {
+          write_batch_image(dispatched, *dispatched.outcomes[index], path)) {
         dispatched.written[index] = true;
         return true;
       }
@@ -243,7 +311,8 @@ RoiHardeningSummary generate_and_harden_evidence_crops(
   if (prepared) {
     // Outside the try: a dispatcher that fails ends the build
     // (DispatchedWorkError), never as a crop blocker.
-    dispatched = dispatch_evidence_crops(options, *crop_options, crop_inputs, pp_ocr_opts);
+    dispatched = dispatch_evidence_crops(options, *crop_options, crop_inputs, pp_ocr_session,
+                                         pp_ocr_opts);
     EvidenceCropOptions writing_options = *crop_options;
     if (dispatched) {
       // Extraction progress was reported as the dispatched work arrived.

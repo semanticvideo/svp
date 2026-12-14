@@ -199,7 +199,7 @@ per task type measured), and not every build emits every stage.
 | `vision_plan` | Planning the vision stages' work |
 | `color` | Color observations |
 | `ocr` | Text recognition on frames |
-| `ocr_evidence_crops` | Writing the image crops OCR evidence points to |
+| `ocr_evidence_crops` | Writing the image crops OCR evidence points to. Independent crops at the same timestamp share a decode, and progress counts crops |
 | `depth` | Depth observations |
 | `text_embeddings` | Preparing the embedding model and embedding recognized text and keyframes |
 | `visual_tracking` | Tracking objects across frames |
