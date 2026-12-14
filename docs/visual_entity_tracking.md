@@ -12,9 +12,10 @@ least half a cadence interval of video remaining, including samples in an
 interior window near the source end. Sample gaps within a window are bounded
 by the selected cadence. A clip shorter than half an interval has no planned
 samples, and a window needs at least two decoded frames to run tracking.
-A missing planned frame fails the window in both execution roles. A worker
-can retry elsewhere, and the coordinator can record the failure. Tracking
-processor provenance records the cadence, window bounds policy, and EOF rule.
+A decoder error or any missed planned frame fails the window even if some
+frames decoded. For a dispatched window, a worker reports a retryable failure
+and the coordinator can commit the failed-window outcome. Tracking processor
+provenance records the cadence, window bounds policy, and EOF rule.
 
 Production package builds stream finalized regions and masks to staging as each
 window closes. Only the next-window overlap, sixteen compact identity-evidence
