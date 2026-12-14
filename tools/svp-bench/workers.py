@@ -38,8 +38,12 @@ base=${1:-${TMPDIR:-/tmp}}
 scratch=$(mktemp -d "$base/svp-bench.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 child=
+launching=
 interrupt() {
+    trap '' HUP INT TERM
+    [ -z "$launching" ] || child=${!:-}
     if [ -n "$child" ]; then
+        # The native supervisor keeps the timing lock until its group is gone.
         kill "$child" 2>/dev/null || :
         wait "$child" 2>/dev/null || :
     fi
@@ -50,8 +54,10 @@ cd "$scratch"
 tar -xf -
 mkdir session output
 export DYLD_LIBRARY_PATH="$PWD/lib"
+launching=yes
 ./svp-bench-tasks --reserve-worker < request.json > output/response.json &
 child=$!
+launching=
 wait "$child"
 child=
 tar -cf - -C output .
@@ -142,7 +148,7 @@ def assign(jobs, machines):
         spec = job["spec"]
         resources = spec["resources"]
         eligible = [i for i, mac in enumerate(machines) if mac.supports(spec) and
-                    (not mac.target or job["portable"] and mac.target in job["matching_decoders"])]
+                    (not mac.target or mac.target in job["worker_tools"])]
         if job.get("expected") is not None:
             # The recorded compute time is in units of the Mac that ran it.
             # Match that pairing for timing; use a holdout to price work anew.
@@ -158,15 +164,17 @@ def assign(jobs, machines):
     return assignments
 
 
-def matching_decoders(mac, tools):
-    # A paired runtime can use its bundled tools or the Mac's ordinary tool
-    # install. Match bytes before including this Mac in a decoder task lane.
+def matching_tools(mac, tools, *, need_sherpa):
+    # Reuse the pairing's bundled tools or a matching installation on the Mac.
     script = r"""
 set -eu
-expected=$1
-shift
+name=$1
+expected=$2
+shift 2
+[ "$name" != sherpa ] || set -- "$@" "${SHERPA_ONNX_LIB_PATH:-}"
 for file do
-    [ -x "$file" ] || continue
+    [ -f "$file" ] && [ -r "$file" ] || continue
+    [ "$name" = sherpa ] || [ -x "$file" ] || continue
     digest=$(shasum -a 256 < "$file")
     if [ "${digest%% *}" = "$expected" ]; then
         printf '%s
@@ -177,11 +185,16 @@ done
 exit 1
 """
     resolved = {}
-    for name in ("ffmpeg", "ffprobe"):
+    names = ["ffmpeg", "ffprobe"]
+    if need_sherpa and "sherpa" in tools:
+        names.append("sherpa")
+    for name in names:
         captured = tools[name]
         try:
-            path = command(ssh(mac, script, captured["sha256"], captured["path"], mac.layout[name]))
+            path = command(ssh(mac, script, name, captured["sha256"], mac.layout[name], captured["path"]))
         except subprocess.CalledProcessError:
+            if name == "sherpa":
+                continue
             return {}
         resolved[name] = path.decode().strip()
     return resolved

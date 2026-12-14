@@ -49,8 +49,11 @@ def execute_leaves(config, args, mac, jobs, scratch):
             paths[ref] = str(target)
             entries[str(target)] = source
         request.pop("sherpa", None)
-        request.update(inputs=paths, scratch="session", output_dir="output", ffmpeg=jobs[0]["matching_decoders"][mac.target]["ffmpeg"],
+        worker_tools = jobs[0]["worker_tools"][mac.target]
+        request.update(inputs=paths, scratch="session", output_dir="output", ffmpeg=worker_tools["ffmpeg"],
                        worker_models=mac.layout["models"])
+        if "sherpa" in worker_tools:
+            request["sherpa"] = worker_tools["sherpa"]
         write(scratch / "request.json", request)
         entries["request.json"] = scratch / "request.json"
         answer = workers.execute(mac, config.helper("tasks"), args.remote_scratch, entries, scratch)
@@ -64,14 +67,16 @@ def execute_leaves(config, args, mac, jobs, scratch):
 
 
 def leaf_jobs(config, args, folder, video, ready, assets, original, withheld, tools, machines):
+    need_sherpa = any(spec["task_type"] == "diarize.window" for spec in ready.values())
     matching = {mac.target: match for mac in machines if mac.target and
-                (match := workers.matching_decoders(mac, tools))}
+                (match := workers.matching_tools(mac, tools, need_sherpa=need_sherpa))}
+    diarization = {target: paths for target, paths in matching.items() if "sherpa" in paths}
     jobs = [{
         "spec": spec, "assets": assets, "video": video, "tools": tools,
         "expected": original[task] if spec["task_type"] not in withheld else None,
         "captured_pairing": worker_pairing(original[task].executor),
         "scratch": directory(folder, f"leaf-{index}"),
-        "portable": spec["task_type"] != "diarize.window", "matching_decoders": matching,
+        "worker_tools": diarization if spec["task_type"] == "diarize.window" else matching,
     } for index, (task, spec) in enumerate(ready.items())]
     assignments = workers.assign(jobs, machines)
 

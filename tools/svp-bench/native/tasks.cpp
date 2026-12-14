@@ -2,6 +2,7 @@
 // kernels.
 #include "blake3_stream.hpp"
 #include "svp/audio/tasks/audio_task_environment.hpp"
+#include "svp/builder/runtime_tools.hpp"
 #include "svp/exec/output_digest.hpp"
 #include "svp/exec/source_fingerprint.hpp"
 #include "svp/exec/task_registry.hpp"
@@ -37,10 +38,9 @@ void check(const fs::path &p, const ArtifactRef &ref) {
 #include "capture_clock.hpp"
 #include "stage_task.hpp"
 int main(int argc, char **argv) try {
-  std::optional<svp::exec::detail::UniqueFd> worker_lock;
   if (argc == 2 && std::string_view(argv[1]) == "--reserve-worker")
-    worker_lock.emplace(svp::bench::reserve_worker());
-  else if (argc != 1)
+    return svp::bench::run_worker_session(argv[0]);
+  if (argc != 1)
     throw std::runtime_error("usage: svp-bench-tasks [--reserve-worker]");
   json req;
   std::cin >> req;
@@ -57,6 +57,8 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (req.contains("worker_root")) {
+    using svp::builder::RuntimeTool;
+    using svp::builder::runtime_tool_spec;
     using namespace svp::exec::worker;
     const WorkerLayout layout{req.at("worker_root").get<std::string>()};
     const auto runtime = layout.current() / kRuntimeBundleDir;
@@ -67,8 +69,9 @@ int main(int argc, char **argv) try {
                 {"manifest", runtime_manifest_path(layout.current()).string()},
                 {"models", layout.models().string()},
                 {"library", (layout.current() / kRuntimeLibraryDir).string()},
-                {"ffmpeg", (runtime / "bin/ffmpeg").string()},
-                {"ffprobe", (runtime / "bin/ffprobe").string()}}
+                {"ffmpeg", (runtime / runtime_tool_spec(RuntimeTool::ffmpeg).bundle_path).string()},
+                {"ffprobe", (runtime / runtime_tool_spec(RuntimeTool::ffprobe).bundle_path).string()},
+                {"sherpa", (runtime / runtime_tool_spec(RuntimeTool::sherpa_onnx).bundle_path).string()}}
                .dump()
         << '\n';
     return 0;
@@ -80,7 +83,7 @@ int main(int argc, char **argv) try {
     return 0;
   }
   if (req.contains("sherpa"))
-    svp::audio::set_sherpa_bundled_lib_path(req.at("sherpa"));
+    svp::audio::set_sherpa_lib_path(req.at("sherpa"));
   auto models = svp::models::model_cache_root();
   std::shared_ptr<svp::builder::workers::WorkerModelView> worker_models;
   std::function<fs::path(const TaskSpec &)> model_cache_for;

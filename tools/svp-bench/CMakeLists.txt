@@ -35,5 +35,9 @@ if(BUILD_TESTING)
     add_test(NAME svp-bench-python-tests
       COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s tests -v
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    if(TARGET svp-bench-tasks)
+      set_tests_properties(svp-bench-python-tests PROPERTIES
+        ENVIRONMENT "SVP_BENCH_TASKS=$<TARGET_FILE:svp-bench-tasks>")
+    endif()
   endif()
 endif()

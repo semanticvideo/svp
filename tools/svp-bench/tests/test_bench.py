@@ -1,13 +1,17 @@
 import argparse
+import os
 from pathlib import Path
+import signal
+import subprocess
 from types import SimpleNamespace
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from capture import events, measurement_environment, verify_streams
-from check import ready_leaves, task_selection
+from check import leaf_jobs, ready_leaves, task_selection
 import common
 from common import Config, digest
 from decoder import compare_eof, decoder_window
@@ -17,7 +21,12 @@ from identity import (archive_headers, CENTRAL, END, LOCAL, ZIP32_LIMIT, ZIP64_E
 from schedule import compute_delta, price_holdout, reprice, schedule_input
 from session import baseline, open_seal, seal
 from tasks import Unit, compare_unit, dependency_ids
-from workers import Mac, assign, execute, ssh
+from workers import Mac, assign, execute, matching_tools, ssh
+
+# Bound a failed synchronization in the supervisor test. The stand-in
+# decoder stays alive throughout this deadline unless the supervisor kills it.
+WORKER_TEST_TIMEOUT_SECONDS = 5
+WORKER_TEST_DECODER_SECONDS = 60
 
 
 class CaptureTests(unittest.TestCase):
@@ -240,10 +249,10 @@ class PlanningTests(unittest.TestCase):
         fast = Mac("test", 4, 8 * 1024**3)
         spec = {"task_id": "task", "resources": {"est_seconds": 10, "est_cpu_threads": 4,
                                                 "est_peak_rss_mb": 500}, "model_refs": []}
-        job = {"spec": spec, "portable": True, "matching_decoders": {"test"}}
+        job = {"spec": spec, "worker_tools": {"test"}}
         self.assertEqual(assign([job], [local, fast]), [[], [job]])
         self.assertEqual(assign([job], [local]), [[job]])
-        local_only = job | {"portable": False}
+        local_only = job | {"worker_tools": {}}
         self.assertEqual(assign([local_only], [local, fast]), [[local_only], []])
         needs_model = job | {"spec": spec | {"model_refs": [{"bundle_blake3": "digest"}]}}
         self.assertEqual(assign([needs_model], [local, fast]), [[needs_model], []])
@@ -324,11 +333,84 @@ class WorkerTests(unittest.TestCase):
         fast = Mac("account@fast.test", 8, 2**30, pairing="fast")
         spec = {"task_id": "task", "resources": {"est_seconds": 2, "est_cpu_threads": 8,
                                                 "est_peak_rss_mb": 100}, "model_refs": []}
-        job = {"spec": spec, "portable": True, "matching_decoders": {original.target, fast.target},
+        job = {"spec": spec, "worker_tools": {original.target, fast.target},
                "expected": object(), "captured_pairing": "original"}
         self.assertEqual(assign([job], [local, original, fast]), [[], [job], []])
         with self.assertRaisesRegex(ValueError, "captured executor is unavailable"):
             assign([job], [local, fast])
+
+    def test_remote_diarization_requires_matching_sherpa_on_the_recorded_mac(self):
+        local = Mac(None, 4, 2**30)
+        recorded = Mac("account@recorded.test", 2, 2**30, pairing="recorded")
+        spec = {"task_id": "task", "task_type": "diarize.window", "model_refs": [],
+                "resources": {"est_seconds": 2, "est_cpu_threads": 2, "est_peak_rss_mb": 100}}
+        old = Unit(spec, {}, Path("trace"), 0, "worker.recorded")
+        paths = {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}
+        def record(_config, _args, mac, jobs, _scratch):
+            return [(job, old, 40, mac.target) for job in jobs]
+
+        with tempfile.TemporaryDirectory() as temp, patch("check.workers.matching_tools") as match:
+            accepted, rejected = Path(temp) / "accepted", Path(temp) / "rejected"
+            accepted.mkdir()
+            rejected.mkdir()
+            with patch("check.execute_leaves", side_effect=record):
+                match.return_value = paths | {"sherpa": "verified-shared-library"}
+                _, measured = leaf_jobs(None, None, accepted, None, {"task": spec}, {},
+                                        {"task": old}, set(), {}, [local, recorded])
+                self.assertEqual(measured[0]["worker_ms"], {"recorded": 40})
+                match.return_value = paths
+                with self.assertRaisesRegex(ValueError, "captured executor is unavailable"):
+                    leaf_jobs(None, None, rejected, None, {"task": spec}, {},
+                              {"task": old}, set(), {}, [local, recorded])
+
+    def test_worker_probe_requires_equal_sherpa_bytes(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SHERPA_ONNX_LIB_PATH": ""}):
+            paths = {name: Path(temp) / name for name in ("ffmpeg", "ffprobe", "sherpa")}
+            for name, path in paths.items():
+                path.write_text(name)
+                if name != "sherpa":
+                    path.chmod(0o700)
+            tools = {name: {"path": str(path.with_suffix(".missing")), "sha256": digest(path)}
+                     for name, path in paths.items()}
+            worker = Mac("account@recorded.test", 2, 2**30, layout=paths)
+            def local_remote(_mac, script, *args):
+                return ["/bin/sh", "-c", script, "worker", *args]
+
+            with patch("workers.ssh", side_effect=local_remote):
+                self.assertEqual(matching_tools(worker, tools, need_sherpa=True)["sherpa"], str(paths["sherpa"]))
+                paths["sherpa"].write_text("different bytes")
+                self.assertNotIn("sherpa", matching_tools(worker, tools, need_sherpa=True))
+
+    @unittest.skipUnless(os.environ.get("SVP_BENCH_TASKS"), "native worker supervisor requires a CMake build")
+    def test_worker_supervisor_waits_for_decoder_processes_on_term(self):
+        with tempfile.TemporaryDirectory() as temp:
+            program = Path(temp) / "worker"
+            ready = Path(str(program) + ".ready")
+            # The sleep represents a subprocess that has no pipe observing the helper's exit.
+            program.write_text(f'#!/bin/sh\nsleep {WORKER_TEST_DECODER_SECONDS} &\n'
+                               'printf "%s %s\\n" "$$" "$!" > "$0.pending"\n'
+                               'mv "$0.pending" "$0.ready"\nwait\n')
+            program.chmod(0o700)
+            with subprocess.Popen([program, "--reserve-worker"], executable=os.environ["SVP_BENCH_TASKS"]) as supervisor:
+                deadline = time.monotonic() + WORKER_TEST_TIMEOUT_SECONDS
+                while not ready.exists() and supervisor.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                try:
+                    helper, decoder = map(int, ready.read_text().split())
+                    supervisor.terminate()
+                    self.assertNotEqual(supervisor.wait(timeout=WORKER_TEST_TIMEOUT_SECONDS), 0)
+                    for pid in (helper, decoder):
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(pid, 0)
+                finally:
+                    if supervisor.poll() is None:
+                        supervisor.kill()
+                    if ready.exists():
+                        helper = int(ready.read_text().split()[0])
+                        try:
+                            os.killpg(helper, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
 
 
 class SchedulerTests(unittest.TestCase):
