@@ -83,6 +83,19 @@ struct ProducedEmbedding {
   bool operator==(const ProducedEmbedding&) const = default;
 };
 
+// Text observations whose text region has no interval in
+// text/text_regions.jsonl (RC2 §16.2.2: a text_observation row's interval is
+// its region's).
+struct MissingTextRegion {
+  // The first such observation, in file order, and the region it names.
+  std::string observation_id;
+  std::string region_id;
+  // How many further observations have the same problem.
+  std::size_t other_observation_count = 0;
+
+  bool operator==(const MissingTextRegion&) const = default;
+};
+
 // Model execution only: nothing is written to staging. A text model that
 // cannot be loaded leaves the shot keyframe vectors intact, and the reverse.
 struct EmbeddingGenerationResult {
@@ -95,6 +108,8 @@ struct EmbeddingGenerationResult {
   std::string model_bundle_id;
   std::string execution_provider;
   std::string blocker;
+  // Set when observations lack a region interval; blocker describes it.
+  std::optional<MissingTextRegion> missing_text_region;
   // Sets in production order, each used by at least one embedding.
   std::vector<ProducedEmbeddingSet> sets;
   std::vector<ProducedEmbedding> embeddings;
@@ -104,8 +119,9 @@ struct EmbeddingGenerationResult {
 // Embeds the staged text observations (text/text_observations.jsonl) and shot
 // keyframes (timeline/shots.jsonl) and returns the sets and vectors for the
 // embedding block writer. A text observation whose text region has no
-// interval in text/text_regions.jsonl, or a text inference failure, is an
-// error (blocker, processor status "error") that returns no vectors.
+// interval in text/text_regions.jsonl (missing_text_region), or a text
+// inference failure, is an error (blocker, processor status "error") that
+// returns no vectors.
 [[nodiscard]] EmbeddingGenerationResult generate_embeddings(
     const EmbeddingGenerationOptions& options,
     const std::filesystem::path& staging_dir);

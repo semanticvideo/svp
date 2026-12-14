@@ -130,25 +130,30 @@ std::map<std::string, RegionInterval> load_text_region_intervals(
   return intervals;
 }
 
-// The error naming the first observation whose region has no interval, and
-// how many others share the problem; empty when every observation has one.
-std::string missing_region_error(const std::vector<TextObservationInput>& inputs) {
-  const TextObservationInput* first = nullptr;
-  std::size_t missing = 0;
+// The first observation whose region has no interval, and how many others
+// share the problem; nullopt when every observation has one.
+std::optional<MissingTextRegion> find_missing_text_region(
+    const std::vector<TextObservationInput>& inputs) {
+  std::optional<MissingTextRegion> missing;
   for (const TextObservationInput& input : inputs) {
     if (input.region.has_value()) continue;
-    if (first == nullptr) first = &input;
-    ++missing;
+    if (missing.has_value()) {
+      ++missing->other_observation_count;
+    } else {
+      missing = MissingTextRegion{.observation_id = input.id, .region_id = input.input_ref};
+    }
   }
-  if (first == nullptr) {
-    return {};
+  return missing;
+}
+
+std::string missing_text_region_message(const MissingTextRegion& missing) {
+  std::string message = "text observation " + missing.observation_id + " names text region '" +
+                        missing.region_id + "', which has no interval in " + kTextRegionsPath;
+  if (missing.other_observation_count > 0) {
+    message += " (" + std::to_string(missing.other_observation_count) +
+               " more observations have the same problem)";
   }
-  std::string error = "text observation " + first->id + " names text region '" +
-                      first->input_ref + "', which has no interval in " + kTextRegionsPath;
-  if (missing > 1) {
-    error += " (" + std::to_string(missing - 1) + " more observations have the same problem)";
-  }
-  return error;
+  return message;
 }
 
 std::vector<TextObservationInput> load_text_observations_from_staging(
@@ -417,9 +422,9 @@ EmbeddingGenerationResult generate_embeddings(
   });
   // A row's interval is its region's (RC2 §16.2.2): an observation without
   // one is an error of the text records, never a time to invent.
-  if (const std::string region_error = missing_region_error(text_inputs);
-      !region_error.empty()) {
-    result.blocker = region_error;
+  result.missing_text_region = find_missing_text_region(text_inputs);
+  if (result.missing_text_region.has_value()) {
+    result.blocker = missing_text_region_message(*result.missing_text_region);
     result.processor_provenance = make_embedding_processor_provenance(
         model_refs_of({}, options.text_model_id), options.execution_provider, "error",
         result.blocker);

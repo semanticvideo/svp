@@ -122,7 +122,8 @@ int run_with_model() {
       svp::vision::generate_embeddings(options, staging.path);
   require(produced.onnx_runtime_available && produced.embedding_model_available,
           "the runtime and the text model are available");
-  require(produced.embedding_generation_run && produced.blocker.empty(),
+  require(produced.embedding_generation_run && produced.blocker.empty() &&
+              !produced.missing_text_region.has_value(),
           "text embeddings are produced (" + produced.blocker + ")");
   require(!fs::exists(staging.path / "embeddings"), "the producer writes nothing");
 
@@ -195,11 +196,13 @@ int run_missing_region() {
   const svp::vision::EmbeddingGenerationResult produced =
       svp::vision::generate_embeddings(options, staging.path);
   require(produced.onnx_runtime_available, "the runtime is available");
-  require(produced.blocker.find("text_obs_000002") != std::string::npos &&
-              produced.blocker.find("text_region_000002") != std::string::npos,
-          "the error names the first observation and its region: " + produced.blocker);
-  require(produced.blocker.find("1 more") != std::string::npos,
-          "the error counts the other observation without an interval: " + produced.blocker);
+  require(produced.missing_text_region ==
+              svp::vision::MissingTextRegion{.observation_id = "text_obs_000002",
+                                             .region_id = "text_region_000002",
+                                             .other_observation_count = 1},
+          "the result names the first observation without a region interval, its region, and "
+          "counts the other");
+  require(!produced.blocker.empty(), "the stage reports a blocker");
   require(!produced.embedding_generation_run && produced.embeddings.empty() &&
               produced.sets.empty(),
           "no vectors are produced");
