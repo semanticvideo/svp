@@ -99,7 +99,7 @@ Sources:
   - No downscaling as a speed fix.
   - No semantic recognition changes.
   - No output-changing shortcuts. The one deliberate exception is per-box
-    recognition reuse (below), measured against compliance results before it
+    recognition reuse (below), measured against the downstream results before it
     was adopted. Readable-text fixes (below) change output on purpose: they
     correct decoding and grouping, not speed.
 - Keep runtime memory conservative:
@@ -160,13 +160,13 @@ All rows below used OCR-only builder runs, the same five heavy timestamps, `--st
 
 | Setting | Run root | Frame sum | Recognition sum | Peak RSS | Output identity |
 | --- | --- | ---: | ---: | ---: | --- |
-| Default | `ultimate-2-ocr-heavy-default-complete-20260703-113320` | 45,938.04 ms | 45,127.96 ms | 850,640,896 bytes | Control |
-| Workers 2 | `ultimate-2-ocr-heavy-parw2-20260703-113016` | 39,057.70 ms | 38,240.21 ms | 1,004,109,824 bytes | Byte-identical |
-| Workers 3 | `ultimate-2-ocr-heavy-parw3-20260703-113654` | 33,567.80 ms | 32,762.48 ms | 1,195,376,640 bytes | Byte-identical |
-| Workers 4 | `ultimate-2-ocr-heavy-parw4-20260703-113946` | 30,872.63 ms | 30,030.02 ms | 1,267,957,760 bytes | Byte-identical |
-| Workers 5 | `ultimate-2-ocr-heavy-parw5-20260703-114237` | 30,510.63 ms | 29,689.81 ms | 1,437,073,408 bytes | Byte-identical |
-| Workers 6 | `ultimate-2-ocr-heavy-parw6-20260703-114524` | 29,609.09 ms | 28,794.03 ms | 1,494,941,696 bytes | Byte-identical |
-| Workers 8 | `ultimate-2-ocr-heavy-parw8-20260703-114810` | 28,533.92 ms | 27,674.96 ms | 1,904,377,856 bytes | Byte-identical |
+| Default | `recognition-sample-ocr-heavy-default-complete-20260703-113320` | 45,938.04 ms | 45,127.96 ms | 850,640,896 bytes | Control |
+| Workers 2 | `recognition-sample-ocr-heavy-parw2-20260703-113016` | 39,057.70 ms | 38,240.21 ms | 1,004,109,824 bytes | Byte-identical |
+| Workers 3 | `recognition-sample-ocr-heavy-parw3-20260703-113654` | 33,567.80 ms | 32,762.48 ms | 1,195,376,640 bytes | Byte-identical |
+| Workers 4 | `recognition-sample-ocr-heavy-parw4-20260703-113946` | 30,872.63 ms | 30,030.02 ms | 1,267,957,760 bytes | Byte-identical |
+| Workers 5 | `recognition-sample-ocr-heavy-parw5-20260703-114237` | 30,510.63 ms | 29,689.81 ms | 1,437,073,408 bytes | Byte-identical |
+| Workers 6 | `recognition-sample-ocr-heavy-parw6-20260703-114524` | 29,609.09 ms | 28,794.03 ms | 1,494,941,696 bytes | Byte-identical |
+| Workers 8 | `recognition-sample-ocr-heavy-parw8-20260703-114810` | 28,533.92 ms | 27,674.96 ms | 1,904,377,856 bytes | Byte-identical |
 
 Output identity means these staged OCR outputs matched the default control byte-for-byte:
 
@@ -323,7 +323,7 @@ The next tests should preserve OCR output identity while reducing CPU pressure.
 
 Recommended order:
 
-1. Compare workers 4 and workers 6 on the same gator partial/full diagnostic shape with CPU diagnostics enabled.
+1. Compare workers 4 and workers 6 on the same webinar partial/full diagnostic shape with CPU diagnostics enabled.
 2. Split detector and recognizer ONNX thread settings so a recognizer-only thread cap can be tested without slowing detector inference.
 3. Test workers 6 with a recognizer-only thread cap.
 4. Decide whether the product should expose separate foreground and background profiles:
@@ -334,7 +334,7 @@ Recommended order:
 
 Purpose:
 
-- Re-test only the gator region that showed the highest CPU pressure in the partial full-video run.
+- Re-test only the webinar region that showed the highest CPU pressure in the partial full-video run.
 - Avoid waiting for broad OCR sampling to drift into the heavy region.
 - Preserve quality and behavior.
 - Keep the test bounded.
@@ -347,7 +347,7 @@ Derivation:
 
 - The previous partial full-video run showed the worst local CPU pressure around `frame_000157` through `frame_000161`.
 - That local region averaged about 1,202% process CPU.
-- The gator file duration is 9,521,002,667 us.
+- The webinar file duration is 9,521,002,667 us.
 - The OCR sampler safe end is 9,520,902,667 us.
 - With `target_max_samples=600`, the effective gap is 15,868,171 us.
 - The targeted diagnostic window used sample indices 146 through 161:
@@ -366,11 +366,11 @@ Results:
 
 | Setting | Run root | Wall to last OCR frame | Avg CPU | Peak RSS | Frame sum | Recognition sum | Output identity |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Workers 6 | `gator-heavycpu-parw6-default-20260703-124855` | 35,096 ms | 1,082.91% | 1,364,525,056 bytes | 33,086.10 ms | 30,477.71 ms | Control |
-| Workers 6, recognizer intra-op 1 | `gator-heavycpu-parw6-recintra1-20260703-125008` | 78,710 ms | 389.81% | 1,534,214,144 bytes | 76,708.87 ms | 74,129.90 ms | Incomplete output run; rejected on speed |
-| Workers 6, recognizer intra-op 2 | `gator-heavycpu-parw6-recintra2-20260703-125304` | 63,754 ms | 543.00% | 1,393,131,520 bytes | 61,739.25 ms | 59,160.38 ms | Differs |
-| Workers 4 | `gator-heavycpu-parw4-default-20260703-125522` | 38,128 ms | 963.17% | 1,178,845,184 bytes | 36,102.22 ms | 33,510.38 ms | Byte-identical |
-| Workers 3 | `gator-heavycpu-parw3-default-20260703-125729` | 39,278 ms | 895.11% | 1,151,025,152 bytes | 37,290.19 ms | 34,713.16 ms | Byte-identical |
+| Workers 6 | `webinar-heavycpu-parw6-default-20260703-124855` | 35,096 ms | 1,082.91% | 1,364,525,056 bytes | 33,086.10 ms | 30,477.71 ms | Control |
+| Workers 6, recognizer intra-op 1 | `webinar-heavycpu-parw6-recintra1-20260703-125008` | 78,710 ms | 389.81% | 1,534,214,144 bytes | 76,708.87 ms | 74,129.90 ms | Incomplete output run; rejected on speed |
+| Workers 6, recognizer intra-op 2 | `webinar-heavycpu-parw6-recintra2-20260703-125304` | 63,754 ms | 543.00% | 1,393,131,520 bytes | 61,739.25 ms | 59,160.38 ms | Differs |
+| Workers 4 | `webinar-heavycpu-parw4-default-20260703-125522` | 38,128 ms | 963.17% | 1,178,845,184 bytes | 36,102.22 ms | 33,510.38 ms | Byte-identical |
+| Workers 3 | `webinar-heavycpu-parw3-default-20260703-125729` | 39,278 ms | 895.11% | 1,151,025,152 bytes | 37,290.19 ms | 34,713.16 ms | Byte-identical |
 
 Output identity comparison:
 
@@ -566,7 +566,7 @@ time span, box): the box was detected on that frame. Confidence, the
 single-sighting filter, and the +0.1 repeated-reading bonus count only
 recognized readings, so a copied reading never corroborates itself.
 
-Validation builds (local, non-distributed, compliance flags, Apple M4 with
+Validation builds (local, non-distributed, fixed downstream settings, Apple M4 with
 16 GB, run one at a time; the baseline is the parent commit):
 
 | Video | OCR stage (s) | Whole build (s) | Boxes reused | Text observations |
@@ -582,8 +582,7 @@ Time saved follows recognition's share of OCR time, which is high only on
 text-heavy video: where there is little text, per-sample decoding and
 detection dominate and reuse saves little. The readings only the baseline had
 were OCR variants of text the branch still read (for example `su8to` for
-`subto`, `elips:544` for `flips:544`) or junk. Compliance (Jev only, OSS
-escalation off) kept every on-screen comment it made on the baseline packages
+`subto`, `elips:544` for `flips:544`) or junk. The downstream comparison with fixed settings kept every on-screen comment it made on the baseline packages
 (17 over the five videos) and every flagged on-screen line was still in the
 branch packages; it also made a few comments on the branch packages that it
 did not make on the baseline.
