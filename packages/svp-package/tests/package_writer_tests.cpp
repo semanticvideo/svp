@@ -1,6 +1,7 @@
 #include "svp/package/package_writer.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/entity_writer.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/relationship_provenance_writer.hpp"
@@ -878,7 +879,7 @@ void test_write_index_foundation() {
   {
     std::ofstream out(staging_dir / "text" / "text_regions.jsonl");
     nlohmann::json reg = {
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"start_us", 0},
       {"end_us", 1000000},
       {"shot_id", "shot_000001"},
@@ -890,7 +891,7 @@ void test_write_index_foundation() {
     std::ofstream out(staging_dir / "text" / "text_observations.jsonl");
     nlohmann::json obs = {
       {"text_observation_id", "obs_001"},
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"raw_text", "SVP"},
       {"normalized_text", "svp"},
       {"layout_class", "title"}
@@ -902,7 +903,7 @@ void test_write_index_foundation() {
     nlohmann::json num = {
       {"numeric_value_id", "num_001"},
       {"text_observation_id", "obs_001"},
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"numeric_value", "1.0"},
       {"raw_text", "1.0"},
       {"normalized_text", "1.0"}
@@ -910,64 +911,33 @@ void test_write_index_foundation() {
     out << num.dump() << "\n";
   }
 
-  // Staging embedding artifacts
-  std::filesystem::create_directories(staging_dir / "embeddings");
+  // Staging embedding artifacts, committed through the embedding writer so
+  // the index resolves every row to its verified block.
   {
-    nlohmann::json sets_json = {
-        {"sets", nlohmann::json::array({
-            {
-                {"id", "embedset_text_nomic_v15"},
-                {"modality", "text"},
-                {"model_id", "model_nomic_embed_text_v1_5"},
-                {"model_blake3", "abc123"},
-                {"dimension", 768},
-                {"dtype", "float32"},
-                {"normalized", true},
-                {"source_slug", "nomic-ai/nomic-embed-text-v1.5"}
-            }
-        })}
-    };
-    std::ofstream out(staging_dir / "embeddings" / "embedding_sets.json");
-    out << sets_json.dump(2) << "\n";
-  }
-  {
-    std::ofstream out(staging_dir / "embeddings" / "embeddings.index.jsonl");
-    nlohmann::json emb1 = {
-        {"id", "embed_obs_001"},
-        {"embedding_set_id", "embedset_text_nomic_v15"},
-        {"input_ref", "region_001"},
-        {"input_kind", "text_observation"},
-        {"block_file", "embeddings/embeddings.blocks.svpez"},
-        {"block_offset", 0},
-        {"block_length", 3200},
-        {"payload_offset", 64},
-        {"uncompressed_size", 3072},
-        {"compressed_size", 3072},
-        {"vector_index", 0},
-        {"dimension", 768},
-        {"dtype", "float32"},
-        {"payload_blake3", "deadbeef"},
-        {"block_blake3", "cafebabe"}
-    };
-    nlohmann::json emb2 = {
-        {"id", "embed_obs_002"},
-        {"embedding_set_id", "embedset_text_nomic_v15"},
-        {"input_ref", "region_001"},
-        {"input_kind", "text_observation"},
-        {"block_file", "embeddings/embeddings.blocks.svpez"},
-        {"block_offset", 3200},
-        {"block_length", 3200},
-        {"payload_offset", 64},
-        {"uncompressed_size", 3072},
-        {"compressed_size", 3072},
-        {"vector_index", 1},
-        {"dimension", 768},
-        {"dtype", "float32"},
-        {"payload_blake3", "deadbee2"},
-        {"block_blake3", "cafebab2"}
-    };
-    out << emb1.dump() << "\n";
-    out << emb2.dump() << "\n";
+    svp::package::EmbeddingBlockWriter writer(staging_dir);
+    svp::package::EmbeddingSetDescriptor text_set;
+    text_set.id = "embedset_text_nomic_v15";
+    text_set.modality = "text";
+    text_set.model_id = "model_nomic_embed_text_v1_5";
+    text_set.model_bundle_id = "model_nomic_embed_text_v1_5@test";
+    text_set.model_blake3 = std::string(64, 'a');
+    text_set.model_file_blake3 = std::string(64, 'b');
+    text_set.dimension = 768;
+    writer.declare_set(text_set);
+    const std::vector<std::string> ids = {"embed_obs_001", "embed_obs_002"};
+    for (std::size_t slot = 0; slot < ids.size(); ++slot) {
+      svp::package::EmbeddingRow row;
+      row.id = ids[slot];
+      row.set_id = text_set.id;
+      row.input_kind = svp::package::EmbeddingInputKind::text_observation;
+      row.input_ref = "text_region_001";
+      row.source_order = slot;
+      row.time = svp::package::EmbeddingInterval{.start_us = 0, .end_us = 1000000};
+      std::vector<float> vector(text_set.dimension, 0.0F);
+      vector[slot] = 1.0F;
+      writer.add(row, vector);
+    }
+    (void)writer.commit();
   }
 
   nlohmann::json manifest = {
@@ -978,7 +948,7 @@ void test_write_index_foundation() {
   const svp::package::RelationshipProvenanceWriteSummary relationship_summary =
       svp::package::write_relationships_and_provenance(staging_dir);
   // No timeline files: shot/scene/color-frame/depth-frame relationships skipped.
-  // Expected: obs_001->region_001, num_001->obs_001, 2x embedding_source (region_001 exists)
+  // Expected: obs_001->text_region_001, num_001->obs_001, 2x embedding_source (text_region_001 exists)
   assert(relationship_summary.relationships_written == 4);
 
   bool success = svp::package::write_index_foundation(staging_dir, manifest);
