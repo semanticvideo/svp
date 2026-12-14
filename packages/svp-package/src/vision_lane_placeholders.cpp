@@ -75,11 +75,4 @@ void write_mask_placeholder_files(const std::filesystem::path& staging_dir) {
   write_empty_file(staging_dir / "spatial" / "masks.blocks.svpmz");
 }
 
-void write_embedding_placeholder_files(const std::filesystem::path& staging_dir) {
-  write_text_file(staging_dir / "embeddings" / "embedding_sets.json",
-                  "{\"sets\": []}\n");
-  write_empty_file(staging_dir / "embeddings" / "embeddings.index.jsonl");
-  write_empty_file(staging_dir / "embeddings" / "embeddings.blocks.svpez");
-}
-
 }  // namespace svp::package::detail

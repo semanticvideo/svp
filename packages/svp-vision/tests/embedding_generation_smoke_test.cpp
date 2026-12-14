@@ -41,51 +41,32 @@ int main() {
   opts.embedding_dim = 768;
 
   svp::vision::EmbeddingGenerationResult result =
-      svp::vision::generate_embedding_blocks(opts, staging_dir);
+      svp::vision::generate_embeddings(opts, staging_dir);
 
   std::cout << "onnx_runtime_available: " << result.onnx_runtime_available << "\n";
   std::cout << "embedding_model_available: " << result.embedding_model_available << "\n";
   std::cout << "embedding_generation_run: " << result.embedding_generation_run << "\n";
-  std::cout << "embeddings_blocks_written: " << result.embeddings_blocks_written << "\n";
-  std::cout << "embeddings_index_written: " << result.embeddings_index_written << "\n";
-  std::cout << "embedding_sets_written: " << result.embedding_sets_written << "\n";
   std::cout << "model_id: " << result.model_id << "\n";
   std::cout << "model_bundle_id: " << result.model_bundle_id << "\n";
   std::cout << "blocker: " << result.blocker << "\n";
-  std::cout << "entries: " << result.entries.size() << "\n";
+  std::cout << "embeddings: " << result.embeddings.size() << "\n";
 
   assert(result.onnx_runtime_available);
   assert(result.embedding_model_available);
   assert(result.embedding_generation_run);
-  assert(result.embeddings_blocks_written);
-  assert(result.embeddings_index_written);
-  assert(result.embedding_sets_written);
-  assert(result.entries.size() == 2);
+  assert(result.embeddings.size() == 2);
+  assert(result.sets.size() == 1);
   assert(result.blocker.empty());
 
-  // Verify block file is non-empty
-  const auto blocks_path = staging_dir / "embeddings" / "embeddings.blocks.svpez";
-  assert(std::filesystem::exists(blocks_path));
-  assert(std::filesystem::file_size(blocks_path) > 0);
-  std::cout << "blocks file size: " << std::filesystem::file_size(blocks_path) << " bytes\n";
-
-  // Verify index file has entries
-  const auto index_path = staging_dir / "embeddings" / "embeddings.index.jsonl";
-  assert(std::filesystem::exists(index_path));
-  assert(std::filesystem::file_size(index_path) > 0);
-
-  // Verify sets file
-  const auto sets_path = staging_dir / "embeddings" / "embedding_sets.json";
-  assert(std::filesystem::exists(sets_path));
-  assert(std::filesystem::file_size(sets_path) > 0);
-
-  // Verify entry dimensions
-  for (const auto& entry : result.entries) {
-    assert(entry.dim == 768);
-    assert(!entry.payload_blake3.empty());
-    assert(!entry.block_blake3.empty());
-    assert(entry.block_length > 0);
+  // Nothing is written by the producer; the package writer stores vectors.
+  assert(!std::filesystem::exists(staging_dir / "embeddings"));
+  for (const auto& embedding : result.embeddings) {
+    assert(embedding.vector.size() == 768);
+    assert(embedding.input_kind == "text_observation");
+    assert(!embedding.input_ref.empty());
   }
+  assert(result.sets.front().dimension == 768);
+  assert(!result.sets.front().model_file_blake3.empty());
 
   std::cout << "\nSUCCESS: Real embedding generation verified!\n";
 

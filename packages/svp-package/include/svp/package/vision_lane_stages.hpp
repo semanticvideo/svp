@@ -101,11 +101,9 @@ struct VisionOcrStageResult {
   std::vector<nlohmann::json> processors;
 };
 
-// Text embeddings over OCR observations, or the embedding placeholder.
+// Text observation and shot keyframe embeddings, committed through the
+// embedding block writer (empty embedding files when nothing was produced).
 struct VisionTextEmbeddingStageResult {
-  bool embedding_sets_written = false;
-  bool embeddings_index_written = false;
-  bool embeddings_blocks_written = false;
   bool embedding_generation_run = false;
   bool embedding_model_available = false;
   // Null when embeddings were not attempted (no model runtime).

@@ -1082,9 +1082,6 @@ void test_spatial_embedding_placeholders() {
   assert(!summary.depth_generation_run);
   assert(summary.masks_index_written);
   assert(summary.masks_blocks_written);
-  assert(summary.embedding_sets_written);
-  assert(summary.embeddings_index_written);
-  assert(summary.embeddings_blocks_written);
   assert(!summary.embedding_generation_run);
   assert(!summary.model_runtime_available);
   assert(summary.provenance_records_added == 2);
@@ -1135,8 +1132,6 @@ void test_spatial_embedding_placeholders() {
   assert(summary_json["depth_blocks_written"] == false);
   assert(summary_json["depth_placeholder_written"] == true);
   assert(summary_json["masks_blocks_written"] == true);
-  assert(summary_json["embedding_sets_written"] == true);
-  assert(summary_json["embeddings_blocks_written"] == true);
 
   std::filesystem::remove_all(root);
 }

@@ -28,10 +28,15 @@ add_library(svp-package
   src/package_measure.cpp
   src/index_logical_rows.cpp
   src/index_writer.cpp
+  src/embedding_block_writer.cpp
+  src/embedding_input_kind.cpp
+  src/embedding_record_id.cpp
+  src/embedding_vector_validity.cpp
   src/entity_writer.cpp
   src/relationship_provenance_writer.cpp
   src/relationship_type_policy.cpp
   src/spatial_embedding_placeholders.cpp
+  src/vision_embedding_commit.cpp
   src/vision_lane_files.cpp
   src/vision_lane_placeholders.cpp
   src/vision_lane_stages.cpp
@@ -78,6 +83,7 @@ target_link_libraries(svp-package
     svp::vision
   PRIVATE
     libzip::zip
+    svp::blocks
     svp::exec
     svp::progress
     SQLite::SQLite3
@@ -102,6 +108,16 @@ if(BUILD_TESTING)
   add_executable(svp-visual-entity-artifact-writer-tests
     tests/visual_entity_artifact_writer_tests.cpp
   )
+
+  add_executable(svp-embedding-block-writer-tests
+    tests/embedding_block_writer_tests.cpp
+  )
+  target_compile_features(svp-embedding-block-writer-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-embedding-block-writer-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-embedding-block-writer-tests PRIVATE svp::package svp::blocks)
+  add_test(NAME svp-embedding-block-writer-tests COMMAND svp-embedding-block-writer-tests)
 
   add_executable(svp-embedded-svpi-tests
     tests/embedded_svpi_tests_main.cpp

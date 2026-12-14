@@ -52,24 +52,6 @@ TextEmbeddingOutcome failed(std::string blocker) {
 
 }  // namespace
 
-bool embedding_vector_is_valid(const std::vector<float>& embedding,
-                               std::uint32_t expected_dim) {
-  if (embedding.size() != expected_dim) return false;
-  bool has_nan = false;
-  bool has_inf = false;
-  float norm_sq = 0.0f;
-  for (std::uint32_t d = 0; d < expected_dim; ++d) {
-    if (std::isnan(embedding[d])) has_nan = true;
-    if (std::isinf(embedding[d])) has_inf = true;
-    norm_sq += embedding[d] * embedding[d];
-  }
-  if (has_nan || has_inf) return false;
-  const float norm = std::sqrt(norm_sq);
-  if (norm < 0.9f || norm > 1.1f) return false;
-  if (norm_sq < 1e-20f) return false;
-  return true;
-}
-
 TextEmbeddingOutcome embed_text_item(const svp::models::OnnxSession& session,
                                      const WordPieceTokenizer& tokenizer,
                                      const TextEmbeddingItem& item,
@@ -142,11 +124,6 @@ TextEmbeddingOutcome embed_text_item(const svp::models::OnnxSession& session,
   std::vector<float> embedding = mean_pool_and_normalize(
       embedding_output.data, tokenized.attention_mask,
       tokenized.seq_len, embedding_dim);
-
-  if (!embedding_vector_is_valid(embedding, embedding_dim)) {
-    return failed(std::string("Embedding validation failed for ") +
-                  item.id + ": invalid vector (NaN, Inf, zero, or wrong dimension)");
-  }
 
   TextEmbeddingOutcome outcome;
   outcome.vector = std::move(embedding);

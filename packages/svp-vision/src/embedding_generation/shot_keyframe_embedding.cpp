@@ -41,6 +41,9 @@ std::vector<nlohmann::json> read_jsonl(const std::filesystem::path& path) {
 // finish while one keyframe is in inference.
 constexpr std::size_t kKeyframeDecodeLookahead = 2;
 
+// Manifest role of the vision bundle file that computes the embedding.
+constexpr const char* kVisionModelFileRole = "model";
+
 struct KeyframeInput {
   std::size_t keyframe_index = 0;
   std::vector<float> input;  // CHW model input; empty when decoding missed
@@ -134,6 +137,14 @@ void load_vision_model(const ShotKeyframeEmbeddingRequest& request,
   result.model_id = manifest_opt->model_id;
   result.model_bundle_id = manifest_opt->model_bundle_id;
   result.model_blake3 = manifest_opt->bundle_blake3.hex_value();
+  for (const auto& file : manifest_opt->files) {
+    if (file.role == kVisionModelFileRole) {
+      result.model_file_blake3 = file.blake3.hex_value();
+    }
+  }
+  if (result.model_file_blake3.empty()) {
+    result.blocker = "vision model bundle manifest names no file with the model role";
+  }
 }
 
 // The keyframes embedded by request.dispatcher (dispatched_work.hpp): the
@@ -255,6 +266,7 @@ ShotKeyframeEmbeddings embed_shot_keyframes(
     result.model_id = loaded.model_id;
     result.model_bundle_id = loaded.model_bundle_id;
     result.model_blake3 = loaded.model_blake3;
+    result.model_file_blake3 = loaded.model_file_blake3;
     model_loaded = true;
   }
 

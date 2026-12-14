@@ -7,6 +7,7 @@
 #include "svp/vision/frame_catalog.hpp"
 #include "svp/vision/ocr_frame_batch_reduction.hpp"
 #include "svp/vision/ocr_generation.hpp"
+#include "vision_embedding_commit.hpp"
 #include "vision_lane_files.hpp"
 #include "vision_lane_placeholders.hpp"
 
@@ -291,27 +292,35 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
       };
     }
     try {
-      embeddings = svp::vision::generate_embedding_blocks(emb_opts, settings.staging_dir);
+      embeddings = svp::vision::generate_embeddings(emb_opts, settings.staging_dir);
     } catch (const svp::vision::DispatchedWorkError&) {
       throw;
     } catch (const std::exception& e) {
       embeddings.blocker = std::string("Embedding generation error: ") + e.what();
       embeddings.onnx_runtime_available = settings.model_runtime_available;
     }
-    result.embedding_sets_written = embeddings.embedding_sets_written;
-    result.embeddings_index_written = embeddings.embeddings_index_written;
-    result.embeddings_blocks_written = embeddings.embeddings_blocks_written;
+  }
+
+  try {
+    (void)detail::commit_produced_embeddings(settings.staging_dir, embeddings);
+  } catch (const EmbeddingWriteError& e) {
+    // A rejected vector or an unwritable file stores no embeddings at all.
+    embeddings.blocker = std::string("Embedding write error: ") + e.what();
+    embeddings.embedding_generation_run = false;
+    embeddings.sets.clear();
+    embeddings.embeddings.clear();
+    if (embeddings.processor_provenance.is_object()) {
+      embeddings.processor_provenance["status"] = "error";
+      embeddings.processor_provenance["note"] = embeddings.blocker;
+    }
+    (void)detail::commit_produced_embeddings(settings.staging_dir, {});
+  }
+
+  if (settings.model_runtime_available) {
     result.embedding_generation_run = embeddings.embedding_generation_run;
     result.embedding_model_available = embeddings.embedding_model_available;
     result.embedding_generation_detail =
         svp::vision::embedding_generation_result_to_json(embeddings);
-  }
-
-  if (!embeddings.embeddings_blocks_written) {
-    detail::write_embedding_placeholder_files(settings.staging_dir);
-    result.embedding_sets_written = true;
-    result.embeddings_index_written = true;
-    result.embeddings_blocks_written = true;
   }
   result.processor = embeddings.processor_provenance.is_object()
                          ? embeddings.processor_provenance
@@ -346,9 +355,6 @@ VisionLaneOutcome combine_vision_lane_results(
   summary.depth_frame_input_available = depth.depth_frame_input_available;
   summary.depth_generation_detail = depth.depth_generation_detail;
 
-  summary.embedding_sets_written = embeddings.embedding_sets_written;
-  summary.embeddings_index_written = embeddings.embeddings_index_written;
-  summary.embeddings_blocks_written = embeddings.embeddings_blocks_written;
   summary.embedding_generation_run = embeddings.embedding_generation_run;
   summary.embedding_model_available = embeddings.embedding_model_available;
   summary.embedding_generation_detail = embeddings.embedding_generation_detail;
