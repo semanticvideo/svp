@@ -26,6 +26,9 @@ replayable source-derived audio; that filtering happens in `svp-package`.
 
 OCR/text observations, numeric extraction, evidence crops, color observations,
 frame sampling, depth generation, embeddings, masks, and visual entity support.
+`visual_entity_sampling.cpp` plans cadence-aligned windows up to the decoder's
+exclusive rounded EOF. `visual_entity_window.cpp` requires a complete decode
+before tracking. See [Visual Entity Tracking](../docs/visual_entity_tracking.md).
 
 ## svp-models
 

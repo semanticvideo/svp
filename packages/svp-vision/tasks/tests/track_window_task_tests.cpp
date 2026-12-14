@@ -253,15 +253,9 @@ bool has_models(const char* root) {
          !std::filesystem::is_empty(root, error);
 }
 
-// Both roles identify a partial decode as a failed window, even when the
-// decoder exits successfully and returns enough pictures to start tracking.
-// A worker asks for a retry and the coordinator can record the failure.
-void test_short_decode_fails_the_window_in_both_roles() {
-  const char* models = std::getenv("SVP_MODEL_CACHE_ROOT");
-  if (!has_models(models)) {
-    std::cout << "skipping short decode test: SVP_MODEL_CACHE_ROOT holds no models\n";
-    return;
-  }
+// Check the decode outcome without loading models. When real models are
+// available, also exercise how a task returns the failure in each role.
+void test_decode_failure_in_both_roles(bool clean_exit) {
   const std::filesystem::path directory =
       std::filesystem::temp_directory_path() / "svp-track-window-trouble-test";
   std::filesystem::remove_all(directory);
@@ -274,9 +268,13 @@ void test_short_decode_fails_the_window_in_both_roles() {
   {
     std::ofstream script(ffmpeg);
     script << "#!/bin/sh\n"
-              "if [ \"$1\" = -version ]; then echo 'ffmpeg version trouble-test'; exit 0; fi\n"
-           << "head -c " << kPartialFrameCount * kWidth * kHeight * kRgbChannels
-           << " /dev/zero\n";
+              "if [ \"$1\" = -version ]; then echo 'ffmpeg version trouble-test'; exit 0; fi\n";
+    if (clean_exit) {
+      script << "head -c " << kPartialFrameCount * kWidth * kHeight * kRgbChannels
+             << " /dev/zero\n";
+    } else {
+      script << "exit 1\n";
+    }
   }
   std::filesystem::permissions(ffmpeg, std::filesystem::perms::owner_all);
   const std::optional<std::string> build = ffmpeg_build_identity(ffmpeg);
@@ -284,6 +282,32 @@ void test_short_decode_fails_the_window_in_both_roles() {
 
   const auto options = options_for(VisualTrackingQuality::medium);
   const auto plan = plan_for(VisualTrackingQuality::medium, 45'000'000);
+  const int expected_frames = clean_exit ? kPartialFrameCount : 0;
+  const std::string expected_message = clean_exit ? "planned visual entity frame(s) did not decode"
+                                                  : "ffmpeg window decoder exited unsuccessfully";
+  const auto source = directory / "source.mp4";
+  const auto check_outcome = [&](const VisualEntityWindowOutcome& outcome) {
+    check(outcome.status == VisualEntityWindowStatus::decode_failed &&
+              outcome.frames_decoded == static_cast<std::size_t>(expected_frames) &&
+              outcome.frames_missed == plan.windows.front().timestamps_us.size() - expected_frames &&
+              !outcome.failures.empty() && outcome.failures.front().component == "frame_decode" &&
+              outcome.failures.front().message.find(expected_message) != std::string::npos,
+          "the window reports the incomplete decode and the reason");
+  };
+  VisualEntityWindowRuntimes unused_runtimes;
+  check_outcome(run_visual_entity_window({.source_path = source,
+                                         .ffmpeg_path = ffmpeg,
+                                         .frame_width = kWidth,
+                                         .frame_height = kHeight,
+                                         .window = plan.windows.front()},
+                                        unused_runtimes, {}));
+
+  const char* models = std::getenv("SVP_MODEL_CACHE_ROOT");
+  if (!has_models(models)) {
+    std::cout << "skipping task role checks: SVP_MODEL_CACHE_ROOT holds no models\n";
+    std::filesystem::remove_all(directory);
+    return;
+  }
   const FrameCatalog catalog = catalog_for(plan);
   TrackWindowTaskInputs inputs = inputs_for(options, kWidth, kHeight);
   inputs.model_refs = track_window_model_refs(models, options);
@@ -311,23 +335,20 @@ void test_short_decode_fails_the_window_in_both_roles() {
     svp::exec::ResolvedInputs resolved;
     resolved.emplace(std::string(kTrackWindowSourceInput),
                      svp::exec::ResolvedInput{.ref = spec.inputs.at("source"),
-                                              .path = directory / "source.mp4"});
+                                              .path = source});
     const svp::exec::CancellationToken cancellation;
     const svp::exec::TaskResult result = registry.execute(spec, resolved, cancellation);
     if (coordinator) {
       check(result.status == svp::exec::TaskStatus::succeeded,
             "on the coordinator a window that does not decode is a result");
-      const VisualEntityWindowOutcome outcome = decode_visual_entity_window_outcome(
-          std::span(reinterpret_cast<const std::uint8_t*>(written.data()), written.size()));
-      check(outcome.status == VisualEntityWindowStatus::decode_failed &&
-                outcome.frames_decoded == kPartialFrameCount && outcome.frames_missed > 0 &&
-                !outcome.failures.empty() && outcome.failures.front().component == "frame_decode",
-            "its decode failure is recorded as a local build records it");
+      if (!written.empty()) {
+        check_outcome(decode_visual_entity_window_outcome(
+            std::span(reinterpret_cast<const std::uint8_t*>(written.data()), written.size())));
+      }
     } else {
       check(result.status == svp::exec::TaskStatus::failed && result.error &&
                 result.error->retryable && result.error->code == "window_failed_here" &&
-                result.error->message.find("planned visual entity frame(s) did not decode") !=
-                    std::string::npos,
+                result.error->message.find(expected_message) != std::string::npos,
             "on a worker the same window is a retryable failure");
     }
   }
@@ -340,7 +361,8 @@ int main() {
   test_parameters();
   test_specs_follow_the_plan();
   test_start_failures();
-  test_short_decode_fails_the_window_in_both_roles();
+  test_decode_failure_in_both_roles(true);
+  test_decode_failure_in_both_roles(false);
   if (failures != 0) return 1;
   std::cout << "All track.window task tests passed.\n";
   return 0;

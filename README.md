@@ -499,6 +499,10 @@ Visual tracking defaults to `medium`. Use `--visual-tracking-quality` with
 | `medium` | approximately 3 | 333,333 microseconds | Default balance |
 | `high` | 5 | 200 ms | Maximum temporal coverage |
 
+Tracking samples stop before the decoder's rounded end of video. See
+[Visual Entity Tracking](docs/visual_entity_tracking.md) for window coverage
+and how missing frames are handled.
+
 For example, disable visual tracking while retaining the rest of the build:
 
 ```bash
