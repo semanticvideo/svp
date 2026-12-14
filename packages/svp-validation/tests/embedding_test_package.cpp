@@ -71,6 +71,7 @@ void write_source_layers(const fs::path& staging) {
               {{{"text_region_id", kTextRegionId},
                 {"start_us", kTextRegionStartUs},
                 {"end_us", kTextRegionEndUs}}});
+  write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
   write_jsonl(staging / "text" / "text_observations.jsonl",
               {{{"text_observation_id", kTextObservationId},
                 {"text_region_id", kTextRegionId},
@@ -219,6 +220,16 @@ FixtureRow shot_keyframe_row() {
 
 std::vector<FixtureRow> complete_rows() {
   return {text_observation_row(), shot_keyframe_row()};
+}
+
+std::vector<nlohmann::json> model_hash_records() {
+  std::vector<nlohmann::json> records;
+  for (const auto* set : {&text_set(), &vision_set()}) {
+    records.push_back({{"id", set->model_id},
+                       {"model_bundle_id", set->model_bundle_id},
+                       {"bundle_blake3", "blake3:" + set->model_blake3}});
+  }
+  return records;
 }
 
 nlohmann::json coverage_record(const std::map<std::string, std::string>& omitted_category_switches) {

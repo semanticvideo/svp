@@ -115,6 +115,43 @@ void test_record_field_disagreement_is_invalid() {
           "a row digest differing from its block header is invalid");
 }
 
+void test_every_set_needs_its_model_record() {
+  const std::string sets_path = "/embeddings/embedding_sets.json";
+  const auto with_model_hashes = [](std::vector<nlohmann::json> records) {
+    return [records](const fs::path& staging) {
+      write_jsonl(staging / "provenance" / "model_hashes.jsonl", records);
+    };
+  };
+
+  const auto absent = embedding_findings(build_and_validate(
+      "model-hashes-absent", {.rows = complete_rows(), .edit_staging = [](const fs::path& staging) {
+                                fs::remove(staging / "provenance" / "model_hashes.jsonl");
+                              }}));
+  require(has_finding(absent, kCodeEmbeddingRecordInvalid, sets_path),
+          "an absent model_hashes.jsonl leaves every set without its model record");
+
+  auto records = model_hash_records();
+  records.pop_back();
+  const auto missing = embedding_findings(build_and_validate(
+      "model-record-missing", {.rows = complete_rows(), .edit_staging = with_model_hashes(records)}));
+  require(has_finding(missing, kCodeEmbeddingRecordInvalid, sets_path),
+          "a set whose bundle has no model record is invalid");
+
+  records = model_hash_records();
+  records.front()["bundle_blake3"] = "blake3:" + std::string(64, 'c');
+  const auto digest = embedding_findings(build_and_validate(
+      "model-record-digest", {.rows = complete_rows(), .edit_staging = with_model_hashes(records)}));
+  require(has_finding(digest, kCodeEmbeddingRecordInvalid, sets_path),
+          "a model record whose bundle digest differs from the set is invalid");
+
+  records = model_hash_records();
+  records.front()["id"] = "model_other";
+  const auto id = embedding_findings(build_and_validate(
+      "model-record-id", {.rows = complete_rows(), .edit_staging = with_model_hashes(records)}));
+  require(has_finding(id, kCodeEmbeddingRecordInvalid, sets_path),
+          "a model record whose canonical id differs from the set is invalid");
+}
+
 }  // namespace
 
 int main() {
@@ -124,6 +161,7 @@ int main() {
     test_row_disagreeing_with_its_source_is_unresolved();
     test_bad_vectors_are_invalid_records();
     test_record_field_disagreement_is_invalid();
+    test_every_set_needs_its_model_record();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

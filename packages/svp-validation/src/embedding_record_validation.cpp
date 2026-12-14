@@ -20,21 +20,12 @@ namespace {
 
 using svp::package::EmbeddingInputKind;
 
-constexpr std::string_view kModelHashesEntry = "provenance/model_hashes.jsonl";
 constexpr std::string_view kEmbeddingBlocksEntry = "embeddings/embeddings.blocks.svpez";
-// A provenance or registry digest may carry this prefix; embedding digests
-// never do, and the two compare by hexadecimal value (RC2 §16.2.1 item 4).
-constexpr std::string_view kBlake3DigestPrefix = "blake3:";
 constexpr std::string_view kFloat32Dtype = "float32";
 // Bytes per float32 component of an embedding payload.
 constexpr std::uint64_t kFloat32Bytes = 4;
 // The block header's absent-time sentinel (RC2 §16.2.1 item 5).
 constexpr std::int64_t kAbsentBlockTime = -1;
-
-std::string_view without_digest_prefix(std::string_view digest) {
-  return digest.starts_with(kBlake3DigestPrefix) ? digest.substr(kBlake3DigestPrefix.size())
-                                                 : digest;
-}
 
 class RowChecker {
  public:
@@ -121,27 +112,6 @@ void check_set_agreement(const EmbeddingRecordSet& records,
   }
   if (row.kind.has_value() && set->modality != embedding_kind_rule(*row.kind).modality) {
     check.invalid("row's set modality does not match its input kind");
-  }
-}
-
-void check_model_provenance(const EmbeddingRowRecord& row,
-                            EmbeddingSourceLayers& layers,
-                            const RowChecker& check) {
-  const auto bundle = check.text("model_bundle_id");
-  if (!bundle.has_value()) {
-    return;
-  }
-  const auto& model_hashes = layers.layer(kModelHashesEntry, "model_bundle_id");
-  const auto* record = model_hashes.find(*bundle);
-  if (record == nullptr) {
-    return;
-  }
-  const auto model_id = json_string_field(record->value, "model_id");
-  const auto bundle_blake3 = json_string_field(record->value, "bundle_blake3");
-  const auto row_blake3 = check.text("model_blake3");
-  if (model_id != check.text("model_id") || !bundle_blake3.has_value() ||
-      !row_blake3.has_value() || without_digest_prefix(*bundle_blake3) != *row_blake3) {
-    check.invalid("row model fields differ from its model record in provenance/model_hashes.jsonl");
   }
 }
 
@@ -298,7 +268,6 @@ void add_embedding_record_findings(ValidationReport& report,
                                    const ValidationCodeRegistry& registry,
                                    const std::filesystem::path& package_path,
                                    const EmbeddingBlockEvidence& blocks,
-                                   EmbeddingSourceLayers& layers,
                                    EmbeddingRecordSet& records) {
   EmbeddingFindingAggregator findings;
   check_identity(records, findings);
@@ -312,7 +281,6 @@ void add_embedding_record_findings(ValidationReport& report,
       continue;
     }
     check_set_agreement(records, row, check);
-    check_model_provenance(row, layers, check);
     check_time_shape(row, check);
     if (const auto slot = check_block(row, records, blocks, slots, check)) {
       slot_by_row.emplace(position, *slot);

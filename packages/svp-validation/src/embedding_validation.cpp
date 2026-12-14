@@ -2,6 +2,7 @@
 
 #include "embedding_coverage_record.hpp"
 #include "embedding_coverage_validation.hpp"
+#include "embedding_model_provenance.hpp"
 #include "embedding_record_validation.hpp"
 #include "embedding_reference_validation.hpp"
 #include "json_record_fields.hpp"
@@ -24,7 +25,8 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
   // finish is an embedding finding, and the rest of the validator still runs.
   try {
     records = read_embedding_records(report, registry, package_path, layout, schemas);
-    add_embedding_record_findings(report, registry, package_path, blocks, layers, records);
+    add_embedding_record_findings(report, registry, package_path, blocks, records);
+    add_embedding_model_provenance_findings(report, registry, records, layers);
 
     const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,
                                                          schemas.embedding_coverage);

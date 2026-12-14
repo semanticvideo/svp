@@ -2,6 +2,7 @@
 
 // Builds small packages with embedding output for the embedding validation
 // tests: one shot with its designated frame, one visible-text observation,
+// model records for the embedding sets,
 // their embedding rows through the shared block writer, and the index
 // written by the shared index writer. Every value is made up.
 
@@ -69,6 +70,9 @@ struct PackageSpec {
 [[nodiscard]] FixtureRow shot_keyframe_row();
 // Rows for every source of the default package.
 [[nodiscard]] std::vector<FixtureRow> complete_rows();
+
+// provenance/model_hashes.jsonl records for every fixture set's bundle.
+[[nodiscard]] std::vector<nlohmann::json> model_hash_records();
 
 [[nodiscard]] nlohmann::json coverage_record(
     const std::map<std::string, std::string>& omitted_category_switches = {});
