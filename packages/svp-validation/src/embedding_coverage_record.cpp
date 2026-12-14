@@ -4,17 +4,21 @@
 #include "json_schema_subset.hpp"
 #include "record_file_reader.hpp"
 
+#include <map>
 #include <string>
+#include <utility>
 
 namespace svp::validation {
 namespace {
+
+using svp::package::EmbeddingCoverageCategory;
 
 constexpr std::string_view kEnabledState = "enabled";
 constexpr std::string_view kOmittedState = "omitted_by_request";
 
 std::string category_path(EmbeddingCoverageCategory category) {
   return entry_report_path(kEmbeddingCoverageEntry) + "#/categories/" +
-         std::string{embedding_coverage_category_key(category)};
+         std::string{svp::package::embedding_coverage_category_info(category).key};
 }
 
 }  // namespace
@@ -50,26 +54,28 @@ EmbeddingCoverageRecord read_embedding_coverage_record(ValidationReport& report,
     valid = false;
   }
 
-  std::array<EmbeddingCategoryState, kEmbeddingCoverageCategories.size()> states{};
+  // The listed states, kept only if the whole record is valid.
+  EmbeddingCoverageRecord listed;
   const auto categories =
       result.value.is_object() ? result.value.find("categories") : result.value.end();
   if (result.value.is_object() && categories != result.value.end() && categories->is_object()) {
-    for (const auto category : kEmbeddingCoverageCategories) {
-      const auto entry = categories->find(std::string{embedding_coverage_category_key(category)});
+    for (const auto& info : svp::package::embedding_coverage_categories()) {
+      const auto category = info.category;
+      const auto entry = categories->find(std::string{info.key});
       if (entry == categories->end()) {
         continue;
       }
       const auto state = json_string_field(*entry, "state");
       const bool has_switch = json_has_field(*entry, "switch");
       if (state == kEnabledState) {
-        states[category_index(category)] = EmbeddingCategoryState::enabled;
+        listed.states[category] = EmbeddingCategoryState::enabled;
       } else if (state == kOmittedState) {
-        states[category_index(category)] = EmbeddingCategoryState::omitted_by_request;
+        listed.states[category] = EmbeddingCategoryState::omitted_by_request;
       }
       const bool omitted = state == kOmittedState;
-      if (omitted != has_switch ||
-          (has_switch && json_string_field(*entry, "switch") !=
-                             embedding_coverage_category_switch(category))) {
+      if (omitted != has_switch || (has_switch && (!info.omission_switch.has_value() ||
+                                                   json_string_field(*entry, "switch") !=
+                                                       info.omission_switch->flag))) {
         invalid(category_path(category),
                 "A coverage category names its switch exactly when it is omitted_by_request, "
                 "and the switch must be the category's own.");
@@ -77,16 +83,25 @@ EmbeddingCoverageRecord read_embedding_coverage_record(ValidationReport& report,
       }
     }
   }
-  if (states[category_index(EmbeddingCoverageCategory::scene_text)] !=
-      states[category_index(EmbeddingCoverageCategory::scene_visual)]) {
-    invalid(category_path(EmbeddingCoverageCategory::scene_visual),
-            "scene_text and scene_visual must share one state.");
-    valid = false;
+  // Categories one switch omits together share one state (scene_text and
+  // scene_visual under --scene-embeddings).
+  std::map<std::string_view, EmbeddingCoverageCategory> first_of_switch;
+  for (const auto& info : svp::package::embedding_coverage_categories()) {
+    if (!info.omission_switch.has_value()) {
+      continue;
+    }
+    const auto [first, inserted] =
+        first_of_switch.emplace(info.omission_switch->flag, info.category);
+    if (!inserted && listed.state(first->second) != listed.state(info.category)) {
+      invalid(category_path(info.category),
+              "Coverage categories omitted by one switch must share one state.");
+      valid = false;
+    }
   }
 
   record.valid = valid;
   if (valid) {
-    record.states = states;
+    record.states = std::move(listed.states);
   }
   return record;
 }

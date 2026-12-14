@@ -10,9 +10,9 @@
 // Categories recorded as omitted by request are left to the coverage checks,
 // which report their rows and references as a contradiction.
 
-#include "embedding_coverage_category.hpp"
 #include "embedding_records.hpp"
 #include "embedding_source_layers.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
 
@@ -24,6 +24,6 @@ void add_embedding_reference_findings(ValidationReport& report,
                                       const ValidationCodeRegistry& registry,
                                       const EmbeddingRecordSet& records,
                                       EmbeddingSourceLayers& layers,
-                                      const std::set<EmbeddingCoverageCategory>& omitted);
+                                      const std::set<svp::package::EmbeddingCoverageCategory>& omitted);
 
 }  // namespace svp::validation

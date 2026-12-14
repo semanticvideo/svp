@@ -35,9 +35,9 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
 
     const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,
                                                          schemas.embedding_coverage);
-    std::set<EmbeddingCoverageCategory> omitted;
-    for (const auto category : kEmbeddingCoverageCategories) {
-      if (coverage.state(category) == EmbeddingCategoryState::omitted_by_request) {
+    std::set<svp::package::EmbeddingCoverageCategory> omitted;
+    for (const auto& [category, state] : coverage.states) {
+      if (state == EmbeddingCategoryState::omitted_by_request) {
         omitted.insert(category);
       }
     }

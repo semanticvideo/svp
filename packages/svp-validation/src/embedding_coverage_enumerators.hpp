@@ -4,9 +4,9 @@
 // 4), derived from package records and the shared deterministic policies,
 // never from the embedding index or the SQLite manifest.
 
-#include "embedding_coverage_category.hpp"
 #include "embedding_records.hpp"
 #include "embedding_source_layers.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
@@ -46,6 +46,6 @@ using EmbeddingCoverageEnumerator = ExpectedEmbeddingSources (*)(EmbeddingCovera
 // may report findings about the category's own records, such as chunk
 // records that disagree with the chunk policy.
 [[nodiscard]] EmbeddingCoverageEnumerator embedding_coverage_enumerator(
-    EmbeddingCoverageCategory category);
+    svp::package::EmbeddingCoverageCategory category);
 
 }  // namespace svp::validation

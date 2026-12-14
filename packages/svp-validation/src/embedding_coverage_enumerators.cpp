@@ -16,6 +16,7 @@
 namespace svp::validation {
 namespace {
 
+using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
 
 constexpr std::string_view kTranscriptEntry = "transcript/transcript.json";

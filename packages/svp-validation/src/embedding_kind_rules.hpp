@@ -1,11 +1,11 @@
 #pragma once
 
-// What each embedding input kind must resolve to (RC2 §16.2.2): its coverage
-// category, the modality and model contract of its set, the layer its
-// input_ref names, and the owning reference field on that source record, if
-// the kind has one.
+// What each embedding input kind must resolve to (RC2 §16.2.2): the modality
+// and model contract of its set, the layer its input_ref names, and the
+// owning reference field on that source record, if the kind has one. The
+// kind's coverage category comes from the shared category table
+// (svp/package/embedding_coverage_category.hpp).
 
-#include "embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
 
 #include <span>
@@ -15,7 +15,6 @@ namespace svp::validation {
 
 struct EmbeddingKindRule {
   svp::package::EmbeddingInputKind kind;
-  EmbeddingCoverageCategory category;
   // The modality of the set every row of the kind uses (RC2 §16.1 rule 1).
   std::string_view modality;
   // The package entry whose records an input_ref of the kind names, and the

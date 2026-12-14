@@ -11,7 +11,9 @@
 namespace svp::validation {
 namespace {
 
+using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
+using svp::package::embedding_coverage_category_of;
 
 constexpr std::string_view kFramesEntry = "timeline/frames.jsonl";
 constexpr std::string_view kSpatialRegionsEntry = "spatial/regions.jsonl";
@@ -140,7 +142,7 @@ void check_owner_references(const EmbeddingRecordSet& records,
 
   std::map<std::string, std::size_t> claims;
   for (const auto& rule : embedding_kind_rules()) {
-    if (rule.owner_ref_field.empty() || omitted.contains(rule.category)) {
+    if (rule.owner_ref_field.empty() || omitted.contains(embedding_coverage_category_of(rule.kind))) {
       continue;
     }
     const auto& layer = layers.layer(rule.source_entry, rule.source_id_field);
@@ -184,7 +186,7 @@ void add_embedding_reference_findings(ValidationReport& report,
                                       const std::set<EmbeddingCoverageCategory>& omitted) {
   EmbeddingFindingAggregator findings;
   for (const auto& row : records.rows) {
-    if (!row.kind.has_value() || omitted.contains(embedding_kind_rule(*row.kind).category)) {
+    if (!row.kind.has_value() || omitted.contains(embedding_coverage_category_of(*row.kind))) {
       continue;
     }
     check_row_to_source(row, layers, RowReference{findings, row});

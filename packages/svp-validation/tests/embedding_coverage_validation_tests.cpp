@@ -25,15 +25,13 @@ namespace fs = std::filesystem;
 const std::string kIndexPath = "/embeddings/embeddings.index.jsonl";
 const std::string kCoverageCategoryPath = "/provenance/embedding_coverage.json#/categories/";
 
-constexpr EmbeddingCoverageActivation kEveryCategoryActive{
-    .transcript_chunk = true,
-    .visible_text = true,
-    .shot_keyframe = true,
-    .scene_text = true,
-    .scene_visual = true,
-    .entity_primary_crop = true,
-    .speaker_voice = true,
-};
+EmbeddingCoverageActivation every_category_active() {
+  EmbeddingCoverageActivation activation;
+  for (const auto& info : svp::package::embedding_coverage_categories()) {
+    activation.active_categories.insert(info.category);
+  }
+  return activation;
+}
 
 nlohmann::json read_schema(const std::string& name) {
   std::ifstream input(fs::path{SVP_SOURCE_DIR} / "spec" / "schemas" / name);
@@ -59,7 +57,7 @@ std::vector<ValidationFinding> coverage_findings_with_every_category(const fs::p
   const auto coverage = read_embedding_coverage_record(report, registry, package, layout.value(),
                                                        schemas.embedding_coverage);
   add_embedding_coverage_findings(report, registry, records, layers, coverage, schemas,
-                                  kEveryCategoryActive);
+                                  every_category_active());
   return embedding_findings(report);
 }
 

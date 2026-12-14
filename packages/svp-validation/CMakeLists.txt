@@ -14,7 +14,6 @@ add_library(svp-validation
   src/entity_record_validation.cpp
   src/embedded_svpi_transport_validator.cpp
   src/embedded_media_binding_validation.cpp
-  src/embedding_coverage_category.cpp
   src/embedding_coverage_enumerators.cpp
   src/embedding_coverage_record.cpp
   src/embedding_coverage_validation.cpp

@@ -13,27 +13,31 @@
 namespace svp::validation {
 namespace {
 
+using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
+using svp::package::embedding_coverage_category_of;
 
 // The records that exist only for a category's output, which an omitted
 // category must not carry (RC2 §16.2.4 rule 3).
 constexpr std::string_view kChunksEntry = "transcript/chunks.jsonl";
 constexpr std::string_view kVoiceObservationsEntry = "transcript/speaker_voice_observations.jsonl";
 
+std::string category_key(EmbeddingCoverageCategory category) {
+  return std::string{svp::package::embedding_coverage_category_info(category).key};
+}
+
 std::string coverage_path(EmbeddingCoverageCategory category) {
-  return entry_report_path(kEmbeddingIndexEntry) + "#" +
-         std::string{embedding_coverage_category_key(category)};
+  return entry_report_path(kEmbeddingIndexEntry) + "#" + category_key(category);
 }
 
 std::string record_path(EmbeddingCoverageCategory category) {
-  return entry_report_path(kEmbeddingCoverageEntry) + "#/categories/" +
-         std::string{embedding_coverage_category_key(category)};
+  return entry_report_path(kEmbeddingCoverageEntry) + "#/categories/" + category_key(category);
 }
 
 std::vector<const EmbeddingKindRule*> kind_rules_of(EmbeddingCoverageCategory category) {
   std::vector<const EmbeddingKindRule*> rules;
   for (const auto& rule : embedding_kind_rules()) {
-    if (rule.category == category) {
+    if (embedding_coverage_category_of(rule.kind) == category) {
       rules.push_back(&rule);
     }
   }
@@ -43,7 +47,7 @@ std::vector<const EmbeddingKindRule*> kind_rules_of(EmbeddingCoverageCategory ca
 std::size_t rows_of(const EmbeddingRecordSet& records, EmbeddingCoverageCategory category) {
   std::size_t count = 0;
   for (const auto& row : records.rows) {
-    if (row.kind.has_value() && embedding_kind_rule(*row.kind).category == category) {
+    if (row.kind.has_value() && embedding_coverage_category_of(*row.kind) == category) {
       ++count;
     }
   }
@@ -80,7 +84,7 @@ void check_omission(ValidationReport& report,
     contradictions.push_back(std::string{own_records});
   }
 
-  const auto key = std::string{embedding_coverage_category_key(category)};
+  const auto key = category_key(category);
   if (contradictions.empty()) {
     add_finding(report, make_finding(registry, kCodeEmbeddingOmittedByRequest,
                                      record_path(category),
@@ -108,7 +112,7 @@ void check_expected_sources(ValidationReport& report,
   if (enumerator == nullptr) {
     return;
   }
-  const auto key = std::string{embedding_coverage_category_key(category)};
+  const auto key = category_key(category);
   EmbeddingCoverageContext context{
       .report = report, .registry = registry, .layers = layers, .schemas = schemas};
   const auto expected = enumerator(context);
@@ -154,7 +158,8 @@ void check_expected_sources(ValidationReport& report,
       continue;
     }
     const auto& rule = embedding_kind_rule(*row.kind);
-    if (rule.category != category || expected_keys.contains({*row.kind, row.input_ref}) ||
+    if (embedding_coverage_category_of(*row.kind) != category ||
+        expected_keys.contains({*row.kind, row.input_ref}) ||
         layers.layer(rule.source_entry, rule.source_id_field).find(row.input_ref) == nullptr) {
       continue;
     }
@@ -173,7 +178,8 @@ void add_embedding_coverage_findings(ValidationReport& report,
                                      const EmbeddingCoverageRecord& coverage,
                                      const EmbeddingSchemas& schemas,
                                      const EmbeddingCoverageActivation& activation) {
-  for (const auto category : kEmbeddingCoverageCategories) {
+  for (const auto& info : svp::package::embedding_coverage_categories()) {
+    const auto category = info.category;
     const auto state = coverage.state(category);
     if (state == EmbeddingCategoryState::omitted_by_request) {
       check_omission(report, registry, records, layers, category);
@@ -189,7 +195,7 @@ void add_embedding_coverage_findings(ValidationReport& report,
       // RC2 §16.2.4 rule 6: once every producer is present, a conforming
       // record lists every category.
       findings.add(kCodeEmbeddingRequiredCoverageMissing, coverage_path(category),
-                   "required " + std::string{embedding_coverage_category_key(category)} +
+                   "required " + category_key(category) +
                        " is absent from the embedding coverage record",
                    "");
     }

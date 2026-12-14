@@ -30,6 +30,6 @@ void add_embedding_coverage_findings(
     EmbeddingSourceLayers& layers,
     const EmbeddingCoverageRecord& coverage,
     const EmbeddingSchemas& schemas,
-    const EmbeddingCoverageActivation& activation = kEmbeddingCoverageActivation);
+    const EmbeddingCoverageActivation& activation = built_embedding_coverage_activation());
 
 }  // namespace svp::validation

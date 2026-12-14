@@ -3,15 +3,15 @@
 // provenance/embedding_coverage.json (RC2 §16.2.4): which categories the
 // build requested and which it omitted by request.
 
-#include "embedding_coverage_category.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
 
 #include <nlohmann/json.hpp>
 
-#include <array>
 #include <filesystem>
+#include <map>
 
 namespace svp::validation {
 
@@ -31,10 +31,13 @@ struct EmbeddingCoverageRecord {
   // The record passed its schema and cross-field rules. An invalid record
   // records no omission, so its categories read as absent.
   bool valid = false;
-  std::array<EmbeddingCategoryState, kEmbeddingCoverageCategories.size()> states{};
+  // Categories the record lists as enabled or omitted_by_request.
+  std::map<svp::package::EmbeddingCoverageCategory, EmbeddingCategoryState> states;
 
-  [[nodiscard]] EmbeddingCategoryState state(EmbeddingCoverageCategory category) const noexcept {
-    return states[category_index(category)];
+  [[nodiscard]] EmbeddingCategoryState state(
+      svp::package::EmbeddingCoverageCategory category) const {
+    const auto found = states.find(category);
+    return found == states.end() ? EmbeddingCategoryState::absent : found->second;
   }
 };
 
