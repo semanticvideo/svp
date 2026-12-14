@@ -1,6 +1,7 @@
 #include "svp/package/index_writer.hpp"
 #include "embedding_index_rows.hpp"
 #include "package_measure.hpp"
+#include "spatial_block_rows.hpp"
 #include "staged_jsonl_reader.hpp"
 #include "svp/package/binary_blocks_manifest.hpp"
 #include "svp/package/index_logical_rows.hpp"
@@ -756,10 +757,14 @@ bool write_index_foundation(
     // and vectors. Every row is required, so a failure fails the index.
     timing.mark("relationships_insert");
     const EmbeddingIndexRowCounts embedding_rows = write_embedding_index_rows(*db, staging_dir);
+    // The depth and mask blocks complete the binary_blocks lookup table, so
+    // it holds the same block set as the canonical block manifest.
+    const std::size_t spatial_block_rows = write_spatial_block_rows(*db, staging_dir);
     svp::core::check_memory_limit("index.embedding_rows.complete", {
         {"chunk_rows", std::to_string(embedding_rows.chunk_rows)},
         {"embedding_rows", std::to_string(embedding_rows.embedding_rows)},
-        {"vector_rows", std::to_string(embedding_rows.vector_rows)}
+        {"vector_rows", std::to_string(embedding_rows.vector_rows)},
+        {"spatial_block_rows", std::to_string(spatial_block_rows)}
     });
 
     timing.mark("embedding_index_insert");

@@ -5,6 +5,8 @@
 // memory from the committed block index records; no binary_blocks_manifest
 // file is ever written.
 
+#include "svp/package/embedding_block_writer.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <array>
@@ -14,11 +16,15 @@
 
 namespace svp::package {
 
+inline constexpr std::string_view kDepthIndexRecordPath = "spatial/depth.index.jsonl";
+inline constexpr std::string_view kMaskIndexRecordPath = "spatial/masks.index.jsonl";
+
 // The committed block index records the manifest is built from (§17.6 item 1).
+// Their distinct blocks are also exactly the rows of the binary_blocks table.
 inline constexpr std::array<std::string_view, 3> kBlockIndexRecordPaths{
-    "spatial/depth.index.jsonl",
-    "spatial/masks.index.jsonl",
-    "embeddings/embeddings.index.jsonl",
+    kDepthIndexRecordPath,
+    kMaskIndexRecordPath,
+    kEmbeddingIndexPath,
 };
 
 // The canonical manifest bytes for `records`, block index records of any of

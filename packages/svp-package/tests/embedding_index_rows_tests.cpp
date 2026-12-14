@@ -10,6 +10,7 @@
 #include "svp/package/index_writer.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 #include "svp/package/vector_index_table.hpp"
+#include "svp/blocks/block_writer.hpp"
 
 #include <blake3.h>
 #include <nlohmann/json.hpp>
@@ -577,23 +578,174 @@ void test_canonical_block_manifest_bytes() {
   std::cout << "test_canonical_block_manifest_bytes: passed\n";
 }
 
+std::string hex_digest(const std::array<std::uint8_t, 32>& digest) {
+  std::string text;
+  for (const std::uint8_t byte : digest) {
+    text += "0123456789abcdef"[byte >> 4U];
+    text += "0123456789abcdef"[byte & 0x0FU];
+  }
+  return text;
+}
+
+struct SpatialRecords {
+  std::vector<nlohmann::json> depth;
+  std::vector<nlohmann::json> masks;
+};
+
+nlohmann::json spatial_record(const std::string& id, const std::string& block_file,
+                              const svp::blocks::WrittenBlockInfo& block) {
+  return {{"id", id},
+          {"frame_id", "frame_000001"},
+          {"block_file", block_file},
+          {"block_offset", block.block_offset},
+          {"block_length", block.block_length},
+          {"payload_offset", block.payload_offset},
+          {"uncompressed_size", block.uncompressed_size},
+          {"compressed_size", block.compressed_size},
+          {"payload_blake3", hex_digest(block.payload_blake3)},
+          {"block_blake3", hex_digest(block.header_blake3)}};
+}
+
+// Commits a depth stream of two frame blocks and a mask stream with one block
+// referenced by two records, and their index records.
+SpatialRecords stage_spatial_blocks(const fs::path& staging) {
+  SpatialRecords records;
+  const std::string depth_file = "spatial/depth.blocks.svpdz";
+  const std::string mask_file = "spatial/masks.blocks.svpmz";
+
+  std::vector<std::byte> depth_stream;
+  for (std::uint64_t frame = 0; frame < 2; ++frame) {
+    svp::blocks::BlockWriteSpec spec;
+    spec.block_type = svp::blocks::BlockType::depth;
+    spec.extent_0 = 4;
+    spec.extent_1 = 2;
+    spec.extent_2 = 1;
+    spec.dtype = svp::blocks::DType::uint16;
+    spec.start_frame = frame;
+    spec.frame_count = 1;
+    std::vector<std::uint16_t> depth(spec.extent_0 * spec.extent_1,
+                                     static_cast<std::uint16_t>(frame * 1000 + 7));
+    const auto block = svp::blocks::write_block(
+        depth_stream, spec, reinterpret_cast<const std::byte*>(depth.data()),
+        depth.size() * sizeof(std::uint16_t));
+    records.depth.push_back(
+        spatial_record("depth_frame_00000" + std::to_string(frame + 1), depth_file, block));
+  }
+
+  std::vector<std::byte> mask_stream;
+  svp::blocks::BlockWriteSpec spec;
+  spec.block_type = svp::blocks::BlockType::mask;
+  spec.extent_0 = 8;
+  spec.extent_1 = 2;
+  spec.extent_2 = 1;
+  spec.dtype = svp::blocks::DType::bitpacked_lsb_first;
+  spec.start_frame = 0;
+  spec.frame_count = 1;
+  const std::array<std::uint8_t, 2> bits{0x0F, 0xF0};
+  const auto mask = svp::blocks::write_block(
+      mask_stream, spec, reinterpret_cast<const std::byte*>(bits.data()), bits.size());
+  records.masks.push_back(spatial_record("mask_000002", mask_file, mask));
+  records.masks.push_back(spatial_record("mask_000001", mask_file, mask));
+
+  write_text(staging / depth_file,
+             std::string(reinterpret_cast<const char*>(depth_stream.data()), depth_stream.size()));
+  write_text(staging / mask_file,
+             std::string(reinterpret_cast<const char*>(mask_stream.data()), mask_stream.size()));
+  write_jsonl(staging / svp::package::kDepthIndexRecordPath, records.depth);
+  write_jsonl(staging / svp::package::kMaskIndexRecordPath, records.masks);
+  return records;
+}
+
+std::vector<nlohmann::json> all_block_records(const fs::path& staging) {
+  std::vector<nlohmann::json> records;
+  for (const std::string_view path : svp::package::kBlockIndexRecordPaths) {
+    for (auto& record : read_jsonl(staging / path)) {
+      records.push_back(std::move(record));
+    }
+  }
+  return records;
+}
+
+void test_binary_blocks_match_the_block_manifest() {
+  TemporaryDirectory staging("svp-index-rows-block-set");
+  stage_embeddings(staging.path, rows_of_every_kind());
+  stage_spatial_blocks(staging.path);
+  require(svp::package::write_index_foundation(staging.path, kPackageManifest), "index written");
+
+  // The canonical manifest's entries, keyed by (block_file, block_offset).
+  std::map<std::pair<std::string, std::int64_t>, nlohmann::json> manifest_blocks;
+  std::istringstream lines(
+      svp::package::canonical_binary_blocks_manifest(all_block_records(staging.path)));
+  std::string line;
+  while (std::getline(lines, line)) {
+    const auto entry = nlohmann::json::parse(line);
+    manifest_blocks.emplace(std::pair{entry.at("block_file").get<std::string>(),
+                                      entry.at("block_offset").get<std::int64_t>()},
+                            entry);
+  }
+
+  auto database = open_index(staging.path);
+  const auto rows = query(*database,
+                          "SELECT block_file, block_offset, block_length, payload_offset, "
+                          "uncompressed_size, compressed_size, payload_blake3, block_blake3, "
+                          "block_id, block_type, start_frame, frame_count, start_us, end_us "
+                          "FROM binary_blocks");
+  std::set<std::pair<std::string, std::int64_t>> table_blocks;
+  std::set<std::string> block_types;
+  for (const SqlRow& row : rows) {
+    const std::pair key{text_of(row[0]), int_of(row[1])};
+    require(table_blocks.insert(key).second, "one row per block");
+    const auto entry = manifest_blocks.find(key);
+    require(entry != manifest_blocks.end(), "every binary_blocks row is a manifest block");
+    const nlohmann::json& expected = entry->second;
+    require(int_of(row[2]) == expected.at("block_length").get<std::int64_t>() &&
+                int_of(row[3]) == expected.at("payload_offset").get<std::int64_t>() &&
+                int_of(row[4]) == expected.at("uncompressed_size").get<std::int64_t>() &&
+                int_of(row[5]) == expected.at("compressed_size").get<std::int64_t>() &&
+                text_of(row[6]) == expected.at("payload_blake3").get<std::string>() &&
+                text_of(row[7]) == expected.at("block_blake3").get<std::string>(),
+            "binary_blocks row agrees with its manifest entry");
+    const std::string block_type = text_of(row[9]);
+    block_types.insert(block_type);
+    if (block_type == "embedding") {
+      continue;
+    }
+    // A frame block keeps its header frame range; its header is not
+    // time-bound, so the row has no times.
+    require(!is_null(row[10]) && int_of(row[11]) == 1 && is_null(row[12]) && is_null(row[13]),
+            "frame block columns");
+    if (block_type == "mask") {
+      require(text_of(row[8]) == "mask_000001", "a shared block is keyed by its smallest record ID");
+    }
+  }
+  require(table_blocks.size() == manifest_blocks.size(), "every manifest block has a row");
+  require(block_types == std::set<std::string>{"depth", "embedding", "mask"},
+          "depth, mask and embedding blocks");
+  const auto depth_frames = query(*database,
+                                  "SELECT start_frame FROM binary_blocks WHERE block_type = 'depth' "
+                                  "ORDER BY block_offset");
+  require(depth_frames.size() == 2 && int_of(depth_frames[0][0]) == 0 &&
+              int_of(depth_frames[1][0]) == 1,
+          "depth rows carry their header frame index");
+  database.reset();
+
+  // A spatial record that disagrees with its verified header fails the index.
+  auto depth = read_jsonl(staging.path / svp::package::kDepthIndexRecordPath);
+  depth[1]["payload_blake3"] = std::string(64, '0');
+  write_jsonl(staging.path / svp::package::kDepthIndexRecordPath, depth);
+  require(!svp::package::write_index_foundation(staging.path, kPackageManifest),
+          "a depth record that differs from its header fails the index");
+  std::cout << "test_binary_blocks_match_the_block_manifest: passed\n";
+}
+
 void test_index_manifest_block_digest() {
   {
     TemporaryDirectory staging("svp-index-rows-digest");
     stage_embeddings(staging.path, rows_of_every_kind());
-    const std::vector<nlohmann::json> depth = {
-        block_record("depth_000001", "spatial/depth.blocks.svpdz", 0, '7')};
-    const std::vector<nlohmann::json> masks = {
-        block_record("mask_000001", "spatial/masks.blocks.svpmz", 0, '2')};
-    write_jsonl(staging.path / "spatial" / "depth.index.jsonl", depth);
-    write_jsonl(staging.path / "spatial" / "masks.index.jsonl", masks);
+    stage_spatial_blocks(staging.path);
     require(svp::package::write_index_foundation(staging.path, kPackageManifest), "index written");
 
-    std::vector<nlohmann::json> all = depth;
-    all.insert(all.end(), masks.begin(), masks.end());
-    for (const auto& record : read_jsonl(staging.path / svp::package::kEmbeddingIndexPath)) {
-      all.push_back(record);
-    }
+    const std::vector<nlohmann::json> all = all_block_records(staging.path);
     const auto manifest = read_index_manifest(staging.path);
     require(manifest.at("created_from").at("binary_blocks_manifest_blake3") ==
                 blake3_reference(svp::package::canonical_binary_blocks_manifest(all)),
@@ -747,6 +899,7 @@ int main() {
     test_rowids_do_not_depend_on_append_order();
     test_canonical_block_manifest_bytes();
     test_index_manifest_block_digest();
+    test_binary_blocks_match_the_block_manifest();
     test_vector_table_query_and_logical_rows();
     test_unresolvable_records_fail_the_index();
   } catch (const std::exception& error) {

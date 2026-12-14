@@ -29,10 +29,15 @@ add_library(svp-package
   src/package_measure.cpp
   src/index_logical_rows.cpp
   src/index_writer.cpp
+  src/binary_block_rows.cpp
   src/binary_blocks_manifest.cpp
   src/embedding_index_rows.cpp
+  src/index_record_fields.cpp
+  src/index_row_insert.cpp
+  src/spatial_block_rows.cpp
   src/staged_jsonl_reader.cpp
   src/vector_index_table.cpp
+  src/verified_block_stream.cpp
   src/embedding_block_writer.cpp
   src/embedding_input_kind.cpp
   src/embedding_record_id.cpp
@@ -154,7 +159,7 @@ if(BUILD_TESTING)
   target_compile_features(svp-embedding-index-rows-tests PRIVATE cxx_std_20)
   target_include_directories(svp-embedding-index-rows-tests PRIVATE ${BLAKE3_INCLUDE_DIR})
   target_link_libraries(svp-embedding-index-rows-tests
-    PRIVATE svp::package SQLite::SQLite3 ${BLAKE3_LIBRARY})
+    PRIVATE svp::package svp::blocks SQLite::SQLite3 ${BLAKE3_LIBRARY})
   add_test(NAME svp-embedding-index-rows-tests COMMAND svp-embedding-index-rows-tests)
 
   add_executable(svp-transcript-chunk-policy-tests
