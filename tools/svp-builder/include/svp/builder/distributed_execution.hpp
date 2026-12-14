@@ -10,7 +10,7 @@
 // tracking windows it splits, if any) and before any task runs. It reaches the paired workers, refuses those whose runtime,
 // macOS, or thread plan cannot reproduce this build's output, brings each
 // accepted worker the runtime, model bundles, and source it needs, and
-// returns one executor per worker that is ready, sized from that worker's
+// returns an executor per candidate that joins when ready, sized from its
 // measured capacity. Workers that cannot be used are reported on stderr and
 // left out; the build then runs with the rest, or alone (one Mac is a
 // complete configuration). prepare() throws DistributedPreparationError only
@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -168,10 +169,12 @@ class DispatchedWorkerExecutors {
     }
     return make(task_type);
   }
-  // The measured slots and rates of the ready workers, in make() order.
+  // The measured slots and rates of the currently ready workers, in make()
+  // order. An empty result provides no measurements for fleet planning.
   [[nodiscard]] virtual std::vector<DispatchedWorkerCapacity> capacities(
       std::string_view /*task_type*/) const { return {}; }
-  // Whether make() would return any executor for `task_type`.
+  // Whether a worker can run `task_type` now or may reach readiness during
+  // dispatch. Its executor independently gates each lease on readiness.
   [[nodiscard]] virtual bool takes(std::string_view /*task_type*/) const { return true; }
 };
 
@@ -189,7 +192,7 @@ class LocalTaskLoad {
 };
 
 struct DistributedFleet {
-  // One per ready worker; owned by the DistributedExecution and valid until
+  // One per candidate, idle until ready. Owned by the DistributedExecution and valid until
   // it is destroyed. Each accepts only ocr.frame_batch tasks.
   std::vector<svp::exec::Executor*> workers;
   // ocr.frame_batch tasks this Mac runs at once, from its measured capacity.
@@ -207,7 +210,7 @@ struct DistributedFleet {
   // build's last OCR batch has committed; a later batch (none is expected)
   // would open a fresh session. Empty when there are no OCR executors.
   std::function<void()> release_ocr_workers;
-  // One per worker ready for tracking, accepting only track.window tasks;
+  // One per tracking candidate, accepting only verified track.window work,
   // owned like `workers`. Empty when the build has no tracking work.
   std::vector<svp::exec::Executor*> tracking_workers;
   // track.window tasks this Mac runs at once, from its measured capacity.
@@ -229,6 +232,9 @@ struct DistributedFleet {
   // when nothing reads them. Held for as long as the build runs: while it
   // lives, this Mac also counts as coordinating a video.
   std::shared_ptr<LocalTaskLoad> local_load;
+  // The pipeline owns the asynchronous supply until publication or exit.
+  // A local build and fleets with synchronous preparation leave it empty.
+  std::shared_future<void> supply;
 };
 
 class DistributedExecution {

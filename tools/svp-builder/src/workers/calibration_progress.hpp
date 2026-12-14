@@ -1,14 +1,9 @@
 #pragma once
 
-// Progress for the part of a distributed build's worker preparation that
-// follows each worker's supply (distributed_fleet.hpp): the
-// worker_calibration stage (build_progress.hpp) while a supplied worker
-// restarts on a runtime it was sent and is calibrated, so a `--progress json`
-// reader sees that wait instead of a silent gap between the worker_supply
-// stage and the first stage after it. A worker this coordinator has no
-// measurement for at its runtime (a new worker, or the first build after a
-// runtime update) is measured here, which takes minutes; a worker already
-// measured passes through at once.
+// A worker can calibrate on generated media as soon as its runtime and
+// models are available. A service upgrade must first finish and restart.
+// Calibration progress counts capacity checks, independently of source
+// verification and eligibility for video leases.
 
 #include "svp/builder/build_progress.hpp"
 
@@ -22,12 +17,12 @@ namespace svp::builder::workers {
 
 // The worker_calibration stage for up to `workers` workers (indices 0 ..
 // workers-1):
-//   - begin(w): worker w's supply has ended and its calibration starts. The
+//   - begin(w): worker w starts calibration. The
 //     first begin() emits stage_started; each begin() and end() emits a
 //     stage_progress in "workers": `current` is the workers whose
 //     calibration has ended, `total` the workers begun so far (it grows as
-//     workers finish their supply, so the fraction done can drop);
-//   - end(w, ready): worker w's preparation has ended, `ready` when it takes
+//     workers report their models, so the fraction done can drop);
+//   - end(w, ready): worker w's calibration has ended, `ready` when it takes
 //     part in the build;
 //   - no_more_workers(): no worker will begin any more (the build's worker
 //     fill has returned). The stage then closes once every worker begun has

@@ -2,6 +2,7 @@
 
 #include "cache_error_mapping.hpp"
 #include "cas_layout.hpp"
+#include "cas_publish.hpp"
 #include "cas_pin_registry.hpp"
 #include "durable_io.hpp"
 #include "record_identifiers.hpp"
@@ -106,26 +107,24 @@ void touch(const fs::path& path, const CacheClock& now) {
   fs::last_write_time(path, now(), ignored);
 }
 
-// Publishes a verified staged blob unless an intact copy is already stored.
-CacheResult<Blake3Digest> publish(const fs::path& root, const detail::StagedBlob& staged,
-                                  const CacheClock& now) {
-  const fs::path final_path = detail::cas_blob_path(root, staged.digest);
+}  // namespace
+
+CacheResult<Blake3Digest> detail::publish(CasStore& store, const detail::StagedBlob& staged) {
+  const fs::path final_path = detail::cas_blob_path(store.root(), staged.digest);
   std::error_code check_error;
   if (detail::check_blob(final_path, staged.digest, staged.bytes, check_error) ==
       detail::BlobCheck::valid) {
     detail::discard_staged_blob(staged);
-    touch(final_path, now);
+    store.refresh(staged.digest);
     return staged.digest;
   }
   if (const auto error = detail::publish_staged_blob(staged, final_path)) {
     detail::discard_staged_blob(staged);
     return cache_error(error, "cache put " + blake3_hex(staged.digest));
   }
-  touch(final_path, now);
+  store.refresh(staged.digest);
   return staged.digest;
 }
-
-}  // namespace
 
 CacheResult<Blake3Digest> CasStore::put(std::span<const std::byte> bytes) {
   const Blake3Digest digest = blake3_digest(bytes);
@@ -141,7 +140,7 @@ CacheResult<Blake3Digest> CasStore::put(std::span<const std::byte> bytes) {
   if (staged.status != detail::StageStatus::staged) {
     return stage_failure(staged, "cache put");
   }
-  return publish(root_, staged.blob, options_.now);
+  return detail::publish(*this, staged.blob);
 }
 
 CacheResult<Blake3Digest> CasStore::put_file(const fs::path& source) {
@@ -150,7 +149,7 @@ CacheResult<Blake3Digest> CasStore::put_file(const fs::path& source) {
   if (staged.status != detail::StageStatus::staged) {
     return stage_failure(staged, "cache put_file " + source.string());
   }
-  return publish(root_, staged.blob, options_.now);
+  return detail::publish(*this, staged.blob);
 }
 
 bool CasStore::has(const Blake3Digest& digest) const {

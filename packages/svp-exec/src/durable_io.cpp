@@ -1,3 +1,5 @@
+#include "transfer_measure.hpp"
+
 #include "durable_io.hpp"
 
 #include "blake3_stream.hpp"
@@ -66,19 +68,26 @@ std::error_code stream_fd(int input, int output, FileDigest& digest,
   std::uint64_t total = 0;
   for (;;) {
     std::size_t count = 0;
-    if (const auto error = read_some(input, buffer, count)) {
-      return error;
+    {
+      const measure::Timer timer(&measure::Times::cache_read);
+      if (const auto error = read_some(input, buffer, count)) {
+        return error;
+      }
     }
     if (count == 0) {
       break;
     }
     const std::span<const std::byte> chunk(buffer.data(), count);
-    hasher.update(chunk);
+    {
+      const measure::Timer timer(&measure::Times::cache_hash);
+      hasher.update(chunk);
+    }
     total += count;
     if (on_hashed) {
       on_hashed(count);
     }
     if (output >= 0) {
+      const measure::Timer timer(&measure::Times::cache_write);
       if (const auto error = write_all(output, chunk)) {
         return error;
       }
@@ -151,6 +160,17 @@ std::error_code hash_file(const std::filesystem::path& path, FileDigest& out,
     return error;
   }
   return stream_fd(fd.get(), -1, out, on_hashed);
+}
+
+std::error_code append_pending(const std::filesystem::path& path,
+                               std::span<const std::byte> bytes, bool first, bool last) {
+  UniqueFd fd;
+  const int flags = O_WRONLY | O_NOFOLLOW | (first ? O_CREAT | O_EXCL : O_APPEND);
+  if (const auto error = open_fd(path, flags, fd)) return error;
+  auto error = write_all(fd.get(), bytes);
+  if (!error && last) error = sync_fd(fd.get());
+  if (first && error) ::unlink(path.c_str());
+  return error;
 }
 
 std::error_code write_new_file_synced(const std::filesystem::path& path,

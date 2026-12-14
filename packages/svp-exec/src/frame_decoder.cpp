@@ -1,3 +1,5 @@
+#include "transfer_measure.hpp"
+
 #include "svp/exec/frame_decoder.hpp"
 
 #include "frame_header.hpp"
@@ -93,7 +95,11 @@ std::optional<Frame> FrameDecoder::next_unchecked() {
         pending_header_->payloads[index];
     const auto length = static_cast<std::size_t>(declaration.bytes);
     const std::span<const std::byte> payload(buffer_.data() + offset, length);
-    if (blake3_digest(payload) != declaration.blake3) {
+    const auto digest = [&] {
+      const measure::Timer timer(&measure::Times::decode_hash);
+      return blake3_digest(payload);
+    }();
+    if (digest != declaration.blake3) {
       throw ExecError(ExecErrorCode::payload_hash_mismatch,
                       "frame payload " + std::to_string(index) +
                           " does not match its declared BLAKE3");

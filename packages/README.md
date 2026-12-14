@@ -59,6 +59,11 @@ the pairing store, launchd job and install-script generation, the runtime and
 model-bundle stores on a worker, and the agent session that runs a verified
 runtime's session process (`svp-builder workers ...`, `svp-builder worker
 serve`).
+`worker/src/blob_receiver.cpp` verifies and persists incoming chunks, and
+`worker/src/chunk_forward.hpp` overlaps receiving and forwarding along the
+relay. The builder's `worker_preparation.cpp` tracks source supply and
+calibration, and `fleet_executors.cpp` exposes each worker's available slots
+to the scheduler as it becomes eligible for work.
 
 ## svp-progress
 

@@ -82,7 +82,7 @@ class Scheduler {
   Scheduler(SchedulerPolicy policy, const Clock& clock);
 
   // Throws ExecError(invalid_value) when there are no executors, an executor
-  // is null, advertises zero slots, or repeats an id, and when a `resumed`
+  // is null, has fixed capacity of zero, or repeats an id, and when a `resumed`
   // result names a task outside the graph, repeats a task, or is not a
   // verified success (schema, output_digest, payload lengths and BLAKE3).
   [[nodiscard]] BuildOutcome run(const TaskGraph& graph,

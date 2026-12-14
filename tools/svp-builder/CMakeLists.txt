@@ -196,6 +196,9 @@ if(APPLE)
     src/workers/default_build_calibration.cpp
     src/workers/dispatched_calibration_runs.cpp
     src/workers/distributed_fleet.cpp
+    src/workers/fleet_executors.cpp
+    src/workers/worker_calibration.cpp
+    src/workers/worker_preparation.cpp
     src/workers/fleet_pairing.cpp
     src/workers/ocr_calibration_runs.cpp
     src/workers/paired_piece_encoders.cpp
@@ -863,9 +866,18 @@ if(BUILD_TESTING)
     )
     target_compile_features(svp-builder-source-relay-tests PRIVATE cxx_std_20)
     target_link_libraries(svp-builder-source-relay-tests
-      PRIVATE svp::exec svp::exec_worker svp::exec_remote)
+      PRIVATE svp::exec svp::exec_worker svp::exec_remote svp::progress)
     add_test(NAME svp-builder-source-relay-tests COMMAND svp-builder-source-relay-tests)
     set_tests_properties(svp-builder-source-relay-tests PROPERTIES TIMEOUT 120)
+
+    add_executable(svp-builder-supply-overlap-tests tests/supply_overlap_tests.cpp)
+    target_include_directories(svp-builder-supply-overlap-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
+    )
+    target_link_libraries(svp-builder-supply-overlap-tests PRIVATE
+      svp::builder svp::exec svp::audio_tasks svp::vision_tasks)
+    add_test(NAME svp-builder-supply-overlap-tests COMMAND svp-builder-supply-overlap-tests)
 
     # --max-workers (workers/worker_cap.hpp): filling up to N ready workers in
     # pairing id order, and the line saying how many were left out.

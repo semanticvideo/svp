@@ -184,12 +184,17 @@ launchd starts it again.
 
 ## One link, many workers
 
-Before a distributed build sends its first task to a worker, every worker it
-uses needs the whole source. The coordinator sends it once: the workers pass
-it along a chain (a source relay), each sending every chunk on to the next
-as it arrives, so all of them receive at once and the coordinator's link
-carries one copy however many workers there are. Every worker still checks
-each chunk and the whole source before using it.
+The coordinator runs its own tasks while workers prepare and receive the
+source. An uncapped fleet can run calibrated audio or text-embedding tasks
+using their own inputs while the video is still travelling. Video tasks and
+all tasks in a capped fleet wait for the worker's verified copy. With `--require-workers`, the
+coordinator first waits for the requested number of workers eligible for
+tasks, then requires that many workers to finish preparation before it
+publishes the package. Cancelling the build also closes active supply connections.
+
+Workers pass the source along a chain. Each can forward a chunk while
+receiving the next, so the coordinator normally sends one copy. Workers
+check each chunk and verify the whole source before using it in a task.
 
 A worker is sent its own copy by the coordinator instead when it runs an SVP
 release from before the relay, when the worker before it cannot reach it
@@ -210,9 +215,8 @@ pairing can change which `n` are chosen. Macs the cap leaves out may still be
 contacted by fleet discovery, but get no build session and no source copy;
 the build log says how many were left out. A worker that fails part way
 through its copy has cost that partial copy. Offline Macs are tried one after
-another within a slot, so several early in pairing order can each add a
-connect window before the build starts; without a cap (0) they are all tried
-at once, as before.
+another within a slot, so several early in pairing order can delay the next
+worker's preparation. Without a cap (0) they are all tried at once.
 
 The default, 0, uses every paired worker. It only caps a build that is
 already distributed (`--distributed` or `--require-workers`): set in a

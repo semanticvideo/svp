@@ -133,8 +133,7 @@ class Agents {
         }
         RelaySessionOutcome outcome = serve_relay_session(
             *target->core, *open, *raw->right_reader, *raw->right_writer,
-            exporter_for(connection), [raw] { ::shutdown(raw->fds[1], SHUT_RDWR); },
-            "relay-" + std::to_string(connection));
+            exporter_for(connection), [raw] { ::shutdown(raw->fds[1], SHUT_RDWR); });
         const std::lock_guard lock(target->mutex);
         target->outcomes.push_back(std::move(outcome));
       });

@@ -1,3 +1,5 @@
+#include "chunk_forward.hpp"
+
 #include "svp/exec/worker/relay_session.hpp"
 
 #include "svp/exec/exec_error.hpp"
@@ -6,8 +8,6 @@
 #include "svp/exec/worker/source_relays.hpp"
 #include "svp/exec/worker/stall_guard.hpp"
 #include "svp/exec/worker/worker_error.hpp"
-
-#include <filesystem>
 
 namespace svp::exec::worker {
 namespace {
@@ -35,29 +35,34 @@ void receive_blobs(RelayTicket& ticket, StallGuard& stall, FrameReader& input,
   std::size_t next_blob = 0;
   std::uint64_t next_offset = 0;
   const std::vector<BlobRef>& blobs = ticket.blobs();
+  const bool measure = svp::progress::measurement_enabled();
+  BlobMeasure timing;
+  ChunkForward sending;
   while (next_blob < blobs.size()) {
-    const std::optional<Frame> frame = stall.read(input);
+    measure::FrameScope measurement(measure);
+    std::optional<Frame> frame = stall.read(input);
     if (!frame) {
       throw WorkerError(WorkerErrorCode::io,
                         "the sending worker closed the relay before every blob arrived");
     }
+    measurement.read_finished();
+    sending.drain();
     const BlobPut put = blob_put_from_frame(*frame);
     const BlobChunk* chunk = std::get_if<BlobChunk>(&put);
     if (chunk == nullptr || chunk->blob != blobs[next_blob] || chunk->offset != next_offset) {
       throw WorkerError(WorkerErrorCode::protocol,
                         "the relay sent something other than the next chunk of its blobs");
     }
-    const FramePayload& bytes = frame->payloads.front();
+    if (measure) timing.received(measurement);
+    const auto size = frame->payloads.front().size();
     if (next_blob == 0 && next_offset == 0) {
       forward = ticket.take_forward();
     }
-    if (forward != nullptr) {
-      forward->pass(*chunk, bytes);
-    }
-    receiver.put_chunk(*chunk, bytes);
-    ticket.received(bytes.size());
-    received += bytes.size();
-    next_offset += bytes.size();
+    sending.receive(forward, receiver, measure ? &timing : nullptr, *chunk,
+                    frame->payloads.front(), true);
+    ticket.received(size);
+    received += size;
+    next_offset += size;
     if (next_offset == chunk->blob.bytes) {
       ++next_blob;
       next_offset = 0;
@@ -80,8 +85,7 @@ void end_before_blobs(RelayTicket& ticket, const std::string& reason) {
 RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, FrameReader& input,
                                         FrameWriter& output,
                                         const std::vector<std::byte>& exporter,
-                                        const std::function<void()>& close_connection,
-                                        const std::string& session_id) {
+                                        const std::function<void()>& close_connection) {
   RelaySessionOutcome outcome;
   std::shared_ptr<RelayTicket> ticket;
   // However this returns, the ticket no longer cuts off the connection,
@@ -119,21 +123,18 @@ RelaySessionOutcome serve_relay_session(AgentCore& core, const Frame& open, Fram
   }
 
   std::shared_ptr<RelayForward> forward;
-  const std::filesystem::path scratch = core.layout().sessions() / session_id;
   try {
     {
       // Stopped before this returns, so it never cuts a connection the
       // caller has freed.
       StallGuard stall(core.relays().stall_limit(), close_connection, "the sending worker");
-      BlobReceiver receiver(scratch / "incoming", core.cas());
+      BlobReceiver receiver(core.cas());
       receive_blobs(*ticket, stall, input, receiver, forward, outcome.received);
     }
     outcome.complete = true;
   } catch (const std::exception& error) {
     outcome.reason = error.what();
   }
-  std::error_code ignored;
-  std::filesystem::remove_all(scratch, ignored);
 
   // The sender first, so it is not held up by the worker after this one.
   try {

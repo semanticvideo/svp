@@ -4,7 +4,6 @@
 #include "svp/exec/worker/transfer_messages.hpp"
 
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <span>
 
@@ -14,14 +13,12 @@ namespace svp::exec::worker {
 // chunk and the whole blob verified"). Each chunk was already verified by the
 // frame decoder against the BLAKE3 its frame header declared. Chunks of one
 // blob arrive in order (offset equals the bytes received so far); when the
-// last one lands the whole file is hashed and must equal the blob's BLAKE3
-// before it is stored. Partial files live in this receiver's own directory
-// and are deleted with it (session end), so an interrupted transfer leaves
-// nothing behind.
+// last one lands the stream hash and independent synced read-back must both
+// match the expected digest. Unpublished files are private to this receiver
+// in CAS pending storage and are removed on session teardown.
 class BlobReceiver {
  public:
-  // `incoming_dir` must be private to this receiver (one per session).
-  BlobReceiver(std::filesystem::path incoming_dir, CasStore cas);
+  explicit BlobReceiver(CasStore cas);
   ~BlobReceiver();
   BlobReceiver(const BlobReceiver&) = delete;
   BlobReceiver& operator=(const BlobReceiver&) = delete;
@@ -36,10 +33,9 @@ class BlobReceiver {
   [[nodiscard]] std::uint64_t blobs_completed() const noexcept { return completed_; }
 
  private:
-  std::filesystem::path incoming_dir_;
+  struct Partial;
   CasStore cas_;
-  // Blob -> bytes received so far.
-  std::map<BlobRef, std::uint64_t> partial_;
+  std::map<BlobRef, Partial> partial_;
   std::uint64_t completed_ = 0;
 };
 

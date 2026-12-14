@@ -105,6 +105,10 @@ class Executor {
   // Stable, unique within a scheduler run; used in traces and quarantine.
   [[nodiscard]] virtual std::string_view id() const = 0;
   [[nodiscard]] virtual std::size_t slots() const = 0;
+  // A joining executor can advertise zero slots until inputs arrive.
+  // Rechecked by dispatch on each pass. A permanently available executor
+  // must cover the same tasks, so waiting for new slots is never required.
+  [[nodiscard]] virtual bool dynamic_capacity() const { return false; }
   // See LossQuarantine. Fixed for the executor's lifetime.
   [[nodiscard]] virtual LossQuarantine loss_quarantine() const {
     return LossQuarantine::after_repeated_losses;
@@ -113,7 +117,8 @@ class Executor {
   // decides which task types may leave the coordinator; a worker runtime
   // registers only some types). The scheduler never leases a task to an
   // executor that does not accept it, and a task no usable executor accepts
-  // is not ready work for anyone. Fixed for the executor's lifetime; every
+  // is not ready work for anyone. For a dynamic executor this also reflects
+  // its current readiness. Otherwise fixed for its lifetime. Every
   // executor accepts every task unless it says otherwise.
   [[nodiscard]] virtual bool accepts(const TaskSpec& spec) const {
     (void)spec;

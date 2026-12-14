@@ -81,6 +81,7 @@ target_link_libraries(svp-exec-worker
     svp::exec_remote
     svp::models
   PRIVATE
+    svp::progress
     # P-256 signing and ECDH for fleet join (fleet_crypto.hpp).
     "-framework Security"
     "-framework CoreFoundation"
@@ -104,6 +105,7 @@ if(BUILD_TESTING)
     advertised_records
     runtime_source
     source_relay
+    relay_pipeline
     stall_guard
     work_reports
   )

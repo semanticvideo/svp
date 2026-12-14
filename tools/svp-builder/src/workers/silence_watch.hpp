@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -23,7 +24,8 @@ inline constexpr std::chrono::milliseconds kSilenceWatchStopPollInterval{100};
 
 class SilenceWatch {
  public:
-  SilenceWatch(svp::exec::remote::RemoteStream& stream, std::chrono::milliseconds limit,
+  SilenceWatch(svp::exec::remote::RemoteStream& stream,
+               std::optional<std::chrono::milliseconds> limit,
                std::function<bool()> stop = {})
       : stream_(stream),
         limit_(limit),
@@ -61,7 +63,7 @@ class SilenceWatch {
   void watch() {
     std::unique_lock lock(mutex_);
     while (!stopped_) {
-      auto wake = last_ + limit_;
+      auto wake = limit_ ? last_ + *limit_ : std::chrono::steady_clock::time_point::max();
       if (stop_) {
         wake = std::min(wake, std::chrono::steady_clock::now() + kSilenceWatchStopPollInterval);
       }
@@ -73,7 +75,7 @@ class SilenceWatch {
         stream_.cancel();
         return;
       }
-      if (std::chrono::steady_clock::now() >= last_ + limit_) {
+      if (limit_ && std::chrono::steady_clock::now() >= last_ + *limit_) {
         expired_ = true;
         stream_.cancel();
         return;
@@ -82,7 +84,7 @@ class SilenceWatch {
   }
 
   svp::exec::remote::RemoteStream& stream_;
-  std::chrono::milliseconds limit_;
+  std::optional<std::chrono::milliseconds> limit_;
   std::function<bool()> stop_;
   mutable std::mutex mutex_;
   std::condition_variable changed_;

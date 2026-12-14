@@ -46,6 +46,7 @@ struct SuppliedSession {
 // On an open session: HELLO, then the runtime, models, and blobs. With a
 // `seat` in a build's source relay (source_relay.hpp), the worker takes its
 // part before the blobs, and only what the relay did not deliver is sent.
+// models_ready can launch independent calibration before relay setup.
 // A worker that takes no frame or sends no answer within kSupplyStallLimit
 // (stall_limits.hpp) is cut off (`cut` cancels the session's stream).
 // Throws WorkerError (refused, protocol, verification, io).
@@ -53,7 +54,9 @@ SuppliedSession supply_worker_session(svp::exec::FrameReader& reader,
                                       svp::exec::FrameWriter& writer,
                                       const WorkerSupplies& supplies,
                                       const std::function<void()>& cut,
-                                      SourceRelaySeat* seat = nullptr);
+                                      SourceRelaySeat* seat = nullptr,
+                                      const std::function<void(const svp::exec::worker::WorkerHelloAck&)>&
+                                          models_ready = {});
 
 // `supplies` whose HELLO declares `slots` of `task_type` (M6 slot sharing,
 // slot_sharing.hpp): what a session restricted to that type tells the worker

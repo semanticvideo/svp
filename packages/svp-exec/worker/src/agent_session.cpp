@@ -1,3 +1,5 @@
+#include "chunk_forward.hpp"
+
 #include "svp/exec/worker/agent_session.hpp"
 
 #include "svp/exec/exec_error.hpp"
@@ -105,10 +107,15 @@ class AgentSession {
       work_reports_.emplace(output_, kProgressReportInterval);
     }
 
+    ChunkForward sending;
+    const bool measure = svp::progress::measurement_enabled();
     while (true) {
+      measure::FrameScope measurement(measure);
       std::optional<Frame> frame;
       try {
         frame = input.read();
+        measurement.read_finished();
+        if (frame) sending.drain();
       } catch (const ExecError& error) {
         send_error("protocol_error", error.what());
         return AgentSessionEnd::protocol_error;
@@ -121,7 +128,7 @@ class AgentSession {
           forward_shutdown();
           return AgentSessionEnd::shutdown;
         }
-        handle(*frame);
+        handle(*frame, measure ? &measurement : nullptr, sending);
       } catch (const WorkerError& error) {
         send_error(worker_error_code_name(error.code()), error.what());
         return AgentSessionEnd::protocol_error;
@@ -175,7 +182,7 @@ class AgentSession {
   }
 
  private:
-  void handle(const Frame& frame) {
+  void handle(Frame& frame, const measure::FrameScope* measurement, ChunkForward& sending) {
     switch (frame.type) {
       case MessageType::runtime_have: {
         const Blake3Digest runtime_id = runtime_query_from_frame(frame);
@@ -223,6 +230,11 @@ class AgentSession {
       case MessageType::blob_put: {
         const BlobPut put = blob_put_from_frame(frame);
         if (const auto* chunk = std::get_if<BlobChunk>(&put)) {
+          BlobMeasure* timing = nullptr;
+          if (measurement) {
+            timing = &timings_[chunk->blob];
+            timing->received(*measurement);
+          }
           // The coordinator waits on the chunk that completes a blob: the
           // blob is verified, stored, and passed on before the next frame
           // is read. Before it, the coordinator is still sending and reads
@@ -238,13 +250,9 @@ class AgentSession {
               forward_ = ticket->take_forward_if_unclaimed();
             }
           }
-          // Passed on first, so the next worker receives while this one
-          // stores (relay_forward.hpp).
-          if (forward_) {
-            forward_->pass(*chunk, frame.payloads.front());
-          }
-          receiver().put_chunk(*chunk, frame.payloads.front());
-          if (forward_ && forward_->all_passed()) {
+          sending.receive(forward_, receiver(), timing, *chunk, frame.payloads.front(), false);
+          if (timing && completes_blob) timings_.erase(chunk->blob);
+          if (completes_blob && forward_ && forward_->all_passed()) {
             // The next worker's confirmation; how it went reaches the
             // coordinator through that worker's RELAY_WAIT.
             (void)forward_->finish();
@@ -422,7 +430,7 @@ class AgentSession {
 
   BlobReceiver& receiver() {
     if (!receiver_) {
-      receiver_ = std::make_unique<BlobReceiver>(scratch_ / "incoming", cas_);
+      receiver_ = std::make_unique<BlobReceiver>(cas_);
     }
     return *receiver_;
   }
@@ -609,6 +617,7 @@ class AgentSession {
   std::filesystem::path scratch_;
   CasStore cas_;
   CoordinatorHello hello_;
+  std::map<BlobRef, BlobMeasure> timings_;
   std::unique_ptr<BlobReceiver> receiver_;
   // The forward this session's own BLOB_PUT chunks feed (RELAY_FORWARD
   // without RELAY_ACCEPT); reset once it finished.

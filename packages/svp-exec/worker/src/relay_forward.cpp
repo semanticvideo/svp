@@ -83,7 +83,7 @@ bool RelayForward::still_to_pass(const BlobRef& blob) const {
 
 bool RelayForward::all_passed() const { return next_blob_ == blobs_.size(); }
 
-void RelayForward::pass(const BlobChunk& chunk, std::span<const std::byte> bytes) {
+void RelayForward::pass(const BlobChunk& chunk, const Frame& frame) {
   if (!carries(chunk.blob) || !failure().empty()) {
     return;
   }
@@ -92,13 +92,12 @@ void RelayForward::pass(const BlobChunk& chunk, std::span<const std::byte> bytes
     return;
   }
   try {
-    stall_.write(*link_.writer,
-                 make_blob_chunk_frame(chunk, std::vector<std::byte>(bytes.begin(), bytes.end())));
+    stall_.write(*link_.writer, frame);
   } catch (const std::exception& error) {
     fail(std::string("passing a chunk on failed: ") + error.what());
     return;
   }
-  next_offset_ += bytes.size();
+  next_offset_ += frame.payloads.front().size();
   if (next_offset_ == chunk.blob.bytes) {
     ++next_blob_;
     next_offset_ = 0;

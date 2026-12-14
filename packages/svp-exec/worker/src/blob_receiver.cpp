@@ -1,80 +1,78 @@
 #include "svp/exec/worker/blob_receiver.hpp"
 
+#include "blake3_stream.hpp"
+#include "cas_layout.hpp"
+#include "cas_publish.hpp"
 #include "svp/exec/worker/worker_error.hpp"
-#include "svp/models/hash.hpp"
-
-#include <fstream>
-#include <system_error>
+#include "transfer_measure.hpp"
 
 namespace svp::exec::worker {
-namespace {
 
-std::filesystem::path partial_path(const std::filesystem::path& directory, const BlobRef& blob) {
-  return directory / (blake3_hex(blob.blake3) + ".partial");
-}
-
-}  // namespace
-
-BlobReceiver::BlobReceiver(std::filesystem::path incoming_dir, CasStore cas)
-    : incoming_dir_(std::move(incoming_dir)), cas_(std::move(cas)) {
-  std::error_code error;
-  std::filesystem::create_directories(incoming_dir_, error);
-  if (error) {
-    throw WorkerError(WorkerErrorCode::io,
-                      "cannot create " + incoming_dir_.string() + ": " + error.message());
+struct BlobReceiver::Partial {
+  explicit Partial(const CasStore& cas)
+      : staged{.pending_path = detail::cas_paths(cas.root()).pending / detail::pending_file_name()} {}
+  ~Partial() {
+    // Never unlink another writer's file if exclusive creation failed.
+    if (staged.bytes) detail::discard_staged_blob(staged);
   }
-}
+  Partial(const Partial&) = delete;
+  Partial& operator=(const Partial&) = delete;
 
-BlobReceiver::~BlobReceiver() {
-  std::error_code error;
-  std::filesystem::remove_all(incoming_dir_, error);
-}
+  detail::StagedBlob staged;
+  detail::Blake3Stream stream;
+};
+
+BlobReceiver::BlobReceiver(CasStore cas) : cas_(std::move(cas)) {}
+BlobReceiver::~BlobReceiver() = default;
 
 bool BlobReceiver::has(const BlobRef& blob) const { return cas_.has(blob.blake3); }
 
 void BlobReceiver::put_chunk(const BlobChunk& chunk, std::span<const std::byte> bytes) {
   const BlobRef& blob = chunk.blob;
-  const std::uint64_t received = partial_.contains(blob) ? partial_.at(blob) : 0;
-  if (chunk.offset != received) {
+  auto [it, first] = partial_.try_emplace(blob, cas_);
+  auto& part = it->second;
+  auto& staged = part.staged;
+  if (chunk.offset != staged.bytes || bytes.empty() || bytes.size() > blob.bytes - staged.bytes) {
     throw WorkerError(WorkerErrorCode::protocol,
                       "BLOB_PUT for " + blake3_hex(blob.blake3) + " at offset " +
-                          std::to_string(chunk.offset) + " but " + std::to_string(received) +
+                          std::to_string(chunk.offset) + " but " + std::to_string(staged.bytes) +
                           " bytes were received so far");
   }
-  const std::filesystem::path partial = partial_path(incoming_dir_, blob);
+  const bool last = bytes.size() == blob.bytes - staged.bytes;
   {
-    std::ofstream out(partial, std::ios::binary | (received == 0 ? std::ios::trunc : std::ios::app));
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (!out) {
-      throw WorkerError(WorkerErrorCode::io, "cannot write " + partial.string());
+    const measure::Timer timer(&measure::Times::stream_hash);
+    part.stream.update(bytes);
+  }
+  {
+    const measure::Timer timer(&measure::Times::write);
+    if (const auto error = detail::append_pending(staged.pending_path, bytes, first, last)) {
+      throw WorkerError(WorkerErrorCode::io, "cannot write pending blob: " + error.message());
     }
   }
-  const std::uint64_t now = received + bytes.size();
-  if (now < blob.bytes) {
-    partial_[blob] = now;
-    return;
-  }
-  partial_.erase(blob);
-  std::error_code error;
-  std::string hex;
-  try {
-    hex = svp::models::blake3_hex_for_file(partial);
-  } catch (const std::exception& failure) {
-    std::filesystem::remove(partial, error);
-    throw WorkerError(WorkerErrorCode::io, failure.what());
-  }
-  if (hex != blake3_hex(blob.blake3)) {
-    std::filesystem::remove(partial, error);
+  staged.bytes += bytes.size();
+  if (!last) return;
+
+  // Keep the private pending file alive through verification and publication.
+  const auto owner = partial_.extract(it);
+  const auto& finished = owner.mapped();
+  // The stream replaces the hash taken while copying to the cache. Keep the
+  // independent read of the actual synced file, including the length check.
+  const auto checked = [&] {
+    const measure::Timer timer(&measure::Times::verify);
+    return detail::verify_staged(finished.staged, finished.stream.finalize(), blob.blake3);
+  }();
+  if (checked.status == detail::StageStatus::digest_mismatch) {
     throw WorkerError(WorkerErrorCode::verification,
-                      "received blob " + blake3_hex(blob.blake3) + " hashes to " + hex);
+                      "received blob " + blake3_hex(blob.blake3) + " failed verification");
   }
-  CacheResult<Blake3Digest> stored = cas_.put_file(partial);
-  std::filesystem::remove(partial, error);
-  if (!stored || stored.value() != blob.blake3) {
-    throw WorkerError(WorkerErrorCode::io,
-                      "cannot store blob " + blake3_hex(blob.blake3) + " in the worker cache" +
-                          (stored ? std::string() : ": " + stored.error().message));
+  if (checked.status != detail::StageStatus::staged) {
+    throw WorkerError(WorkerErrorCode::io, "cannot verify pending blob: " + checked.error.message());
+  }
+  const measure::Timer timer(&measure::Times::store);
+  const auto stored = detail::publish(cas_, checked.blob);
+  if (!stored) {
+    throw WorkerError(WorkerErrorCode::io, "cannot store blob " + blake3_hex(blob.blake3) +
+                                               " in the worker cache: " + stored.error().message);
   }
   ++completed_;
 }
