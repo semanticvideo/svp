@@ -867,7 +867,11 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
 
     const bool write_foundation_json =
         should_write_builder_foundation_json(options, stage_plan, package_result);
-    if (write_foundation_json) {
+    if (stage_plan.run_package_skeleton && package_result.publication_refused) {
+      // A refused draft leaves the destination untouched, its foundation
+      // JSON included: the failing report stays in the kept journal and in
+      // staging (provenance/validation.json).
+    } else if (write_foundation_json) {
       write_json_file(package_result.json_output_path, output);
       emit_artifact_written(context,
                             stage_plan.run_package_skeleton

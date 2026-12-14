@@ -840,6 +840,7 @@ if(BUILD_TESTING)
     PRIVATE
       svp::builder
       svp::models
+      svp::validation
   )
 
   target_link_libraries(svp-builder-model-cache-preflight-tests

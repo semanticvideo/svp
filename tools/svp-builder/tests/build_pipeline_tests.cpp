@@ -1,6 +1,7 @@
 #include "accepting_draft_verdict.hpp"
 #include "fake_embedding_generator.hpp"
 #include "svp/builder/build_pipeline.hpp"
+#include "svp/validation/report.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/progress_renderer.hpp"
 #include "model_cache_test_fixture.hpp"
@@ -11,6 +12,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -569,6 +571,33 @@ void test_pipeline_package_write_failure_emits_stage_failed_no_validate() {
   std::filesystem::remove_all(tmp_dir);
 }
 
+std::string read_text(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+// The exit code the strict validator gave a refused draft, from the report
+// the build keeps in staging.
+int stored_validator_exit_code(const std::filesystem::path& staging_dir) {
+  std::ifstream file(staging_dir / "provenance" / "validation.json");
+  const nlohmann::json stored = nlohmann::json::parse(file);
+  const auto status_named = [](const nlohmann::json& name) {
+    for (const svp::validation::ValidationStatus status :
+         {svp::validation::ValidationStatus::valid,
+          svp::validation::ValidationStatus::valid_with_warnings,
+          svp::validation::ValidationStatus::invalid,
+          svp::validation::ValidationStatus::unreadable}) {
+      if (name == svp::validation::to_string(status)) return status;
+    }
+    std::cerr << "unknown validation status " << name << "\n";
+    std::abort();
+  };
+  svp::validation::ValidationReport report;
+  report.status = status_named(stored.at("status"));
+  report.core_status = status_named(stored.at("core_status"));
+  return svp::validation::exit_code(report);
+}
+
 // RC2 §20.5.1: the journal is deleted only after the package was finalized
 // and passed strict validation. A failed publication keeps it, says so, and
 // the next build of the output must choose --resume or --fresh. A draft the
@@ -613,25 +642,74 @@ void test_failed_publication_keeps_recovery_journal() {
   assert(std::filesystem::is_directory(journal));
 
   // --fresh rebuilds the draft, which the strict validator refuses: the
-  // build ends with the validator's exit code, the destination keeps what it
-  // held, and the journal stays.
-  const std::string previous = "previous package";
-  std::ofstream(pkg_blocker) << previous;
+  // build ends with the validator's exit code, the destination (the package
+  // and the requested JSON) keeps what it held, and the journal stays.
+  const std::string previous_package = "previous package";
+  const std::string previous_json = "previous builder JSON";
+  std::ofstream(pkg_blocker) << previous_package;
+  std::ofstream(output_path) << previous_json;
   options.journal_mode = svp::builder::RecoveryJournalMode::fresh;
   const auto refused = svp::builder::BuildPipeline{}.run(options);
   assert(refused.failure == svp::builder::BuildPipelineFailure::none);
-  std::ifstream output_file(output_path);
-  const nlohmann::json validator =
-      nlohmann::json::parse(output_file).at("builder_command").at("validator");
-  assert(!validator.at("validator_proven_valid").get<bool>());
-  assert(validator.at("exit_code").get<int>() != 0);
-  assert(refused.exit_code == validator.at("exit_code").get<int>());
-  std::ifstream destination(pkg_blocker);
-  assert(std::string(std::istreambuf_iterator<char>(destination), {}) == previous);
+  assert(refused.exit_code != 0);
+  assert(refused.exit_code == stored_validator_exit_code(options.staging_dir));
+  assert(read_text(pkg_blocker) == previous_package);
+  assert(read_text(output_path) == previous_json);
   assert(std::filesystem::is_directory(journal));
 
   std::filesystem::remove_all(tmp_dir);
   std::cout << "  test_failed_publication_keeps_recovery_journal passed\n";
+}
+
+// A refused draft leaves the package's JSON sidecar as it was: a default
+// build does not delete an existing one, and a verbose build writes none.
+void test_refused_draft_leaves_the_json_sidecar_untouched() {
+  for (const bool verbose : {false, true}) {
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() /
+        (verbose ? "svp_refused_verbose_sidecar" : "svp_refused_default_sidecar");
+    std::filesystem::remove_all(tmp_dir);
+    std::filesystem::create_directories(tmp_dir);
+    const std::filesystem::path package_path = tmp_dir / "output.svp";
+    const std::filesystem::path json_sidecar =
+        std::filesystem::path(package_path.string() + ".json");
+    const std::string previous_sidecar = "previous sidecar";
+    if (!verbose) {
+      std::ofstream(json_sidecar) << previous_sidecar;
+    }
+
+    svp::builder::BuildPipelineOptions options;
+    options.source_path = write_mock_media_file(tmp_dir).string();
+    options.probe_json_path = write_minimal_probe_json(tmp_dir).string();
+    options.ffmpeg_path = "/usr/bin/true";
+    options.output_path = package_path;
+    options.staging_dir = tmp_dir / "staging";
+    options.model_cache_dir =
+        svp::builder::test::write_embedding_model_cache(tmp_dir / "model-cache");
+    // Synthetic media has no model bundles: deterministic inference.
+    options.embedding_generator = svp::builder::test::generate_fake_embeddings;
+    options.stop_after = svp::builder::BuildStage::package_skeleton;
+    options.force_single_speaker = true;
+    options.verbose = verbose;
+
+    std::ostringstream captured_stdout;
+    std::streambuf* old_cout = std::cout.rdbuf();
+    std::cout.rdbuf(captured_stdout.rdbuf());
+    const auto refused = svp::builder::BuildPipeline{}.run(options);
+    std::cout.rdbuf(old_cout);
+
+    assert(refused.failure == svp::builder::BuildPipelineFailure::none);
+    assert(refused.exit_code != 0);
+    assert(refused.exit_code == stored_validator_exit_code(options.staging_dir));
+    assert(!std::filesystem::exists(package_path));
+    if (verbose) {
+      assert(!std::filesystem::exists(json_sidecar));
+    } else {
+      assert(read_text(json_sidecar) == previous_sidecar);
+    }
+    std::filesystem::remove_all(tmp_dir);
+  }
+  std::cout << "  test_refused_draft_leaves_the_json_sidecar_untouched passed\n";
 }
 
 void test_package_build_removes_default_foundation_json_sidecar() {
@@ -1332,6 +1410,7 @@ int main() {
   test_inventory_writes_capture_provenance();
   test_pipeline_package_write_failure_emits_stage_failed_no_validate();
   test_failed_publication_keeps_recovery_journal();
+  test_refused_draft_leaves_the_json_sidecar_untouched();
   test_package_build_removes_default_foundation_json_sidecar();
   test_verbose_package_build_writes_foundation_json_sidecar();
   test_serial_package_pipeline_runs_audio_before_package_write();
