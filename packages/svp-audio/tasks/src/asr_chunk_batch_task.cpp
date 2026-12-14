@@ -4,7 +4,9 @@
 
 #include "svp/audio/asr_slice_workspace.hpp"
 #include "svp/audio/tasks/asr_chunk_batch.hpp"
+#include "svp/progress/measurement_log.hpp"
 
+#include <chrono>
 #include <set>
 
 namespace svp::audio::tasks::detail {
@@ -29,8 +31,12 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
                                               const svp::exec::ResolvedInputs& inputs,
                                               const svp::exec::CancellationToken& cancellation,
                                               const AudioTaskEnvironment& environment) {
+  using Clock = std::chrono::steady_clock;
+  const bool measure = svp::progress::measurement_enabled();
+  const auto started = measure ? Clock::now() : Clock::time_point{};
   svp::exec::throw_if_cancelled(cancellation, "asr.chunk_batch start");
   const AsrChunkBatchParameters parameters = asr_chunk_batch_parameters_from_json(spec.parameters);
+  const bool time_chunks = measure || parameters.measure_chunks;
   const auto audio = inputs.find(std::string(kAudioTaskInput));
   if (spec.inputs.size() != 1 || audio == inputs.end()) {
     return failed_result(spec, "invalid_inputs",
@@ -64,6 +70,7 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
     return outcomes_result(spec, environment, std::move(records), 0);
   };
 
+  const auto models_started = measure ? Clock::now() : Clock::time_point{};
   std::filesystem::path model_cache_root = environment.model_cache_root;
   if (environment.model_cache_for) {
     try {
@@ -72,6 +79,7 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
       return could_not_start("model_unavailable", error.what());
     }
   }
+  const auto cache_view_ready = measure ? Clock::now() : Clock::time_point{};
   std::string why;
   const std::optional<svp::audio::AsrChunkModels> models = svp::audio::resolve_asr_chunk_models(
       model_cache_root, parameters.model_id, parameters.vad_model_id,
@@ -80,6 +88,7 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
     return could_not_start("model_unavailable", why);
   }
 
+  const auto models_ready = measure ? Clock::now() : Clock::time_point{};
   std::optional<svp::audio::AsrSliceWorkspace> slices;
   try {
     slices.emplace(environment.scratch_dir);
@@ -89,14 +98,17 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
 
   nlohmann::json records = nlohmann::json::array();
   std::size_t ran = 0;
+  auto chunk_time = Clock::duration::zero();
   for (const AsrChunkBatchItem& item : parameters.chunks) {
     svp::exec::throw_if_cancelled(cancellation, "asr.chunk_batch between chunks");
     std::optional<svp::audio::AsrChunkOutcome> outcome;
     std::string problem;
     try {
+      const auto chunk_started = time_chunks ? Clock::now() : Clock::time_point{};
       outcome = svp::audio::run_asr_chunk(audio->second.path, item.chunk,
                                           static_cast<std::int64_t>(item.ordinal), *models,
                                           parameters.threads, slices->path());
+      if (time_chunks) chunk_time += Clock::now() - chunk_started;
       if (!outcome->ran) {
         problem = outcome->blockers.empty() ? "whisper did not run" : outcome->blockers.front();
       } else if (!outcome->alignment_error.empty() && !environment.record_start_failures) {
@@ -127,7 +139,18 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
     ++ran;
   }
   svp::exec::throw_if_cancelled(cancellation, "asr.chunk_batch before output");
-  return outcomes_result(spec, environment, std::move(records), ran);
+  auto result = outcomes_result(spec, environment, std::move(records), ran);
+  const auto seconds = [](Clock::duration duration) {
+    return std::chrono::duration<double>(duration).count();
+  };
+  if (time_chunks) result.diagnostics["measure"]["chunks_s"] = seconds(chunk_time);
+  if (measure) {
+    auto& timings = result.diagnostics["measure"];
+    timings["batch_s"] = seconds(Clock::now() - started);
+    timings["model_resolution_s"] = seconds(models_ready - models_started);
+    timings["model_view_s"] = seconds(cache_view_ready - models_started);
+  }
+  return result;
 }
 
 }  // namespace svp::audio::tasks::detail

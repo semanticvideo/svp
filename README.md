@@ -690,6 +690,10 @@ measured once and saved. It is measured again only when something it depends
 on changes: the SVP runtime, macOS version, chip, CPU count, memory, or model
 bundles. The first build after installing a new SVP build therefore measures
 every Mac once; later builds reuse the saved numbers.
+The scheduler gives eligible idle Macs work before using another slot on a
+busy Mac. Transcript scheduling also uses measured per-Mac startup, batch,
+and chunk costs to split batches when the split is expected to finish sooner.
+If ready worker timings are unavailable, it keeps the initial batches.
 
 ### Batches of videos
 
@@ -834,7 +838,9 @@ The same command accepts `--output-format svp` (the default) and
 `--output-format svpi`. An SVPI or embedded SVPI build exits 1 if the SVPI it
 wrote fails strict validation ("the SVPI failed strict validation"), keeping
 the recovery journal. `--quiet` applies to every output format: with
-`--progress json`, standard error holds only JSON progress lines and errors.
+`--progress json`, standard error holds only JSON progress lines and errors
+by default. Developers can opt in to [timing logs](tools/README.md#progress-output---progress)
+with `SVP_MEASURE=1`.
 
 An embedded SVPI build checks its source and output before any analysis
 (after any `--max-resolution` resize, on the video it will embed into): a

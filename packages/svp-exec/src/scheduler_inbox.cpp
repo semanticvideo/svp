@@ -1,5 +1,7 @@
 #include "scheduler_inbox.hpp"
 
+#include "svp/progress/measurement_log.hpp"
+
 #include <iterator>
 #include <utility>
 
@@ -10,7 +12,18 @@ void SchedulerInbox::lease_heartbeat(std::string_view lease_id) {
 }
 
 void SchedulerInbox::attempt_finished(std::string_view lease_id, AttemptOutput output) {
+  const auto& task_id = output.result.task_id;
+  const bool measure = svp::progress::measurement_enabled() &&
+      task_id.starts_with("task.tracking.vstream_") && task_id.find(".window_") != std::string::npos;
+  const auto wall_us = measure ? svp::progress::measurement_wall_us() : 0;
+  const std::string task = measure ? task_id : std::string{};
+  const auto attempt = output.result.attempt;
   push(FinishedEvent{.lease_id = std::string(lease_id), .output = std::move(output)});
+  if (measure) {
+    const nlohmann::json row{{"task", task}, {"lease", lease_id}, {"attempt", attempt},
+                             {"wall_us", wall_us}};
+    svp::progress::measurement_log("track_receipt", row.dump());
+  }
 }
 
 void SchedulerInbox::attempt_failed(std::string_view lease_id, AttemptFailureKind kind,

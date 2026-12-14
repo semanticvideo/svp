@@ -72,6 +72,8 @@ nlohmann::json audio_capacity_settings(std::string_view task_type,
                              {"recipe", kAudioCalibrationRecipeVersion},
                              {"task_type", std::string(task_type)}};
   if (task_type == audio_tasks::kAsrChunkBatchTaskType) {
+    // Invalidate ASR records without byte-aware lease timing.
+    settings["lease_timing"] = "first_and_repeat_with_clip_bytes";
     nlohmann::json bundles = nlohmann::json::array();
     for (const svp::exec::TaskModelRef& ref : setup.audio.asr_model_refs) {
       bundles.push_back(ref.model_bundle_id);
@@ -109,6 +111,7 @@ CapacityWorkload audio_capacity_workload(std::string_view task_type,
     audio_tasks::AsrChunkBatchTaskInputs inputs;
     inputs.build_session_id = kCalibrationSession;
     inputs.audio = clip;
+    inputs.measure_chunks = true;
     inputs.model_refs = setup.audio.asr_model_refs;
     inputs.work.chunks = svp::audio::build_asr_chunk_plan(duration_us).chunks;
     inputs.work.input_wav = clip_file;

@@ -33,6 +33,8 @@ target_link_libraries(svp-audio-tasks
     svp::audio
     svp::exec
     svp::vision_tasks
+  PRIVATE
+    svp::progress
 )
 
 if(BUILD_TESTING)

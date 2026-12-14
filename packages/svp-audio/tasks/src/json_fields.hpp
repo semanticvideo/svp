@@ -16,13 +16,17 @@
 namespace svp::audio::tasks::detail {
 
 inline void require_only(const nlohmann::json& value, std::initializer_list<std::string_view> keys,
-                         const std::string& where) {
+                         const std::string& where,
+                         std::initializer_list<std::string_view> optional_keys = {}) {
   if (!value.is_object()) {
     throw std::invalid_argument(where + " must be an object");
   }
   for (const auto& [key, field] : value.items()) {
     bool known = false;
     for (const std::string_view allowed : keys) {
+      known = known || key == allowed;
+    }
+    for (const std::string_view allowed : optional_keys) {
       known = known || key == allowed;
     }
     if (!known) {

@@ -1,3 +1,5 @@
+#include "svp/progress/measurement_log.hpp"
+
 #include "svp/exec/worker_loop.hpp"
 
 #include "lease_heartbeats.hpp"
@@ -125,7 +127,17 @@ class WorkerSession {
     }
     if (!dropped) {
       try {
+        const bool measure = svp::progress::measurement_enabled() &&
+            assignment.spec.task_type == "track.window";
+        const auto send_started = measure ? svp::progress::measurement_wall_us() : 0;
         writer_.write(*frame);
+        if (measure) {
+          const nlohmann::json row{
+              {"session", assignment.spec.build_session_id}, {"task", assignment.spec.task_id},
+              {"lease", assignment.lease.lease_id}, {"attempt", assignment.lease.attempt},
+              {"start_wall_us", send_started}, {"end_wall_us", svp::progress::measurement_wall_us()}};
+          svp::progress::measurement_log("track_send", row.dump());
+        }
       } catch (const ExecError&) {
         // The coordinator is gone; the reader sees end of input and closes.
       }

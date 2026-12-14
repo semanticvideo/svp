@@ -120,6 +120,10 @@ Behavior:
 - `quiet`: suppress normal progress and print only final success/failure.
 - `verbose`: include detailed diagnostics and full validation/schema findings.
 
+Developer timing logs require `SVP_MEASURE=1` in the environment of the
+coordinator or worker being measured. The switch is independent of progress
+and verbosity. See the [builder progress reference](../tools/README.md#progress-output---progress).
+
 If `--quiet` and `--progress` conflict, define and test the precedence. The
 recommended rule is that `--quiet` implies `--progress none` unless `--progress
 json` is explicitly supplied for automation.

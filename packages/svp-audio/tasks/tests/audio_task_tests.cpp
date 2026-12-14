@@ -224,6 +224,16 @@ void test_asr_chunk_batch_parameters_round_trip_and_refuse_bad_values() {
           "asr.chunk_batch parameters do not carry their chunks");
   require(tasks::asr_chunk_batch_parameters_to_json(parameters) == spec.parameters,
           "asr.chunk_batch parameters do not round-trip");
+  require(!parameters.measure_chunks && !spec.parameters.contains("measure_chunks"),
+          "ordinary tasks keep the original parameters");
+  auto calibration = spec.parameters;
+  calibration["measure_chunks"] = true;
+  const auto measured = tasks::asr_chunk_batch_parameters_from_json(calibration);
+  require(measured.measure_chunks && tasks::asr_chunk_batch_parameters_to_json(measured) == calibration,
+          "calibration can request the chunk timing field");
+  calibration["measure_chunks"] = 1;
+  require(tasks::validate_asr_chunk_batch_parameters(calibration).has_value(),
+          "the optional measurement field still requires a boolean");
 
   nlohmann::json threads_left_to_host = spec.parameters;
   threads_left_to_host["threads"]["decode"] = 0;
