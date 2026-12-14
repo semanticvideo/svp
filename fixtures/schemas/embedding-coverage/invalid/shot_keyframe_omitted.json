@@ -8,8 +8,7 @@
       "state": "enabled"
     },
     "shot_keyframe": {
-      "state": "omitted_by_request",
-      "switch": "--scene-embeddings"
+      "state": "omitted_by_request"
     },
     "scene_text": {
       "state": "omitted_by_request",

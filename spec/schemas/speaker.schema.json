@@ -38,10 +38,21 @@
       "pattern": "^proc_[a-z0-9_]+$"
     },
     "diarization_status": {
-      "type": "string"
+      "description": "Equals transcript.json diarization.status (SVP RC2 Section 11.2).",
+      "type": "string",
+      "enum": [
+        "ran",
+        "unavailable",
+        "planned",
+        "fallback_one_speaker",
+        "user_declared_single_speaker",
+        "microphone_stream_assignment"
+      ]
     },
     "source_audio_stream_id": {
-      "type": "string"
+      "description": "Canonical audio stream ID of the speaker's primary microphone stream in microphone mode.",
+      "type": "string",
+      "pattern": "^astream_[0-9]{4,}$"
     },
     "voice_embedding": {
       "type": "object",

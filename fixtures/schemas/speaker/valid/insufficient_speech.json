@@ -9,7 +9,7 @@
     "status": "insufficient_speech",
     "selection_policy_id": "bounded_final_speaker_pcm_v1",
     "evidence_kind": "diarization_segments",
-    "eligible_sample_count": 1200,
+    "eligible_sample_count": 0,
     "selected_sample_count": 0,
     "processor_id": "proc_voice_embedding_0001"
   }

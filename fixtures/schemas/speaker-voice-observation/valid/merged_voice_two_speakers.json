@@ -18,7 +18,7 @@
   "sampled_sample_count": 80000,
   "start_us": 901440000,
   "end_us": 906440000,
-  "selection_policy_id": "bounded_final_speaker_pcm_v1",
+  "selection_policy_id": "diarization_observation_samples_v1",
   "embedding_ref": "embed_voice_voiceobs_w000003_0002",
   "processor_id": "proc_voice_embedding_0001"
 }
