@@ -5,6 +5,7 @@
 #include "embedding_model_provenance.hpp"
 #include "embedding_record_validation.hpp"
 #include "embedding_reference_validation.hpp"
+#include "embedding_set_contracts.hpp"
 #include "embedding_unreferenced_blocks.hpp"
 #include "json_record_fields.hpp"
 
@@ -20,7 +21,8 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
                                           const svp::package::PackageLayout& layout,
                                           const EmbeddingBlockEvidence& blocks,
                                           EmbeddingSourceLayers& layers,
-                                          const EmbeddingSchemas& schemas) {
+                                          const EmbeddingSchemas& schemas,
+                                          const svp::models::ReferenceModelSet& reference_models) {
   EmbeddingRecordSet records;
   // Package content never makes the package unreadable: a check that cannot
   // finish is an embedding finding, and the rest of the validator still runs.
@@ -29,6 +31,7 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
     add_embedding_record_findings(report, registry, package_path, blocks, records);
     add_unreferenced_embedding_block_findings(report, registry, blocks, records);
     add_embedding_model_provenance_findings(report, registry, records, layers);
+    add_embedding_set_contract_findings(report, registry, records, reference_models);
 
     const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,
                                                          schemas.embedding_coverage);

@@ -25,6 +25,7 @@ add_library(svp-validation
   src/embedding_record_validation.cpp
   src/embedding_records.cpp
   src/embedding_reference_validation.cpp
+  src/embedding_set_contracts.cpp
   src/embedding_source_layers.cpp
   src/embedding_unreferenced_blocks.cpp
   src/embedding_validation.cpp
@@ -90,6 +91,7 @@ target_link_libraries(svp-validation
     svp::blocks
     svp::core
     svp::exec
+    svp::models
     svp::package
 )
 

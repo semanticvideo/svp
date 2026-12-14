@@ -11,6 +11,10 @@ enum class SpecAssetKind {
   schema,
 };
 
+// The reference model set: the source of truth for embedding contracts
+// (RC2 §5.10, §16.1 rule 3).
+inline constexpr std::string_view kReferenceModelSetAsset = "reference-model-set.json";
+
 struct SpecAsset {
   std::string_view relative_path;
   SpecAssetKind kind = SpecAssetKind::registry;

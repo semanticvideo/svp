@@ -1,8 +1,9 @@
 #pragma once
 
 // What each embedding input kind must resolve to (RC2 §16.2.2): its coverage
-// category, the modality of its set, the layer its input_ref names, and the
-// owning reference field on that source record, if the kind has one.
+// category, the modality and model contract of its set, the layer its
+// input_ref names, and the owning reference field on that source record, if
+// the kind has one.
 
 #include "embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
@@ -26,6 +27,9 @@ struct EmbeddingKindRule {
   // The field on the source record that references the kind's row; empty
   // when the kind has no owning reference (text_observation, shot_keyframe).
   std::string_view owner_ref_field;
+  // The preprocessing_id of the model contract the kind's set must use
+  // (RC2 §16.2.2, §16.1 rules 3 and 5).
+  std::string_view contract_id;
 };
 
 [[nodiscard]] std::span<const EmbeddingKindRule> embedding_kind_rules();

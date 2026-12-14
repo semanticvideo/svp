@@ -44,6 +44,9 @@ struct EmbeddingSetRecord {
   std::string model_blake3;
   std::string normalization;
   std::optional<std::int64_t> dimension;
+  std::string dtype;
+  // Empty when absent; the set schema requires it.
+  std::string preprocessing_id;
 };
 
 struct EmbeddingRowRecord {

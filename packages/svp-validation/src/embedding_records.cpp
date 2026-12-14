@@ -49,6 +49,8 @@ void read_sets(EmbeddingRecordSet& records,
         .model_blake3 = json_string_field(set, "model_blake3").value_or(""),
         .normalization = json_string_field(set, "normalization").value_or(""),
         .dimension = json_integer_field(set, "dimension"),
+        .dtype = json_string_field(set, "dtype").value_or(""),
+        .preprocessing_id = json_string_field(set, "preprocessing_id").value_or(""),
     };
     if (record.id.empty()) {
       continue;

@@ -44,6 +44,12 @@ struct VectorOverride {
   std::uint32_t dimension = 0;
 };
 
+// The fixture sets: text search, vision frame-stretch and vision crop-fit
+// contracts of the reference models.
+[[nodiscard]] const svp::package::EmbeddingSetDescriptor& text_set();
+[[nodiscard]] const svp::package::EmbeddingSetDescriptor& vision_set();
+[[nodiscard]] const svp::package::EmbeddingSetDescriptor& crop_set();
+
 struct PackageSpec {
   std::vector<FixtureRow> rows;
   // provenance/embedding_coverage.json; none makes a legacy package.
@@ -58,10 +64,10 @@ struct PackageSpec {
   // Edits staged files after the index is written, for defects the index
   // writer would refuse.
   std::function<void(const std::filesystem::path& staging)> edit_after_index;
+  // The sets declared before the rows are added; each must be used by a row.
+  std::vector<svp::package::EmbeddingSetDescriptor> sets = {text_set(), vision_set()};
 };
 
-[[nodiscard]] const svp::package::EmbeddingSetDescriptor& text_set();
-[[nodiscard]] const svp::package::EmbeddingSetDescriptor& vision_set();
 
 // A unit vector of `dimension` floats from a fixed seed.
 [[nodiscard]] std::vector<float> unit_vector(std::uint32_t dimension, std::uint32_t seed);

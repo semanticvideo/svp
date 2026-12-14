@@ -113,6 +113,10 @@ void check_set_agreement(const EmbeddingRecordSet& records,
   if (row.kind.has_value() && set->modality != embedding_kind_rule(*row.kind).modality) {
     check.invalid("row's set modality does not match its input kind");
   }
+  if (row.kind.has_value() && !set->preprocessing_id.empty() &&
+      set->preprocessing_id != embedding_kind_rule(*row.kind).contract_id) {
+    check.invalid("row's set uses a model contract other than the one its input kind uses");
+  }
 }
 
 void check_time_shape(const EmbeddingRowRecord& row, const RowChecker& check) {

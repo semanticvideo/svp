@@ -9,10 +9,11 @@
 namespace svp::validation {
 namespace {
 
-constexpr std::array<SpecAsset, 20> kRequiredRc2SpecAssets{{
+constexpr std::array<SpecAsset, 21> kRequiredRc2SpecAssets{{
     {"color-buckets.json", SpecAssetKind::registry},
     {"color-spaces.json", SpecAssetKind::registry},
     {"ocr-observation-types.json", SpecAssetKind::registry},
+    {kReferenceModelSetAsset, SpecAssetKind::registry},
     {"index-manifest.schema.json", SpecAssetKind::schema},
     {"text-region.schema.json", SpecAssetKind::schema},
     {"text-observation.schema.json", SpecAssetKind::schema},

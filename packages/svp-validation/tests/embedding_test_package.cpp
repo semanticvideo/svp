@@ -32,14 +32,25 @@ constexpr std::array kEmbeddingCodes{
     kCodeEmbeddingOmittedByRequest,
 };
 
-svp::package::EmbeddingSetDescriptor set_of(const std::string& id, const std::string& modality) {
+// Reference model IDs and the contracts RC2 §16.2.2 pins for the fixture's
+// input kinds (spec/registries/reference-model-set.json).
+constexpr std::string_view kTextModelId = "model_nomic_embed_text_v1_5";
+constexpr std::string_view kVisionModelId = "model_nomic_embed_vision_v1_5";
+constexpr std::string_view kTextSearchContract = "nomic_text_v1_5_search_v1";
+constexpr std::string_view kFrameStretchContract = "nomic_vision_v1_5_frame_stretch_v1";
+constexpr std::string_view kCropFitContract = "nomic_vision_v1_5_crop_fit_v1";
+
+svp::package::EmbeddingSetDescriptor set_of(const std::string& id,
+                                            const std::string& modality,
+                                            std::string_view model_id,
+                                            std::string_view contract) {
   return {.id = id,
           .modality = modality,
-          .model_id = "model_" + id,
-          .model_bundle_id = "model_" + id + "@bundle",
+          .model_id = std::string{model_id},
+          .model_bundle_id = std::string{model_id} + "@bundle",
           .model_blake3 = std::string(64, 'a'),
           .model_file_blake3 = std::string(64, 'b'),
-          .preprocessing_id = "preprocess_" + id + "_v1",
+          .preprocessing_id = std::string{contract},
           .dimension = svp::package::kVectorIndexDimension};
 }
 
@@ -82,10 +93,13 @@ void write_source_layers(const fs::path& staging) {
                 {"normalized_text", "total 42"}}});
 }
 
-void commit_embeddings(const fs::path& staging, const std::vector<FixtureRow>& rows) {
+void commit_embeddings(const fs::path& staging,
+                       const std::vector<svp::package::EmbeddingSetDescriptor>& sets,
+                       const std::vector<FixtureRow>& rows) {
   svp::package::EmbeddingBlockWriter writer(staging);
-  writer.declare_set(text_set());
-  writer.declare_set(vision_set());
+  for (const auto& set : sets) {
+    writer.declare_set(set);
+  }
   for (const auto& fixture : rows) {
     writer.add(fixture.row, fixture.vector);
   }
@@ -170,12 +184,19 @@ void require(bool condition, const std::string& what) {
 }
 
 const svp::package::EmbeddingSetDescriptor& text_set() {
-  static const auto set = set_of("embedset_text", "text");
+  static const auto set = set_of("embedset_text", "text", kTextModelId, kTextSearchContract);
   return set;
 }
 
 const svp::package::EmbeddingSetDescriptor& vision_set() {
-  static const auto set = set_of("embedset_vision", "vision");
+  static const auto set =
+      set_of("embedset_vision", "vision", kVisionModelId, kFrameStretchContract);
+  return set;
+}
+
+const svp::package::EmbeddingSetDescriptor& crop_set() {
+  static const auto set =
+      set_of("embedset_vision_crop", "vision", kVisionModelId, kCropFitContract);
   return set;
 }
 
@@ -226,6 +247,7 @@ std::vector<FixtureRow> complete_rows() {
 }
 
 std::vector<nlohmann::json> model_hash_records() {
+  // The crop set shares the vision set's bundle and so its model record.
   std::vector<nlohmann::json> records;
   for (const auto* set : {&text_set(), &vision_set()}) {
     records.push_back({{"id", set->model_id},
@@ -277,7 +299,7 @@ BuiltPackage::BuiltPackage(const std::string& name, const PackageSpec& spec)
   if (spec.coverage.has_value()) {
     write_text(staging / "provenance" / "embedding_coverage.json", spec.coverage->dump(2));
   }
-  commit_embeddings(staging, spec.rows);
+  commit_embeddings(staging, spec.sets, spec.rows);
   if (spec.edit_staging) {
     spec.edit_staging(staging);
   }

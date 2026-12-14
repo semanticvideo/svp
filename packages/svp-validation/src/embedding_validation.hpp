@@ -7,6 +7,7 @@
 #include "embedding_block_evidence.hpp"
 #include "embedding_records.hpp"
 #include "embedding_source_layers.hpp"
+#include "svp/models/reference_model_set.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
@@ -21,6 +22,7 @@ namespace svp::validation {
                                                         const svp::package::PackageLayout& layout,
                                                         const EmbeddingBlockEvidence& blocks,
                                                         EmbeddingSourceLayers& layers,
-                                                        const EmbeddingSchemas& schemas);
+                                                        const EmbeddingSchemas& schemas,
+                                                        const svp::models::ReferenceModelSet& reference_models);
 
 }  // namespace svp::validation

@@ -1,6 +1,7 @@
 #include "svp/validation/validator.hpp"
 
 #include "svp/core/version.hpp"
+#include "svp/models/reference_model_set.hpp"
 #include "svp/package/package_contract.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
@@ -310,10 +311,12 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
         .transcript_chunk_record =
             load_json_document(schema_root / "transcript-chunk-record.schema.json"),
     };
+    const auto reference_models = svp::models::load_reference_model_set(
+        registry_root / std::string{kReferenceModelSetAsset});
     EmbeddingSourceLayers embedding_layers{probe.path, layout_result.value()};
-    const auto embedding_records =
-        add_embedding_findings(report, registry, probe.path, layout_result.value(),
-                               embedding_blocks, embedding_layers, embedding_schemas);
+    const auto embedding_records = add_embedding_findings(
+        report, registry, probe.path, layout_result.value(), embedding_blocks, embedding_layers,
+        embedding_schemas, reference_models);
     add_index_findings(report, registry, probe.path, layout_result.value(), schema_root,
                        {.records = embedding_records, .layers = embedding_layers});
     const auto ocr_color_spec = load_ocr_color_spec(registry_root, schema_root);

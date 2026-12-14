@@ -6,7 +6,9 @@
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/validation/code_registry.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <limits>
 
@@ -180,6 +182,53 @@ void test_blocks_without_rows_are_invalid() {
           "a block whose row was removed is invalid");
 }
 
+bool has_row_finding(const std::vector<ValidationFinding>& findings, std::string_view code) {
+  return std::any_of(findings.begin(), findings.end(), [&](const ValidationFinding& finding) {
+    return finding.code == code && finding.path.starts_with(kIndexPath + ":");
+  });
+}
+
+void test_sets_use_the_contract_of_their_model_and_kind() {
+  const std::string sets_path = "/embeddings/embedding_sets.json";
+
+  auto shot_in_crop_set = shot_keyframe_row();
+  shot_in_crop_set.row.set_id = crop_set().id;
+  const auto wrong_kind = embedding_findings(build_and_validate(
+      "contract-wrong-kind", {.rows = {text_observation_row(), shot_in_crop_set},
+                              .sets = {text_set(), crop_set()}}));
+  require(has_row_finding(wrong_kind, kCodeEmbeddingRecordInvalid),
+          "a keyframe row in a crop-fit set uses the wrong contract for its kind");
+  require(!has_finding(wrong_kind, kCodeEmbeddingRecordInvalid, sets_path),
+          "the crop-fit set itself names a valid contract");
+
+  const auto unknown = embedding_findings(build_and_validate(
+      "contract-unknown",
+      {.rows = complete_rows(), .edit_staging = [](const fs::path& staging) {
+         const auto path = staging / svp::package::kEmbeddingSetsPath;
+         std::ifstream input(path);
+         auto sets = nlohmann::json::parse(input);
+         input.close();
+         for (auto& set : sets["sets"]) {
+           if (set["id"] == vision_set().id) {
+             set["preprocessing_id"] = "nomic_vision_v1_5_unknown_v1";
+           }
+         }
+         std::ofstream(path, std::ios::trunc) << sets.dump(2);
+       }}));
+  require(has_finding(unknown, kCodeEmbeddingRecordInvalid, sets_path),
+          "a preprocessing_id that names no contract of the model is invalid");
+
+  auto narrow_vision = vision_set();
+  narrow_vision.dimension = vision_set().dimension / 2;
+  auto narrow_shot = shot_keyframe_row();
+  narrow_shot.vector = unit_vector(narrow_vision.dimension, 2);
+  const auto mismatch = embedding_findings(build_and_validate(
+      "contract-output", {.rows = {text_observation_row(), narrow_shot},
+                          .sets = {text_set(), narrow_vision}}));
+  require(has_finding(mismatch, kCodeEmbeddingRecordInvalid, sets_path),
+          "a set whose dimension differs from its contract's output is invalid");
+}
+
 }  // namespace
 
 int main() {
@@ -191,6 +240,7 @@ int main() {
     test_record_field_disagreement_is_invalid();
     test_every_set_needs_its_model_record();
     test_blocks_without_rows_are_invalid();
+    test_sets_use_the_contract_of_their_model_and_kind();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;
