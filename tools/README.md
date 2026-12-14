@@ -491,7 +491,11 @@ stage's windows (one task per tracking window) on this Mac and on every
 ready paired worker. It also spreads evidence crops, text embeddings,
 shot-keyframe embeddings, depth, ASR chunks, and diarization windows within
 their respective stages. This Mac folds tracking windows in order and writes
-the cross-window identities, IDs, masks, and entity files. It reaches paired
+the cross-window identities, IDs, masks, and entity files. Ready workers
+can start tracking windows while the coordinator reads text. Local tracking
+windows follow the coordinator's vision-stage order, and serial builds or
+resumes with stage-ordered journals retain their earlier dependency order.
+The coordinator reaches paired
 workers while the build runs, checks macOS and the thread plan, and supplies
 the runtime, model bundles, and source media they lack. In an uncapped fleet,
 a calibrated worker can take ASR, diarization, and text-embedding tasks with

@@ -1,10 +1,8 @@
 #pragma once
 
 // A build's task graph: the whole-stage graph (stage_task_plan.hpp) with the
-// subtasks of every stage that runs split spliced in. A split stage's
-// subtasks depend on what the stage task depended on and are placed just
-// before it; the stage task (now the reducer) also depends on all of them.
-// Stage order, dependencies, and concurrency between stages are unchanged.
+// subtasks of every stage that runs split. Each subtask keeps its own
+// dependencies. The stage task becomes a reducer over all its subtasks.
 
 #include "engine/ocr_frame_batch_plan.hpp"
 #include "engine/stage_task_plan.hpp"

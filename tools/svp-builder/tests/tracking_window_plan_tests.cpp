@@ -1,7 +1,8 @@
 // The tracking stage as window tasks, without running tracking: one task per
-// planned window whatever the duration or cadence, spliced between the
-// tracking stage's dependencies and its fold with the rest of the graph
-// unchanged (alongside OCR batches too); committed window outputs reach the
+// planned window whatever the duration or cadence, with independent inputs
+// in the parallel graph and the original ordering in a serial graph.
+// The fold reads committed windows alongside an independently split OCR stage;
+// committed window outputs reach the
 // fold; the stage's progress spans the windows and the fold; the tracking
 // calibration sweep warms every slot and is bounded by memory; and tracking
 // calibration records live beside, not over, OCR records.
@@ -113,15 +114,16 @@ std::set<std::string> deps_of(const svp::exec::TaskGraph& graph, const std::stri
   return {deps.begin(), deps.end()};
 }
 
-// For every stage task, the graph with windows has the same dependencies on
-// other stages as the whole-stage graph, plus (for the fold only) the windows.
+// Parallel windows have no stage-produced inputs. Their reducer consumes
+// the windows and shot timeline. Serial windows preserve the vision lane.
 void test_windows_are_spliced_before_the_fold() {
   for (const bool serial : {false, true}) {
     const auto tasks = package_tasks(serial);
     Fixture f = fixture(svp::vision::VisualTrackingQuality::medium, 61'000'000);
-    const std::vector<std::string> deps = tracking_stage_dependencies(tasks);
+    const auto schedule = serial ? TrackingWindowSchedule::stage_ordered
+                                 : TrackingWindowSchedule::independent;
     const TrackingWindowPlan windows =
-        make_tracking_window_plan(f.work, {}, "bs_test", deps, f.catalog);
+        make_tracking_window_plan(f.work, {}, "bs_test", f.catalog, schedule, tasks);
     require(windows.nodes.size() == f.work.plan.windows.size(), "one task per planned window");
     const svp::exec::TaskGraph whole = make_stage_task_graph(tasks, "bs_test", "b3:inputs");
     const svp::exec::TaskGraph graph = make_split_build_task_graph(
@@ -131,18 +133,26 @@ void test_windows_are_spliced_before_the_fold() {
     std::set<std::string> window_ids;
     for (const svp::exec::TaskNode& node : windows.nodes) {
       window_ids.insert(node.spec.task_id);
-      require(node.spec.depends_on == deps,
-              "a window depends on exactly what the tracking stage depended on");
+      const auto& spec = graph.node(graph.find(node.spec.task_id).value()).spec;
+      require(spec.depends_on == (serial ? tracking_stage_dependencies(tasks)
+                                        : std::vector<std::string>{}),
+              "only serial windows wait for earlier stages");
+      require(spec.inputs.size() == 1 &&
+                  spec.inputs.contains(std::string(svp::vision::tasks::kTrackWindowSourceInput)),
+              "a window's only artifact input is the source video");
       require(node.spec.task_type == svp::vision::tasks::kTrackWindowTaskType,
               "windows are track.window tasks");
     }
     for (std::size_t index = 0; index < whole.size(); ++index) {
       const std::string& id = whole.node(index).spec.task_id;
       std::set<std::string> expected = deps_of(whole, id);
-      if (id == fold) expected.insert(window_ids.begin(), window_ids.end());
+      if (id == fold) {
+        if (!serial) expected = {std::string(stage_task_id(StageTaskKind::color))};
+        expected.insert(window_ids.begin(), window_ids.end());
+      }
       require(deps_of(graph, id) == expected,
               std::string(serial ? "serial" : "parallel") + " stage " + id +
-                  " keeps its dependencies (the fold also waits for every window)");
+                  " has the expected dependencies");
     }
   }
 }
@@ -153,7 +163,7 @@ void test_both_stages_split_together() {
   const auto tasks = package_tasks(false);
   Fixture f = fixture(svp::vision::VisualTrackingQuality::low, 30'000'000);
   const TrackingWindowPlan windows = make_tracking_window_plan(
-      f.work, {}, "bs_test", tracking_stage_dependencies(tasks), f.catalog);
+      f.work, {}, "bs_test", f.catalog, TrackingWindowSchedule::independent, tasks);
   OcrFrameBatchPlan batches;
   batches.nodes.push_back(svp::exec::TaskNode{
       .spec = windows.nodes.front().spec, .order_key = {.lane = "x", .ordinals = {0}}});
@@ -185,7 +195,7 @@ void test_window_count_scales_with_the_plan() {
     for (const std::int64_t duration_us : {6'000'000LL, 600'000'000LL, 7'200'000'000LL}) {
       Fixture f = fixture(quality, duration_us);
       const TrackingWindowPlan windows = make_tracking_window_plan(
-          f.work, {}, "bs_test", tracking_stage_dependencies(tasks), f.catalog);
+          f.work, {}, "bs_test", f.catalog, TrackingWindowSchedule::independent, tasks);
       require(windows.nodes.size() == f.work.plan.windows.size(),
               "one task per window at every duration and quality");
       require(windows.nodes.size() > previous_windows, "a longer video has more windows");
@@ -204,7 +214,8 @@ void test_window_count_scales_with_the_plan() {
 void test_outputs_reach_the_fold() {
   Fixture f = fixture(svp::vision::VisualTrackingQuality::medium, 30'000'000);
   const TrackingWindowPlan windows =
-      make_tracking_window_plan(f.work, {}, "bs_test", {}, f.catalog);
+      make_tracking_window_plan(f.work, {}, "bs_test", f.catalog,
+                                TrackingWindowSchedule::independent, {});
   svp::vision::VisualEntityWindowOutcome outcome;
   outcome.frames_attempted = f.work.plan.windows.front().timestamps_us.size();
   outcome.decoded_timestamps_us = {f.work.plan.windows.front().timestamps_us.front()};
@@ -251,7 +262,8 @@ std::size_t count(const RecordingSink& sink, svp::builder::ProgressEventKind kin
 void test_progress_spans_windows_and_fold() {
   Fixture f = fixture(svp::vision::VisualTrackingQuality::medium, 61'000'000);
   const TrackingWindowPlan windows =
-      make_tracking_window_plan(f.work, {}, "bs_test", {}, f.catalog);
+      make_tracking_window_plan(f.work, {}, "bs_test", f.catalog,
+                                TrackingWindowSchedule::independent, {});
   const svp::exec::SteadyClock clock;
   RecordingSink sink;
   TrackingWindowProgress progress(windows, sink, clock, true,

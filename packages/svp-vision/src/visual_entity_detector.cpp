@@ -1,5 +1,7 @@
 #include "svp/vision/visual_entity_detector.hpp"
 
+#include "tracking_measurement.hpp"
+
 #include "svp/models/manifest.hpp"
 #include "svp/models/verification.hpp"
 
@@ -186,10 +188,12 @@ std::vector<VisualEntityDetection> detect_visual_entities(
   const auto input = prepare_input(frame);
   const auto io = runtime.session->io_spec();
   if (io.inputs.empty()) return {};
-  const auto output = runtime.session->run_raw_with_shape(
-      io.inputs.front().name,
-      input.data(), input.size(),
-      {1, 3, kDetectorInputSize, kDetectorInputSize});
+  const auto output = tracking_measurement::timed(
+      tracking_measurement::Bucket::detect_inference, [&] {
+        return runtime.session->run_raw_with_shape(
+            io.inputs.front().name, input.data(), input.size(),
+            {1, 3, kDetectorInputSize, kDetectorInputSize});
+      });
   const std::size_t box_values = kDetectorQueryCount * 4;
   const std::size_t expected_values =
       box_values + kDetectorQueryCount * kDetectorClassCount;

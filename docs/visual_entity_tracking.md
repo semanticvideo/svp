@@ -17,6 +17,20 @@ frames decoded. For a dispatched window, a worker reports a retryable failure
 and the coordinator can commit the failed-window outcome. Tracking processor
 provenance records the cadence, window bounds policy, and EOF rule.
 
+In a distributed build, a ready worker can start a tracking window as soon
+as it has the verified video, models, and tracking capacity. These workers
+can run windows while the coordinator reads text. The coordinator keeps its
+own windows within its existing vision-stage order. Serial builds and
+journals with the earlier stage-ordered window graph retain that schedule.
+The coordinator folds window results in window order and assigns IDs there.
+
+Outline refinement within a window uses a bounded queue of independent
+GrabCut jobs. It starts larger work earlier and shares the queue among lanes
+within the window's embedding-thread budget. Overlapping windows in a process
+reserve their lanes against the host's outline thread limit.
+Each job uses the same seed and falls back to the outline box if GrabCut
+fails. Masks return to their original region order before the fold.
+
 Production package builds stream finalized regions and masks to staging as each
 window closes. Only the next-window overlap, sixteen compact identity-evidence
 regions per entity, and entity/track aggregates remain in memory. The temporary

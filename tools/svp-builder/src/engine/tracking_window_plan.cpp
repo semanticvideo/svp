@@ -8,6 +8,7 @@
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
 #include <algorithm>
+#include "svp/progress/measurement_log.hpp"
 #include <stdexcept>
 
 namespace svp::builder::engine {
@@ -95,13 +96,17 @@ bool tracking_runtimes_load(const std::filesystem::path& model_cache_root,
 TrackingWindowPlan make_tracking_window_plan(TrackingWorkPlan work,
                                              const svp::vision::tasks::TrackWindowCostPolicy& cost,
                                              const std::string& build_session_id,
-                                             const std::vector<std::string>& depends_on,
-                                             const svp::vision::FrameCatalog& planned_catalog) {
+                                             const svp::vision::FrameCatalog& planned_catalog,
+                                             TrackingWindowSchedule schedule,
+                                             const std::vector<PlannedStageTask>& tasks) {
   TrackingWindowPlan plan;
   plan.work = std::move(work);
+  plan.schedule = schedule;
   const svp::vision::tasks::TrackWindowTaskInputs inputs{
       .build_session_id = build_session_id,
-      .depends_on = depends_on,
+      .depends_on = schedule == TrackingWindowSchedule::stage_ordered
+                        ? tracking_stage_dependencies(tasks)
+                        : std::vector<std::string>{},
       .source = plan.work.source,
       .model_refs = plan.work.model_refs,
       .options = plan.work.options,
@@ -110,12 +115,31 @@ TrackingWindowPlan make_tracking_window_plan(TrackingWorkPlan work,
       .ffmpeg_build = plan.work.ffmpeg_build,
       .cost = cost,
   };
+  if (svp::progress::measurement_enabled()) {
+    const auto& sampling = plan.work.plan.sampling;
+    const nlohmann::json policy{{"session", build_session_id},
+                                {"duration_us", plan.work.plan.duration_us},
+                                {"window_us", sampling.window_duration_us},
+                                {"overlap_us", sampling.window_overlap_us},
+                                {"interval_us", sampling.sample_interval_us},
+                                {"windows", plan.work.plan.windows.size()},
+                                {"width", inputs.frame_width}, {"height", inputs.frame_height}};
+    svp::progress::measurement_log("track_plan", policy.dump());
+  }
   plan.nodes.reserve(plan.work.plan.windows.size());
   for (std::size_t index = 0; index < plan.work.plan.windows.size(); ++index) {
     plan.nodes.push_back(svp::exec::TaskNode{
         .spec = svp::vision::tasks::make_track_window_task_spec(inputs, plan.work.plan, index,
                                                                 planned_catalog),
         .order_key = svp::vision::tasks::track_window_order_key(index)});
+    if (svp::progress::measurement_enabled()) {
+      const auto& window = plan.work.plan.windows[index];
+      const nlohmann::json planned{{"session", build_session_id},
+                                   {"task", plan.nodes.back().spec.task_id},
+                                   {"start_us", window.start_us}, {"end_us", window.end_us},
+                                   {"frames", window.timestamps_us.size()}};
+      svp::progress::measurement_log("track_plan_window", planned.dump());
+    }
   }
   return plan;
 }

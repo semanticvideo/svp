@@ -1,9 +1,17 @@
 #include "svp/vision/visual_entity_window.hpp"
 
+#include "measurement_cpu.hpp"
+#include "outline_batch.hpp"
+#include "outline_silence.hpp"
+#include "tracking_measurement.hpp"
+
+#include "svp/progress/measurement_log.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
 #include "svp/vision/visual_entity_frame_decoder.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -112,16 +120,112 @@ VisualEntityWindowRequest make_visual_entity_window_request(
           .depth_schedule = plan.depth_schedule,
           .cut_detection = options.cut_detection,
           .embedding_model_id = options.embedding_model_id,
-          .execution_provider = options.execution_provider};
+          .execution_provider = options.execution_provider,
+          .embedding_threads = options.embedding_threads};
 }
 
 VisualEntityWindowOutcome run_visual_entity_window(
     const VisualEntityWindowRequest& request,
     VisualEntityWindowRuntimes& runtimes,
     const VisualEntityWindowFrameIdentity& identity,
-    const VisualEntityWindowCheckpoint& checkpoint) {
+    const VisualEntityWindowCheckpoint& checkpoint,
+    std::string_view measurement_session,
+    std::string_view measurement_task) {
   const auto check = [&checkpoint] {
     if (checkpoint) checkpoint();
+  };
+  using namespace tracking_measurement;
+  visual_entity_internal::ActiveWindow active_window;
+  const bool enabled = svp::progress::measurement_enabled();
+  std::optional<Window> timing;
+  std::optional<Context> context;
+  if (enabled) context.emplace(timing.emplace());
+  const auto started_wall = enabled ? svp::progress::measurement_wall_us() : 0;
+  const auto started = enabled ? Clock::now() : Clock::time_point{};
+  auto phase_started = started;
+  auto process_cpu = enabled ? measurement::cpu(RUSAGE_SELF) : measurement::Cpu{};
+  auto child_cpu = enabled ? measurement::cpu(RUSAGE_CHILDREN) : measurement::Cpu{};
+  nlohmann::json cpu_phases, phases;
+  const auto measure = [&](const char* phase, std::size_t items) {
+    if (!enabled) return;
+    const auto now = Clock::now();
+    phases[phase] = {
+        {"us", std::chrono::duration_cast<std::chrono::microseconds>(now - phase_started).count()},
+        {"items", items}};
+    phase_started = now;
+    const auto process_end = measurement::cpu(RUSAGE_SELF);
+    const auto child_end = measurement::cpu(RUSAGE_CHILDREN);
+    cpu_phases[phase] = {
+        {"process_user_us", process_end.user_us - process_cpu.user_us},
+        {"process_system_us", process_end.system_us - process_cpu.system_us},
+        {"child_user_us", child_end.user_us - child_cpu.user_us},
+        {"child_system_us", child_end.system_us - child_cpu.system_us}};
+    process_cpu = process_end;
+    child_cpu = child_end;
+  };
+  std::int64_t tracker_start_wall = 0;
+  std::int64_t tracker_cpu_us = 0;
+  const auto emit = [&] {
+    if (!enabled) return;
+    const auto finished = Clock::now();
+    const auto calls_json = [](const Frame& sample) {
+      nlohmann::json calls = nlohmann::json::object();
+      for (std::size_t index = 0; index < names.size(); ++index) {
+        const auto& value = sample.calls[index];
+        if (value.count) {
+          calls[names[index]] = {value.count, value.total_us, value.min_us, value.max_us};
+        }
+      }
+      return calls;
+    };
+    const auto model_json = [](const auto& runtime) {
+      if (runtime.session == nullptr) return nlohmann::json(nullptr);
+      nlohmann::json evidence = {
+          {"id", runtime.session->model_id()},
+          {"requested_provider", runtime.session->execution_provider()}};
+      try {
+        evidence["graph_providers"] = runtime.session->measured_graph_providers();
+        const auto io = runtime.session->io_spec();
+        if (!io.inputs.empty()) evidence["input_signature"] = io.inputs.front().shape;
+      } catch (const std::exception& error) {
+        evidence["probe_error"] = error.what();
+      }
+      return evidence;
+    };
+    nlohmann::json frames = nlohmann::json::array();
+    for (const auto& pair : timing->pairs) {
+      frames.push_back({{"i", pair.index}, {"pts", pair.timestamp_us},
+                        {"detections", pair.detections}, {"candidates", pair.candidates},
+                        {"tracks_before", pair.tracks_before}, {"tracks_after", pair.tracks_after},
+                        {"calls", calls_json(pair)}});
+    }
+    const std::string record = nlohmann::json{
+        {"session", measurement_session}, {"task", measurement_task},
+        {"start_us", request.window.start_us}, {"end_us", request.window.end_us},
+        {"width", request.frame_width}, {"height", request.frame_height},
+        {"wall_start_us", started_wall}, {"tracker_start_wall_us", tracker_start_wall},
+        {"tracker_thread_cpu_us", tracker_cpu_us},
+        {"outlines", {{"batches", timing->outlines.batches},
+                      {"windows", timing->outlines.windows},
+                      {"limit", timing->outlines.limit}, {"peak", timing->outlines.peak},
+                      {"elapsed_us", timing->outlines.elapsed_us},
+                      {"cpu_us", timing->outlines.cpu_us}}},
+        {"window_us", std::chrono::duration_cast<std::chrono::microseconds>(finished - started).count()},
+        {"phases", phases}, {"pre_tracker", calls_json(timing->pre_tracker)},
+        {"models", {{"detector", model_json(runtimes.detector)}, {"depth", model_json(runtimes.depth)},
+                    {"embedding", model_json(runtimes.embedding)}}},
+        {"pairs", std::move(frames)}}.dump();
+    svp::progress::measurement_log("track_phase_cpu", nlohmann::json{
+        {"start_us", request.window.start_us}, {"wall_start_us", started_wall},
+        {"phases", cpu_phases}
+    }.dump());
+    const auto lock_start = Clock::now();
+    auto lock = visual_entity_internal::lock_visible_stderr();
+    const auto wait = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - lock_start);
+    svp::progress::measurement_log("track_detail", record);
+    svp::progress::measurement_log("track_log_wait", "session=" + std::string(measurement_session) +
+        " start_us=" + std::to_string(request.window.start_us) +
+        " wait_us=" + std::to_string(wait.count()));
   };
   VisualEntityWindowOutcome outcome;
   outcome.runtime_status = visual_entity_window_runtime_status(runtimes);
@@ -133,6 +237,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
       decode_plan, request.ffmpeg_path, request.frame_width, request.frame_height,
       request.window.timestamps_us, identity.frame_catalog,
       kVisualEntityTrackingFramePurpose);
+  measure("decode", decoded.frames.size());
   apply_planned_identity(decoded.frames, identity);
   outcome.frames_attempted = static_cast<std::size_t>(decoded.frames_attempted);
   outcome.frames_decoded = static_cast<std::size_t>(decoded.frames_decoded);
@@ -150,6 +255,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
                                    ? std::to_string(decoded.frames_missed) +
                                          " planned visual entity frame(s) did not decode"
                                    : "fewer than two visual entity frames were decoded"});
+    emit();
     return outcome;
   }
 
@@ -157,7 +263,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
   std::vector<std::string> depth_frame_ids;
   const auto proposal_frame_indices =
       select_visual_entity_depth_frames(decoded.frames, request.depth_schedule);
-  std::vector<ExternalEntityProposal> detector_proposals;
+  std::vector<ExternalEntityProposal> detector_proposals = request.additional_proposals;
   if (runtimes.detector.session) {
     for (const auto& frame : decoded.frames) {
       check();
@@ -177,6 +283,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
       }
     }
   }
+  measure("detect", detector_proposals.size());
   outcome.detector_diagnostics =
       diagnostics_since(diagnostics_before, runtimes.detector.diagnostics);
   if (runtimes.depth.session) {
@@ -207,6 +314,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
     }
   }
 
+  measure("depth", depth_frame_ids.size());
   VisualEntityTrackerOptions tracker_options;
   // The dedicated sampling plan already owns temporal selection. Every
   // decoded observation must reach tracking; a second frame-count sampler
@@ -214,6 +322,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
   tracker_options.keyframe_interval_frames = 1;
   tracker_options.embedding_model_id = request.embedding_model_id;
   tracker_options.execution_provider = request.execution_provider;
+  tracker_options.embedding_threads = request.embedding_threads;
   tracker_options.embedding_runtime = &runtimes.embedding;
   tracker_options.external_proposals = std::move(detector_proposals);
 
@@ -226,7 +335,10 @@ VisualEntityWindowOutcome run_visual_entity_window(
     }
   }
 
+  measure("cuts", cut_boundaries.size());
   check();
+  if (enabled) tracker_start_wall = svp::progress::measurement_wall_us();
+  const auto cpu_start = enabled ? thread_cpu_us() : 0;
   try {
     // The tracker reads no model cache when an embedding runtime is given.
     outcome.tracker_result = run_visual_entity_tracker(
@@ -234,9 +346,14 @@ VisualEntityWindowOutcome run_visual_entity_window(
         std::filesystem::path(), tracker_options);
   } catch (const std::exception& error) {
     outcome.failures.push_back({"visual_entity_tracker", error.what()});
+    measure("tracker_error", decoded.frames.size());
     outcome.status = VisualEntityWindowStatus::tracker_failed;
+    emit();
     return outcome;
   }
+  if (enabled) tracker_cpu_us = thread_cpu_us() - cpu_start;
+  measure("tracker", decoded.frames.size());
+  emit();
   outcome.status = VisualEntityWindowStatus::tracked;
   return outcome;
 }

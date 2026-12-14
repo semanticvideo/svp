@@ -95,6 +95,11 @@ std::string_view InProcessExecutor::id() const { return state_->options.executor
 
 std::size_t InProcessExecutor::slots() const { return state_->options.threads; }
 
+bool InProcessExecutor::accepts(const TaskSpec&) const {
+  const auto& available = state_->options.available;
+  return !available || available();
+}
+
 LossQuarantine InProcessExecutor::loss_quarantine() const { return LossQuarantine::never; }
 
 void InProcessExecutor::start(ExecutorEvents& events) {

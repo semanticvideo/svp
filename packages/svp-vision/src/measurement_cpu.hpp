@@ -1,0 +1,22 @@
+#pragma once
+
+#include <cstdint>
+#include <sys/resource.h>
+
+namespace svp::vision::measurement {
+
+struct Cpu {
+  std::int64_t user_us = 0;
+  std::int64_t system_us = 0;
+};
+
+inline Cpu cpu(int who) {
+  rusage usage{};
+  if (getrusage(who, &usage) != 0) return {};
+  const auto micros = [](const timeval& value) {
+    return static_cast<std::int64_t>(value.tv_sec) * 1'000'000 + value.tv_usec;
+  };
+  return {micros(usage.ru_utime), micros(usage.ru_stime)};
+}
+
+}  // namespace svp::vision::measurement
