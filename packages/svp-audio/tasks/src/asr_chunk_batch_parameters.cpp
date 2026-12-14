@@ -74,9 +74,8 @@ nlohmann::json asr_chunk_batch_parameters_to_json(const AsrChunkBatchParameters&
 
 AsrChunkBatchParameters asr_chunk_batch_parameters_from_json(const nlohmann::json& value) {
   const std::string where = "asr.chunk_batch parameters";
-  detail::require_only(value, {"alignment_model_id", "chunks", "measure_chunks", "model_id",
-                               "threads", "vad_model_id"},
-                       where);
+  detail::require_only(value, {"alignment_model_id", "chunks", "model_id", "threads",
+                               "vad_model_id"}, where, {"measure_chunks"});
   AsrChunkBatchParameters parameters;
   if (value.contains("measure_chunks")) {
     parameters.measure_chunks = detail::required<bool>(value, "measure_chunks", where);
