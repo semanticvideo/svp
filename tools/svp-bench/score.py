@@ -49,11 +49,11 @@ def score(config, root, work, args):
         expected = prediction["forecast"][name]["predicted_ms"]
         measured = report["total_wall_ms"]
         rows[name] = {"predicted_ms": expected, "measured_ms": measured, "error_ms": expected - measured,
-                      "identity": identity_row, "decoder_eof_equal": eof == read(before / "eof.json")}
+                      "identity": identity_row, "decoder_eof": decoder.compare_eof(read(before / "eof.json"), eof)}
     verify_prediction(config, index, committed)
     write(root / "score.json", {"prediction_sha256": committed, "cases": rows})
     for name, row in rows.items():
         print(f"{name}: predicted {row['predicted_ms'] / 1000:.3f} s, "
               f"measured {row['measured_ms'] / 1000:.3f} s", flush=True)
-    require(all(row["decoder_eof_equal"] and row["identity"]["normalized"] for row in rows.values()),
+    require(all(row["decoder_eof"] != "different" and row["identity"]["normalized"] for row in rows.values()),
             f"real build identity or decoder EOF differs; see {root / 'score.json'}")

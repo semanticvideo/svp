@@ -12,6 +12,7 @@ import subprocess
 # SIGKILL. Normal builds and task executions have no deadline.
 TERMINATION_GRACE_SECONDS = 2
 ACTIVE_PROCESS_GROUPS = set()
+INTERRUPTED = False
 
 
 def read(path):
@@ -49,12 +50,16 @@ def signal_group(group, sig):
 def interrupt_groups():
     # Python receives terminal signals on the main thread. Leaf subprocesses
     # run in separate sessions from executor threads and need a direct signal.
+    global INTERRUPTED
+    INTERRUPTED = True
     for group in tuple(ACTIVE_PROCESS_GROUPS):
         signal_group(group, signal.SIGKILL)
 
 
 def command(args, *, cwd=None, env=None, input=None, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, stdin=None):
+    if INTERRUPTED:
+        raise KeyboardInterrupt
     args = list(map(str, args))
     with subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True,
                           stdin=subprocess.PIPE if input is not None else stdin,
@@ -62,6 +67,11 @@ def command(args, *, cwd=None, env=None, input=None, stdout=subprocess.PIPE,
         ACTIVE_PROCESS_GROUPS.add(process.pid)
         try:
             try:
+                if INTERRUPTED:
+                    # An interruption can land between the launch and
+                    # registration. This group missed the handler snapshot.
+                    signal_group(process.pid, signal.SIGKILL)
+                    raise KeyboardInterrupt
                 output, errors = process.communicate(input)
             except BaseException:
                 signal_group(process.pid, signal.SIGTERM)

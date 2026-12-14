@@ -9,7 +9,7 @@ from common import digest, native, read, require, write
 from identity import strict
 from schedule import COMMIT_IDENTITY, is_main, replay
 from session import baseline, seal
-from tasks import (Unit, asset_index, compare_stage_evidence, compare_unit, graph_units, leaf_request, leaf_result,
+from tasks import (NESTED, asset_index, compare_stage_evidence, compare_unit, dependency_ids, graph_units, leaf_request, leaf_result,
                    planner_request, run_stage, stage_request)
 import workers
 
@@ -62,18 +62,15 @@ def execute_leaves(config, args, mac, jobs, scratch):
     return rows
 
 
-def leaf_jobs(config, args, folder, video, all_units, plan, chosen, withheld, tools, machines):
-    visible = {task: unit for task, unit in all_units.items() if unit.kind not in withheld}
-    assets = asset_index(visible)
+def leaf_jobs(config, args, folder, video, ready, assets, original, withheld, tools, machines):
     matching = {mac.target: match for mac in machines if mac.target and
                 (match := workers.matching_decoders(mac, tools))}
-    candidate_specs = {node["spec"]["task_id"]: node["spec"] for node in plan}
     jobs = [{
-        "spec": candidate_specs.get(task, unit.spec), "assets": assets, "video": video, "tools": tools,
-        "expected": visible.get(task), "scratch": directory(folder, f"leaf-{index}"),
-        "portable": unit.kind != "diarize.window", "matching_decoders": matching,
-    } for index, (task, unit) in enumerate(all_units.items())
-        if unit.kind in LEAF_ROOTS and (task in chosen or unit.kind in withheld)]
+        "spec": spec, "assets": assets, "video": video, "tools": tools,
+        "expected": original[task] if spec["task_type"] not in withheld else None,
+        "scratch": directory(folder, f"leaf-{index}"),
+        "portable": spec["task_type"] != "diarize.window", "matching_decoders": matching,
+    } for index, (task, spec) in enumerate(ready.items())]
     assignments = workers.assign(jobs, machines)
 
     with ThreadPoolExecutor(max_workers=len(machines)) as pool:
@@ -102,13 +99,25 @@ def leaf_jobs(config, args, folder, video, all_units, plan, chosen, withheld, to
     ):
         compare_unit(remote, local)
         rates[job["anchor_worker"], remote.kind] = (remote.task, local_elapsed / remote_elapsed)
+    pairing = {mac.target: mac.pairing for mac in machines if mac.target}
     for _, unit, elapsed, target in rows:
         anchor, rate = rates[target, unit.kind] if target else (None, 1.0)
         calibrated = elapsed * rate
         answer[unit.task] = (unit, calibrated)
+        worker_ms = {pairing[worker]: calibrated / scale
+                     for (worker, kind), (_, scale) in rates.items() if kind == unit.kind}
+        if target:
+            worker_ms[pairing[target]] = elapsed
         measurements.append({"task": unit.task, "kind": unit.kind, "mac": target, "anchor": anchor,
-                             "measured_ms": elapsed, "coordinator_ms": calibrated})
+                             "measured_ms": elapsed, "coordinator_ms": calibrated, "worker_ms": worker_ms})
     return answer, measurements
+
+
+def ready_leaves(pending, available, assets, required=None):
+    required = required or {}
+    return {task: spec for task, spec in pending.items()
+            if required.get(task, set(spec["depends_on"])) <= available.keys() and
+            all(name == "source" or ref["blake3"] in assets for name, ref in spec["inputs"].items())}
 
 
 def run_case(config, args, root, folder, name, case_record, affected, withheld, machines):
@@ -141,17 +150,36 @@ def run_case(config, args, root, folder, name, case_record, affected, withheld, 
                 f"candidate removed captured tasks: {name}; run a fresh capture")
     chosen = task_selection(plan, original, affected, withheld)
     chosen.update(task for task, unit in all_units.items() if unit.kind in affected)
-    replacements, measurements = leaf_jobs(config, args, folder, video, all_units, plan, chosen, withheld, tools, machines)
     hidden = {task for task, unit in all_units.items() if unit.kind in withheld}
-    committed = {task: unit for task, unit in original.items() if task not in hidden and task not in chosen}
-    committed.update({task: unit for task, (unit, _) in replacements.items() if task in original})
-    available = {task: unit for task, unit in all_units.items() if task not in hidden}
-    available.update({task: unit for task, (unit, _) in replacements.items()})
-    pending = {node["spec"]["task_id"]: node["spec"] for node in plan
-               if node["spec"]["task_id"] in chosen and node["spec"]["task_id"] not in replacements}
-    while pending:
-        ready = [spec for spec in pending.values() if set(spec["depends_on"]) <= committed.keys()]
-        require(ready, f"candidate graph has blocked prerequisites: {sorted(pending)}")
+    candidate_specs = {node["spec"]["task_id"]: node["spec"] for node in plan}
+    leaves = {task: candidate_specs.get(task, unit.spec) for task, unit in all_units.items()
+              if unit.kind in LEAF_ROOTS and (task in chosen or task in hidden)}
+    pending = {task: spec for task, spec in candidate_specs.items()
+               if task in chosen and task not in leaves}
+    specs = {task: unit.spec for task, unit in all_units.items()} | candidate_specs
+    required = {task: dependency_ids(specs, spec) for task, spec in (leaves | pending).items()}
+    replacements, measurements = {}, []
+    available = {task: unit for task, unit in all_units.items()
+                 if task not in hidden and task not in leaves and task not in pending}
+    committed = {task: unit for task, unit in available.items() if task in original}
+    while pending or leaves:
+        assets = asset_index(available)
+        ready_leaf = ready_leaves(leaves, available, assets, required)
+        if ready_leaf:
+            fresh, timings = leaf_jobs(config, args, directory(folder, f"wave-{len(measurements)}"),
+                                       video, ready_leaf, assets, all_units, withheld, tools, machines)
+            replacements.update(fresh)
+            measurements.extend(timings)
+            for task, (unit, _) in fresh.items():
+                available[task] = unit
+                if task in original:
+                    committed[task] = unit
+                del leaves[task]
+        waiting_types = {spec["task_type"] for spec in leaves.values()}
+        ready = [spec for task, spec in pending.items() if required[task] <= committed.keys() and
+                 not NESTED.get(spec["task_type"], set()) & waiting_types]
+        require(ready_leaf or ready,
+                f"unavailable candidate prerequisites or changed leaf inputs: {sorted(pending.keys() | leaves.keys())}")
         for spec in ready:
             task, kind = spec["task_id"], spec["task_type"]
             require("staging_scope" in spec["parameters"], f"no candidate task adapter for {kind}")
@@ -167,8 +195,8 @@ def run_case(config, args, root, folder, name, case_record, affected, withheld, 
             del pending[task]
     require(not hidden - replacements.keys(), f"withheld inputs were skipped: {sorted(hidden - replacements.keys())}")
     base = read(case / "replay.json")
-    candidate = replay(config, case, graphs, base["graphs"], replacements,
-                       plan if replan else None, withheld=hidden)
+    candidate = replay(config, case, graphs, base["graphs"], replacements, plan if replan else None,
+                       withheld=hidden, heldout_prices={row["task"]: row.get("worker_ms", {}) for row in measurements})
     write(folder / "replay.json", candidate)
     write(folder / "measurements.json", measurements)
     baseline_ms = base["graphs"][base["main"]]["wall"]

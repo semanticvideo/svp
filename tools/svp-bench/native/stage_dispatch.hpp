@@ -210,6 +210,7 @@ private:
   std::map<std::string, std::vector<Graph>> groups_;
   std::map<std::string, std::size_t> next_;
   fs::path ffmpeg_;
+  std::map<fs::path, ArtifactRef> checked_audio_;
 
   const Graph *take(const std::string &type) {
     const auto found = groups_.find(type);
@@ -240,9 +241,17 @@ private:
                 static_cast<double>(spec.resources.est_seconds) / batch.count};
   }
 
-  static ArtifactRef audio_ref(const fs::path &path, const TaskSpec &spec) {
-    auto ref = spec.inputs.at("audio");
-    check(path, ref);
+  ArtifactRef audio_ref(const fs::path &path, const TaskSpec &spec) {
+    const auto &ref = spec.inputs.at("audio");
+    if (const auto cached = checked_audio_.find(path);
+        cached != checked_audio_.end()) {
+      if (cached->second != ref)
+        throw std::runtime_error("inconsistent audio input reference: " +
+                                 spec.task_id);
+    } else {
+      check(path, ref);
+      checked_audio_.emplace(path, ref);
+    }
     return ref;
   }
 

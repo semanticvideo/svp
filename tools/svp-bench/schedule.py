@@ -93,7 +93,7 @@ def schedule_input(graph, telemetry, units):
 def reprice(request, observed, additions, compute_change, plan):
     costs = request["costs"]
     for task, change in compute_change.items():
-        if task not in observed:
+        if not change or task not in observed:
             continue
         executor, duration = observed[task]
         new_duration = max(0, duration + change)
@@ -123,8 +123,30 @@ def reprice(request, observed, additions, compute_change, plan):
     request["plan"] = converted
 
 
-def replay(config, case, graphs, baseline=None, replacements=None, plan=None, withheld=()):
+def price_holdout(costs, task, coordinator_ms, worker_ms, nested_ms):
+    """Use only independently measured candidate service on each eligible Mac."""
+    omitted = []
+    for executor, lane in costs.items():
+        if task not in lane:
+            continue
+        if executor.startswith("worker."):
+            # OCR and tracking may have separate executor lanes on one Mac.
+            pairing = executor.removeprefix("worker.").split(".", 1)[0]
+            if pairing not in worker_ms:
+                del lane[task]
+                omitted.append(executor)
+                continue
+            lane[task] = round(worker_ms[pairing] + nested_ms)
+        else:
+            lane[task] = round(coordinator_ms + nested_ms)
+    require(any(task in lane for lane in costs.values()),
+            f"no candidate timing for a recorded executor of held-out task {task}")
+    return omitted
+
+
+def replay(config, case, graphs, baseline=None, replacements=None, plan=None, withheld=(), heldout_prices=None):
     replacements = replacements or {}
+    heldout_prices = heldout_prices or {}
     telemetry = attempts(case / "builder.log")
     graphs = [g for g in graphs if g["plan"]]
     mains = [g for g in graphs if is_main(g)]
@@ -166,14 +188,12 @@ def replay(config, case, graphs, baseline=None, replacements=None, plan=None, wi
                 if task not in withheld:
                     changed_cost[task] = elapsed - original_units[task].result["execution"]["timing_ms"]["compute"]
             reprice(request, observed, replacements, changed_cost, None)
+        omitted = {}
         for task in withheld:
             if task in active:
-                # A held-out price comes from the candidate's own service.
-                # Captured durations for this type do not enter the forecast.
-                for lane in request["costs"].values():
-                    if task in lane:
-                        nested = nested_candidate[units[task].kind] if graph is main else 0
-                        lane[task] = round(active[task][1] + nested)
+                nested = nested_candidate[units[task].kind] if graph is main else 0
+                omitted[task] = price_holdout(request["costs"], task, active[task][1],
+                                              heldout_prices.get(task, {}), nested)
         request["outputs"] = [units[node["spec"]["task_id"]].row() for node in request["plan"]]
         answer = native(config.helper("replay"), request)
         require(answer["committed"] == len(request["plan"]), f"not all tasks replayed: {case.name}/{key}")
@@ -181,6 +201,7 @@ def replay(config, case, graphs, baseline=None, replacements=None, plan=None, wi
                                      for _, task, executor, _, _ in answer["tasks"])
         answer["unpriced_executors"] = request["unpriced_executors"]
         answer["recorded_rejections"] = graph["rejections"]
+        answer["heldout_unpriced_executors"] = omitted
         answer["recorded_ms"] = max(end for _, end in observed.values()) if len(units) == 1 else round(
             (max(row["wall_us"] for row in graph["events"]) -
              min(row["wall_us"] for row in graph["events"] if row["event"] == "leased")) /

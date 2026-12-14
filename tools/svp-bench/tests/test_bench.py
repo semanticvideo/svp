@@ -1,18 +1,21 @@
 import argparse
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from capture import events
-from check import task_selection
+from capture import events, measurement_environment, verify_streams
+from check import ready_leaves, task_selection
+import common
 from common import Config, digest
-from decoder import decoder_window
-from identity import archive_headers, LOCAL
-from schedule import reprice, schedule_input
-from session import open_seal, seal
-from tasks import Unit, compare_unit
+from decoder import compare_eof, decoder_window
+from identity import (archive_headers, CENTRAL, END, LOCAL, ZIP32_LIMIT, ZIP64_END,
+                      ZIP64_EXTRA_ID, ZIP64_LOCATOR, ZIP_EXTRA_HEADER, ZIP64_WORD)
+from schedule import price_holdout, reprice, schedule_input
+from session import baseline, open_seal, seal
+from tasks import Unit, compare_unit, dependency_ids
 from workers import Mac, assign
 
 
@@ -28,6 +31,67 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(list(events(log)), [
                 ("graph_open", "capture-1-2"), ("graph_closed", {"records": 3}),
             ])
+
+    def test_rejects_announced_graph_whose_stream_never_opened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp)
+            (case / "trace").mkdir()
+            (case / "trace/capture-1-2").touch()
+            (case / "builder.log").write_text(
+                'SVP_MEASURE graph_started {"graph_id": 0}\n'
+                'SVP_MEASURE graph_started {"graph_id": 1}\n'
+                'SVP_MEASURE graph_open capture-1-2\n'
+                'SVP_MEASURE graph_closed {"file": "capture-1-2"}\n'
+            )
+            with patch("capture.native", return_value={"header": {"graph_id": 0}}):
+                with self.assertRaisesRegex(ValueError, "missing scheduler capture stream"):
+                    verify_streams(Path("helper"), case)
+
+    def test_measurement_budget_ignores_inherited_values(self):
+        with patch.dict("os.environ", {"SVP_MEASURE": "1", "SVP_MEASURE_DIR": "old",
+                                       "SVP_MEASURE_MAX_BYTES": "16"}):
+            self.assertNotIn("SVP_MEASURE_MAX_BYTES", measurement_environment(Path("new"), None))
+            self.assertEqual(measurement_environment(Path("new"), 128)["SVP_MEASURE_MAX_BYTES"], "128")
+            self.assertNotIn("SVP_MEASURE_DIR", measurement_environment(None, 128))
+
+    def test_baseline_verifies_saved_decoder_without_using_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = root / "case"
+            case.mkdir()
+            (case / "builder.log").touch()
+            tool = root / "decoder"
+            tool.write_bytes(b"decoder")
+            tools = {"ffmpeg": {"path": str(tool.resolve()), "sha256": digest(tool)}}
+            seal(root, "capture", {"videos": {}, "cases": {"case": {
+                "tools": tools, "evidence": {"builder.log": digest(case / "builder.log")},
+            }}})
+            with patch.dict("os.environ", {"PATH": str(root / "missing")}):
+                self.assertEqual(baseline(SimpleNamespace(video_receipt=dict), root)["cases"]["case"]["tools"], tools)
+            tool.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "baseline decoder or runtime library changed"):
+                baseline(SimpleNamespace(video_receipt=dict), root)
+
+    def test_interruption_blocks_late_launch_and_registration(self):
+        with patch.object(common, "INTERRUPTED", True), patch("common.subprocess.Popen") as spawn:
+            with self.assertRaises(KeyboardInterrupt):
+                common.command(["late"])
+            spawn.assert_not_called()
+        with patch.object(common, "INTERRUPTED", False), patch("common.signal_group") as signal_group, (
+            patch("common.subprocess.Popen")
+        ) as spawn:
+            process = spawn.return_value.__enter__.return_value
+            process.pid = 42
+
+            def interrupted_after_spawn(*args, **kwargs):
+                common.interrupt_groups()
+                return spawn.return_value
+
+            spawn.side_effect = interrupted_after_spawn
+            with self.assertRaises(KeyboardInterrupt):
+                common.command(["racing"])
+            process.communicate.assert_not_called()
+            signal_group.assert_any_call(process.pid, common.signal.SIGKILL)
 
     def test_manifest_paths_are_relative_to_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -97,6 +161,46 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(after[0]["payload"]["extract_version"], 45)
             self.assertEqual(before[1:], after[1:])
 
+    def test_zip64_member_with_large_sizes_and_large_offset(self):
+        # Build a sparse stored archive. archive_headers seeks over stored
+        # payloads, so this exercises genuine 64-bit offsets without 8 GiB of I/O.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sparse.zip"
+            size = ZIP32_LIMIT + 1
+            members = {}
+            with path.open("wb") as stream:
+                local_extra = ZIP_EXTRA_HEADER.pack(ZIP64_EXTRA_ID, 2 * ZIP64_WORD.size)
+                local_extra += ZIP64_WORD.pack(size) * 2
+                for name in (b"prefix", b"original-video"):
+                    members[name] = stream.tell()
+                    stream.write(LOCAL.pack(b"PK\x03\x04", 45, 0, 0, 0, 0, 0, ZIP32_LIMIT,
+                                            ZIP32_LIMIT, len(name), len(local_extra)) + name + local_extra)
+                    stream.seek(size, 1)
+                central = stream.tell()
+                for name, offset in members.items():
+                    extended_offset = offset >= ZIP32_LIMIT
+                    extra = local_extra
+                    if extended_offset:
+                        extra = ZIP_EXTRA_HEADER.pack(ZIP64_EXTRA_ID, 3 * ZIP64_WORD.size)
+                        extra += ZIP64_WORD.pack(size) * 2 + ZIP64_WORD.pack(offset)
+                    stream.write(CENTRAL.pack(b"PK\x01\x02", 45, 45, 0, 0, 0, 0, 0,
+                                              ZIP32_LIMIT, ZIP32_LIMIT, len(name), len(extra),
+                                              0, 0, 0, 0, ZIP32_LIMIT if extended_offset else offset))
+                    stream.write(name + extra)
+                central_end = stream.tell()
+                count = len(members)
+                stream.write(ZIP64_END.pack(b"PK\x06\x06", ZIP64_END.size - 12, 45, 45, 0, 0,
+                                            count, count, central_end - central, central))
+                stream.write(ZIP64_LOCATOR.pack(b"PK\x06\x07", 0, central_end, 1))
+                stream.write(END.pack(b"PK\x05\x06", 0, 0, count, count, central_end - central, ZIP32_LIMIT, 0))
+            with ZipFile(path) as archive:
+                item = archive.getinfo("original-video")
+                self.assertGreater(item.header_offset, ZIP32_LIMIT)
+                self.assertGreater(item.file_size, ZIP32_LIMIT)
+                local, directory, _ = archive_headers(path, archive)
+                self.assertEqual(set(local), set(directory))
+                self.assertEqual(local["original-video"]["extract_version"], 45)
+
 
 class PlanningTests(unittest.TestCase):
     def test_candidate_input_changes_and_holdouts_are_selected(self):
@@ -110,6 +214,24 @@ class PlanningTests(unittest.TestCase):
                          {"task.frames"})
         changed = {"spec": spec | {"cache_key": "b"}}
         self.assertEqual(task_selection([changed], prior, set(), set()), {"task.frames"})
+
+    def test_leaf_waits_for_the_candidate_producers_exact_input(self):
+        spec = {"task_id": "asr", "inputs": {"audio": {"blake3": "wav"}}, "depends_on": []}
+        pending = {"asr": spec}
+        self.assertEqual(ready_leaves(pending, {}, {}), {})
+        self.assertEqual(ready_leaves(pending, {}, {"different_wav": "path"}), {})
+        self.assertEqual(ready_leaves(pending, {}, {"wav": "candidate/path"}), pending)
+
+    def test_readiness_includes_transitive_stage_dependencies(self):
+        specs = {
+            "leaf": {"task_id": "leaf", "inputs": {}, "depends_on": ["retained"]},
+            "retained": {"depends_on": ["producer"]},
+            "producer": {"depends_on": []},
+        }
+        required = {"leaf": dependency_ids(specs, specs["leaf"])}
+        pending = {"leaf": specs["leaf"]}
+        self.assertEqual(ready_leaves(pending, {"retained": True}, {}, required), {})
+        self.assertEqual(ready_leaves(pending, {"retained": True, "producer": True}, {}, required), pending)
 
     def test_assignment_obeys_measured_capacity_and_local_only(self):
         local = Mac(None, 1, 4 * 1024**3)
@@ -153,6 +275,17 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(request["executors"][1]["declined"], [["long", 1, "memory: busy"]])
         self.assertEqual(request["costs"]["worker"], {})
 
+    def test_zero_duration_and_zero_delta_keep_alternate_lane_price(self):
+        costs = {"first": {"task": 0}, "second": {"task": 7}}
+        reprice({"costs": costs}, {"task": ("first", 0)}, {}, {"task": 0}, None)
+        self.assertEqual(costs["second"]["task"], 7)
+
+    def test_holdout_prices_candidate_executor_rates_only(self):
+        costs = {name: {"task": 900} for name in ("in-process", "worker.a.tracking", "worker.b")}
+        omitted = price_holdout(costs, "task", 80, {"a": 40}, 5)
+        self.assertEqual(costs, {"in-process": {"task": 85}, "worker.a.tracking": {"task": 45}, "worker.b": {}})
+        self.assertEqual(omitted, ["worker.b"])
+
     def test_replan_requires_the_executed_candidate_spec(self):
         from schedule import COMMIT_IDENTITY, POLICY_KEYS
         old = {key: key for key in COMMIT_IDENTITY}
@@ -166,11 +299,19 @@ class SchedulerTests(unittest.TestCase):
 
 
 class DecoderTests(unittest.TestCase):
+    def test_no_probe_is_untested_and_a_changed_result_is_different(self):
+        before = {"windows": [], "tracking": True}
+        tested = before | {"windows": [{"confirmed": True}]}
+        self.assertEqual(compare_eof(before, before), "untested")
+        self.assertEqual(compare_eof(before, tested), "different")
+        self.assertEqual(compare_eof(tested, tested), "equal")
+
     def test_single_sample_probe_uses_the_configured_sampling_rate(self):
         with patch("decoder.command", return_value=b"rgb") as command:
             evidence = decoder_window("ffmpeg", Path("video"), {"width": 1, "height": 1},
                                       0, 250_000, [0])
         options = command.call_args.args[0]
+        self.assertEqual(options[options.index("-map") + 1], "0:v:0")
         self.assertEqual(options[options.index("-vf") + 1], "fps=4,scale=1:1")
         self.assertEqual(options[options.index("-t") + 1], "0.250000")
         self.assertEqual(evidence["decoded"], [0])

@@ -94,12 +94,13 @@ struct ScheduleLane final : Executor {
   }
   void start(ExecutorEvents &e) override { queue = &e; }
   void stop() override {}
-  void cancel(std::string_view) override {
-    throw std::runtime_error("cancelled");
+  void cancel(std::string_view lease) override {
+    std::erase_if(current->pending, [&](const auto &entry) {
+      const auto &event = entry.second;
+      return event.inbox == queue && event.lease == lease;
+    });
   }
-  void lease_expired(std::string_view) override {
-    throw std::runtime_error("expired");
-  }
+  void lease_expired(std::string_view lease) override { cancel(lease); }
   void assign(const TaskSpec &s, const Lease &lease) override {
     auto &sim = *current;
     const auto begin = sim.time.now();
@@ -173,6 +174,8 @@ json dispatch_capture(const json &input) {
       throw std::runtime_error("committed result differs: " + task);
   }
   return {{"rejected", result.stats.leases_rejected},
+          {"deadlines_exceeded", result.stats.deadlines_exceeded},
+          {"leases_expired", result.stats.leases_expired},
           {"wall", sim.time.now().count()},
           {"tasks", sim.events},
           {"committed", sink.size()}};

@@ -6,12 +6,12 @@ from pathlib import Path
 import re
 import shutil
 
-from common import command, digest, native, read, require, write
+from common import command, digest, native, read, require
 
 # Coordinator scheduler and inline tracker both use MeasurementFile names.
 CAPTURE_NAME = re.compile(r"capture-[A-Za-z0-9-]+")
 MEASURE_PREFIX = "SVP_MEASURE "
-JSON_EVENTS = {"graph_closed", "inline_window", "track_detail", "attempt", "task_work"}
+JSON_EVENTS = {"graph_started", "graph_closed", "inline_window", "track_detail", "attempt", "task_work"}
 
 
 def events(log):
@@ -25,20 +25,26 @@ def events(log):
                     yield kind, json.loads(value)
 
 
+def measurement_environment(trace, budget):
+    environment = os.environ.copy()
+    for variable in ("SVP_MEASURE", "SVP_MEASURE_DIR", "SVP_MEASURE_MAX_BYTES"):
+        environment.pop(variable, None)
+    if trace is not None:
+        environment.update(SVP_MEASURE="1", SVP_MEASURE_DIR=str(trace))
+        if budget is not None:
+            environment["SVP_MEASURE_MAX_BYTES"] = str(budget)
+    return environment
+
+
 def run_build(config, case, video, executions, *, distributed=False, measure=True):
     case.mkdir(mode=0o700)
     temp = executions / case.name
     temp.mkdir(mode=0o700)
-    environment = os.environ.copy()
-    for variable in ("SVP_MEASURE", "SVP_MEASURE_DIR", "SVP_MEASURE_MAX_BYTES"):
-        environment.pop(variable, None)
-    environment["TMPDIR"] = str(temp)
-    if measure:
-        trace = case / "trace"
+    trace = case / "trace" if measure else None
+    if trace is not None:
         trace.mkdir(mode=0o700)
-        environment.update(SVP_MEASURE="1", SVP_MEASURE_DIR=str(trace))
-        if config.capture_bytes:
-            environment["SVP_MEASURE_MAX_BYTES"] = str(config.capture_bytes)
+    environment = measurement_environment(trace, config.capture_bytes)
+    environment["TMPDIR"] = str(temp)
     args = [config.binary("svp-builder"), "build", "--fresh", "--progress", "plain",
             "--run-report", case / "report.json", "--out", case / "package.svp"]
     if distributed:
@@ -53,9 +59,11 @@ def run_build(config, case, video, executions, *, distributed=False, measure=Tru
 
 
 def verify_streams(binary, case):
-    graphs, windows, opened = [], [], []
+    graphs, windows, opened, started = [], [], [], []
     for kind, value in events(case / "builder.log"):
-        if kind == "graph_open":
+        if kind == "graph_started":
+            started.append(value["graph_id"])
+        elif kind == "graph_open":
             opened.append(value)
         elif kind == "graph_closed":
             graphs.append(value)
@@ -74,6 +82,9 @@ def verify_streams(binary, case):
             f"incomplete inline windows in {case}")
     verified = [native(binary, row, case / "trace" / row["file"]) | {"receipt": row}
                 for row in graphs]
+    require(len(set(started)) == len(started) and
+            Counter(started) == Counter(row["header"]["graph_id"] for row in verified),
+            f"missing scheduler capture stream in {case}")
     for row in windows:
         native(binary, row, case / "trace" / row["file"])
     production = [row for row in verified if not row["calibration"]]

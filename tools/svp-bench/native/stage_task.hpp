@@ -1,6 +1,8 @@
 // Rebuild a whole-stage task's committed inputs using the builder's codecs.
 #include "engine/canonical_frames_codec.hpp"
+#include "engine/package_task_states.hpp"
 #include "engine/vision_task_states.hpp"
+#include "package_final_stages.hpp"
 #include "stage_context.hpp"
 #include "svp/exec/output_digest.hpp"
 
@@ -20,6 +22,17 @@ std::vector<FramePayload> recorded_payloads(const json &row,
 
 #include "stage_dispatch.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
+
+void verify_validation_stage(const StageStates &states,
+                             const BuildPipelineOptions &options) {
+  const auto &bytes = states.at(package_state::kPackageResult);
+  const auto result =
+      package_stage_result_from_json(json::parse(bytes), options);
+  if (!result.package_written || !result.validation_report_stored ||
+      result.validation_report_json.value("status", "") != "valid")
+    throw std::runtime_error("candidate package validation did not produce a "
+                             "valid draft and stored report");
+}
 
 json package_task(const json &req, const fs::path &scratch) {
   CapturedStageContext captured(req, scratch);
@@ -112,7 +125,8 @@ json package_task(const json &req, const fs::path &scratch) {
     const auto report = stage / "provenance/validation.json";
     const auto saved = scratch / "captured-validation.json";
     fs::rename(report, saved);
-    (void)run_stage_task(StageTaskKind::validation, env);
+    verify_validation_stage(run_stage_task(StageTaskKind::validation, env),
+                            options);
     std::ifstream prior(saved, std::ios::binary), now(report, std::ios::binary);
     if (!prior || !now ||
         !std::equal(std::istreambuf_iterator<char>(prior), {},
@@ -124,6 +138,8 @@ json package_task(const json &req, const fs::path &scratch) {
   auto t = BenchmarkClock::now();
   auto states = run_stage_task(kind, env);
   captured_time.reset();
+  if (kind == StageTaskKind::validation)
+    verify_validation_stage(states, options);
   dispatch.verify_consumed();
   StagingScope scope{
       spec.parameters.at("staging_scope").get<std::vector<std::string>>()};

@@ -20,7 +20,8 @@ CENTRAL = struct.Struct("<4s6H3I5H2I")
 END = struct.Struct("<4s4H2IH")
 ZIP64_END = struct.Struct("<4sQ2H2I4Q")
 ZIP64_LOCATOR = struct.Struct("<4sIQI")
-ZIP64_OFFSET = struct.Struct("<HHQ")
+ZIP_EXTRA_HEADER = struct.Struct("<HH")
+ZIP64_WORD = struct.Struct("<Q")
 ZIP64_EXTRA_ID = 0x0001
 ZIP32_LIMIT = (1 << 32) - 1
 DATA_DESCRIPTOR_FLAG = 1 << 3
@@ -69,6 +70,33 @@ def exact(stream, size):
     return data
 
 
+def normalized_central_extra(extra, header, item):
+    """Validate the ZIP64 size/offset fields whose ZIP32 fields are sentinels."""
+    if header[-1] != ZIP32_LIMIT:
+        require(header[-1] == item.header_offset, f"wrong ZIP header offset: {item.filename}")
+        header[-1] = 0
+        return extra
+
+    cursor = 0
+    while cursor + ZIP_EXTRA_HEADER.size <= len(extra):
+        field_id, length = ZIP_EXTRA_HEADER.unpack_from(extra, cursor)
+        first = cursor + ZIP_EXTRA_HEADER.size
+        end = first + length
+        require(end <= len(extra), f"truncated ZIP extra field: {item.filename}")
+        if field_id == ZIP64_EXTRA_ID:
+            offset = first
+            for sentinel, expected in ((header[9], item.file_size), (header[8], item.compress_size),
+                                       (header[-1], item.header_offset)):
+                if sentinel == ZIP32_LIMIT:
+                    require(offset + ZIP64_WORD.size <= end and ZIP64_WORD.unpack_from(extra, offset)[0] == expected,
+                            f"invalid ZIP64 size or offset: {item.filename}")
+                    offset += ZIP64_WORD.size
+            # Only the verified offset can move as normalized metadata changes.
+            return extra[:offset - ZIP64_WORD.size] + ZIP64_WORD.pack(0) + extra[offset:]
+        cursor = end
+    raise ValueError(f"missing ZIP64 header offset: {item.filename}")
+
+
 def archive_headers(package, archive):
     """Fingerprint all ZIP structure and all unchanged compressed streams."""
     local, central = {}, {}
@@ -97,18 +125,12 @@ def archive_headers(package, archive):
         for item in archive.infolist():
             header = list(CENTRAL.unpack(exact(stream, CENTRAL.size)))
             require(header[0] == b"PK\x01\x02", f"invalid central ZIP header: {item.filename}")
+            name_size, extra_size, comment_size = header[10:13]
+            name, extra, comment = (exact(stream, size) for size in (name_size, extra_size, comment_size))
+            extra = normalized_central_extra(extra, header, item)
             header[5:7] = [0, 0]
             if item.filename in METADATA_MEMBERS:
                 header[7:9] = [0, 0]
-            name_size, extra_size, comment_size = header[10:13]
-            name, extra, comment = (exact(stream, size) for size in (name_size, extra_size, comment_size))
-            if header[-1] == ZIP32_LIMIT:
-                require(extra[:ZIP64_OFFSET.size] == ZIP64_OFFSET.pack(ZIP64_EXTRA_ID, 8, item.header_offset),
-                        f"unexpected ZIP64 offset record: {item.filename}")
-                extra = ZIP64_OFFSET.pack(ZIP64_EXTRA_ID, 8, 0) + extra[ZIP64_OFFSET.size:]
-            else:
-                require(header[-1] == item.header_offset, f"wrong ZIP header offset: {item.filename}")
-                header[-1] = 0
             central[item.filename] = hashlib.sha256(CENTRAL.pack(*header) + name + extra + comment).hexdigest()
         directory_end = stream.tell()
         marker = exact(stream, len(b"PK\x05\x06"))

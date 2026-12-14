@@ -25,7 +25,7 @@ def decoder_window(ffmpeg, video, raster, start, interval, timestamps):
     fps = f"{MICROSECONDS_PER_SECOND / interval:.12g}"
     width, height = raster["width"], raster["height"]
     raw = command([ffmpeg, "-v", "error", "-ss", seconds(start), "-i", video, "-t", seconds(duration),
-                   "-vf", f"fps={fps},scale={width}:{height}", "-frames:v", len(timestamps),
+                   "-map", "0:v:0", "-vf", f"fps={fps},scale={width}:{height}", "-frames:v", len(timestamps),
                    "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
     count, remainder = divmod(len(raw), width * height * RGB24_BYTES_PER_PIXEL)
     require(not remainder and count <= len(timestamps), "invalid EOF decoder frame count")
@@ -71,3 +71,9 @@ def evidence(package, video, tools):
         if end == duration:
             break
     return result
+
+
+def compare_eof(before, after):
+    if before != after:
+        return "different"
+    return "equal" if after["windows"] else "untested"

@@ -10,6 +10,7 @@
 #include "svp/vision/tasks/dispatched_vision_tasks.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_task.hpp"
 #include "svp/vision/tasks/track_window_task.hpp"
+#include "worker_reservation.hpp"
 #include "workers/worker_model_view.hpp"
 #include <chrono>
 #include <filesystem>
@@ -35,7 +36,12 @@ void check(const fs::path &p, const ArtifactRef &ref) {
 }
 #include "capture_clock.hpp"
 #include "stage_task.hpp"
-int main() try {
+int main(int argc, char **argv) try {
+  std::optional<svp::exec::detail::UniqueFd> worker_lock;
+  if (argc == 2 && std::string_view(argv[1]) == "--reserve-worker")
+    worker_lock.emplace(svp::bench::reserve_worker());
+  else if (argc != 1)
+    throw std::runtime_error("usage: svp-bench-tasks [--reserve-worker]");
   json req;
   std::cin >> req;
   if (req.contains("fingerprint")) {

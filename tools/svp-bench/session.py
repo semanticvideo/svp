@@ -1,4 +1,5 @@
 """Capture and seal baseline evidence; qualify benchmark inputs on reuse."""
+from pathlib import Path
 import time
 
 import decoder
@@ -10,7 +11,7 @@ from schedule import is_main, replay
 from tasks import graph_units, recorded_staging
 
 # Change this when the evidence schema changes. Old receipts fail closed.
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 
 
 def seal(root, name, payload):
@@ -67,6 +68,8 @@ def baseline(config, root, expected_hash=None):
     for name, item in capture_record["cases"].items():
         case = root / name
         require(evidence(case) == item["evidence"], f"baseline evidence changed: {name}")
-        require(recorded_tools(read(case / "report.json")) == item["tools"],
-                f"baseline decoder or runtime library changed: {name}")
+        for tool in item["tools"].values():
+            path = Path(tool["path"])
+            require(path.is_absolute() and digest(path) == tool["sha256"],
+                    f"baseline decoder or runtime library changed: {path}")
     return capture_record

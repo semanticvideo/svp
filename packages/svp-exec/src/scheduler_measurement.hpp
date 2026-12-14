@@ -17,7 +17,7 @@ class SchedulerMeasurement final : public ResultCommitSink {
  public:
   explicit SchedulerMeasurement(ResultCommitSink& sink) : sink_(sink) {}
 
-  bool begin(const TaskGraph& graph, const SchedulerPolicy& policy,
+  bool begin(std::uint64_t graph_id, const TaskGraph& graph, const SchedulerPolicy& policy,
              std::span<Executor* const> executors, std::span<const CommittedResult> resumed) {
     if (!progress::MeasurementFile::available()) return false;
     if (!queue_.submit(0, [capture = capture_] {
@@ -31,7 +31,7 @@ class SchedulerMeasurement final : public ResultCommitSink {
                           {"dynamic", e->dynamic_capacity()},
                           {"quarantine", loss_quarantine_name(e->loss_quarantine())}});
     }
-    record({{"kind", "graph"}, {"nodes", graph.size()}, {"executors", machines},
+    record({{"kind", "graph"}, {"graph_id", graph_id}, {"nodes", graph.size()}, {"executors", machines},
             {"idle_ms", policy.max_idle_wait.count()}, {"backoff_ms", policy.rejection_backoff.count()},
             {"speculative", policy.speculative_duplicates},
             {"prefer_other", policy.retry.prefer_different_executor},

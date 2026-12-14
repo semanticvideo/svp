@@ -36,12 +36,23 @@ umask 077
 base=${1:-${TMPDIR:-/tmp}}
 scratch=$(mktemp -d "$base/svp-bench.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-trap 'exit 143' HUP INT TERM
+child=
+interrupt() {
+    if [ -n "$child" ]; then
+        kill "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    fi
+    exit 143
+}
+trap interrupt HUP INT TERM
 cd "$scratch"
 tar -xf -
 mkdir output
 export DYLD_LIBRARY_PATH="$PWD/lib"
-./task < request.json > output/response.json
+./svp-bench-tasks --reserve-worker < request.json > output/response.json &
+child=$!
+wait "$child"
+child=
 tar -cf - -C output .
 """
 
@@ -53,6 +64,7 @@ class Mac:
     memory: int
     models: frozenset = frozenset()
     layout: dict | None = None
+    pairing: str | None = None
 
     def supports(self, spec):
         memory = spec["resources"]["est_peak_rss_mb"] * BYTES_PER_MIB
@@ -92,7 +104,7 @@ def discover(config, worker_builder=None):
             facts["active_sessions"] > DISCOVERY_SESSIONS or facts["memory_pressure"] != "normal"):
             return None, {"pairing": row["pairing_id"], "reason": "incompatible or busy worker"}
         layout = native(config.helper("tasks"), {"worker_root": row["root"]})
-        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout)
+        mac = Mac(target, host["performance_cpus"], memory, frozenset(facts["model_bundles"]), layout, row["pairing_id"])
         try:
             live = command(ssh(mac, PROBE)).decode().splitlines()
         except subprocess.CalledProcessError:
@@ -177,10 +189,10 @@ def runtime_libraries(binary):
     return files
 
 def execute(mac, binary, remote_scratch, entries, output):
-    """Transfer inputs and download outputs through one read-only worker session."""
+    """Transfer inputs and download outputs through one isolated worker session."""
     with tempfile.TemporaryFile(dir=output) as body, tempfile.TemporaryFile(dir=output) as result:
         with tarfile.open(fileobj=body, mode="w") as archive:
-            archive.add(binary, "task")
+            archive.add(binary, "svp-bench-tasks")
             for name, path in runtime_libraries(binary).items():
                 archive.add(path, f"lib/{name}")
             for name, path in entries.items():

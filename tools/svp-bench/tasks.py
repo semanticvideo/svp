@@ -2,13 +2,12 @@
 from dataclasses import dataclass
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import shutil
 from zipfile import ZipFile
 
 from build import LEAF_ROOTS
-from capture import CAPTURE_NAME, events
+from capture import CAPTURE_NAME, events, measurement_environment
 from common import command, native, read, require, write
 from identity import chunk_equal, compare, strict, STREAM_BLOCK_BYTES
 
@@ -137,15 +136,20 @@ def leaf_result(spec, row, outputs, destination):
     return Unit(spec, row["result"], payload, 0, ""), row["elapsed_ms"]
 
 
-def prerequisites(units, spec):
+def dependency_ids(specs, spec):
     waiting = list(spec["depends_on"])
     needed = set()
     while waiting:
         task = waiting.pop()
         if task not in needed:
-            require(task in units, f"missing prerequisite {task} for {spec['task_id']}")
+            require(task in specs, f"missing prerequisite {task} for {spec['task_id']}")
             needed.add(task)
-            waiting.extend(units[task].spec["depends_on"])
+            waiting.extend(specs[task]["depends_on"])
+    return needed
+
+
+def prerequisites(units, spec):
+    needed = dependency_ids({task: unit.spec for task, unit in units.items()}, spec)
     return [unit for task, unit in units.items() if task in needed]
 
 
@@ -240,12 +244,15 @@ def run_stage(config, spec, expected, case, report, video, scratch, main_units, 
         if kind == "tracking.visual_entities" and windows:
             inline = scratch / "inline"
             inline.mkdir()
-            env = os.environ | {"SVP_MEASURE": "1", "SVP_MEASURE_DIR": str(inline)}
+            env = measurement_environment(inline, config.capture_bytes)
             with (scratch / "inline.log").open("wb") as log:
                 answer = json.loads(command([config.helper("tasks")], env=env, stderr=log,
                                             input=json.dumps(request).encode()))
             actual = sorted((row for event, row in events(scratch / "inline.log")
                              if event == "inline_window"), key=lambda row: row["ordinal"])
+            require(len(actual) == len(windows) and
+                    all(row["count"] == len(actual) and row["ordinal"] == i for i, row in enumerate(actual)),
+                    "incomplete inline tracking rerun")
             for row in actual:
                 require(CAPTURE_NAME.fullmatch(row["file"]), "invalid inline trace name")
                 native(config.helper("capture"), row, inline / row["file"])
