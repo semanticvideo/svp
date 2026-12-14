@@ -534,8 +534,9 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME svp-builder-capability-switch-routes-tests
            COMMAND svp-builder-capability-switch-routes-tests)
-  # Every capability switch on every build command, defaulting to on, and only
-  # on or off.
+  # Every capability switch offered on every build command, and only on or off.
+  # Defaults and parsing are checked through the options themselves
+  # (capability_switch_routes_tests.cpp).
   foreach(svp_switch_command IN ITEMS "build" "build-batch" "interlace;create"
                                       "interlace;create-batch")
     string(REPLACE ";" "-" svp_switch_test_name "${svp_switch_command}")
@@ -544,15 +545,22 @@ if(BUILD_TESTING)
       add_test(NAME svp-builder-${svp_switch_test_name}-offers-${svp_switch}
                COMMAND svp-builder ${svp_switch_command} --help)
       set_tests_properties(svp-builder-${svp_switch_test_name}-offers-${svp_switch} PROPERTIES
-        PASS_REGULAR_EXPRESSION "--${svp_switch} BOOLEAN:{on,off} \\[on\\]"
+        PASS_REGULAR_EXPRESSION "--${svp_switch}"
         ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
     endforeach()
   endforeach()
-  add_test(NAME svp-builder-build-rejects-capability-switch-value
-           COMMAND svp-builder build in.mp4 --out out.svp --scene-embeddings maybe)
-  set_tests_properties(svp-builder-build-rejects-capability-switch-value PROPERTIES
-    PASS_REGULAR_EXPRESSION "--scene-embeddings: maybe not in"
-    ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
+  # A value other than on or off stops at argument parsing, with CLI11's
+  # validation exit status (CLI::ExitCodes::ValidationError), for every switch.
+  set(svp_cli_validation_exit 105)
+  foreach(svp_switch IN ITEMS "transcript-chunk-embeddings" "scene-embeddings"
+                              "entity-crop-embeddings" "voice-embeddings")
+    add_test(NAME svp-builder-build-rejects-${svp_switch}-value
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=${svp_cli_validation_exit}
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp --${svp_switch} maybe)
+    set_tests_properties(svp-builder-build-rejects-${svp_switch}-value PROPERTIES
+      ENVIRONMENT "${svp_no_model_cache}")
+  endforeach()
 
   add_executable(svp-builder-batch-tests
     tests/batch_tests.cpp
