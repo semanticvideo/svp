@@ -85,6 +85,11 @@ struct SvpiPublicationResult {
 using EmbeddingGenerator = std::function<svp::vision::EmbeddingGenerationResult(
     const svp::vision::EmbeddingGenerationOptions&, const std::filesystem::path& staging_dir)>;
 
+// The publication verdict on a package draft, from the exit code the strict
+// validator gave it (BuildPipelineOptions::draft_verdict). Zero publishes the
+// draft; any other value refuses it and ends the build with that value.
+using DraftPublicationVerdict = std::function<int(int strict_validator_exit_code)>;
+
 struct BuildPipelineOptions {
   std::string source_path;
   // The file capture metadata is read from (provenance/capture.json): the
@@ -138,6 +143,14 @@ struct BuildPipelineOptions {
   // record, the index and draft validation. No command-line route sets it;
   // empty runs the real producers. Not part of the build inputs digest.
   EmbeddingGenerator embedding_generator;
+  // Test seam, like embedding_generator: replaces only the verdict on the
+  // package draft, for builds over synthetic media whose drafts can never be
+  // strictly valid. The strict validator still runs and its report is still
+  // stored; publication, the recovery journal and the sidecar steps follow
+  // the replaced verdict. No command-line route sets it; empty publishes
+  // only a draft the strict validator accepts. Not part of the build inputs
+  // digest.
+  DraftPublicationVerdict draft_verdict;
 };
 
 enum class BuildPipelineFailure {

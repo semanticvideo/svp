@@ -11,8 +11,15 @@
 //    embedding, as a cancelled build that keeps the journal.
 // 4. --quiet with JSON progress leaves only JSON progress on standard error
 //    for an SVPI build.
+// 5. An SVPI build whose package draft the strict validator refuses writes
+//    no SVPI, leaves the destination as it was and keeps the journal.
 //
-// argv[1] is the svp-builder executable, used for the command-line checks.
+// Synthetic media never yields a strictly valid package, so the builds that
+// check formats publish every draft (accepting_draft_verdict.hpp); the
+// refusal check keeps the strict validator's verdict.
+//
+// argv[1] is the svp-builder test host that publishes every draft and argv[2]
+// the one that keeps the strict verdict, used for the command-line checks.
 
 #include "interlace/svpi_strict_outcome.hpp"
 #include "transport/embed_step_journal.hpp"
@@ -360,14 +367,38 @@ void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder
   std::cout << "  test_cli_quiet_svpi_build_prints_only_json_progress passed\n";
 }
 
+// --- 5. publication gate ----------------------------------------------------
+
+void test_cli_svpi_build_refuses_an_invalid_draft(const fs::path& strict_builder,
+                                                  const fs::path& root,
+                                                  const PipelineInputs& inputs) {
+  const fs::path dir = root / "cli-svpi-refused";
+  fs::create_directories(dir);
+  const fs::path output = dir / "clip.svpi";
+  const std::string previous = "previous output";
+  std::ofstream(output) << previous;
+  std::vector<std::string> args = build_args(inputs, inputs.media, output, "svpi");
+  args.insert(args.end(), {"--progress", "none", "--overwrite"});
+  const CommandResult result = run_builder(strict_builder, args, dir / "capture");
+  if (result.exit_code == 0 || read_file(output) != previous ||
+      !fs::is_directory(svp::exec::journal_layout_for(output).root)) {
+    report_and_fail("a refused draft must fail the SVPI build, keep the destination and "
+                    "keep the journal",
+                    result);
+  }
+  std::cout << "  test_cli_svpi_build_refuses_an_invalid_draft passed\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::cerr << "usage: svp-builder-output-format-tests <svp-builder>\n";
+  if (argc != 3) {
+    std::cerr << "usage: svp-builder-output-format-tests <publishing-builder> "
+                 "<strict-builder>\n";
     return 2;
   }
   const fs::path builder = fs::absolute(argv[1]);
+  const fs::path strict_builder = fs::absolute(argv[2]);
   const fs::path root = make_root();
   const PipelineInputs inputs = write_pipeline_inputs(root);
 
@@ -382,6 +413,7 @@ int main(int argc, char** argv) {
   test_resume_refuses_a_journal_of_another_build(root);
   test_cancel_stops_the_build_before_the_embedding(root);
   test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
+  test_cli_svpi_build_refuses_an_invalid_draft(strict_builder, root, inputs);
   fs::remove_all(root);
   std::cout << "All output format build tests passed!\n";
   return 0;

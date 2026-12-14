@@ -1,3 +1,4 @@
+#include "accepting_draft_verdict.hpp"
 #include "fake_embedding_generator.hpp"
 #include "svp/builder/build_pipeline.hpp"
 #include "svp/builder/build_progress.hpp"
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -569,7 +571,9 @@ void test_pipeline_package_write_failure_emits_stage_failed_no_validate() {
 
 // RC2 §20.5.1: the journal is deleted only after the package was finalized
 // and passed strict validation. A failed publication keeps it, says so, and
-// the next build of the output must choose --resume or --fresh.
+// the next build of the output must choose --resume or --fresh. A draft the
+// strict validator refuses (synthetic media never yields a strictly valid
+// one) is a failed publication too.
 void test_failed_publication_keeps_recovery_journal() {
   const std::filesystem::path tmp_dir =
       std::filesystem::temp_directory_path() / "svp_journal_kept_on_failure";
@@ -608,16 +612,23 @@ void test_failed_publication_keeps_recovery_journal() {
   assert(blocked.failure == svp::builder::BuildPipelineFailure::recovery_journal);
   assert(std::filesystem::is_directory(journal));
 
-  // --fresh rebuilds and writes the package. The journal goes only if that
-  // package passes strict validation (the mock media here may not).
+  // --fresh rebuilds the draft, which the strict validator refuses: the
+  // build ends with the validator's exit code, the destination keeps what it
+  // held, and the journal stays.
+  const std::string previous = "previous package";
+  std::ofstream(pkg_blocker) << previous;
   options.journal_mode = svp::builder::RecoveryJournalMode::fresh;
-  const auto rebuilt = svp::builder::BuildPipeline{}.run(options);
-  assert(std::filesystem::is_regular_file(pkg_blocker));
-  assert(rebuilt.failure == svp::builder::BuildPipelineFailure::none);
-  assert((rebuilt.exit_code == 0) == !std::filesystem::exists(journal));
-  if (rebuilt.exit_code != 0) {
-    assert(rebuilt.error_message.find("failed strict validation") != std::string::npos);
-  }
+  const auto refused = svp::builder::BuildPipeline{}.run(options);
+  assert(refused.failure == svp::builder::BuildPipelineFailure::none);
+  std::ifstream output_file(output_path);
+  const nlohmann::json validator =
+      nlohmann::json::parse(output_file).at("builder_command").at("validator");
+  assert(!validator.at("validator_proven_valid").get<bool>());
+  assert(validator.at("exit_code").get<int>() != 0);
+  assert(refused.exit_code == validator.at("exit_code").get<int>());
+  std::ifstream destination(pkg_blocker);
+  assert(std::string(std::istreambuf_iterator<char>(destination), {}) == previous);
+  assert(std::filesystem::is_directory(journal));
 
   std::filesystem::remove_all(tmp_dir);
   std::cout << "  test_failed_publication_keeps_recovery_journal passed\n";
@@ -651,6 +662,9 @@ void test_package_build_removes_default_foundation_json_sidecar() {
   options.embedding_generator = svp::builder::test::generate_fake_embeddings;
   options.stop_after = svp::builder::BuildStage::package_skeleton;
   options.force_single_speaker = true;
+  // Synthetic media never yields a strictly valid draft: publish it, so the
+  // sidecar policy is what this checks.
+  options.draft_verdict = svp::builder::test::accept_every_draft;
 
   svp::builder::BuildPipeline pipeline;
   const svp::builder::BuildPipelineResult result = pipeline.run(options);
@@ -685,6 +699,9 @@ void test_verbose_package_build_writes_foundation_json_sidecar() {
   options.embedding_generator = svp::builder::test::generate_fake_embeddings;
   options.stop_after = svp::builder::BuildStage::package_skeleton;
   options.force_single_speaker = true;
+  // Synthetic media never yields a strictly valid draft: publish it, so the
+  // sidecar policy is what this checks.
+  options.draft_verdict = svp::builder::test::accept_every_draft;
   options.verbose = true;
 
   std::ostringstream captured_stdout;

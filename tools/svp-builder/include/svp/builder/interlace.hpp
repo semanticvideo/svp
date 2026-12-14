@@ -57,6 +57,9 @@ struct InterlaceCreateOptions {
   // BuildPipelineOptions::embedding_generator: a test seam no command-line
   // route sets.
   EmbeddingGenerator embedding_generator;
+  // BuildPipelineOptions::draft_verdict: a test seam no command-line route
+  // sets.
+  DraftPublicationVerdict draft_verdict;
 };
 
 struct InterlaceCreateResult {

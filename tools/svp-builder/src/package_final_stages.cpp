@@ -137,7 +137,10 @@ PackageSkeletonStageResult run_package_validation_stage(
   const svp::validation::ValidationReport draft_report =
       svp::validation::validate_package(draft.path(), svp::validation::ValidatorOptions{});
   result.validation_report_json = draft_report;
-  result.validator_exit_code = svp::validation::exit_code(draft_report);
+  const int strict_exit_code = svp::validation::exit_code(draft_report);
+  result.validator_exit_code = context.options.draft_verdict
+                                   ? context.options.draft_verdict(strict_exit_code)
+                                   : strict_exit_code;
   result.draft_validator_passes = result.validator_exit_code == 0;
   if (result.draft_validator_passes) {
     emit_stage_completed(context, ProgressStageId::validate);

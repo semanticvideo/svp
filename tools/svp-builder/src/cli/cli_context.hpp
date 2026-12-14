@@ -107,6 +107,9 @@ struct BuildCliOptions {
   // Not a command-line option: set only by the builder test host
   // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
   svp::builder::EmbeddingGenerator embedding_generator;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::draft_verdict). Empty in svp-builder.
+  svp::builder::DraftPublicationVerdict draft_verdict;
 };
 
 // `svp-builder build-batch` (M6, batch/build_batch.hpp): many videos, each
@@ -286,6 +289,9 @@ struct InterlaceCliOptions {
   // Not a command-line option: set only by the builder test host
   // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
   svp::builder::EmbeddingGenerator embedding_generator;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::draft_verdict). Empty in svp-builder.
+  svp::builder::DraftPublicationVerdict draft_verdict;
 };
 
 struct TransportCliOptions {

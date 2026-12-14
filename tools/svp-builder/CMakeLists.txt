@@ -266,13 +266,21 @@ target_link_libraries(svp-builder PRIVATE svp-builder-cli)
 
 if(BUILD_TESTING)
   # svp-builder with deterministic embedding inference, for command-line tests
-  # over synthetic media that has no model bundles.
-  add_executable(svp-builder-test-host
-    tests/builder_test_host_main.cpp
-    tests/fake_embedding_generator.cpp
-  )
-  target_include_directories(svp-builder-test-host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-  target_link_libraries(svp-builder-test-host PRIVATE svp-builder-cli nlohmann_json::nlohmann_json)
+  # over synthetic media that has no model bundles. svp-builder-test-host
+  # publishes every draft; svp-builder-strict-test-host keeps the strict
+  # validator's verdict (tests/builder_test_host_main.cpp).
+  foreach(host_target IN ITEMS svp-builder-test-host svp-builder-strict-test-host)
+    add_executable(${host_target}
+      tests/builder_test_host_main.cpp
+      tests/fake_embedding_generator.cpp
+    )
+    target_include_directories(${host_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(${host_target} PRIVATE svp-builder-cli nlohmann_json::nlohmann_json)
+  endforeach()
+  target_compile_definitions(svp-builder-test-host PRIVATE
+    SVP_BUILDER_TEST_HOST_ACCEPTS_EVERY_DRAFT=1)
+  target_compile_definitions(svp-builder-strict-test-host PRIVATE
+    SVP_BUILDER_TEST_HOST_ACCEPTS_EVERY_DRAFT=0)
 
   set(SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD
       "${CMAKE_CURRENT_BINARY_DIR}/runtime-resource-cwd")
@@ -1048,6 +1056,7 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-progress-renderer-tests COMMAND svp-builder-progress-renderer-tests)
   add_test(NAME svp-builder-output-path-tests
            COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
@@ -1076,6 +1085,7 @@ if(BUILD_TESTING)
            COMMAND svp-transport-output-policy-tests)
   add_test(NAME svp-builder-output-format-tests
            COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
