@@ -15,6 +15,8 @@ class PackageDraft {
 
   bool prepare(const std::filesystem::path& output, const std::filesystem::path& staging);
   void published();
+  // Removes a draft that must never be published (it failed validation).
+  void discard();
   const std::filesystem::path& path() const { return path_; }
 
  private:

@@ -57,6 +57,17 @@ void PackageDraft::published() {
   }
 }
 
+void PackageDraft::discard() {
+  if (path_.empty()) return;
+  const auto directory = path_.parent_path();
+  std::error_code error;
+  fs::remove_all(directory, error);
+  if (!error) {
+    svp::exec::unregister_exit_cleanup(directory);
+    path_.clear();
+  }
+}
+
 PackageDraft::~PackageDraft() {
   if (path_.empty()) return;
   // libzip rolls back an unsuccessful close. If only publication failed,

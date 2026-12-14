@@ -902,6 +902,14 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       journal_note = engine::kept_journal_note(*unpublished, journal_session.journal_root());
       std::cerr << "svp-builder: " << journal_note << "\n";
     }
+    if (stage_plan.run_package_skeleton && package_result.publication_refused) {
+      // The draft failed validation: nothing was published, and the build
+      // ends with the validator's exit code like a failed final validation.
+      svp::core::check_memory_limit("builder.run.complete.draft_validator_failed");
+      finished.exit_code = package_result.validator_exit_code;
+      finished.error_message = journal_note;
+      return with_plan(std::move(finished));
+    }
     if (stage_plan.run_package_skeleton && !package_result.package_written) {
       // A package that was never written is a failed build, whatever the
       // earlier stages reported; never let it fall through to success.
