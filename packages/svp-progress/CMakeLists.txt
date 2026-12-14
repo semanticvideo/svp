@@ -3,6 +3,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 add_library(svp-progress
   src/event.cpp
   src/fd_stream.cpp
+  src/measurement_log.cpp
   src/original_stderr.cpp
   src/renderer.cpp
 )

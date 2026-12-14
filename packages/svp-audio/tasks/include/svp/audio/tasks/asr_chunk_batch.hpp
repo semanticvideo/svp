@@ -57,6 +57,7 @@ struct AsrChunkBatchParameters {
   std::string vad_model_id;
   std::optional<std::string> alignment_model_id;
   svp::audio::WhisperRuntimeThreads threads;
+  bool measure_chunks = false;
 };
 
 [[nodiscard]] nlohmann::json asr_chunk_batch_parameters_to_json(
@@ -80,6 +81,8 @@ struct AsrChunkBatchTaskInputs {
   std::vector<svp::exec::TaskModelRef> model_refs;
   svp::audio::AsrChunkWork work;
   svp::vision::tasks::ItemBatchPolicy batch_policy;
+  // Capacity calibration consumes chunk time to estimate the work outside it.
+  bool measure_chunks = false;
 };
 
 // Bytes one chunk adds to a batch's parameters and, at most, to its output

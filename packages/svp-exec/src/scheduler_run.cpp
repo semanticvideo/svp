@@ -2,6 +2,7 @@
 
 #include "result_verification.hpp"
 #include "svp/exec/exec_error.hpp"
+#include "svp/progress/measurement_log.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -9,6 +10,16 @@
 #include <utility>
 
 namespace svp::exec::detail {
+namespace {
+
+void measure_ready(const TaskSpec& spec) {
+  if (!svp::progress::measurement_enabled() || spec.task_type != "track.window") return;
+  const nlohmann::json row{{"session", spec.build_session_id}, {"task", spec.task_id},
+                           {"wall_us", svp::progress::measurement_wall_us()}};
+  svp::progress::measurement_log("track_ready", row.dump());
+}
+
+}  // namespace
 
 SchedulerRun::SchedulerRun(const SchedulerPolicy& policy, const Clock& clock,
                            const TaskGraph& graph, std::span<Executor* const> executors,
@@ -74,6 +85,7 @@ BuildOutcome SchedulerRun::execute() {
                     [&](std::size_t dependency) { return ready_set_.is_complete(dependency); })) {
       tasks_[task].phase = TaskPhase::ready;
       ready_queue_.insert(task);
+      measure_ready(graph_.node(task).spec);
     }
   }
   while (!outcome_.failure) {
@@ -165,11 +177,13 @@ void SchedulerRun::on_finished(FinishedEvent event) {
   if (found == leases_.end()) {
     return;  // Abandoned (expired, cancelled, or quarantined); never committed.
   }
+  const TaskSpec& spec = graph_.node(found->second.task).spec;
+  const bool measure = svp::progress::measurement_enabled() && spec.task_type == "track.window";
+  const auto received_wall_us = measure ? svp::progress::measurement_wall_us() : 0;
   const LeaseRecord lease = release(found);
   // A finished attempt frees capacity: an executor backing off after a
   // rejection may take work again.
   executors_[lease.executor].declined_until = std::chrono::milliseconds{0};
-  const TaskSpec& spec = graph_.node(lease.task).spec;
   if (const auto defect = find_result_defect(spec, lease.lease.attempt, event.output)) {
     ++outcome_.stats.invalid_results;
     emit(AttemptEventKind::failed, lease, "invalid result: " + *defect);
@@ -177,6 +191,13 @@ void SchedulerRun::on_finished(FinishedEvent event) {
                                    "`: " + *defect);
     attempt_failed(lease.task, lease.executor, "invalid result: " + *defect);
     return;
+  }
+  if (measure) {
+    const nlohmann::json row{
+        {"session", spec.build_session_id}, {"task", spec.task_id},
+        {"lease", lease.lease.lease_id}, {"wall_us", received_wall_us},
+        {"verified_wall_us", svp::progress::measurement_wall_us()}};
+    svp::progress::measurement_log("track_verify", row.dump());
   }
   const TaskResult& result = event.output.result;
   if (result.status == TaskStatus::succeeded) {
@@ -260,6 +281,7 @@ void SchedulerRun::mark_ready_dependents(std::size_t completed_task) {
     if (tasks_[ready].phase == TaskPhase::waiting) {
       tasks_[ready].phase = TaskPhase::ready;
       ready_queue_.insert(ready);
+      measure_ready(graph_.node(ready).spec);
     }
   }
 }
@@ -443,6 +465,14 @@ void SchedulerRun::fail_build(BuildFailureKind kind, std::string task_id,
 
 void SchedulerRun::abandon_outstanding_leases() {
   for (auto iterator = leases_.begin(); iterator != leases_.end();) {
+    const LeaseRecord& lease = iterator->second;
+    const TaskSpec& spec = graph_.node(lease.task).spec;
+    if (svp::progress::measurement_enabled() &&
+        (spec.task_type == "track.window" || spec.task_type == "asr.chunk_batch")) {
+      svp::progress::measurement_log("abandoned",
+          "session=" + spec.build_session_id + " type=" + spec.task_type +
+          " task=" + spec.task_id + " lease=" + lease.lease.lease_id);
+    }
     executors_[iterator->second.executor].executor->cancel(iterator->first);
     iterator = leases_.erase(iterator);
   }
@@ -450,6 +480,25 @@ void SchedulerRun::abandon_outstanding_leases() {
 
 void SchedulerRun::emit(AttemptEventKind kind, const LeaseRecord& lease,
                         std::string detail) {
+  const TaskSpec& spec = graph_.node(lease.task).spec;
+  if (svp::progress::measurement_enabled()) {
+    const ExecutorRecord& executor = executors_[lease.executor];
+    const auto now = clock_.now();
+    const nlohmann::json record{
+        {"session", spec.build_session_id}, {"type", spec.task_type}, {"task", spec.task_id},
+        {"event", attempt_event_kind_name(kind)}, {"executor", executor.executor->id()},
+        {"lease", lease.lease.lease_id}, {"attempt", lease.lease.attempt},
+        {"speculative", lease.speculative}, {"clock_ms", now.count()},
+        {"wall_us", svp::progress::measurement_wall_us()},
+        {"elapsed_ms", (now - lease.granted_at).count()},
+        {"deadline_ms", (lease.deadline_at - lease.granted_at).count()},
+        {"lease_duration_ms", lease.lease.duration.count()}, {"est_s", spec.resources.est_seconds},
+        {"ready_empty", ready_queue_.empty()}, {"active", executor.active},
+        {"slots", executor.executor->slots()},
+        {"detail", kind == AttemptEventKind::expired ? "lease expired without a heartbeat" : detail}};
+    svp::progress::measurement_log(
+        "attempt", record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+  }
   if (!observer_) {
     return;
   }

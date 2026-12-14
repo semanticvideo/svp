@@ -18,6 +18,7 @@
 // cancelled build (Ctrl-C) stops waiting for workers and returns no workers;
 // the build then ends as cancelled.
 
+#include "svp/builder/asr_batch_costs.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/exec/artifact_ref.hpp"
 #include "svp/exec/cancellation_token.hpp"
@@ -133,6 +134,13 @@ struct DistributedOcrWork {
 struct DispatchedTypeCapacity {
   std::size_t coordinator_slots = 0;
   double seconds_per_item = 0.0;
+  std::optional<AsrBatchCosts> asr_costs = std::nullopt;
+};
+
+struct DispatchedWorkerCapacity {
+  std::size_t slots = 0;
+  double seconds_per_item = 0.0;
+  std::optional<AsrBatchCosts> asr_costs = std::nullopt;
 };
 
 // A file a stage made after prepare() that its dispatched tasks read (the
@@ -160,6 +168,9 @@ class DispatchedWorkerExecutors {
     }
     return make(task_type);
   }
+  // The measured slots and rates of the ready workers, in make() order.
+  [[nodiscard]] virtual std::vector<DispatchedWorkerCapacity> capacities(
+      std::string_view /*task_type*/) const { return {}; }
   // Whether make() would return any executor for `task_type`.
   [[nodiscard]] virtual bool takes(std::string_view /*task_type*/) const { return true; }
 };

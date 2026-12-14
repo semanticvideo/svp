@@ -1,22 +1,38 @@
 #include "scheduler_run.hpp"
 
 #include "svp/exec/lease_policy.hpp"
+#include "svp/progress/measurement_log.hpp"
+
+#include <algorithm>
+#include <cstdio>
 
 namespace svp::exec::detail {
 
 void SchedulerRun::dispatch() {
-  for (std::size_t executor = 0; executor < executors_.size(); ++executor) {
-    ExecutorRecord& record = executors_[executor];
-    if (backing_off(executor)) {
-      continue;
-    }
-    while (!record.quarantined && record.active < record.executor->slots()) {
-      const std::optional<std::size_t> task = pick_task(executor);
-      if (!task) {
-        break;
+  while (!ready_queue_.empty()) {
+    std::optional<std::size_t> selected_executor;
+    std::optional<std::size_t> selected_task;
+    // Prefer a usable executor with fewer active jobs. Keep the existing
+    // executor order for ties and the existing task order on each executor.
+    for (std::size_t executor = 0; executor < executors_.size(); ++executor) {
+      const ExecutorRecord& record = executors_[executor];
+      if (record.quarantined || record.active >= record.executor->slots() ||
+          backing_off(executor) ||
+          (selected_executor && record.active >= executors_[*selected_executor].active)) {
+        continue;
       }
-      grant(*task, executor, false);
+      if (const auto task = pick_task(executor)) {
+        selected_executor = executor;
+        selected_task = task;
+        if (record.active == 0) {
+          break;
+        }
+      }
     }
+    if (!selected_executor) {
+      break;
+    }
+    grant(*selected_task, *selected_executor, false);
   }
   if (policy_.speculative_duplicates && ready_queue_.empty()) {
     dispatch_speculative();
@@ -86,6 +102,24 @@ void SchedulerRun::grant(std::size_t task_index, std::size_t executor, bool spec
   const TaskSpec& spec = graph_.node(task_index).spec;
   TaskRecord& task = tasks_[task_index];
   ExecutorRecord& record = executors_[executor];
+
+  if (svp::progress::measurement_enabled() &&
+      (spec.task_type == "track.window" || spec.task_type == "asr.chunk_batch") &&
+      std::none_of(leases_.begin(), leases_.end(), [&](const auto& entry) {
+        return graph_.node(entry.second.task).spec.task_type == spec.task_type;
+      })) {
+    nlohmann::json candidates = nlohmann::json::array();
+    for (const ExecutorRecord& candidate : executors_) {
+      if (candidate.executor->accepts(spec)) {
+        candidates.push_back({{"id", candidate.executor->id()},
+                              {"slots", candidate.executor->slots()},
+                              {"active", candidate.active}});
+      }
+    }
+    const nlohmann::json selection{{"session", spec.build_session_id}, {"type", spec.task_type},
+                                   {"candidates_in_order", candidates}};
+    svp::progress::measurement_log("candidates", selection.dump());
+  }
 
   LeaseRecord lease;
   lease.task = task_index;

@@ -46,6 +46,8 @@ the build storage layer: the global content-addressed cache (`CasStore`, RC2
 pins, RC2 §20.5.2 non-fatal errors) and the RC2 §20.4 recovery journal
 (`RecoveryJournal`: `<output>-journal/` with `build.sqlite` in WAL mode,
 verified artifact commits, resume, and §20.5.1 cleanup).
+`scheduler_dispatch.cpp` places queued work on eligible executors, preferring
+lower active lease counts and preserving executor order on ties.
 
 On Apple platforms `svp-exec/remote` adds the TLS-PSK transport with Bonjour
 discovery and the `RemoteExecutor`, and `svp-exec/worker` adds worker pairing
@@ -54,6 +56,11 @@ the pairing store, launchd job and install-script generation, the runtime and
 model-bundle stores on a worker, and the agent session that runs a verified
 runtime's session process (`svp-builder workers ...`, `svp-builder worker
 serve`).
+
+## svp-progress
+
+Builder progress events, renderers, and original stderr access. The same
+module owns the `SVP_MEASURE=1` opt-in switch and timing log format.
 
 ## svp-package
 

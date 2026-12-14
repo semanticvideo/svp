@@ -65,6 +65,7 @@ nlohmann::json asr_chunk_batch_parameters_to_json(const AsrChunkBatchParameters&
         {"vad", parameters.threads.whisper.vad}}},
       {"vad_model_id", parameters.vad_model_id},
   };
+  if (parameters.measure_chunks) value["measure_chunks"] = true;
   if (const std::optional<std::string> problem = validate_asr_chunk_batch_parameters(value)) {
     throw std::invalid_argument("asr.chunk_batch parameters: " + *problem);
   }
@@ -73,10 +74,13 @@ nlohmann::json asr_chunk_batch_parameters_to_json(const AsrChunkBatchParameters&
 
 AsrChunkBatchParameters asr_chunk_batch_parameters_from_json(const nlohmann::json& value) {
   const std::string where = "asr.chunk_batch parameters";
-  detail::require_only(value, {"alignment_model_id", "chunks", "model_id", "threads",
-                               "vad_model_id"},
+  detail::require_only(value, {"alignment_model_id", "chunks", "measure_chunks", "model_id",
+                               "threads", "vad_model_id"},
                        where);
   AsrChunkBatchParameters parameters;
+  if (value.contains("measure_chunks")) {
+    parameters.measure_chunks = detail::required<bool>(value, "measure_chunks", where);
+  }
   const nlohmann::json& alignment = value.at("alignment_model_id");
   if (!alignment.is_null()) {
     if (!alignment.is_string() || alignment.get<std::string>().empty()) {

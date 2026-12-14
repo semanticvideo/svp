@@ -5,6 +5,12 @@ calibration runs on, for ASR chunk batches and diarization windows. Every
 Mac measures the same bytes, so the measurements of different Macs compare
 like for like.
 
+ASR calibration records the cost outside chunk processing on the first and
+repeat batches. The transcript planner uses these costs with measured slots
+and throughput to estimate whether splitting a build's transcript batches
+will finish sooner. Existing records without the extra timings still load and
+keep the normal batch sizing.
+
 This recording was made for SVP's capacity calibration and is included with
 permission. It is licensed under the Apache License 2.0, like the rest of
 SVP's implementation (`LICENSES.md`).

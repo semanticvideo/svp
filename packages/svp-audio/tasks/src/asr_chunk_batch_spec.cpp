@@ -56,6 +56,7 @@ svp::exec::TaskSpec make_asr_chunk_batch_task_spec(const AsrChunkBatchTaskInputs
   parameters.vad_model_id = inputs.work.vad_model_id;
   parameters.alignment_model_id = inputs.work.alignment_model_id;
   parameters.threads = inputs.work.threads;
+  parameters.measure_chunks = inputs.measure_chunks;
   return detail::assemble_audio_task_spec(detail::AudioSpecAssembly{
       .build_session_id = inputs.build_session_id,
       .task_type = std::string(kAsrChunkBatchTaskType),

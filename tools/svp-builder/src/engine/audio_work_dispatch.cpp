@@ -1,5 +1,6 @@
 #include "engine/audio_work_dispatch.hpp"
 
+#include "engine/asr_batch_plan.hpp"
 #include "engine/stage_output_access.hpp"
 #include "engine/subtask_run.hpp"
 
@@ -11,6 +12,7 @@
 #include "svp/models/reference_processor_model_ids.hpp"
 
 #include <algorithm>
+#include "svp/progress/measurement_log.hpp"
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -228,6 +230,20 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
       PlannedRun run;
       svp::vision::tasks::ItemBatchPolicy policy;
       policy.estimated_seconds_per_item = capacity->second.seconds_per_item;
+      AsrBatches baseline;
+      std::vector<svp::exec::ArtifactRef> audio_refs;
+      for (const svp::audio::AsrChunkWork& work : works) {
+        audio_refs.push_back(audio_input(work.input_wav, artifacts, run.inputs));
+        baseline.push_back(svp::vision::tasks::partition_items(
+            work.chunks.size(), policy, [&](std::size_t index) {
+              return tasks::asr_chunk_item_bytes(work.chunks[index], index);
+            }));
+      }
+      double audio_bytes = 0;
+      for (const DispatchedInput& input : run.inputs) audio_bytes += input.ref.bytes;
+      const auto timings = asr_executor_timings(capacity->second, setup->workers->capacities(type),
+                                                audio_bytes);
+      const AsrBatches grouping = choose_asr_batches(std::move(baseline), timings);
       for (std::size_t work_index = 0; work_index < works.size(); ++work_index) {
         const svp::audio::AsrChunkWork& work = works[work_index];
         std::vector<std::string> ids{work.model_id, work.vad_model_id};
@@ -244,13 +260,19 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
           }
           inputs.model_refs.push_back(*ref);
         }
-        inputs.audio = audio_input(work.input_wav, artifacts, run.inputs);
+        inputs.audio = audio_refs[work_index];
         inputs.work = work;
         inputs.batch_policy = policy;
-        const std::vector<svp::vision::tasks::ItemBatch> batches =
-            svp::vision::tasks::partition_items(work.chunks.size(), policy, [&](std::size_t index) {
-              return tasks::asr_chunk_item_bytes(work.chunks[index], index);
-            });
+        const auto& batches = grouping[work_index];
+        if (svp::progress::measurement_enabled()) {
+          const nlohmann::json sizing{{"session", setup->build_session_id}, {"work", work_index},
+                                      {"chunks", work.chunks.size()}, {"batches", batches.size()},
+                                      {"timed_executors", timings.size()},
+                                      {"target_s", policy.target_task_seconds},
+                                      {"estimate_s", policy.estimated_seconds_per_item},
+                                      {"max_items_by_time", svp::vision::tasks::item_batch_size_by_time(policy)}};
+          svp::progress::measurement_log("asr_plan", sizing.dump());
+        }
         for (const svp::vision::tasks::ItemBatch& batch : batches) {
           run.nodes.push_back({.spec = tasks::make_asr_chunk_batch_task_spec(inputs, batch),
                                .order_key = tasks::asr_chunk_batch_order_key(work_index, batch)});
@@ -259,6 +281,13 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
           run.items_of_node.push_back(batch.count);
           run.units_of_node.push_back(batch.count);
           run.total_units += batch.count;
+          if (svp::progress::measurement_enabled()) {
+            const nlohmann::json planned{{"session", setup->build_session_id},
+                                         {"task", run.nodes.back().spec.task_id},
+                                         {"work", work_index}, {"first", batch.first},
+                                         {"count", batch.count}};
+            svp::progress::measurement_log("asr_plan_batch", planned.dump());
+          }
         }
       }
       return run;
@@ -273,6 +302,17 @@ AudioWorkDispatch make_audio_work_dispatch(std::shared_ptr<const VisionDispatchS
       outcomes[index].resize(works[index].chunks.size());
     }
     for (std::size_t index = 0; index < results.size(); ++index) {
+      const auto& committed = results[index];
+      if (svp::progress::measurement_enabled() &&
+          committed.result.diagnostics.contains("measure")) {
+        const nlohmann::json timing{
+            {"session", setup->build_session_id},
+            {"task", committed.result.task_id},
+            {"executor", committed.executor_id},
+            {"timing", committed.result.diagnostics.at("measure")},
+        };
+        svp::progress::measurement_log("asr_batch", timing.dump());
+      }
       std::vector<std::optional<svp::audio::AsrChunkOutcome>> part =
           tasks::read_asr_chunk_batch_output(planned->nodes[index].spec,
                                              results[index].result.outputs,

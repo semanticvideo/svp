@@ -128,6 +128,32 @@ void test_dispatch_order() {
          "critical path first, then canonical order key");
 }
 
+void test_dispatch_uses_idle_executors_before_second_slots() {
+  ToyRuntime runtime;
+  std::vector<std::string> assignment_order;
+  const auto responder = [&](std::string id) {
+    return [&, id](const TaskSpec& spec, const Lease& lease, ExecutorEvents& events) {
+      assignment_order.push_back(id);
+      events.attempt_finished(lease.lease_id, correct_output(runtime, spec, lease));
+    };
+  };
+  ScriptedExecutor first("first", responder("first"), LossQuarantine::never, 3);
+  ScriptedExecutor second("second", responder("second"), LossQuarantine::never, 2);
+  ScriptedExecutor third("third", responder("third"));
+  InMemoryResultCommitSink sink;
+  const auto graph = make_toy_graph({
+      ToyTask{.task_id = "t.a", .order_key = {.lane = "test", .ordinals = {0}}},
+      ToyTask{.task_id = "t.b", .order_key = {.lane = "test", .ordinals = {1}}},
+      ToyTask{.task_id = "t.c", .order_key = {.lane = "test", .ordinals = {2}}},
+      ToyTask{.task_id = "t.d", .order_key = {.lane = "test", .ordinals = {3}}},
+      ToyTask{.task_id = "t.e", .order_key = {.lane = "test", .ordinals = {4}}},
+      ToyTask{.task_id = "t.f", .order_key = {.lane = "test", .ordinals = {5}}}});
+  expect_succeeded(run_sync(graph, {&first, &second, &third}, sink), "spread run");
+  expect(assignment_order ==
+             std::vector<std::string>{"first", "second", "third", "first", "second", "first"},
+         "idle eligible executors get work first and remaining slots are used in order");
+}
+
 void test_random_completion_orders() {
   constexpr std::size_t kRepetitions = 50;
   constexpr std::size_t kThreads = 4;
@@ -867,6 +893,8 @@ int main() {
   return run_tests("svp-exec-scheduler-tests",
                    {
                        {"dispatch order", test_dispatch_order},
+                       {"idle executors before second slots",
+                        test_dispatch_uses_idle_executors_before_second_slots},
                        {"random completion orders", test_random_completion_orders},
                        {"executor count does not change output",
                         test_executor_count_does_not_change_output},

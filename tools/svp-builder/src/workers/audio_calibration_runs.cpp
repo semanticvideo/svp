@@ -147,11 +147,15 @@ CapacityOutcome ensure_worker_audio_capacity(const svp::exec::remote::PairingKey
       store, [&] {
         auto with_clip = std::make_shared<WorkerSupplies>(supplies);
         with_clip->blobs = {source};
+        const std::string executor_id = "calibration." + pairing.pairing_id;
+        if (task_type == svp::audio::tasks::kAsrChunkBatchTaskType) {
+          with_clip->asr_calibration_executor = executor_id;
+        }
         const std::size_t max_slots = calibration::capacity_max_slots(
             ack.memory.available_bytes, ack.memory_reserve_bytes, ack.host.logical_cpus,
             calibration::audio_task_peak_rss_mb(task_type));
         svp::exec::remote::RemoteExecutor executor(with_supplied_sessions(
-            svp::exec::remote::RemoteExecutorOptions{.executor_id = "calibration." + pairing.pairing_id,
+            svp::exec::remote::RemoteExecutorOptions{.executor_id = executor_id,
                                                      .connector = {.pairing = pairing},
                                                      .slots = max_slots},
             with_clip));

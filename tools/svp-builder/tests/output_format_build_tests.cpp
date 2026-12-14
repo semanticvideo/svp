@@ -335,6 +335,7 @@ void test_cancel_stops_the_build_before_the_embedding(const fs::path& root) {
 void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder,
                                                          const fs::path& root,
                                                          const PipelineInputs& inputs) {
+  require(::unsetenv("SVP_MEASURE") == 0, "could not unset timing diagnostics");
   const fs::path dir = root / "cli-quiet";
   fs::create_directories(dir);
   std::vector<std::string> args = build_args(inputs, inputs.media, dir / "clip.svpi", "svpi");
@@ -342,6 +343,10 @@ void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder
   const CommandResult result = run_builder(builder, args, dir / "capture");
   if (result.exit_code != 0) {
     report_and_fail("the quiet SVPI build must succeed", result);
+  }
+  if (result.out.find("SVP_MEASURE ") != std::string::npos ||
+      result.err.find("SVP_MEASURE ") != std::string::npos) {
+    report_and_fail("the default build must omit developer timing logs", result);
   }
   std::istringstream lines(result.err);
   std::string line;
