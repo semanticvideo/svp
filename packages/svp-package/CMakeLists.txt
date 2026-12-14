@@ -1,6 +1,7 @@
 find_package(libzip CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(SQLite3 REQUIRED)
+find_package(unofficial-sqlite-vec CONFIG REQUIRED)
 find_path(BLAKE3_INCLUDE_DIR NAMES blake3.h REQUIRED)
 find_library(BLAKE3_LIBRARY NAMES blake3 REQUIRED)
 find_path(ZSTD_INCLUDE_DIR NAMES zstd.h REQUIRED)
@@ -28,6 +29,10 @@ add_library(svp-package
   src/package_measure.cpp
   src/index_logical_rows.cpp
   src/index_writer.cpp
+  src/binary_blocks_manifest.cpp
+  src/embedding_index_rows.cpp
+  src/staged_jsonl_reader.cpp
+  src/vector_index_table.cpp
   src/embedding_block_writer.cpp
   src/embedding_input_kind.cpp
   src/embedding_record_id.cpp
@@ -89,6 +94,7 @@ target_link_libraries(svp-package
     svp::exec
     svp::progress
     SQLite::SQLite3
+    unofficial::sqlite-vec::sqlite-vec
     ${BLAKE3_LIBRARY}
     ${ZSTD_LIBRARY}
     svp::media
@@ -139,6 +145,17 @@ if(BUILD_TESTING)
     SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-package-vision-embedding-missing-region-test
            COMMAND svp-package-vision-embedding-smoke-test --missing-region)
+
+  # Searchable embedding rows of the staging index: objects, spans, block
+  # lookup and vec0 rows, deterministic rowids and the block manifest digest.
+  add_executable(svp-embedding-index-rows-tests
+    tests/embedding_index_rows_tests.cpp
+  )
+  target_compile_features(svp-embedding-index-rows-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-embedding-index-rows-tests PRIVATE ${BLAKE3_INCLUDE_DIR})
+  target_link_libraries(svp-embedding-index-rows-tests
+    PRIVATE svp::package SQLite::SQLite3 ${BLAKE3_LIBRARY})
+  add_test(NAME svp-embedding-index-rows-tests COMMAND svp-embedding-index-rows-tests)
 
   add_executable(svp-transcript-chunk-policy-tests
     tests/transcript_chunk_policy_tests.cpp
