@@ -1,0 +1,15 @@
+{
+  "id": "voiceobs_w000003_0005",
+  "source_unit": "diarization_window_observation",
+  "window_index": 3,
+  "observation_ordinal": 5,
+  "speaker_ids": [
+    "speaker_0001"
+  ],
+  "status": "below_minimum",
+  "source_audio_ref": "media/audio/analysis_mono_16k.wav",
+  "sampled_sample_ranges": [],
+  "sampled_sample_count": 0,
+  "selection_policy_id": "bounded_final_speaker_pcm_v1",
+  "processor_id": "proc_voice_embedding_0001"
+}

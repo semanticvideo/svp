@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/embedding-coverage.schema.json",
+  "title": "embedding-coverage",
+  "description": "provenance/embedding_coverage.json (SVP RC2 Section 16.2.4). Records, per required embedding category, whether it was built or omitted by request. A category absent from the record is never an omission by request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "categories"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "svp-embedding-coverage-1"
+      ]
+    },
+    "categories": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "transcript_chunk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled", "omitted_by_request"]},
+            "switch": {"type": "string", "enum": ["--transcript-chunk-embeddings"]}
+          }
+        },
+        "visible_text": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled"]}
+          }
+        },
+        "shot_keyframe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled"]}
+          }
+        },
+        "scene_text": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled", "omitted_by_request"]},
+            "switch": {"type": "string", "enum": ["--scene-embeddings"]}
+          }
+        },
+        "scene_visual": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled", "omitted_by_request"]},
+            "switch": {"type": "string", "enum": ["--scene-embeddings"]}
+          }
+        },
+        "entity_primary_crop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled", "omitted_by_request"]},
+            "switch": {"type": "string", "enum": ["--entity-crop-embeddings"]}
+          }
+        },
+        "speaker_voice": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": {"type": "string", "enum": ["enabled", "omitted_by_request"]},
+            "switch": {"type": "string", "enum": ["--voice-embeddings"]}
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema_version": "svp-embedding-coverage-1",
+      "categories": {
+        "transcript_chunk": {"state": "enabled"},
+        "visible_text": {"state": "enabled"},
+        "shot_keyframe": {"state": "enabled"},
+        "scene_text": {"state": "omitted_by_request", "switch": "--scene-embeddings"},
+        "scene_visual": {"state": "omitted_by_request", "switch": "--scene-embeddings"},
+        "entity_primary_crop": {"state": "enabled"},
+        "speaker_voice": {"state": "enabled"}
+      }
+    }
+  ]
+}

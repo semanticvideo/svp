@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/embedding-index-record.schema.json",
+  "title": "embedding-index-record",
+  "description": "One row of embeddings/embeddings.index.jsonl (SVP RC2 Section 16.2). Interval input kinds carry start_us and end_us; point kinds (shot_keyframe, entity_primary_crop) carry sample_time_us and source_frame_ref. entity_primary_crop rows also carry the source evidence fields, crop_box_px and sampling_policy_id. vector_index is the zero-based slot within the referenced block.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "embedding_set_id",
+    "input_kind",
+    "input_ref",
+    "model_id",
+    "model_bundle_id",
+    "model_blake3",
+    "dim",
+    "normalization",
+    "block_file",
+    "block_offset",
+    "block_length",
+    "payload_offset",
+    "uncompressed_size",
+    "compressed_size",
+    "vector_index",
+    "dimension",
+    "dtype",
+    "payload_blake3",
+    "block_blake3"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^embed_[a-z0-9_]+$"
+    },
+    "embedding_set_id": {
+      "type": "string",
+      "pattern": "^embedset_[a-z0-9_]+$"
+    },
+    "input_kind": {
+      "type": "string",
+      "enum": [
+        "transcript_chunk",
+        "text_observation",
+        "shot_keyframe",
+        "scene_transcript_window",
+        "scene_visual",
+        "entity_primary_crop",
+        "speaker_voice",
+        "speaker_voice_observation"
+      ]
+    },
+    "input_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "model_id": {
+      "type": "string",
+      "pattern": "^model_[a-z0-9_]+$"
+    },
+    "model_bundle_id": {
+      "type": "string",
+      "pattern": "^model_[a-z0-9_]+@.+$"
+    },
+    "model_blake3": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dim": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "normalization": {
+      "type": "string",
+      "enum": [
+        "l2"
+      ]
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sample_time_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "source_frame_ref": {
+      "type": "string",
+      "pattern": "^frame_[0-9a-z]+$"
+    },
+    "source_evidence_kind": {
+      "type": "string",
+      "enum": [
+        "spatial_region",
+        "text_region",
+        "face_detection"
+      ]
+    },
+    "source_evidence_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "crop_box_px": {
+      "description": "Half-open [x0, y0, x1, y1] bounds in the canonical analysis raster.",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "sampling_policy_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+_v[0-9]+$"
+    },
+    "block_file": {
+      "type": "string",
+      "enum": [
+        "embeddings/embeddings.blocks.svpez"
+      ]
+    },
+    "block_offset": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_length": {
+      "type": "integer",
+      "minimum": 161,
+      "description": "Header plus compressed payload. The SVPBlockHeaderV1 is 160 bytes (SVP RC2 Section 14.5) and a block payload is nonempty."
+    },
+    "payload_offset": {
+      "type": "integer",
+      "minimum": 160,
+      "description": "block_offset plus the 160-byte SVPBlockHeaderV1 (SVP RC2 Section 14.5)."
+    },
+    "uncompressed_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "compressed_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "vector_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dimension": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "dtype": {
+      "type": "string",
+      "enum": [
+        "float32"
+      ]
+    },
+    "payload_blake3": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "block_blake3": {
+      "description": "BLAKE3 of the referenced block header, computed as the header's header_blake3 field (SVP RC2 Section 14.5).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "examples": [
+    {
+      "id": "embed_chunk_000001_000256",
+      "embedding_set_id": "embedset_text_nomic_v15",
+      "input_kind": "transcript_chunk",
+      "input_ref": "chunk_000001_000256",
+      "model_id": "model_nomic_embed_text_v1_5",
+      "model_bundle_id": "model_nomic_embed_text_v1_5@ac6fcd7-fp32+blake3_52382b910102",
+      "model_blake3": "52382b91010238b3316480854c931020637fdae19f4fca7bb027f9d9b2f4ccde",
+      "dim": 768,
+      "normalization": "l2",
+      "start_us": 84120000,
+      "end_us": 171940000,
+      "block_file": "embeddings/embeddings.blocks.svpez",
+      "block_offset": 0,
+      "block_length": 3218,
+      "payload_offset": 160,
+      "uncompressed_size": 3072,
+      "compressed_size": 3058,
+      "vector_index": 0,
+      "dimension": 768,
+      "dtype": "float32",
+      "payload_blake3": "1f0c3a5e7b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+      "block_blake3": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d"
+    }
+  ]
+}

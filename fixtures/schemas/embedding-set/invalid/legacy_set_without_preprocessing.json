@@ -1,0 +1,14 @@
+{
+  "sets": [
+    {
+      "id": "embedset_text_nomic_v15",
+      "modality": "text",
+      "model_id": "model_nomic_embed_text_v1_5",
+      "model_blake3": "52382b91010238b3316480854c931020637fdae19f4fca7bb027f9d9b2f4ccde",
+      "dimension": 768,
+      "dtype": "float32",
+      "normalized": true,
+      "source_slug": "nomic-ai/nomic-embed-text-v1.5"
+    }
+  ]
+}

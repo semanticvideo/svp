@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/transcript-chunk-record.schema.json",
+  "title": "transcript-chunk-record",
+  "description": "One record of transcript/chunks.jsonl (SVP RC2 Section 16.2.5). The ID, bounds, word count and times are recomputed from transcript/words.jsonl by the transcript_word_window_v1 policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "first_word_id",
+    "last_word_id",
+    "word_count",
+    "start_us",
+    "end_us",
+    "start_sec",
+    "end_sec",
+    "chunk_policy_id",
+    "embedding_ref"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^chunk_[0-9a-z]+_[0-9a-z]+$"
+    },
+    "first_word_id": {
+      "type": "string",
+      "pattern": "^word_[0-9a-z]+$"
+    },
+    "last_word_id": {
+      "type": "string",
+      "pattern": "^word_[0-9a-z]+$"
+    },
+    "word_count": {
+      "description": "Lexical units in the window. Attached records are not counted. 256 is the transcript_word_window_v1 target.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 256
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "end_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "chunk_policy_id": {
+      "type": "string",
+      "enum": [
+        "transcript_word_window_v1"
+      ]
+    },
+    "embedding_ref": {
+      "type": "string",
+      "pattern": "^embed_chunk_[0-9a-z]+_[0-9a-z]+$"
+    }
+  },
+  "examples": [
+    {
+      "id": "chunk_000001_000256",
+      "first_word_id": "word_000001",
+      "last_word_id": "word_000256",
+      "word_count": 256,
+      "start_us": 84120000,
+      "end_us": 171940000,
+      "start_sec": "84.120",
+      "end_sec": "171.940",
+      "chunk_policy_id": "transcript_word_window_v1",
+      "embedding_ref": "embed_chunk_000001_000256"
+    }
+  ]
+}

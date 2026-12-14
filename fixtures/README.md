@@ -19,6 +19,11 @@ Generated RC2 OCR/color fixture packages for the current validator. See
 python3 fixtures/tools/make_phase04_ocr_color_fixtures.py
 ```
 
+## schemas
+
+Positive and negative JSON examples for the schemas in `spec/schemas/`. See
+`fixtures/schemas/README.md`.
+
 Initial fixture targets:
 
 ## static-card
