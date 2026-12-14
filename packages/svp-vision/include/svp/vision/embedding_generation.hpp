@@ -71,10 +71,11 @@ struct ProducedEmbedding {
   std::string input_ref;
   // Position of the source record in its source file.
   std::uint64_t source_order = 0;
-  // Interval kinds: the evidence interval. -1 when the producer found none.
+  // Interval kinds: the evidence interval; -1 for point kinds.
   std::int64_t start_us = -1;
   std::int64_t end_us = -1;
-  // Point kinds: the sampled frame's time and frame ID.
+  // Point kinds: the sampled frame's time and frame ID; -1 and empty for
+  // interval kinds.
   std::int64_t sample_time_us = -1;
   std::string source_frame_ref;
   std::vector<float> vector;
@@ -102,8 +103,9 @@ struct EmbeddingGenerationResult {
 
 // Embeds the staged text observations (text/text_observations.jsonl) and shot
 // keyframes (timeline/shots.jsonl) and returns the sets and vectors for the
-// embedding block writer. A text inference failure is an error that returns no
-// vectors.
+// embedding block writer. A text observation whose text region has no
+// interval in text/text_regions.jsonl, or a text inference failure, is an
+// error (blocker, processor status "error") that returns no vectors.
 [[nodiscard]] EmbeddingGenerationResult generate_embeddings(
     const EmbeddingGenerationOptions& options,
     const std::filesystem::path& staging_dir);

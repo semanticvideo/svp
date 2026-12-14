@@ -619,14 +619,25 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
   fs::create_directories(staging.path / "text");
   fs::create_directories(staging.path / "timeline");
   {
+    // Each observation's region spans its own sample interval, so rows keep
+    // distinct times.
+    constexpr std::int64_t kRegionSpanUs = 40000;
     std::ofstream out(staging.path / "text" / "text_observations.jsonl");
+    std::ofstream regions(staging.path / "text" / "text_regions.jsonl");
+    std::int64_t start_us = 0;
     for (const auto& item : text_items()) {
       out << nlohmann::json{{"text_observation_id", item.id},
-                            {"text_region_id", "region_" + item.id},
+                            {"text_region_id", "text_region_" + item.id},
                             {"raw_text", item.text},
                             {"normalized_text", item.text}}
                  .dump()
           << "\n";
+      regions << nlohmann::json{{"text_region_id", "text_region_" + item.id},
+                                {"start_us", start_us},
+                                {"end_us", start_us + kRegionSpanUs}}
+                     .dump()
+              << "\n";
+      start_us += kRegionSpanUs;
     }
   }
   {

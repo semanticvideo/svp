@@ -121,6 +121,25 @@ if(BUILD_TESTING)
   target_link_libraries(svp-embedding-block-writer-tests PRIVATE svp::package svp::blocks)
   add_test(NAME svp-embedding-block-writer-tests COMMAND svp-embedding-block-writer-tests)
 
+  # The vision embedding producer through the writer: real text vectors when
+  # SVP_MODEL_CACHE_ROOT names a model cache, and the missing-region error
+  # without one.
+  add_executable(svp-package-vision-embedding-smoke-test
+    tests/vision_embedding_smoke_test.cpp
+  )
+  target_compile_features(svp-package-vision-embedding-smoke-test PRIVATE cxx_std_20)
+  target_include_directories(svp-package-vision-embedding-smoke-test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-package-vision-embedding-smoke-test
+    PRIVATE svp::package svp::vision svp::blocks)
+  add_test(NAME svp-package-vision-embedding-smoke-test
+           COMMAND svp-package-vision-embedding-smoke-test)
+  set_tests_properties(svp-package-vision-embedding-smoke-test PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+  add_test(NAME svp-package-vision-embedding-missing-region-test
+           COMMAND svp-package-vision-embedding-smoke-test --missing-region)
+
   add_executable(svp-transcript-chunk-policy-tests
     tests/transcript_chunk_policy_tests.cpp
   )

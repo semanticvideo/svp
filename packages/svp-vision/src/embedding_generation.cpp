@@ -91,36 +91,64 @@ std::string model_file_digest(const svp::models::ModelBundleManifest& manifest) 
   return {};
 }
 
+constexpr const char* kTextRegionsPath = "text/text_regions.jsonl";
+
+struct RegionInterval {
+  std::int64_t start_us = 0;
+  std::int64_t end_us = 0;
+};
+
 struct TextObservationInput {
   std::string id;
   std::string text;
   std::string input_ref;
-  // The observation's text region interval (RC2 §16.2.2); -1 when the region
-  // is not in text/text_regions.jsonl.
-  std::int64_t start_us = -1;
-  std::int64_t end_us = -1;
-};
-
-struct RegionInterval {
-  std::int64_t start_us = -1;
-  std::int64_t end_us = -1;
+  // The interval of the observation's text region (RC2 §16.2.2); nullopt
+  // when text/text_regions.jsonl has no region with that ID and integer times.
+  std::optional<RegionInterval> region;
 };
 
 std::map<std::string, RegionInterval> load_text_region_intervals(
     const std::filesystem::path& staging_dir) {
   std::map<std::string, RegionInterval> intervals;
-  std::ifstream input(staging_dir / "text" / "text_regions.jsonl");
+  std::ifstream input(staging_dir / kTextRegionsPath);
   std::string line;
   while (std::getline(input, line)) {
     if (line.empty()) continue;
     try {
       const nlohmann::json record = nlohmann::json::parse(line);
-      intervals[record.value("text_region_id", "")] = {
-          record.value("start_us", std::int64_t{-1}), record.value("end_us", std::int64_t{-1})};
+      const auto start = record.find("start_us");
+      const auto end = record.find("end_us");
+      if (start == record.end() || end == record.end() || !start->is_number_integer() ||
+          !end->is_number_integer()) {
+        continue;
+      }
+      intervals[record.value("text_region_id", "")] = {start->get<std::int64_t>(),
+                                                       end->get<std::int64_t>()};
     } catch (...) {
     }
   }
   return intervals;
+}
+
+// The error naming the first observation whose region has no interval, and
+// how many others share the problem; empty when every observation has one.
+std::string missing_region_error(const std::vector<TextObservationInput>& inputs) {
+  const TextObservationInput* first = nullptr;
+  std::size_t missing = 0;
+  for (const TextObservationInput& input : inputs) {
+    if (input.region.has_value()) continue;
+    if (first == nullptr) first = &input;
+    ++missing;
+  }
+  if (first == nullptr) {
+    return {};
+  }
+  std::string error = "text observation " + first->id + " names text region '" +
+                      first->input_ref + "', which has no interval in " + kTextRegionsPath;
+  if (missing > 1) {
+    error += " (" + std::to_string(missing - 1) + " more observations have the same problem)";
+  }
+  return error;
 }
 
 std::vector<TextObservationInput> load_text_observations_from_staging(
@@ -156,8 +184,7 @@ std::vector<TextObservationInput> load_text_observations_from_staging(
       }
       if (const auto region = region_intervals.find(obs.input_ref);
           region != region_intervals.end()) {
-        obs.start_us = region->second.start_us;
-        obs.end_us = region->second.end_us;
+        obs.region = region->second;
       }
       inputs.push_back(std::move(obs));
     } catch (...) {
@@ -320,8 +347,8 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
                                .input_kind = kTextObservationInputKind,
                                .input_ref = text_input.input_ref,
                                .source_order = input_index,
-                               .start_us = text_input.start_us,
-                               .end_us = text_input.end_us,
+                               .start_us = text_input.region->start_us,
+                               .end_us = text_input.region->end_us,
                                .vector = std::move(outcome.vector)});
 
     // Dispatched progress was reported as the outcomes arrived.
@@ -388,6 +415,16 @@ EmbeddingGenerationResult generate_embeddings(
   svp::core::check_memory_limit("text_embedding.inputs_loaded", {
       {"text_input_count", std::to_string(text_inputs.size())}
   });
+  // A row's interval is its region's (RC2 §16.2.2): an observation without
+  // one is an error of the text records, never a time to invent.
+  if (const std::string region_error = missing_region_error(text_inputs);
+      !region_error.empty()) {
+    result.blocker = region_error;
+    result.processor_provenance = make_embedding_processor_provenance(
+        model_refs_of({}, options.text_model_id), options.execution_provider, "error",
+        result.blocker);
+    return result;
+  }
   // Shot keyframes are embedded after the text observations (RC2 §16.2).
   const std::vector<detail::ShotKeyframe> shot_keyframes =
       detail::load_shot_keyframes(staging_dir);
