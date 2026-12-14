@@ -2,8 +2,10 @@
 
 #include "svp/exec/exec_error.hpp"
 #include "svp/exec/output_digest.hpp"
+#include "svp/progress/measurement_log.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <exception>
 #include <utility>
 
@@ -19,6 +21,14 @@ std::uint64_t elapsed_ms(std::chrono::steady_clock::time_point start) {
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() - start)
           .count());
+}
+
+std::optional<std::int64_t> caller_cpu_ns() noexcept {
+  timespec now{};
+  if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0) return std::nullopt;
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::seconds(now.tv_sec) + std::chrono::nanoseconds(now.tv_nsec))
+      .count();
 }
 
 TaskExecution execution_identity(const AttemptContext& context) {
@@ -52,10 +62,41 @@ AttemptOutput run_task_attempt(const TaskTypeRegistry& registry,
     throw_if_cancelled(cancellation, "attempt start");
     const ResolvedInputs inputs = artifacts.resolve_inputs(spec);
     throw_if_cancelled(cancellation, "inputs resolved");
+    const bool measure = progress::measurement_enabled();
+    // This is only the caller thread. Model threads and child processes
+    // can overlap other tasks and must not be attributed to this one.
+    const auto cpu = measure ? caller_cpu_ns() : std::nullopt;
     const auto started = std::chrono::steady_clock::now();
-    TaskResult result = registry.execute(spec, inputs, cancellation);
+    const auto log_work = [&](const TaskResult* result, std::uint64_t compute_ms) noexcept {
+      if (!measure) return;
+      try {
+        const auto finished_cpu = caller_cpu_ns();
+        std::uint64_t input_bytes = 0;
+        std::uint64_t output_bytes = 0;
+        for (const auto& input : spec.inputs) input_bytes += input.second.bytes;
+        if (result) {
+          for (const auto& ref : result->outputs) output_bytes += ref.bytes;
+        }
+        nlohmann::json row{
+            {"session", spec.build_session_id}, {"worker_session", context.worker_session_id},
+            {"task", spec.task_id}, {"type", spec.task_type}, {"attempt", context.attempt},
+            {"compute_ms", compute_ms}, {"input_bytes", input_bytes}, {"output_bytes", output_bytes},
+            {"cache_key", blake3_prefixed(spec.cache_key)},
+            {"status", task_status_name(result ? result->status : TaskStatus::failed)}};
+        if (cpu && finished_cpu) row["caller_cpu_ns"] = *finished_cpu - *cpu;
+        progress::measurement_log("task_work", row.dump());
+      } catch (...) { /* The worker reply never depends on a measurement. */ }
+    };
+    TaskResult result = [&] {
+      try {
+        return registry.execute(spec, inputs, cancellation);
+      } catch (...) {
+        log_work(nullptr, elapsed_ms(started));
+        throw;
+      }
+    }();
     const std::uint64_t compute_ms = elapsed_ms(started);
-
+    log_work(&result, compute_ms);
     result.attempt = context.attempt;
     result.execution.worker_session_id = context.worker_session_id;
     result.execution.runtime_id = context.runtime_id;

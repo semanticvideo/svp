@@ -161,6 +161,14 @@ void SchedulerRun::apply(InboxEvent event) {
 void SchedulerRun::on_heartbeat(const HeartbeatEvent& event) {
   if (const auto found = leases_.find(event.lease_id); found != leases_.end()) {
     found->second.expires_at = clock_.now() + found->second.lease.duration;
+    if (progress::measurement_enabled()) {
+      try {
+        const auto& spec = graph_.node(found->second.task).spec;
+        progress::measurement_log("heartbeat", nlohmann::json{
+            {"session", spec.build_session_id}, {"task", spec.task_id},
+            {"lease", event.lease_id}, {"wall_us", progress::measurement_wall_us()}}.dump());
+      } catch (...) { /* Heartbeat renewal has already taken effect. */ }
+    }
   }
 }
 

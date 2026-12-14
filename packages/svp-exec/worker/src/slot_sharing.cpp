@@ -1,5 +1,8 @@
 #include "svp/exec/worker/slot_sharing.hpp"
 
+#include "svp/progress/measurement_log.hpp"
+#include <nlohmann/json.hpp>
+
 #include <limits>
 #include <tuple>
 #include <utility>
@@ -54,6 +57,14 @@ void SlotSharing::wait(const SlotRequest& request, std::chrono::steady_clock::ti
 
 AdmissionDecision SlotSharing::try_take(const SlotRequest& request) {
   const TaskTypeCounts local = local_load_ ? local_load_() : TaskTypeCounts{};
+  if (progress::measurement_enabled()) {
+    try {
+      progress::measurement_log("local_load", nlohmann::json{
+          {"session", request.session}, {"lease", request.lease_id},
+          {"type", request.task_type}, {"reservations", local},
+          {"wall_us", progress::measurement_wall_us()}}.dump());
+    } catch (...) { /* A diagnostic failure leaves the reservation intact. */ }
+  }
   const std::lock_guard lock(mutex_);
   const auto now = clock_();
   expire_waiting(now);

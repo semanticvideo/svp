@@ -1,3 +1,4 @@
+#include "calibration_measurement.hpp"
 #include "ocr_calibration_runs.hpp"
 
 #include "capacity_record_support.hpp"
@@ -71,12 +72,14 @@ CalibrationOutcome stored_or_measure(const std::string& name, const CalibrationC
                                      const std::function<calibration::OcrCalibration()>& measure) {
   if (const std::optional<CalibrationRecord> record = store.read(name);
       record && record->conditions == wanted) {
+    measure_calibration(name, "ocr.frame_batch", wanted, true, record->ocr.slots);
     return CalibrationOutcome{.ocr = record->ocr, .measured = false};
   }
   CalibrationRecord record{.conditions = wanted,
                            .ocr = measure(),
                            .measured_at = svp::exec::worker::utc_timestamp_now()};
   store.write(name, record);
+  measure_calibration(name, "ocr.frame_batch", wanted, false, record.ocr.slots);
   return CalibrationOutcome{.ocr = record.ocr, .measured = true};
 }
 

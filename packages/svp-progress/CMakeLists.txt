@@ -3,7 +3,9 @@ find_package(nlohmann_json CONFIG REQUIRED)
 add_library(svp-progress
   src/event.cpp
   src/fd_stream.cpp
+  src/measurement_file.cpp
   src/measurement_log.cpp
+  src/measurement_queue.cpp
   src/original_stderr.cpp
   src/renderer.cpp
 )
@@ -35,4 +37,12 @@ if(BUILD_TESTING)
   target_link_libraries(svp-progress-fd-redirect-tests PRIVATE svp::progress)
   add_test(NAME svp-progress-fd-redirect-tests
            COMMAND svp-progress-fd-redirect-tests)
+
+  add_executable(svp-progress-measurement-file-tests tests/measurement_file_tests.cpp)
+  target_compile_options(svp-progress-measurement-file-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-progress-measurement-file-tests PRIVATE svp::progress)
+  add_test(NAME svp-progress-measurement-file-tests COMMAND svp-progress-measurement-file-tests)
+  set_tests_properties(svp-progress-measurement-file-tests PROPERTIES
+                       ENVIRONMENT "SVP_MEASURE=1;SVP_MEASURE_MAX_BYTES=16"
+                       TIMEOUT 10)
 endif()

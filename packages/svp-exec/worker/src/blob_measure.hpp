@@ -11,11 +11,12 @@ namespace svp::exec::worker {
 // one record per verified blob, keyed by content, never by a local path.
 struct BlobMeasure {
   measure::Times totals;
-  double start{}, last_read{}, first_forward{}, forward{};
+  double start{}, chunk_start{}, last_read{}, first_forward{}, forward{};
   std::uint64_t chunks{}, forwarded{};
 
   void received(const measure::FrameScope& frame) {
     if (!chunks++) start = frame.start;
+    chunk_start = frame.start;
     last_read = frame.read_end;
   }
 
@@ -32,6 +33,14 @@ struct BlobMeasure {
     totals.cache_read += t.cache_read;
     totals.cache_hash += t.cache_hash;
     totals.cache_write += t.cache_write;
+    if (progress::measurement_enabled()) {
+      try {
+        progress::measurement_log("transfer_chunk", nlohmann::json{
+            {"relay", relay}, {"offset", chunk.offset}, {"bytes", size},
+            {"total", chunk.blob.bytes}, {"blob", blake3_hex(chunk.blob.blake3)},
+            {"start", chunk_start}, {"read_end", last_read}, {"end", measure::epoch()}}.dump());
+      } catch (...) { /* No change to the transfer on a logging error. */ }
+    }
     if (chunk.offset + size != chunk.blob.bytes) return;
     const nlohmann::json row{
         {"digest", blake3_hex(chunk.blob.blake3)}, {"bytes", chunk.blob.bytes},

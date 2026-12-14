@@ -1,3 +1,4 @@
+#include "calibration_measurement.hpp"
 #include "capacity_record_support.hpp"
 
 #include "svp/exec/exit_cleanup.hpp"
@@ -21,12 +22,14 @@ CapacityOutcome stored_or_measured_capacity(
     const std::function<calibration::CapacityCalibration()>& measure) {
   if (const std::optional<CapacityRecord> record = store.read_capacity(name, task_type);
       record && record->conditions == wanted) {
+    measure_calibration(name, task_type, wanted, true, record->capacity.slots);
     return CapacityOutcome{.capacity = record->capacity, .measured = false};
   }
   CapacityRecord record{.conditions = wanted,
                         .capacity = measure(),
                         .measured_at = svp::exec::worker::utc_timestamp_now()};
   store.write_capacity(name, task_type, record);
+  measure_calibration(name, task_type, wanted, false, record.capacity.slots);
   return CapacityOutcome{.capacity = record.capacity, .measured = true};
 }
 

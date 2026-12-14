@@ -1,6 +1,7 @@
 #include "svp/exec/scheduler.hpp"
 
 #include "scheduler_run.hpp"
+#include "scheduler_measurement.hpp"
 #include "svp/exec/exec_error.hpp"
 
 #include <set>
@@ -55,7 +56,22 @@ BuildOutcome Scheduler::run(const TaskGraph& graph, std::span<Executor* const> e
                             const AttemptObserver& observer,
                             std::span<const CommittedResult> resumed) const {
   validate_executors(executors);
-  detail::SchedulerRun run(policy_, clock_, graph, executors, sink, cancellation, observer);
+  std::unique_ptr<detail::SchedulerMeasurement> capture;
+  AttemptObserver measured;
+  if (progress::MeasurementFile::available()) {
+    try {
+      capture = std::make_unique<detail::SchedulerMeasurement>(sink);
+      if (!capture->begin(graph, policy_, executors, resumed)) capture.reset();
+      if (capture) {
+        measured = [&](const AttemptEvent& event) {
+          capture->observe(event);
+          if (observer) observer(event);
+        };
+      }
+    } catch (...) { capture.reset(); }
+  }
+  detail::SchedulerRun run(policy_, clock_, graph, executors, capture ? *capture : sink,
+                           cancellation, capture ? measured : observer);
   // Before any executor starts, so a bad resume input throws with nothing to
   // stop.
   run.apply_resumed(resumed);
@@ -63,7 +79,9 @@ BuildOutcome Scheduler::run(const TaskGraph& graph, std::span<Executor* const> e
   for (Executor* executor : executors) {
     executor->start(run.inbox());
   }
-  return run.execute();
+  auto outcome = run.execute();
+  if (capture) capture->finish(outcome);
+  return outcome;
 }
 
 }  // namespace svp::exec
