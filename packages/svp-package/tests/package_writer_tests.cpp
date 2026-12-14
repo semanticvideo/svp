@@ -579,6 +579,22 @@ void test_support_edges_follow_base_relationship_ids() {
     require(summary.type_counts.embedding_source == row_count,
             "every resolvable row gets one support edge");
 
+    // The writer reads the transcript chunk and voice observation layers to
+    // resolve support edges, so its processor record names them.
+    bool listed = false;
+    for (const nlohmann::json& processor :
+         read_jsonl_records(staging_dir / "provenance" / "processors.jsonl")) {
+      if (processor.at("id") != "processor_relationship_writer_0001") continue;
+      listed = true;
+      const nlohmann::json& inputs = processor.at("input_refs");
+      for (const char* layer :
+           {"transcript/chunks.jsonl", "transcript/speaker_voice_observations.jsonl"}) {
+        require(std::find(inputs.begin(), inputs.end(), layer) != inputs.end(),
+                "the relationship processor lists every layer it reads");
+      }
+    }
+    require(listed, "the relationship processor record is written");
+
     std::map<std::string, nlohmann::json> base;
     std::map<std::string, nlohmann::json> support_by_source;
     std::uint64_t last_base = 0;

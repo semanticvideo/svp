@@ -1876,6 +1876,8 @@ nlohmann::json make_relationship_processor_record(const RelationshipTypeCounts& 
           "transcript/words.jsonl",
           "transcript/speakers.jsonl",
           "transcript/speaker_segments.jsonl",
+          "transcript/chunks.jsonl",
+          "transcript/speaker_voice_observations.jsonl",
           "colors/color_observations.jsonl",
           "spatial/depth.index.jsonl",
           "embeddings/embeddings.index.jsonl",
