@@ -23,6 +23,7 @@ add_library(svp-builder-lib
   src/build_interrupt.cpp
   src/model_cache_preflight.cpp
   src/package_final_stages.cpp
+  src/package_draft.cpp
   src/processor_provenance.cpp
   src/vision_stage_progress.cpp
   src/calibration/asr_lease_probe.cpp
@@ -250,6 +251,13 @@ if(BUILD_TESTING)
   add_executable(svp-builder-reference-model-ids-tests
     tests/reference_processor_model_ids_tests.cpp
   )
+
+  add_executable(svp-builder-package-publication-tests tests/package_publication_tests.cpp)
+  target_include_directories(svp-builder-package-publication-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_options(svp-builder-package-publication-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-builder-package-publication-tests PRIVATE svp::builder svp::validation svp::package)
+  add_test(NAME svp-builder-package-publication-tests COMMAND svp-builder-package-publication-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp

@@ -206,10 +206,10 @@ per task type measured), and not every build emits every stage.
 | `entities` | Building entities |
 | `relationships` | Building relationships |
 | `index` | Writing the package index |
-| `package_write` | Writing the package |
+| `package_write` | Writing the private `.svp` draft before validation |
 | `validate` | Validating the package or SVPI written |
 | `validation_report` | Storing the validation report for the final package |
-| `repackage` | Writing the final package with its validation report |
+| `repackage` | Adding the report and atomically publishing the `.svp`. A resume that already completed validation writes from verified staging |
 | `media_binding` | SVPI: binding the sidecar to its media, or checking that binding |
 | `svpi_write` | SVPI: writing the sidecar |
 | `transport_embed` | Embedded SVPI: checking the SVPI and its binding to the container again, then embedding it |

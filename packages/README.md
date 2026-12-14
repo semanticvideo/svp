@@ -84,6 +84,16 @@ Important responsibilities include:
 - Timeline, entity, relationship, provenance, validation-report, and index
   foundation writers.
 
+`package_writer.cpp` closes and publishes `.svp` archives. For the builder's
+validated draft, `package_entries.cpp` keeps the unchanged ZIP prefix and
+replaces the suffix at the report's sorted position. The builder owns the
+draft lifetime in `tools/svp-builder/src/package_draft.cpp`.
+The draft stays on the destination volume, and the staging walk excludes
+its private directory when the destination is inside staging.
+`index_writer.cpp` uses an in-memory rollback journal and avoids syncing each
+row on the rebuildable staging index. It closes SQLite before hashing the
+index file for the manifest.
+
 SVPI media policy lives in:
 
 ```text

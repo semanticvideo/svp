@@ -1,12 +1,20 @@
 #pragma once
 
 #include <filesystem>
+#include <string_view>
 #include <nlohmann/json.hpp>
 
 namespace svp::package {
 
 struct PackageWriterOptions {
   bool deterministic_ordering = true;
+  // Optional diagnostic label only. Empty disables timing.
+  std::string_view measure_stage{};
+  // Only a private draft from this build, with identical inputs except
+  // for the staged report. Consumed on publication, retained on failure.
+  std::filesystem::path validated_draft;
+  // The current build's private draft directory, if it could be in staging.
+  std::filesystem::path staging_excluded_directory;
 };
 
 /**

@@ -112,7 +112,7 @@ void run_package_index_stage(BuildPipelineContext& context,
 }
 
 PackageSkeletonStageResult run_package_validation_stage(
-    BuildPipelineContext& context, const nlohmann::json& manifest) {
+    BuildPipelineContext& context, const nlohmann::json& manifest, PackageDraft& draft) {
   PackageSkeletonStageResult result;
   const BuildOutputPaths output_paths =
       resolve_package_skeleton_output_paths(context.options.output_path);
@@ -121,9 +121,11 @@ PackageSkeletonStageResult run_package_validation_stage(
 
   // First package write, without a validation report.
   emit_stage_started(context, ProgressStageId::package_write);
-  result.package_written = svp::package::write_package_skeleton(
-      result.package_path, context.staging_dir, context.options.source_path,
-      manifest);
+  result.package_written = draft.prepare(result.package_path, context.staging_dir) &&
+      svp::package::write_package_skeleton(
+          draft.path(), context.staging_dir, context.options.source_path,
+          manifest, {.measure_stage = "package_write",
+                     .staging_excluded_directory = draft.path().parent_path()});
   if (!result.package_written) {
     emit_stage_failed(context, ProgressStageId::package_write);
     return result;
@@ -132,7 +134,7 @@ PackageSkeletonStageResult run_package_validation_stage(
 
   emit_stage_started(context, ProgressStageId::validate);
   result.validation_report_json = svp::validation::validate_package(
-      result.package_path, svp::validation::ValidatorOptions{});
+      draft.path(), svp::validation::ValidatorOptions{});
   emit_stage_completed(context, ProgressStageId::validate);
 
   // Store the report in staging for the final package write.
@@ -145,7 +147,7 @@ PackageSkeletonStageResult run_package_validation_stage(
 
 PackageSkeletonStageResult run_package_write_stage(
     BuildPipelineContext& context, const nlohmann::json& manifest,
-    const PackageSkeletonStageResult& validation) {
+    const PackageSkeletonStageResult& validation, PackageDraft& draft) {
   PackageSkeletonStageResult result = validation;
   if (!result.package_written) {
     return result;
@@ -155,22 +157,27 @@ PackageSkeletonStageResult run_package_write_stage(
     return result;
   }
 
-  // Re-package with the validation report included.
+  // Only reuse a draft produced by this invocation. If validation was
+  // restored from the journal, write once from verified staging instead.
   emit_stage_started(context, ProgressStageId::repackage);
   result.package_written = svp::package::write_package_skeleton(
       result.package_path, context.staging_dir, context.options.source_path,
-      manifest);
+      manifest, {.measure_stage = "repackage", .validated_draft = draft.path(),
+                 .staging_excluded_directory = draft.path().parent_path()});
+  if (!result.package_written) {
+    emit_stage_failed(context, ProgressStageId::repackage);
+    return result;
+  }
+  draft.published();
   emit_stage_completed(context, ProgressStageId::repackage);
 
-  if (result.package_written) {
-    emit_stage_started(context, ProgressStageId::validate);
-    auto final_report = svp::validation::validate_package(
-        result.package_path, svp::validation::ValidatorOptions{});
-    result.validator_exit_code = svp::validation::exit_code(final_report);
-    result.validator_passes = (result.validator_exit_code == 0);
-    result.validation_report_json = final_report;
-    emit_stage_completed(context, ProgressStageId::validate);
-  }
+  emit_stage_started(context, ProgressStageId::validate);
+  auto final_report = svp::validation::validate_package(
+      result.package_path, svp::validation::ValidatorOptions{});
+  result.validator_exit_code = svp::validation::exit_code(final_report);
+  result.validator_passes = (result.validator_exit_code == 0);
+  result.validation_report_json = final_report;
+  emit_stage_completed(context, ProgressStageId::validate);
   return result;
 }
 

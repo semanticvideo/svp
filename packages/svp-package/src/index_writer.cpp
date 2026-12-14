@@ -1,4 +1,5 @@
 #include "svp/package/index_writer.hpp"
+#include "package_measure.hpp"
 #include "svp/package/index_logical_rows.hpp"
 #include "svp/package/relationship_type_policy.hpp"
 #include "svp/core/memory_diagnostics.hpp"
@@ -19,6 +20,14 @@
 
 namespace svp::package {
 namespace {
+
+// This index is scratch output. The builder captures it for recovery only
+// after the writer finishes, and resume rebuilds uncommitted staging output.
+// Keep per-statement commits (and the SQLite file change counter), but keep
+// rollback pages in memory and skip syncing the scratch database on each commit.
+constexpr char kStagingIndexPragmas[] =
+    "PRAGMA main.journal_mode = MEMORY;"
+    "PRAGMA main.synchronous = OFF;";
 
 struct SqliteDeleter {
   void operator()(sqlite3* database) const noexcept {
@@ -292,6 +301,7 @@ void bind_json_int(sqlite3_stmt* stmt, int col, const nlohmann::json& val, const
 bool write_index_foundation(
     const std::filesystem::path& staging_dir,
     const nlohmann::json& manifest_json) {
+  PackageMeasure timing("index", staging_dir / "index");
   try {
     svp::core::check_memory_limit("index.write.begin", {
         {"staging_dir", staging_dir.string()}
@@ -300,7 +310,7 @@ bool write_index_foundation(
     std::filesystem::create_directories(index_dir);
     const std::filesystem::path sqlite_path = index_dir / "index.sqlite";
 
-    // Recreate sqlite file atomically/cleanly
+    // Start with a fresh SQLite file, even when staging is reused.
     if (std::filesystem::exists(sqlite_path)) {
       std::filesystem::remove(sqlite_path);
     }
@@ -312,9 +322,15 @@ bool write_index_foundation(
       return false;
     }
     std::unique_ptr<sqlite3, SqliteDeleter> db{raw_db};
+    if (sqlite3_exec(db.get(), kStagingIndexPragmas, nullptr, nullptr, nullptr) != SQLITE_OK) {
+      std::cerr << "failed to configure staging SQLite index: " << sqlite3_errmsg(db.get()) << '\n';
+      return false;
+    }
     svp::core::check_memory_limit("index.sqlite.opened", {
         {"sqlite_path", sqlite_path.string()}
     });
+
+    timing.mark("open");
 
     // Create tables
     for (const auto& sql : kIndexTables) {
@@ -350,6 +366,8 @@ bool write_index_foundation(
       }
     }
 
+    timing.mark("schema_and_metadata");
+
     // Load and insert text records
     struct TimeRange {
       std::optional<std::int64_t> start_us;
@@ -358,6 +376,7 @@ bool write_index_foundation(
     std::unordered_map<std::string, TimeRange> region_times;
 
     const auto text_regions = read_jsonl(staging_dir / "text" / "text_regions.jsonl");
+    timing.mark("text_regions_read");
     if (!text_regions.empty()) {
       const std::string insert_sql =
           "INSERT INTO text_regions (text_region_id, start_us, end_us, shot_id, scene_id) "
@@ -390,7 +409,9 @@ bool write_index_foundation(
       }
     }
 
+    timing.mark("text_regions_insert");
     const auto text_observations = read_jsonl(staging_dir / "text" / "text_observations.jsonl");
+    timing.mark("text_observations_read");
     if (!text_observations.empty()) {
       const std::string insert_obs_sql =
           "INSERT INTO text_observations (text_observation_id, text_region_id, raw_text, "
@@ -454,7 +475,9 @@ bool write_index_foundation(
       }
     }
 
+    timing.mark("text_observations_insert");
     const auto numeric_values = read_jsonl(staging_dir / "text" / "numeric_values.jsonl");
+    timing.mark("numeric_values_read");
     if (!numeric_values.empty()) {
       const std::string insert_sql =
           "INSERT INTO numeric_values (numeric_value_id, text_observation_id, text_region_id, "
@@ -480,7 +503,9 @@ bool write_index_foundation(
     }
 
     // Load and insert color records
+    timing.mark("numeric_values_insert");
     const auto color_observations = read_jsonl(staging_dir / "colors" / "color_observations.jsonl");
+    timing.mark("colors_read");
     if (!color_observations.empty()) {
       const std::string insert_obs_sql =
           "INSERT INTO color_observations (color_observation_id, target_type, target_id, dominant_bucket) "
@@ -543,7 +568,9 @@ bool write_index_foundation(
     }
 
     // Load and insert entity records
+    timing.mark("colors_insert");
     const auto entity_records = read_jsonl(staging_dir / "entities" / "entities.jsonl");
+    timing.mark("entities_read");
     if (!entity_records.empty()) {
       const std::string insert_entity_sql =
           "INSERT INTO entities (entity_id, entity_type, first_seen_us, last_seen_us) "
@@ -567,7 +594,9 @@ bool write_index_foundation(
     }
 
     // Load and insert entity track records
+    timing.mark("entities_insert");
     const auto track_records = read_jsonl(staging_dir / "entities" / "entity_tracks.jsonl");
+    timing.mark("entity_tracks_read");
     if (!track_records.empty()) {
       const std::string insert_track_sql =
           "INSERT INTO entity_tracks (track_id, entity_id, start_us, end_us, confidence) "
@@ -597,7 +626,9 @@ bool write_index_foundation(
     }
 
     // Load and insert spatial region records
+    timing.mark("entity_tracks_insert");
     const auto region_records = read_jsonl(staging_dir / "spatial" / "regions.jsonl");
+    timing.mark("spatial_regions_read");
     if (!region_records.empty()) {
       const std::string insert_region_sql =
           "INSERT INTO spatial_regions (region_id, entity_id, track_id, "
@@ -635,7 +666,9 @@ bool write_index_foundation(
     }
 
     // Load and insert spatial mask records
+    timing.mark("spatial_regions_insert");
     const auto mask_records = read_jsonl(staging_dir / "spatial" / "masks.index.jsonl");
+    timing.mark("spatial_masks_read");
     if (!mask_records.empty()) {
       const std::string insert_mask_sql =
           "INSERT INTO spatial_masks (mask_id, entity_id, track_id, "
@@ -662,7 +695,9 @@ bool write_index_foundation(
       }
     }
 
+    timing.mark("spatial_masks_insert");
     const auto relationships = read_jsonl(staging_dir / "relationships" / "relationships.jsonl");
+    timing.mark("relationships_read");
     if (!relationships.empty()) {
       const std::string insert_sql =
           "INSERT INTO relationships (relationship_id, relationship_type, "
@@ -703,7 +738,9 @@ bool write_index_foundation(
     }
 
     // Load and insert embedding index records into vector_index
+    timing.mark("relationships_insert");
     const auto embedding_index_records = read_jsonl(staging_dir / "embeddings" / "embeddings.index.jsonl");
+    timing.mark("embedding_index_read");
     if (!embedding_index_records.empty()) {
       const std::string insert_vec_sql =
           "INSERT INTO vector_index (embedding, object_id, object_type, "
@@ -733,6 +770,8 @@ bool write_index_foundation(
       }
     }
 
+    timing.mark("embedding_index_insert");
+
     // Retrieve user tables to compute logical rows stream digest
     std::set<std::string> table_names = {
         "binary_blocks",
@@ -760,11 +799,15 @@ bool write_index_foundation(
         {"row_count", std::to_string(stream.row_count)}
     });
 
+    timing.mark("logical_rows");
+
     // Close SQLite file cleanly so file blake3 matches final bytes
     db.reset();
     svp::core::check_memory_limit("index.sqlite.closed", {
         {"sqlite_path", sqlite_path.string()}
     });
+
+    timing.mark("close");
 
     // Compute file hashes
     const std::string sqlite_file_blake3 = blake3_hex_for_file(sqlite_path);
@@ -772,6 +815,8 @@ bool write_index_foundation(
     const std::string manifest_blake3 = blake3_hex_for_string(manifest_content);
     const std::string binary_blocks_manifest_blake3 = blake3_hex_for_file(staging_dir / "binary_blocks_manifest.json");
     const std::string embedding_sets_blake3 = blake3_hex_for_file(staging_dir / "embeddings" / "embedding_sets.json");
+
+    timing.mark("file_hashes");
 
     // Write index_manifest.json
     nlohmann::json index_manifest_json = {
@@ -800,6 +845,7 @@ bool write_index_foundation(
         {"sqlite_path", sqlite_path.string()},
         {"row_count", std::to_string(stream.row_count)}
     });
+    timing.mark("index_manifest");
     return true;
 
   } catch (const std::exception& error) {

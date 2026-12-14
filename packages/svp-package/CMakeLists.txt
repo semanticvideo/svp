@@ -24,6 +24,8 @@ add_library(svp-package
   src/embedded_svpi_strip.cpp
   src/output_directory.cpp
   src/package_writer.cpp
+  src/package_entries.cpp
+  src/package_measure.cpp
   src/index_logical_rows.cpp
   src/index_writer.cpp
   src/entity_writer.cpp
@@ -77,6 +79,7 @@ target_link_libraries(svp-package
   PRIVATE
     libzip::zip
     svp::exec
+    svp::progress
     SQLite::SQLite3
     ${BLAKE3_LIBRARY}
     ${ZSTD_LIBRARY}
