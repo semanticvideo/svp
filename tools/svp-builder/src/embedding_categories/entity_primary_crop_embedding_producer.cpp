@@ -57,19 +57,6 @@ constexpr std::array kEvidenceEntries{
     svp::package::kTextObservationsEntry, svp::package::kFramesEntry,
     svp::package::kProcessorsEntry};
 
-// Every record of staging_dir/relative_path, in file order; a missing file
-// has none.
-std::vector<nlohmann::json> read_records(const std::filesystem::path& staging_dir,
-                                         std::string_view relative_path) {
-  std::vector<nlohmann::json> records;
-  (void)collect_embedding_source_ids(staging_dir, relative_path.data(),
-                                     [&records](const nlohmann::json& record) {
-                                       records.push_back(record);
-                                       return std::optional<std::string>();
-                                     });
-  return records;
-}
-
 std::optional<std::string> entity(const nlohmann::json& record) {
   return embedding_source_string_field(record, "id");
 }
@@ -187,13 +174,13 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   const std::filesystem::path& staging = inputs.context.staging_dir;
   svp::package::remove_entity_primary_crop_embedding_references(staging);
 
-  const auto entities = read_records(staging, svp::package::kEntitiesEntry);
+  const auto entities = read_embedding_source_records(staging, svp::package::kEntitiesEntry);
   svp::vision::EmbeddingGenerationResult result;
   if (entities.empty()) return result;
-  const auto spatial = read_records(staging, svp::package::kSpatialRegionsEntry);
-  const auto text_regions = read_records(staging, svp::package::kTextRegionsEntry);
-  const auto observations = read_records(staging, svp::package::kTextObservationsEntry);
-  const auto frames = read_records(staging, svp::package::kFramesEntry);
+  const auto spatial = read_embedding_source_records(staging, svp::package::kSpatialRegionsEntry);
+  const auto text_regions = read_embedding_source_records(staging, svp::package::kTextRegionsEntry);
+  const auto observations = read_embedding_source_records(staging, svp::package::kTextObservationsEntry);
+  const auto frames = read_embedding_source_records(staging, svp::package::kFramesEntry);
   std::vector<EntityPrimaryCrop> crops;
   try {
     crops = svp::package::select_entity_primary_crops({.entities = entities,
@@ -205,7 +192,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
     throw EmbeddingSourceRecordError(error.what());
   }
   const std::optional<svp::vision::VisualEntityWindowOwnership> ownership =
-      tracker_window_ownership(read_records(staging, svp::package::kProcessorsEntry));
+      tracker_window_ownership(read_embedding_source_records(staging, svp::package::kProcessorsEntry));
 
   // One job per entity whose winner's decode is known, in entity order.
   std::vector<svp::vision::EntityCropJob> jobs;

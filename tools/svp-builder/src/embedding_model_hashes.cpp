@@ -1,5 +1,7 @@
 #include "embedding_model_hashes.hpp"
 
+#include "model_lock_file.hpp"
+
 #include "svp/models/manifest.hpp"
 #include "svp/models/model_lock.hpp"
 #include "svp/models/reference_model_set.hpp"
@@ -14,8 +16,6 @@
 namespace svp::builder {
 namespace {
 
-// The root model lock, as the model cache preflight verifies it.
-constexpr const char* kModelLockFileName = "model-lock.json";
 constexpr const char* kBundleManifestFileName = "model.svpmodel.json";
 
 // The reference model set the packaged validator checks embedding sets

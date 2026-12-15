@@ -1,7 +1,7 @@
 // Owned by Wave 2 area A (transcript chunks).
 #include "embedding_categories/transcript_chunk_embedding_producer.hpp"
 
-#include "engine/stage_task_environment.hpp"
+#include "embedding_categories/embedding_join_text_request.hpp"
 
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_processor_ids.hpp"
@@ -36,18 +36,8 @@ std::vector<std::string> required_sources(EmbeddingCoverageCategory category,
   return sources;
 }
 
-svp::vision::SearchDocumentEmbeddingRequest text_request(const EmbeddingJoinInputs& inputs) {
-  svp::vision::SearchDocumentEmbeddingRequest request;
-  request.model_cache_root = inputs.settings.model_cache_dir;
-  request.threads = inputs.context.thread_plan.text_embedding;
-  if (inputs.environment != nullptr && inputs.environment->vision_dispatch != nullptr) {
-    request.dispatcher = inputs.environment->vision_dispatch->text_embeddings;
-  }
-  return request;
-}
-
 svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs) {
-  return embed_transcript_chunks(inputs.context.staging_dir, text_request(inputs));
+  return embed_transcript_chunks(inputs.context.staging_dir, embedding_join_text_request(inputs));
 }
 
 // Its inputs are the transcript files the chunk policy read. A blocked
@@ -60,7 +50,7 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
       .version = "svp-transcript-chunk-embedding-v1",
       .input_refs = {std::string(svp::package::kTranscriptMetadataPath)},
       .runtime = "onnxruntime",
-      .execution_provider = text_request(inputs).execution_provider,
+      .execution_provider = embedding_join_text_request(inputs).execution_provider,
       .parameters = {{"chunk_policy_id", svp::package::kTranscriptChunkPolicyId},
                      {"preprocessing_id", svp::vision::kTextEmbeddingPreprocessingId}}};
   if (svp::package::plan_staged_transcript_chunks(inputs.context.staging_dir).completed) {

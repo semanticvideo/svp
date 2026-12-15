@@ -1,6 +1,7 @@
 #include "engine/embedding_build_identity.hpp"
 
 #include "embedding_coverage_record.hpp"
+#include "model_lock_file.hpp"
 
 #include "svp/audio/sherpa_diarization.hpp"
 #include "svp/audio/speaker_voice_embedding.hpp"
@@ -22,9 +23,6 @@
 
 namespace svp::builder::engine {
 namespace {
-
-// The root model lock, as the model cache preflight verifies it.
-constexpr const char* kModelLockFileName = "model-lock.json";
 
 std::optional<svp::models::ModelLock> root_model_lock(
     const std::filesystem::path& model_cache_dir) {

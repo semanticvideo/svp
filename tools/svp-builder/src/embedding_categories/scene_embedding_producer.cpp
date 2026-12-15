@@ -1,8 +1,8 @@
 // Owned by Wave 2 area B (scenes and shot coverage).
 #include "embedding_categories/scene_embedding_producer.hpp"
 
+#include "embedding_categories/embedding_join_text_request.hpp"
 #include "embedding_required_sources.hpp"
-#include "engine/stage_task_environment.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/scene_embedding_provenance.hpp"
@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <utility>
@@ -29,32 +28,11 @@ constexpr std::array kCategories{EmbeddingCoverageCategory::scene_text,
                                  EmbeddingCoverageCategory::scene_visual};
 constexpr std::array<std::string_view, 1> kOwnerEntries{svp::package::kSceneRecordsEntry};
 
-std::vector<nlohmann::json> read_records(const std::filesystem::path& staging_dir,
-                                         std::string_view relative_path) {
-  std::vector<nlohmann::json> records;
-  std::ifstream input(staging_dir / relative_path);
-  std::string line;
-  std::size_t line_number = 0;
-  while (std::getline(input, line)) {
-    ++line_number;
-    if (line.empty()) {
-      continue;
-    }
-    nlohmann::json record = nlohmann::json::parse(line, nullptr, false);
-    if (!record.is_object()) {
-      throw EmbeddingSourceRecordError(std::string(relative_path) + " line " +
-                                       std::to_string(line_number) + " is not a record");
-    }
-    records.push_back(std::move(record));
-  }
-  return records;
-}
-
 // The scenes of timeline/scenes.jsonl in file order; a missing file has none.
 std::vector<svp::vision::SceneVisualSource> read_scenes(const std::filesystem::path& staging_dir) {
   std::vector<svp::vision::SceneVisualSource> scenes;
   const std::vector<nlohmann::json> records =
-      read_records(staging_dir, svp::package::kSceneRecordsEntry);
+      read_embedding_source_records(staging_dir, svp::package::kSceneRecordsEntry);
   for (std::size_t order = 0; order < records.size(); ++order) {
     const nlohmann::json& record = records[order];
     const std::string id = embedding_source_string_field(record, "id");
@@ -132,16 +110,6 @@ std::vector<std::string> required_sources(EmbeddingCoverageCategory category,
   throw std::logic_error("the scene unit does not cover this embedding category");
 }
 
-svp::vision::SearchDocumentEmbeddingRequest text_request(const EmbeddingJoinInputs& inputs) {
-  svp::vision::SearchDocumentEmbeddingRequest request;
-  request.model_cache_root = inputs.settings.model_cache_dir;
-  request.threads = inputs.context.thread_plan.text_embedding;
-  if (inputs.environment != nullptr && inputs.environment->vision_dispatch != nullptr) {
-    request.dispatcher = inputs.environment->vision_dispatch->text_embeddings;
-  }
-  return request;
-}
-
 void add_blocker(std::string& blocker, const std::string& reason) {
   if (reason.empty()) {
     return;
@@ -170,7 +138,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
                        .text = svp::package::render_scene_transcript_window(planned.words, window)});
   }
   svp::vision::SceneTextEmbeddings text =
-      svp::vision::embed_scene_transcript_windows(text_request(inputs), windows);
+      svp::vision::embed_scene_transcript_windows(embedding_join_text_request(inputs), windows);
   add_blocker(result.blocker, text.blocker);
   if (text.set.has_value()) {
     result.sets.push_back(std::move(*text.set));
@@ -208,7 +176,7 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
       .input_refs = {std::string(svp::package::kSceneRecordsEntry),
                      std::string(svp::package::kTranscriptMetadataPath)},
       .runtime = "onnxruntime",
-      .execution_provider = text_request(inputs).execution_provider,
+      .execution_provider = embedding_join_text_request(inputs).execution_provider,
       .parameters = {{"transcript_window", svp::package::kSceneTranscriptWindowPolicyId},
                      {"visual_aggregation", svp::vision::kSceneVisualAggregationPolicyId}}};
   const SceneWindows planned = plan_windows(staging_dir, read_scenes(staging_dir));

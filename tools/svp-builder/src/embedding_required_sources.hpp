@@ -34,6 +34,11 @@ class EmbeddingSourceRecordError : public std::runtime_error {
 [[nodiscard]] std::vector<std::string> required_embedding_sources(
     svp::package::EmbeddingCoverageCategory category, const std::filesystem::path& staging_dir);
 
+// Every record of staging_dir/relative_path, in file order. Throws
+// EmbeddingSourceRecordError for a line that is not a record.
+[[nodiscard]] std::vector<nlohmann::json> read_embedding_source_records(
+    const std::filesystem::path& staging_dir, std::string_view relative_path);
+
 // The ID `select` returns for each record of staging_dir/relative_path, in
 // file order; `select` returns nullopt for a record that needs no vector and
 // an empty ID for a record without one. Throws EmbeddingSourceRecordError for
