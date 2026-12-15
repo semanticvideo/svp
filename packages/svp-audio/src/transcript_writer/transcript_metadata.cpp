@@ -1,12 +1,17 @@
 #include "internal.hpp"
 
 #include "../asr_timing_description.hpp"
+#include "../sherpa_diarization/word_assignment/types.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <sstream>
 
 namespace svp::audio::transcript_writer_internal {
 namespace {
+
+namespace word_assignment = sherpa_diarization_internal::word_assignment;
 
 nlohmann::json diarization_provenance_json(const AsrExecutionBoundary& boundary) {
   std::string note;
@@ -72,7 +77,15 @@ std::string diarized_speaker_note(const AsrExecutionBoundary& boundary) {
     return "There are no words to give a speaker.";
   }
   if (!boundary.word_speaker_assignments.empty()) {
-    return "Each word starts with the speaker of the diarization segment it overlaps most, or of a segment close by. Phrases, and words near a change of speaker, are then compared with each speaker's voice and can move to the speaker they match. When a phrase's voice does not separate the speakers, its words keep the speaker of their segment. A word with no segment close by takes the speaker that fits it and the words around it best.";
+    std::string note = "Each word starts with the speaker of the diarization segment it overlaps most, or of a segment close by. Phrases, and words near a change of speaker, are then compared with each speaker's voice and can move to the speaker they match. When a phrase's voice does not separate the speakers, its words keep the speaker of their segment. A word with no segment close by takes the speaker that fits it and the words around it best.";
+    if (word_assignment::strong_segments_keep_words(
+            static_cast<std::int64_t>(boundary.speaker_count))) {
+      note += " With this many speakers, a word at least " +
+              std::to_string(std::lround(
+                  word_assignment::kMultiSpeakerStrongSegmentOverlapLock * 100.0f)) +
+              "% inside one speaker's segments keeps that speaker, unless the voice of a very short phrase clearly matches another.";
+    }
+    return note;
   }
   if (boundary.speaker_segments.empty()) {
     return "Diarization found no speaker segments, so no word has a known speaker.";
@@ -80,7 +93,7 @@ std::string diarized_speaker_note(const AsrExecutionBoundary& boundary) {
   if (boundary.speaker_count == 1) {
     return "Diarization found one speaker, who has every word.";
   }
-  return "The words could not be compared with the speakers' voices. Each word has the speaker of the diarization segment it overlaps most, or of a segment close by. A speaker other than the one who talks most, with enough words of an utterance, has the whole utterance. A word with no segment close by is speaker_unknown unless its utterance has a speaker that way.";
+  return "The words were not compared with the speakers' voices. Each word has the speaker of the diarization segment it overlaps most, or of a segment close by. A speaker other than the one who talks most, with enough words of an utterance, has the whole utterance. A word with no segment close by is speaker_unknown unless its utterance has a speaker that way.";
 }
 
 }  // namespace

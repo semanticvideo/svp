@@ -95,6 +95,7 @@ int main() {
   test_multi_candidate_search_does_not_crash_when_no_candidate_exists();
   test_sequence_decoder_preserves_supported_group_decision();
   test_strong_segment_lock_preserves_supported_group_decision();
+  test_speaker_note_follows_the_strong_segment_lock();
   test_punctuated_segment_repair_preserves_supported_group_decision();
   test_force_single_speaker_emits_one_segment_and_one_speaker();
   test_force_single_speaker_is_distinct_from_fallback();

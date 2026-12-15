@@ -35,6 +35,11 @@ inline constexpr float kFingerprintShortContraryMinMargin =
 inline constexpr std::size_t kSelectiveWordLocalBoundaryRadiusWords = 4;
 inline constexpr std::int64_t kSelectiveWordLocalBoundaryRadiusUs = 1500000;
 inline constexpr float kMultiSpeakerStrongSegmentOverlapLock = 0.60f;
+// Whether a word with that much of it in one speaker's segments goes back to
+// that speaker at the end (strong_segment_lock.cpp).
+[[nodiscard]] constexpr bool strong_segments_keep_words(std::int64_t speaker_count) {
+  return speaker_count > 2;
+}
 
 struct VoiceFingerprint {
   std::vector<float> prototype;

@@ -21,7 +21,7 @@ void initialize_segment_assignments(
         best_segment_speaker_for_word(words[i], diar_result.segments);
     const SegmentOverlap overlap =
         best_segment_overlap_for_word(words[i], diar_result.segments);
-    if (diar_result.final_speaker_count > 2 &&
+    if (strong_segments_keep_words(diar_result.final_speaker_count) &&
         overlap.speaker >= 0 &&
         overlap.overlap_fraction >= kMultiSpeakerStrongSegmentOverlapLock) {
       state.strong_segment_assignments[i] = overlap.speaker;
