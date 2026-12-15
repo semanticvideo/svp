@@ -22,6 +22,11 @@ add_library(svp-validation
   src/scene_embedding_validation.cpp
   src/entity_crop_embedding_validation.cpp
   src/speaker_embedding_validation.cpp
+  src/speaker_voice/observation_check.cpp
+  src/speaker_voice/omission_check.cpp
+  src/speaker_voice/processor_check.cpp
+  src/speaker_voice/speaker_check.cpp
+  src/speaker_voice/voice_package.cpp
   src/embedding_coverage_enumerators.cpp
   src/embedding_coverage_record.cpp
   src/embedding_coverage_validation.cpp
