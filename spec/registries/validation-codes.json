@@ -922,6 +922,36 @@
       "section": "11.4, 16.2.8",
       "description": "A speaker's voice embedding status, counts, or selected sample ranges contradict the declared selection policy or the replayed selection, or the status is not supported for the diarization mode or coverage record; or a speaker's diarization_status differs from the transcript's; or a voice observation record's sampled ranges are not canonical, fall outside the analyzed sample extent, disagree with its sample count, envelope, status, or minimum, or disagree with the observation counts in voice provenance, which a validator checks without replaying the selection.",
       "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_FACE_CAPTURE_STATE",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "18.4, 23.7",
+      "description": "provenance/face_capture.json is invalid, disagrees with the face files or record counts in the package, or has no matching face capture processor or model record.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_FACE_APPEARANCE_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "13.5, 23.7",
+      "description": "A face appearance, detection, or declared face entity or track is invalid, out of canonical order, unresolved, outside its shot or the recorded policy, or used twice.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_FACE_SNAPSHOT_PAYLOAD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "13.5, 23.7",
+      "description": "A face snapshot record is invalid or is not one of the detections the recorded policy selects, or its file is missing, orphaned, too large, altered, or not a plain JPEG of the policy's form.",
+      "introduced": "1.0-rc.2"
     }
   ]
 }

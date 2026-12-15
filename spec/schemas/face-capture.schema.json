@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/face-capture.schema.json",
+  "title": "face-capture",
+  "description": "provenance/face_capture.json (SVP RC2 Section 18.4). States whether face capture ran. A disabled record holds only schema_version and state; the validator requires every other field when the state is completed or partial.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "state"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "svp-face-capture-1"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "completed",
+        "partial"
+      ]
+    },
+    "policy_id": {
+      "type": "string",
+      "enum": [
+        "face_capture_v1"
+      ]
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    },
+    "sample_interval_us": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "samples_planned": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "samples_examined": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "shots_without_sample": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "uncovered_spans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start_us",
+          "end_us",
+          "reason"
+        ],
+        "properties": {
+          "start_us": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end_us": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "frame_decode"
+            ]
+          }
+        }
+      }
+    },
+    "detections_over_cap": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "detection_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "appearance_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "snapshot_count": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "examples": [
+    {
+      "schema_version": "svp-face-capture-1",
+      "state": "completed",
+      "policy_id": "face_capture_v1",
+      "processor_id": "proc_face_capture_0001",
+      "sample_interval_us": 666666,
+      "samples_planned": 1530,
+      "samples_examined": 1530,
+      "shots_without_sample": 2,
+      "uncovered_spans": [],
+      "detections_over_cap": 0,
+      "detection_count": 2911,
+      "appearance_count": 214,
+      "snapshot_count": 561
+    },
+    {
+      "schema_version": "svp-face-capture-1",
+      "state": "disabled"
+    }
+  ]
+}

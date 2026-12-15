@@ -29,6 +29,7 @@
 | RC2 | 2026-10-26 | Adds optional capture metadata to provenance: `provenance/capture.json` records the camera and its serial number, lens, recording time, start timecode, and location as the source file's own metadata states them, with `capture.schema.json` and validation rules. |
 | RC2 | 2026-12-14 | Settles required embedding coverage (Section 16.2): embedding record model fields, the block-local `vector_index` slot and the meaning of `block_blake3`, transcript chunk records (`transcript/chunks.jsonl`), scene and entity primary crop inputs, speaker voice embeddings and voice observation records (`transcript/speaker_voice_observations.jsonl`), the versioned text, vision and voice model contracts, the embedding coverage record (`provenance/embedding_coverage.json`), the `vec0` vector table declaration and dimension scope, sqlite-vec shadow-table handling and `rowid` in the logical row stream, input-paired equivalence for re-compressed embedding blocks, the absolute `payload_offset`, the canonical block manifest bytes, the unit-norm tolerance, blocked transcripts in coverage, and the `transcript.json` status values. Adds `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json`, with the `EMBEDDING` validation-code family. |
 | RC2 | 2026-12-14 | Approved Core exceptions recorded in Section 32: removes "Every relationship text projection" from required embedding coverage, and lets a builder skip a required embedding category only by recorded request (`omitted_by_request`). |
+| RC2 | 2026-12-15 | Approved optional layer recorded in Section 32: face appearances (Section 13.5). A builder may record where faces were detected, group them into anonymous appearances within one shot, and keep a few face pictures per appearance. The layer is off by default, names nobody, and stores no face fingerprint. `provenance/face_capture.json` (Section 18.4) states whether it ran. Adds `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json`, with the `FACE` validation-code family. |
 
 ## Normative artifacts for v1.0
 
@@ -55,7 +56,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -204,9 +205,16 @@ A conforming SVP builder MUST NOT require a cloud AI API to generate a conformin
 
 An SVP file MUST be a single file for interchange. Internally, it is a ZIP64 package with a fixed layout, mandatory UTF-8 JSON and JSONL metadata, binary spatial chunks, and a mandatory SQLite index.
 
-### 3.7 Labels are the only non-core section
+### 3.7 Labels and the face appearance layer are the only optional parts
 
 SVP v1.0 has no core extension system and no plugin mechanism. A valid file contains the required core. Unknown root-level sections cause strict validation failure, except `/labels`.
+
+v1.0 has two optional parts:
+
+1. `/labels`, the only non-core section. It holds interpretation.
+2. The face appearance layer (Section 13.5). It holds observations in files under the existing `entities/` section and adds no root section. It MAY be absent. When present, it MUST validate strictly.
+
+A package without either part is a complete SVP Core package.
 
 RC2 clarifies that `/text/` and `/colors/` are not labels. A visible string in a frame and a measured color distribution over pixels are observations. The package MUST NOT require a semantic interpretation such as "advertisement", "sunset", "warning", "brand", or "danger" for Core validity.
 
@@ -847,7 +855,7 @@ The reference stack MUST treat color as measured pixel distribution only. It MUS
 
 ## 6. Package layout
 
-A valid SVP v1.0 package MUST contain exactly the following core sections and files. Unknown root-level sections MUST cause strict validation failure, except `/labels`, which is the only non-core section allowed by v1.0.
+A valid SVP v1.0 package MUST contain exactly the following core sections and files. Unknown root-level sections MUST cause strict validation failure, except `/labels`, which is the only non-core section allowed by v1.0. The face appearance files under `entities/` and `provenance/face_capture.json` are optional (Sections 3.7 and 13.5).
 
 ```text
 video.svp
@@ -884,6 +892,11 @@ video.svp
   entities/
     entities.jsonl
     entity_tracks.jsonl
+    face_appearances.jsonl
+    face_detections.jsonl
+    face_snapshots.jsonl
+    face_snapshots/
+      facesnap_000001_1.jpg
 
   spatial/
     regions.jsonl
@@ -919,6 +932,7 @@ video.svp
     build.json
     capture.json
     embedding_coverage.json
+    face_capture.json
     processors.jsonl
     input_hashes.jsonl
     model_hashes.jsonl
@@ -933,6 +947,8 @@ video.svp
 `text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
 
 `transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
+
+`provenance/face_capture.json` records whether face capture ran (Section 18.4). The three `entities/face_*.jsonl` files MUST exist when it ran, even when they hold zero records, and MUST be absent otherwise. A package without `provenance/face_capture.json` predates the layer or comes from a builder without it, and says nothing about faces.
 
 The recovery journal, global cache, temporary task outputs, and scheduler state are not package sections. They MUST NOT appear inside the final `.svp` archive.
 
@@ -1015,6 +1031,9 @@ scene_        scene
 frame_        analysis frame
 entity_       visual entity
 track_        entity track
+faceapp_      face appearance
+facedet_      face detection
+facesnap_     face snapshot
 region_       spatial region
 mask_         mask record
 depth_        depth record
@@ -1670,7 +1689,7 @@ face_region
 unknown_region
 ```
 
-These are structural types, not labels. `face_region` means face-shaped detector output, not identity.
+These are structural types, not labels. `face_region` means face-shaped detector output, not identity. A face entity declared by a face appearance (Section 13.5) is a `face_region` whose ID has the form `entity_face_NNNNNN`.
 
 Every retained entity with eligible spatial evidence has one primary crop embedding, referenced by `primary_embedding_ref`. Section 16.2.7 defines the candidate evidence, the selection order, and the crop. `primary_embedding_ref` is absent when the coverage record lists the `entity_primary_crop` category as `omitted_by_request`.
 
@@ -1695,6 +1714,8 @@ A video with no persistent visual entity may have zero entity records. Builders 
   "processor_id": "proc_entitytrack_0001"
 }
 ```
+
+A face track (Section 13.5) is evidenced by face detection rows instead of spatial regions. It declares that with `evidence_kind: face_detection`, counts its rows in `face_detection_count`, and has a `region_count` of `0`. A track without `evidence_kind` is evidenced by regions.
 
 ### 13.4 Degenerate visual sources
 
@@ -1726,6 +1747,111 @@ For degenerate visual sources:
 
 Empty tracks are valid only when they are the honest observation result. They are not a loophole for skipping visual processing.
 
+### 13.5 Face appearances
+
+Face appearances are an optional observation layer (Section 3.7). An appearance is one face-shaped thing seen without interruption within one shot. It says where a face was detected and when, and keeps a few pictures of it, so that a search tool can later compare faces without the source video.
+
+An appearance is not a person. The layer MUST NOT contain a name, a label, an age, gender, or emotion estimate, a face fingerprint, or any claim that two appearances are the same person. The same person in two shots is two appearances. A face on a screen, in a photo, or in a mirror is valid face-shaped evidence.
+
+A builder MUST NOT capture faces unless it was asked to. The reference builder's switch is `--face-capture=on|off`, off by default.
+
+#### 13.5.1 Files
+
+`entities/face_appearances.jsonl`, one record per appearance, defined by `face-appearance.schema.json`:
+
+```json
+{
+  "id": "faceapp_000007",
+  "shot_id": "shot_000301",
+  "entity_id": "entity_face_000007",
+  "track_id": "track_face_000007",
+  "start_us": 341133333,
+  "end_us": 345133329,
+  "start_frame_id": "frame_010234",
+  "end_frame_id": "frame_010244",
+  "detection_count": 6,
+  "snapshot_ids": ["facesnap_000007_1", "facesnap_000007_2", "facesnap_000007_3"],
+  "processor_id": "proc_face_capture_0001"
+}
+```
+
+`entities/face_detections.jsonl`, one record per detected face that belongs to an appearance, defined by `face-detection.schema.json`:
+
+```json
+{
+  "id": "facedet_000007_000001",
+  "appearance_id": "faceapp_000007",
+  "frame_id": "frame_010234",
+  "sample_time_us": 341133333,
+  "box_px": [302, 81, 358, 154],
+  "box_norm": [0.471917, 0.225102, 0.559102, 0.427544],
+  "confidence": 0.934102
+}
+```
+
+`entities/face_snapshots.jsonl`, one record per stored picture, defined by `face-snapshot.schema.json`:
+
+```json
+{
+  "id": "facesnap_000007_1",
+  "appearance_id": "faceapp_000007",
+  "detection_id": "facedet_000007_000003",
+  "rank": 1,
+  "path": "entities/face_snapshots/facesnap_000007_1.jpg",
+  "media_type": "image/jpeg",
+  "width": 256,
+  "height": 256,
+  "bytes": 10412,
+  "blake3": "6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f",
+  "crop_box_norm": [0.447013, 0.173921, 0.584006, 0.478725],
+  "landmarks_px": [[92.41, 108.77], [161.08, 107.92], [127.36, 148.55], [99.83, 184.02], [156.27, 183.4]]
+}
+```
+
+Rules:
+
+1. Every appearance has exactly one `face_region` entity and one track, used by no other appearance, and the entity lists only that track. Appearance, entity, and track share one number: `faceapp_N`, `entity_face_N`, `track_face_N`. Numbers start at 1, have at least six digits, and have no gaps.
+2. Appearances are numbered in order of shot start, then `start_us`, then the first detection's `box_px` in element order, then the first detection's position in the detector's output. All three files are written in ID order.
+3. A detection ID is `facedet_N_M`, where `M` counts the appearance's detections in time order from 1 with at least six digits. An appearance has at most one detection per frame, and every detection belongs to exactly one appearance.
+4. A detected box is first cut to the frame, and every rule below uses the cut box. `box_norm` is that box in normalized display coordinates, rounded to six decimals. `box_px` is integer and half-open, `[x0, y0, x1, y1]` on the canonical analysis raster: the same box with its left and top edges rounded down and its right and bottom edges rounded up, within the raster. It MUST have a positive width and height.
+5. `sample_time_us` equals the frame record's `pts_us`. It is the sampling time requested under the recorded sampling policy. It is not presented as a source presentation timestamp.
+6. `start_us` is the first detection's `sample_time_us`. `end_us` is the last detection's `sample_time_us` plus one sample interval, or the shot's end when that is earlier. The interval bounds sampled evidence. It is not proof that the face was visible between samples.
+7. Every detection's `sample_time_us` lies in the appearance's shot interval.
+8. The entity's `first_seen_us` and `last_seen_us` and the track's `start_us` and `end_us` equal the appearance's `start_us` and `end_us`. The track's frame IDs equal the appearance's, and its `face_detection_count` equals `detection_count`.
+9. Face entities get no spatial region, mask, depth, or relationship record. A builder MUST NOT synthesize one. Their shot is named by the appearance record.
+
+#### 13.5.2 Capture policy `face_capture_v1`
+
+| Parameter | Value | Reason |
+| --- | --- | --- |
+| `max_sample_interval_us` | 666,666 | Faces are looked for in frames the visual tracker already samples, so the video is not read twice. The stride is the largest whole number of tracker samples that fits in this interval: every sample at low tracking quality, every second at medium, and every third at high. |
+| `detection_long_edge_px` | 1,280 | The frame is shrunk to this long edge to find faces, and never enlarged. At 640, faces 24 to 40 pixels tall are found about half as often. |
+| `min_confidence` | 0.8 | Below this, detections are mostly hands, objects, and faces too blurred to compare. |
+| `min_face_height_px` | 40 | In source display pixels, counting only the part inside the frame. Smaller faces rarely hold enough detail to compare. |
+| `max_detections_per_frame` | 64 | Bounds the work and output of one crowded frame. The highest-confidence detections are kept, and the number dropped is recorded. |
+| `duplicate_iou` | 0.3 | Two detections that overlap more than this are one face. The more confident one is kept. |
+| `min_link_iou` | 0.3 | A face must overlap its own last position to continue. |
+| `max_link_scale` | 1.6 | A face may not change height by more than this factor between samples. |
+| `min_link_margin` | 0.15 | When two candidates overlap almost equally, neither continues. |
+| `min_link_similarity` | 0.4 | The two faces must also look alike, by cosine similarity of the matcher's vectors. This separates people who trade places, and cuts the shot detector missed. |
+| `snapshots_per_appearance` | 3 | One picture loses matches that three find. More than three adds little. |
+| `snapshot_edge_px` | 256 | Enough for the matcher, at about 10 KB a picture. |
+| `snapshot_margin` | 0.25 | Extra context on each side, as a fraction of the longer side of the box, so alignment does not run off the picture. |
+| `max_snapshot_bytes` | 65,536 | Bounds what a reader must load for one picture. |
+
+Retuned values ship as a new policy version.
+
+**Sampling.** Each tracker window contributes the first frame of the window and every stride-th frame after it, up to but not including the start of the next window. When visual tracking is off, the windows and samples of medium tracking quality are used. Windows therefore never sample the same moment twice, and two neighboring samples are never further apart than `max_sample_interval_us`. After the last sample of the video, at most one sample interval and half a tracker interval remain unsampled. A face seen only between two samples, or in a shot too short to contain one, can be missed.
+
+**Linking.** Only neighboring planned samples are compared, so nothing links across an uncovered span. Two detections may link when no shot starts after the earlier sample and at or before the later one, their boxes overlap by at least `min_link_iou`, their heights differ by at most `max_link_scale`, and their similarity is at least `min_link_similarity`. A link is made only when each detection is the other's best overlap and beats the runner-up on both sides by `min_link_margin`. A sample without the face ends the appearance. Nothing is bridged, so a doubtful case becomes two appearances, never one appearance with two people in it.
+
+**Matcher vectors.** The vectors used for linking exist only while the package is being built. They MUST NOT be written to the package, its provenance, or any file that outlives the build.
+
+**Snapshots.** An appearance keeps its `snapshots_per_appearance` most confident detections, or all of them when it has fewer. Equal confidence is settled by the earlier sample. `rank` counts from 1 in that order, and a snapshot's ID is `facesnap_N_<rank>`. Every appearance has at least one snapshot.
+
+A snapshot is cut from the very frame the face was detected in, the face frame. The face frame has the resolution of the source's displayed frame, except that a frame whose long edge exceeds 3,840 pixels is first reduced to that size. The snapshot is a square of whole face-frame pixels: its side is the longer side of the box times `1 + 2 × snapshot_margin`, rounded up, and its left and top edges place it centered on the box, rounded down. It is resampled to `snapshot_edge_px` in both directions. Parts of the square outside the frame are black. `crop_box_norm` is the square in normalized display coordinates, rounded to six decimals, and MAY extend outside `[0, 1]`. `landmarks_px` holds the detector's five points in snapshot pixels, rounded to two decimals, in this order: the eye on the left side of the picture, the eye on the right side, the nose tip, the mouth corner on the left side, and the mouth corner on the right side. A matcher needs them to align the face.
+
+A snapshot is a baseline JPEG of one image, 8-bit 4:2:0, with no metadata segments: no EXIF, XMP, ICC profile, comment, or thumbnail. Its bytes depend only on its own frame, box, and this policy.
 
 ## 14. Spatial section
 
@@ -1977,6 +2103,8 @@ speaker_active_during_entity_visible
 ```
 
 Relationships are observations computed from time, masks, depth, transcript, speaker segments, and motion. They are not creative descriptions.
+
+Face entities (Section 13.5) take part in no relationship. The appearance record names their shot.
 
 ## 16. Embeddings
 
@@ -2244,6 +2372,7 @@ Every retained entity with eligible spatial evidence has one primary crop embedd
 6. **Row.** The entity's `primary_embedding_ref` points to an `entity_primary_crop` row keyed to the entity ID. The row carries `source_evidence_kind`, `source_evidence_ref`, `source_frame_ref`, `crop_box_px` as the clamped `[x0, y0, x1, y1]`, `sample_time_us`, and `sampling_policy_id`. `sample_time_us` is the frame's requested sampling time under the recorded sampling policy version. It is not presented as a source presentation timestamp. The reference builder records these policies:
    - `visual_entity_window_sampling_v1` for a `spatial_region`: the time is the requested tick of the tracking window's uniform cadence. The tracker's processor record holds what recovers that window (Section 20.6).
    - `ocr_frame_sampling_v1` for a `text_region`: the time is the sample time OCR planned and requested.
+   - `face_capture_v1` for a `face_detection`: the time is the detection row's `sample_time_us`, a tick of the tracking window's cadence (Section 13.5.2). The face capture processor record holds what recovers that window.
 7. **Coverage.** A retained entity whose evidence cannot yield a crop fails coverage. A package with no retained entity records requires zero entity embeddings.
 
 The area rule favors usable pixel detail and can favor a large occluded box. A different quality policy requires a new policy version with its own evidence contract.
@@ -2623,6 +2752,8 @@ CREATE VIRTUAL TABLE text_fts USING fts5(
   tokenize = 'unicode61'
 );
 ```
+
+Face entities and tracks (Section 13.5) are ordinary rows of the entity tables. Face appearances, detections, and snapshots get no tables of their own. Readers use the JSONL files.
 
 ### 17.2 Required vector table
 
@@ -3220,9 +3351,44 @@ Capture metadata is provenance about the source, not an observation layer: it MU
 
 `location` identifies where the camera was and is personal data when it locates a person, and `camera.serial_number` identifies the camera body. Both are recorded as the source states them; publishing a package publishes them.
 
+### 18.4 Face capture record
+
+`provenance/face_capture.json` states whether face capture ran. It is defined by `face-capture.schema.json`. A builder that implements Section 13.5 writes it in every package.
+
+```json
+{
+  "schema_version": "svp-face-capture-1",
+  "state": "completed",
+  "policy_id": "face_capture_v1",
+  "processor_id": "proc_face_capture_0001",
+  "sample_interval_us": 666666,
+  "samples_planned": 1530,
+  "samples_examined": 1530,
+  "shots_without_sample": 2,
+  "uncovered_spans": [],
+  "detections_over_cap": 0,
+  "detection_count": 2911,
+  "appearance_count": 214,
+  "snapshot_count": 561
+}
+```
+
+| State | Meaning |
+| --- | --- |
+| `disabled` | Face capture was off. The record holds only `schema_version` and `state`, and the package has no face files, face entities, or face capture processor record. |
+| `completed` | Every planned sample was examined. Zero faces is a valid result. |
+| `partial` | Some planned samples could not be decoded. `uncovered_spans` lists each stretch of video without them as `start_us`, `end_us`, and `reason: frame_decode`, in time order without overlap. |
+
+Rules:
+
+1. `samples_examined` is smaller than `samples_planned`, and `uncovered_spans` is not empty, exactly when the state is `partial`.
+2. The counts equal the records in the package. `shots_without_sample` counts the shots whose interval contains no examined sample.
+3. A missing model, a failed inference, or a failed write fails the build. It is never recorded as `disabled` or `partial`.
+4. The `proc_face_capture_0001` processor record MUST identify the policy and its effective values, the tracker sampling the stride was taken from, the face frame and source display sizes, the detector and matcher models with their bundles and digests, the runtime and execution provider, the decoder and picture encoder, and the input and output references.
+
 ## 19. Labels
 
-Labels are the only non-core SVP v1.0 section.
+Labels are the only non-core SVP v1.0 section. The other optional part of v1.0, the face appearance layer (Section 13.5), holds observations, not labels.
 
 `labels/labels.jsonl` MAY exist. If it exists, it maps IDs to interpretations.
 
@@ -3754,9 +3920,9 @@ The agent never needs to scrub the whole video frame by frame unless it asks for
 19. Shot intervals cover the primary video stream without invalid overlap.
 20. Scene intervals cover one or more shots.
 21. Every entity has at least one track unless the package is a documented degenerate visual source.
-22. Every non-empty track has regions.
-23. Empty `entities`, `entity_tracks`, `regions`, `masks.index`, and visual relationship rows are valid only for degenerate visual sources as defined in Section 13.4.
-24. Every region has a mask ref and depth ref.
+22. Every non-empty track has regions, except a track that declares `evidence_kind: face_detection`, which has face detection rows instead (Section 13.5).
+23. Empty `entities`, `entity_tracks`, `regions`, `masks.index`, and visual relationship rows are valid only for degenerate visual sources as defined in Section 13.4. Face entities and tracks do not count as tracker output here: a package may have face entities and empty regions and masks.
+24. Every region has a mask ref and depth ref. Face detection rows are not regions and have neither.
 25. Every mask block has a valid `SVPB` header, valid BLAKE3 hashes, valid dimensions, and decodes to the declared dimensions.
 26. Mask block extents MUST match `manifest.canonical_analysis_raster` exactly.
 27. A zero-length `spatial/masks.blocks.svpmz` stream is valid only when `spatial/masks.index.jsonl` contains zero records and no region references a mask.
@@ -3888,6 +4054,26 @@ Findings:
 
 Existing binary block, header, and hash findings keep their own codes. When a missing file or corrupt block makes downstream embedding checks impossible, the validator reports that primary defect and continues with the independent categories it can still inspect.
 
+### 23.7 Face appearance validation rules
+
+The face layer is optional. A strict validator MUST check:
+
+1. `provenance/face_capture.json`, when present, validates against `face-capture.schema.json` and satisfies Section 18.4.
+2. When the state is `completed` or `partial`, the three `entities/face_*.jsonl` files exist and their records validate against their schemas. When the state is `disabled` or the record is absent, no face file, snapshot, declared face entity or track, or face capture processor record exists.
+3. Appearances, entities, tracks, detections, and snapshots refer to each other, to their shot, and to their frames as Section 13.5.1 requires, in both directions, with canonical IDs and order.
+4. Boxes, times, and counts satisfy Section 13.5.1, and every value is inside the limits of the recorded policy. The snapshots of an appearance are its most confident detections, as Section 13.5.2 selects them.
+5. Every file in `entities/face_snapshots/` belongs to exactly one snapshot record, at the path its ID gives. Its length and digest match, and it is a JPEG of the policy's form and size without metadata segments. A validator checks the recorded length against `max_snapshot_bytes` before it reads the file.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_FACE_CAPTURE_STATE` | The face capture record is invalid, disagrees with the files or counts in the package, or has no matching processor or model record. |
+| `ERR_FACE_APPEARANCE_RECORD` | An appearance, detection, or declared face entity or track is invalid, out of order, unresolved, outside its shot, or used twice. |
+| `ERR_FACE_SNAPSHOT_PAYLOAD` | A snapshot record is invalid, is not one of the pictures the policy selects, or its file is missing, orphaned, too large, altered, or not a plain JPEG of the policy's form. |
+
+The primary crop embedding of a face entity is checked under Section 23.6. Whether a face was missed, or two people were joined, cannot be checked from the package.
+
 ## 24. Security and privacy requirements
 
 SVP packages are untrusted input.
@@ -3903,6 +4089,13 @@ Security requirements:
 7. The validator MUST warn if labels contain human names, identity fields, or unsupported future label schemas.
 8. Readers MUST defend against path traversal, oversized allocations, malformed SQLite files, and zip bombs.
 9. Readers MUST treat packages as untrusted input.
+
+Face pictures identify people even without a name. For a package with the face appearance layer (Section 13.5):
+
+1. A builder MUST NOT enable face capture by default, and MUST record in the package whether it ran.
+2. A tool that copies, exports, or embeds the package or its sidecar carries the pictures with it. Documentation for such a tool MUST say so.
+3. Turning face capture off affects later builds only. Removing pictures from an existing package takes a rebuild, and copies and anything derived from them have to be removed separately.
+4. A search tool that computes face fingerprints MUST keep them outside the package.
 
 ### 24.1 Detached signature sidecars
 
@@ -4092,6 +4285,10 @@ shot.schema.json
 scene.schema.json
 entity.schema.json
 entity-track.schema.json
+face-appearance.schema.json
+face-detection.schema.json
+face-snapshot.schema.json
+face-capture.schema.json
 region.schema.json
 mask-index-record.schema.json
 depth-index-record.schema.json
@@ -4339,6 +4536,10 @@ No remaining open issue is allowed to weaken SVP Core for v1.0. If an issue requ
 
 1. **Recorded omission of a required embedding category.** A builder MAY skip a required Section 16.2.3 category only at explicit request, and only when `provenance/embedding_coverage.json` records it as `omitted_by_request` (Section 16.2.4). Such an omission is reported as `INFO_EMBEDDING_OMITTED_BY_REQUEST` and is not a conformance failure. A category missing without that record remains a failure whatever the cause. Model, runtime, decode, and execution failures never select an omission implicitly, and legacy packages carry no record, so their gaps stay failures.
 2. **Relationship text projections removed from required coverage.** "Every relationship text projection" is removed from Section 16.2's required embedding coverage. A projection would restate an observed relationship as generated text and add no observation. Relationships stay searchable as structured records through the relationship table and the graph, and get no embeddings, no input kind, no switch, and no coverage entry.
+
+One approved optional layer is recorded here. It is an addition, not one of the fix classes above:
+
+- **Face appearances.** Sections 3.7, 13.5, 18.4, and 23.7 add an optional observation layer. It weakens no required Core section, field, or validator rule. The exception in Section 23 rules 22 to 24 covers only tracks that declare `evidence_kind: face_detection`, because masks and depth for them would be data that nobody observed. A package without the layer validates exactly as before.
 
 The 2026-12-14 embedding coverage amendments are filed under these classes:
 

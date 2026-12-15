@@ -1,0 +1,15 @@
+{
+  "schema_version": "svp-face-capture-1",
+  "state": "failed",
+  "policy_id": "face_capture_v1",
+  "processor_id": "proc_face_capture_0001",
+  "sample_interval_us": 666666,
+  "samples_planned": 1530,
+  "samples_examined": 1530,
+  "shots_without_sample": 2,
+  "uncovered_spans": [],
+  "detections_over_cap": 0,
+  "detection_count": 2911,
+  "appearance_count": 214,
+  "snapshot_count": 561
+}

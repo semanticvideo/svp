@@ -1,0 +1,23 @@
+{
+  "id": "facedet_000007_000001",
+  "appearance_id": "faceapp_000007",
+  "frame_id": "frame_010234",
+  "sample_time_us": 341133333,
+  "box_px": [
+    302,
+    81,
+    358,
+    154
+  ],
+  "box_norm": [
+    0.471917,
+    0.225102,
+    0.559102,
+    0.427544
+  ],
+  "confidence": 0.934102,
+  "embedding": [
+    0.1,
+    0.2
+  ]
+}
