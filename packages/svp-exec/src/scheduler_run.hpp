@@ -88,8 +88,8 @@ class SchedulerRun {
   void on_finished(FinishedEvent event);
   void on_failed(const FailedEvent& event);
   void on_rejected(const RejectedEvent& event);
-  [[nodiscard]] bool backing_off(std::size_t executor) const;
-  [[nodiscard]] bool any_executor_backing_off() const;
+  [[nodiscard]] bool backing_off(std::size_t executor, std::chrono::milliseconds now) const;
+  [[nodiscard]] bool any_executor_backing_off(std::chrono::milliseconds now) const;
   void on_verified_success(const LeaseRecord& lease, AttemptOutput output);
   // Ends leases past their expiry (lost worker) or hard deadline (stuck
   // attempt).
@@ -108,9 +108,10 @@ class SchedulerRun {
   void emit(AttemptEventKind kind, const LeaseRecord& lease, std::string detail = {});
   [[nodiscard]] std::chrono::milliseconds next_wait() const;
 
-  // scheduler_dispatch.cpp: lease granting.
-  void dispatch();
-  void dispatch_speculative();
+  // scheduler_dispatch.cpp: lease granting. `now` is the pass's clock reading,
+  // which decides which executors are backing off.
+  void dispatch(std::chrono::milliseconds now);
+  void dispatch_speculative(std::chrono::milliseconds now);
   [[nodiscard]] std::optional<std::size_t> pick_task(std::size_t executor) const;
   [[nodiscard]] bool has_other_usable_executor(std::size_t task,
                                                std::size_t executor) const;
