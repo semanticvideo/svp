@@ -69,9 +69,11 @@ class Scene {
     return words;
   }
 
+  [[nodiscard]] SherpaDiarizationResult attempt() const {
+    return run_sherpa_diarization(wav(), root_, {.segmentation = 1, .embedding = 1}, words());
+  }
   [[nodiscard]] SherpaDiarizationResult diarize() const {
-    SherpaDiarizationResult result = run_sherpa_diarization(
-        wav(), root_, {.segmentation = 1, .embedding = 1}, words());
+    SherpaDiarizationResult result = attempt();
     assert(result.ran);
     return result;
   }
@@ -250,31 +252,29 @@ void test_one_person_is_one_speaker_however_long() {
   assert(result.voice_observations.size() > 1);
 }
 
-// Nobody is ever heard alone, or no voice can be measured: every word still
-// has a speaker.
-void test_no_voice_to_go_by() {
-  {
-    const Scene scene({{12 * kSecond, together(kAnn, kBen)}});
-    const ControlledSherpa sherpa(kDimension);
-    const SherpaDiarizationResult result = scene.diarize();
-    assert(sherpa.diarization_calls > 0 && result.final_speaker_count == 1);
-    for (const DiarizationVoiceObservation& observation : result.voice_observations) {
-      assert(observation.status == DiarizationEmbeddingStatus::below_minimum &&
-             observation.sampled_ranges.empty());
-    }
+// Nobody is ever heard alone: every word still has a speaker.
+void test_nobody_heard_alone() {
+  const Scene scene({{12 * kSecond, together(kAnn, kBen)}});
+  const ControlledSherpa sherpa(kDimension);
+  const SherpaDiarizationResult result = scene.diarize();
+  assert(sherpa.diarization_calls > 0 && result.final_speaker_count == 1);
+  for (const DiarizationVoiceObservation& observation : result.voice_observations) {
+    assert(observation.status == DiarizationEmbeddingStatus::below_minimum &&
+           observation.sampled_ranges.empty());
   }
+}
+
+// No voice can be measured: diarization has not run, and says why.
+void test_no_voice_to_go_by() {
+  const Scene scene({{4 * kSecond, kAnn}, {4 * kSecond, kBen}});
   for (const bool loads : {false, true}) {
-    const Scene scene({{4 * kSecond, kAnn}, {4 * kSecond, kBen}});
     ControlledSherpa sherpa(kDimension);
     sherpa.extractor_loads = loads;
     sherpa.extractor_returns = false;
-    const SherpaDiarizationResult result = scene.diarize();
-    assert(result.final_speaker_count == 1 && speaker_count(result) == 1);
-    assert(result.blockers.empty() == loads);
-    for (const DiarizationVoiceObservation& observation : result.voice_observations) {
-      assert(observation.status == (loads ? DiarizationEmbeddingStatus::extractor_failed
-                                          : DiarizationEmbeddingStatus::not_computed));
-    }
+    const SherpaDiarizationResult result = scene.attempt();
+    assert(!result.ran && result.blockers.size() == 1);
+    assert(result.segments.empty() && result.final_speaker_count == 0 &&
+           result.voice_observations.empty() && result.word_speaker_assignments.empty());
   }
 }
 
@@ -293,6 +293,7 @@ int main() {
   test_each_voice_is_measured_alone();
   test_talk_without_pauses_is_not_merged();
   test_one_person_is_one_speaker_however_long();
+  test_nobody_heard_alone();
   test_no_voice_to_go_by();
   test_no_speech();
   return 0;
