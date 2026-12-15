@@ -84,6 +84,7 @@ std::vector<svp::vision::SceneVisualSource> read_scenes(const std::filesystem::p
 }
 
 struct SceneWindows {
+  bool transcript_completed = false;
   std::vector<svp::package::TranscriptChunkWord> words;
   std::vector<svp::package::SceneTranscriptWindow> windows;
 };
@@ -100,7 +101,10 @@ SceneWindows plan_windows(const std::filesystem::path& staging_dir,
     intervals.push_back({.id = scene.scene_id, .start_us = scene.start_us, .end_us = scene.end_us});
   }
   SceneWindows result;
-  result.words = svp::package::plan_staged_transcript_chunks(staging_dir).words;
+  svp::package::StagedTranscriptChunks transcript =
+      svp::package::plan_staged_transcript_chunks(staging_dir);
+  result.transcript_completed = transcript.completed;
+  result.words = std::move(transcript.words);
   result.windows = svp::package::plan_scene_transcript_windows(
       svp::package::kTranscriptCompletedAsrStatus, result.words, intervals);
   return result;
@@ -190,17 +194,10 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   return result;
 }
 
-// A blocked transcript cannot establish that a window is empty.
-bool transcript_completed(const std::filesystem::path& staging_dir) {
-  std::ifstream input(staging_dir / svp::package::kTranscriptMetadataPath);
-  const nlohmann::json transcript = nlohmann::json::parse(input, nullptr, false);
-  return transcript.is_object() && embedding_source_string_field(transcript, "asr_status") ==
-                                       svp::package::kTranscriptCompletedAsrStatus;
-}
-
 // Its inputs are the records it read and, when it aggregated any scene, the
 // embedding files that hold the shot_keyframe vectors it combined. A blocked
-// transcript's words are not read.
+// transcript's words are not read, and it cannot establish that a window is
+// empty.
 EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
                                  const svp::vision::EmbeddingGenerationResult& produced) {
   const std::filesystem::path& staging_dir = inputs.context.staging_dir;
@@ -214,11 +211,11 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
       .execution_provider = text_request(inputs).execution_provider,
       .parameters = {{"transcript_window", "owning_word_start_in_half_open_scene_interval"},
                      {"visual_aggregation", "equal_weight_shot_keyframe_sum_l2_normalized"}}};
-  if (transcript_completed(staging_dir)) {
+  const SceneWindows planned = plan_windows(staging_dir, read_scenes(staging_dir));
+  if (planned.transcript_completed) {
     record.input_refs.emplace_back(svp::package::kTranscriptWordsPath);
     record.fields[std::string(svp::package::kEmptyTranscriptWindowSceneIdsField)] =
-        svp::package::empty_transcript_window_scene_ids(
-            plan_windows(staging_dir, read_scenes(staging_dir)).windows);
+        svp::package::empty_transcript_window_scene_ids(planned.windows);
   }
   const bool aggregated = std::any_of(
       produced.embeddings.begin(), produced.embeddings.end(),

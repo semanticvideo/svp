@@ -4,6 +4,7 @@
 #include "engine/stage_task_environment.hpp"
 
 #include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/transcript_chunk_embedding_references.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 
@@ -35,14 +36,37 @@ std::vector<std::string> required_sources(EmbeddingCoverageCategory category,
   return sources;
 }
 
-svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs) {
+svp::vision::SearchDocumentEmbeddingRequest text_request(const EmbeddingJoinInputs& inputs) {
   svp::vision::SearchDocumentEmbeddingRequest request;
   request.model_cache_root = inputs.settings.model_cache_dir;
   request.threads = inputs.context.thread_plan.text_embedding;
   if (inputs.environment != nullptr && inputs.environment->vision_dispatch != nullptr) {
     request.dispatcher = inputs.environment->vision_dispatch->text_embeddings;
   }
-  return embed_transcript_chunks(inputs.context.staging_dir, std::move(request));
+  return request;
+}
+
+svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs) {
+  return embed_transcript_chunks(inputs.context.staging_dir, text_request(inputs));
+}
+
+// Its inputs are the transcript files the chunk policy read. A blocked
+// transcript's words are not read.
+EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
+                                 const svp::vision::EmbeddingGenerationResult& /*produced*/) {
+  EmbeddingUnitProcessor record{
+      .id = std::string(svp::package::kTranscriptChunkEmbeddingProcessorId),
+      .name = "SVP transcript chunk embedding",
+      .version = "svp-transcript-chunk-embedding-v1",
+      .input_refs = {std::string(svp::package::kTranscriptMetadataPath)},
+      .runtime = "onnxruntime",
+      .execution_provider = text_request(inputs).execution_provider,
+      .parameters = {{"chunk_policy_id", svp::package::kTranscriptChunkPolicyId},
+                     {"preprocessing_id", svp::vision::kTextEmbeddingPreprocessingId}}};
+  if (svp::package::plan_staged_transcript_chunks(inputs.context.staging_dir).completed) {
+    record.input_refs.emplace_back(svp::package::kTranscriptWordsPath);
+  }
+  return record;
 }
 
 }  // namespace
@@ -105,7 +129,8 @@ EmbeddingCategoryProducer transcript_chunk_embedding_producer() {
           .required_sources = required_sources,
           .produce = produce,
           .apply_references = svp::package::apply_transcript_chunk_embedding_references,
-          .owner_entries = kOwnerEntries};
+          .owner_entries = kOwnerEntries,
+          .processor = processor};
 }
 
 }  // namespace svp::builder

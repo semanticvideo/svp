@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,23 @@ namespace svp::validation {
     return std::nullopt;
   }
   return found->get<std::int64_t>();
+}
+
+// The strings of a JSON array, without order; nullopt when `value` is
+// anything else.
+[[nodiscard]] inline std::optional<std::set<std::string>> json_string_set(
+    const nlohmann::json& value) {
+  if (!value.is_array()) {
+    return std::nullopt;
+  }
+  std::set<std::string> strings;
+  for (const auto& item : value) {
+    if (!item.is_string()) {
+      return std::nullopt;
+    }
+    strings.insert(item.get<std::string>());
+  }
+  return strings;
 }
 
 [[nodiscard]] inline bool json_has_field(const nlohmann::json& record, std::string_view key) {

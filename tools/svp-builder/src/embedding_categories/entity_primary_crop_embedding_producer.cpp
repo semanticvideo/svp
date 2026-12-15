@@ -8,6 +8,7 @@
 #include "svp/models/runtime.hpp"
 #include "svp/models/verification.hpp"
 #include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/entity_primary_crop_embedding_references.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/vision/entity_crop_batch.hpp"
@@ -45,6 +46,15 @@ constexpr const char* kVisionModality = "vision";
 constexpr const char* kVisionModelFileRole = "model";
 constexpr const char* kModelManifestName = "model.svpmodel.json";
 constexpr const char* kExecutionProvider = "cpu";
+// The name every processor record gives the decoded frames of the analysis
+// raster, which are not a package entry.
+constexpr const char* kAnalysisFramesRef = "canonical_analysis_raster_frames";
+// The evidence records the crop policy reads besides the entities, and the
+// processor records that hold the tracker's window ownership.
+constexpr std::array kEvidenceEntries{
+    svp::package::kSpatialRegionsEntry, svp::package::kTextRegionsEntry,
+    svp::package::kTextObservationsEntry, svp::package::kFramesEntry,
+    svp::package::kProcessorsEntry};
 
 // Every record of staging_dir/relative_path, in file order; a missing file
 // has none.
@@ -261,6 +271,29 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   return result;
 }
 
+// Its inputs are what produce() read: the entities and, only when there are
+// any, their evidence records that the package has and the decoded frames.
+EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
+                                 const svp::vision::EmbeddingGenerationResult& produced) {
+  EmbeddingUnitProcessor record{
+      .id = std::string(svp::package::kEntityPrimaryCropEmbeddingProcessorId),
+      .name = "SVP entity primary crop embedding",
+      .version = "svp-entity-primary-crop-embedding-v1",
+      .input_refs = {std::string(svp::package::kEntitiesEntry)},
+      .runtime = "onnxruntime",
+      .execution_provider = kExecutionProvider,
+      .parameters = {{"selection", "largest_clamped_area_earliest_frame_smallest_evidence_id"},
+                     {"preprocessing_id", svp::vision::kEntityCropPreprocessingId}}};
+  if (produced.embeddings.empty()) return record;
+  for (const std::string_view entry : kEvidenceEntries) {
+    if (std::filesystem::exists(inputs.context.staging_dir / entry)) {
+      record.input_refs.emplace_back(entry);
+    }
+  }
+  record.input_refs.emplace_back(kAnalysisFramesRef);
+  return record;
+}
+
 }  // namespace
 
 EmbeddingCategoryProducer entity_primary_crop_embedding_producer() {
@@ -268,7 +301,8 @@ EmbeddingCategoryProducer entity_primary_crop_embedding_producer() {
           .required_sources = required_sources,
           .produce = produce,
           .apply_references = svp::package::apply_entity_primary_crop_embedding_references,
-          .owner_entries = kOwnerEntries};
+          .owner_entries = kOwnerEntries,
+          .processor = processor};
 }
 
 }  // namespace svp::builder

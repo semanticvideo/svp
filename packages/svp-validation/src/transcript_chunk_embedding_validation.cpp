@@ -1,7 +1,9 @@
 // Owned by Wave 2 area A (transcript chunks).
 #include "transcript_chunk_embedding_validation.hpp"
 
+#include "embedding_processor_records.hpp"
 #include "json_schema_subset.hpp"
+#include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 
@@ -100,13 +102,18 @@ void check_row(const EmbeddingRowCheck& check) {
   }
 }
 
+void check_processor(const EmbeddingCategoryCheck& check) {
+  check_embedding_processor_record(check, svp::package::kTranscriptChunkEmbeddingProcessorId,
+                                   EmbeddingInputKind::transcript_chunk);
+}
+
 }  // namespace
 
 EmbeddingCategoryValidation transcript_chunk_embedding_validation() {
   return {.category = EmbeddingCoverageCategory::transcript_chunk,
           .enumerator = transcript_chunk_sources,
           .check_row = check_row,
-          .check_category = nullptr,
+          .check_category = check_processor,
           .own_records_entry = svp::package::kTranscriptChunksPath};
 }
 
