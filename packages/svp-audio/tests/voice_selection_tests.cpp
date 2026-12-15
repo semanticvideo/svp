@@ -287,8 +287,17 @@ void test_observation_evidence() {
 
   auto none = evidence;
   none.sampled_ranges = {};
+  none.status = VoiceObservationStatus::embedded;
   assert(check_voice_observation_evidence(none, timeline) ==
          VoiceObservationEvidenceDefect::no_sampled_ranges);
+  auto fed_nothing = none;
+  fed_nothing.status = VoiceObservationStatus::below_minimum;
+  fed_nothing.sampled_sample_count = 0;
+  assert(check_voice_observation_evidence(fed_nothing, timeline) ==
+         VoiceObservationEvidenceDefect::none);
+  fed_nothing.sampled_sample_count = 1;
+  assert(check_voice_observation_evidence(fed_nothing, timeline) ==
+         VoiceObservationEvidenceDefect::sample_count_mismatch);
 }
 
 }  // namespace

@@ -30,7 +30,10 @@ struct VoiceObservationEvidence {
 
 enum class VoiceObservationEvidenceDefect {
   none,
-  // No sampled range, so the record has no envelope.
+  // An embedded record has no sampled range, so it has no envelope. A
+  // below_minimum record may have none: diarization fed it nothing, its
+  // count is zero and it carries no start_us or end_us (the caller checks
+  // their absence).
   no_sampled_ranges,
   // A range does not have start < end.
   empty_range,
