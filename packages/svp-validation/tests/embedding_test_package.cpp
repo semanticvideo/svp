@@ -79,6 +79,9 @@ void write_source_layers(const fs::path& staging) {
                 {"start_frame_id", kFrameId},
                 {"start_us", 0},
                 {"end_us", kTextRegionEndUs}}});
+  // No scenes: a readable, empty scene layer requires no scene embeddings
+  // (RC2 §16.2.3 rule 1). Scene tests add their own scenes.
+  write_jsonl(staging / "timeline" / "scenes.jsonl", {});
   write_jsonl(staging / "text" / "text_regions.jsonl",
               {{{"text_region_id", kTextRegionId},
                 {"start_us", kTextRegionStartUs},
