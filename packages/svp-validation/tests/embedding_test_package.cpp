@@ -155,7 +155,7 @@ void rewrite_vectors(const fs::path& staging,
     const auto fixture = std::find_if(rows.begin(), rows.end(),
                                       [&](const FixtureRow& row) { return row.row.id == id; });
     require(fixture != rows.end(), "fixture row " + id);
-    VectorOverride vector{fixture->vector, svp::package::kVectorIndexDimension};
+    VectorOverride vector{fixture->vector, static_cast<std::uint32_t>(fixture->vector.size())};
     if (const auto found = overrides.find(id); found != overrides.end()) {
       vector = found->second;
     }
