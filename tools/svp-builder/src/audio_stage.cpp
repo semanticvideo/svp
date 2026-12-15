@@ -1,4 +1,5 @@
 #include "audio_stage.hpp"
+#include "embedding_coverage_switches.hpp"
 #include "engine/audio_work_dispatch.hpp"
 #include "microphone_asr_stage.hpp"
 #include "processor_provenance.hpp"
@@ -9,17 +10,20 @@
 #include "svp/audio/audio_stage_plan.hpp"
 #include "svp/audio/diarization_boundary.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
+#include "svp/audio/speaker_voice_embedding.hpp"
 #include "svp/audio/transcript_writer.hpp"
 #include "svp/audio/vad_execution_boundary.hpp"
 #include "svp/audio/whisper_model.hpp"
 #include "svp/audio/whisper_cpp_backend.hpp"
 #include "svp/media/canonical_timing.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -62,6 +66,89 @@ std::string blocker_summary(const std::vector<std::string>& blockers) {
     summary += (summary.empty() ? "" : "; ") + blocker.substr(0, blocker.find('\n'));
   }
   return summary;
+}
+
+// The evidence a voice embedding run reads besides the staged transcript.
+struct VoiceEmbeddingInputs {
+  // Ordinary diarization only.
+  const std::vector<svp::audio::DiarizationVoiceObservation>* observations = nullptr;
+  std::map<int32_t, std::string> track_speaker_ids;
+  std::map<std::string, std::string> microphone_stream_audio_refs;
+};
+
+// The voice run's sets and vectors in the embedding join's form.
+svp::vision::EmbeddingGenerationResult voice_embedding_result(
+    svp::audio::SpeakerVoiceEmbeddingRun&& run) {
+  svp::vision::EmbeddingGenerationResult produced;
+  if (run.vectors.empty()) {
+    return produced;
+  }
+  const std::string set_id(svp::audio::kVoiceEmbeddingSetId);
+  produced.sets.push_back({.id = set_id,
+                           .modality = std::string(svp::audio::kVoiceEmbeddingModality),
+                           .model_id = run.model.model_id,
+                           .model_bundle_id = run.model.model_bundle_id,
+                           .model_blake3 = run.model.model_blake3,
+                           .model_file_blake3 = run.model.model_file_blake3,
+                           .preprocessing_id = std::string(svp::audio::kVoicePreprocessingId),
+                           .source_slug = {},
+                           .dimension = svp::audio::kVoiceEmbeddingDimension});
+  for (svp::audio::SpeakerVoiceVector& vector : run.vectors) {
+    produced.embeddings.push_back({.source_id = vector.input_ref,
+                                   .set_id = set_id,
+                                   .input_kind = std::move(vector.input_kind),
+                                   .input_ref = vector.input_ref,
+                                   .source_order = vector.source_order,
+                                   .start_us = vector.start_us,
+                                   .end_us = vector.end_us,
+                                   .sample_time_us = -1,
+                                   .source_frame_ref = {},
+                                   .vector = std::move(vector.vector)});
+  }
+  produced.model_id = run.model.model_id;
+  produced.model_bundle_id = run.model.model_bundle_id;
+  produced.embedding_generation_run = true;
+  return produced;
+}
+
+// Speaker voice embedding (RC2 §16.2.8) over the staged transcript, once the
+// category is built. With --voice-embeddings=off every speaker records the
+// requested omission and nothing else is written. Returns the lane's exit
+// when voice embedding fails: a failure is never an omission.
+std::optional<AudioStageExit> run_voice_embedding(
+    BuildPipelineContext& context, const std::filesystem::path& model_cache_root,
+    const VoiceEmbeddingInputs& inputs, svp::vision::EmbeddingGenerationResult* voice_embeddings) {
+  using svp::package::EmbeddingCoverageCategory;
+  if (!svp::package::embedding_coverage_category_info(EmbeddingCoverageCategory::speaker_voice)
+           .active) {
+    return std::nullopt;
+  }
+  try {
+    if (!embedding_coverage_category_enabled(EmbeddingCoverageCategory::speaker_voice,
+                                             context.options.capability_switches)) {
+      svp::audio::write_speaker_voice_omission(context.staging_dir);
+      return std::nullopt;
+    }
+    svp::audio::SpeakerVoiceEmbeddingRun run = svp::audio::run_speaker_voice_embedding(
+        {.staging_dir = context.staging_dir,
+         .model_cache_root = model_cache_root,
+         .threads = context.thread_plan.sherpa,
+         .observations = inputs.observations,
+         .track_speaker_ids = inputs.track_speaker_ids,
+         .microphone_stream_audio_refs = inputs.microphone_stream_audio_refs});
+    write_stage_processor_fragment(context.staging_dir, processor_fragment::kVoiceEmbedding,
+                                   {run.processor_record});
+    if (voice_embeddings != nullptr) {
+      *voice_embeddings = voice_embedding_result(std::move(run));
+    }
+  } catch (const svp::audio::SpeakerVoiceEmbeddingError& error) {
+    return AudioStageExit{
+        .exit_code = kBuildFailedExitCode,
+        .reason = std::string("speaker voice embedding failed: ") + error.what() +
+                  "; build with " + std::string(svp::package::kVoiceEmbeddingsSwitch.flag) +
+                  "=off to leave voice vectors out"};
+  }
+  return std::nullopt;
 }
 
 }  // namespace
@@ -149,7 +236,8 @@ AudioExtractStageState run_audio_extract_stage(BuildPipelineContext& context) {
 
 std::optional<AudioStageExit> run_audio_transcribe_stage(
     BuildPipelineContext& context, const AudioExtractStageState& extracted,
-    const engine::AudioWorkDispatch* dispatch) {
+    const engine::AudioWorkDispatch* dispatch,
+    svp::vision::EmbeddingGenerationResult* voice_embeddings) {
   const svp::audio::AudioStagePlan audio_plan = plan_audio_stage(context);
   nlohmann::json audio_json = extracted.audio_json;
 
@@ -278,7 +366,12 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
       audio_json["blockers"].push_back(blocker);
     }
     context.output["audio_foundation"] = std::move(audio_json);
-    return std::nullopt;
+    VoiceEmbeddingInputs voice_inputs;
+    for (const auto& microphone : audio_plan.extraction_plan.microphone_analysis_streams) {
+      voice_inputs.microphone_stream_audio_refs[microphone.selected_source_audio_stream_id] =
+          microphone.output_ref;
+    }
+    return run_voice_embedding(context, model_cache_root, voice_inputs, voice_embeddings);
   }
 
   // Diarization boundary: check for diarization model in cache.
@@ -414,6 +507,17 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
       asr_with_diar.diarization_note = std::move(note);
     }
   }
+  // Each final track's package speaker: the boundary converts the result's
+  // segments one for one, in order.
+  VoiceEmbeddingInputs voice_inputs;
+  if (diar_boundary.diarization_status == svp::audio::DiarizationStatus::ran) {
+    const auto& tracks = diar_boundary.raw_diar_result.segments;
+    for (std::size_t i = 0; i < tracks.size() && i < diar_boundary.speaker_segments.size(); ++i) {
+      voice_inputs.track_speaker_ids[tracks[i].speaker_id] =
+          diar_boundary.speaker_segments[i].speaker_id;
+    }
+    voice_inputs.observations = &diar_boundary.raw_diar_result.voice_observations;
+  }
   asr_with_diar.speaker_segments = std::move(diar_boundary.speaker_segments);
   asr_with_diar.word_speaker_assignments =
       std::move(diar_boundary.word_speaker_assignments);
@@ -441,7 +545,7 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
   }
 
   context.output["audio_foundation"] = audio_json;
-  return std::nullopt;
+  return run_voice_embedding(context, model_cache_root, voice_inputs, voice_embeddings);
 }
 
 }  // namespace svp::builder
