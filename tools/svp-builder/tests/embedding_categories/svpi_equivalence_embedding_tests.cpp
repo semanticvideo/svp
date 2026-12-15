@@ -147,6 +147,9 @@ void require_no_embedding_findings(const ValidationReport& report, const std::st
   require(findings.empty(), what + ": no embedding findings");
 }
 
+const std::string kExtractedMediaName = "source_000.mp4";
+const std::string kExtractedMediaBytes = "media bytes";
+
 // A full package built by the shared writers, with source media added so
 // the builder's extraction route can turn it into a sidecar.
 fs::path package_with_media(const fs::path& directory, const std::string& name,
@@ -154,7 +157,7 @@ fs::path package_with_media(const fs::path& directory, const std::string& name,
   const test::BuiltPackage package(name, spec);
   const fs::path svp = directory / "source.svp";
   fs::copy_file(package.package(), svp);
-  put_entry(svp, "media/original/source_000.mp4", "media bytes", kStoredEntry);
+  put_entry(svp, "media/original/" + kExtractedMediaName, kExtractedMediaBytes, kStoredEntry);
   return svp;
 }
 
@@ -857,6 +860,9 @@ void test_refused_extraction_says_why_and_keeps_the_destination() {
   const fs::path destination = out_dir / "source.svpi";
   const std::string previous = "previous sidecar bytes";
   write_file(destination, previous);
+  const fs::path media_destination = out_dir / kExtractedMediaName;
+  const std::string previous_media = "previous media bytes";
+  write_file(media_destination, previous_media);
 
   const auto extracted = extract_svpi(svp, out_dir);
   require(!extracted.success, "a package without required coverage yields no sidecar");
@@ -865,7 +871,58 @@ void test_refused_extraction_says_why_and_keeps_the_destination() {
           "the refusal names the missing coverage: " + extracted.error_message);
   require(read_file(destination) == previous,
           "a refused extraction leaves the existing sidecar unchanged");
+  require(read_file(media_destination) == previous_media,
+          "a refused extraction leaves the existing media unchanged");
   require_no_draft_left(out_dir, "refused extraction");
+
+  const fs::path new_dir = scratch.path() / "extracted-new";
+  require(!extract_svpi(svp, new_dir).success, "the package is refused again");
+  require(fs::is_empty(new_dir), "a refused extraction writes nothing into an empty folder");
+}
+
+void test_extraction_replaces_the_media_and_the_sidecar() {
+  const ScratchDirectory scratch("extract-replaces");
+  const fs::path svp = package_with_media(scratch.path(), "extract-replaces", complete_spec());
+  const fs::path out_dir = scratch.path() / "extracted";
+  fs::create_directories(out_dir);
+  const fs::path media = out_dir / kExtractedMediaName;
+  const fs::path svpi = out_dir / "source.svpi";
+  write_file(media, "previous media bytes");
+  write_file(svpi, "previous sidecar bytes");
+
+  const auto extracted = extract_svpi(svp, out_dir);
+  require(extracted.success, "the package is extracted: " + extracted.error_message);
+  require(read_file(media) == kExtractedMediaBytes, "the media is the package's");
+  require(svp::validation::exit_code(validate_svpi(svpi)) == 0, "the sidecar is the validated one");
+  const auto binding = svp::package::parse_media_binding_json(read_entry(svpi, "media_binding.json"));
+  const auto& hints = binding.bindings.at(0).location_hints;
+  require(hints.original_filename == kExtractedMediaName &&
+              hints.original_absolute_path == fs::absolute(media).string(),
+          "the binding names the published media: " + hints.original_absolute_path);
+  require_no_draft_left(out_dir, "successful extraction");
+}
+
+// A folder that is not empty stands where the media belongs, so the media
+// cannot follow the sidecar into place.
+void test_extraction_that_cannot_move_its_media_keeps_the_sidecar() {
+  for (const bool previous_sidecar : {true, false}) {
+    const ScratchDirectory scratch("extract-blocked-media");
+    const fs::path svp = package_with_media(scratch.path(), "extract-blocked", complete_spec());
+    const fs::path out_dir = scratch.path() / "extracted";
+    fs::create_directories(out_dir / kExtractedMediaName);
+    write_file(out_dir / kExtractedMediaName / "kept", "kept");
+    const fs::path svpi = out_dir / "source.svpi";
+    const std::string previous = "previous sidecar bytes";
+    if (previous_sidecar) write_file(svpi, previous);
+
+    const auto extracted = extract_svpi(svp, out_dir);
+    require(!extracted.success && !extracted.error_message.empty(),
+            "media that cannot be moved into place fails the extraction");
+    require(previous_sidecar ? read_file(svpi) == previous : !fs::exists(svpi),
+            "the sidecar is as it was before the extraction");
+    require(fs::exists(out_dir / kExtractedMediaName / "kept"), "the blocking folder is kept");
+    require_no_draft_left(out_dir, "extraction with blocked media");
+  }
 }
 
 // complete-identity validates the sidecar before it hashes the media. The
@@ -916,11 +973,17 @@ void test_discovery_skips_sidecar_drafts() {
       nested / (std::string{svp::builder::kSvpiDraftDirectoryPrefix} + "a1b2c3");
   fs::create_directories(draft_directory);
   write_file(draft_directory / svp::builder::kSvpiDraftFileName, "unfinished");
+  write_file(draft_directory / "clip.mp4", "unfinished");
   const fs::path published = nested / "clip.svpi";
   write_file(published, "published");
   const auto found = svp::builder::discover_svpi_files(scratch.path(), /*recursive=*/true);
   require(found == std::vector<fs::path>{published},
           "a recursive search finds the published sidecar and not the draft");
+  const fs::path media = nested / "clip.mp4";
+  write_file(media, "published");
+  require(svp::builder::discover_media_files(scratch.path(), /*recursive=*/true) ==
+              std::vector<fs::path>{media},
+          "a recursive search finds the published media and not the one in the draft folder");
 }
 
 }  // namespace
@@ -934,6 +997,8 @@ int main() {
     test_extracted_svpi_passes_embedding_checks();
     test_svpi_reports_missing_coverage();
     test_refused_extraction_says_why_and_keeps_the_destination();
+    test_extraction_replaces_the_media_and_the_sidecar();
+    test_extraction_that_cannot_move_its_media_keeps_the_sidecar();
     test_refused_identity_rewrite_says_why_and_keeps_the_sidecar();
     test_discovery_skips_sidecar_drafts();
     test_manifest_sections_do_not_decide_the_embedding_checks();

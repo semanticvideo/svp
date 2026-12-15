@@ -1,5 +1,5 @@
 #include "interlace_batch_internal.hpp"
-#include "svpi_draft_publication.hpp"
+#include "svpi_draft_directory.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -34,7 +34,7 @@ bool is_regular_non_symlink(const std::filesystem::directory_entry& entry) {
   return !error && std::filesystem::is_regular_file(status);
 }
 
-// Holds a sidecar another command is still writing (svpi_draft_publication.hpp).
+// Holds files another command has not published yet (svpi_draft_directory.hpp).
 bool is_svpi_draft_directory(const std::filesystem::directory_entry& entry) {
   return entry.is_directory() &&
          entry.path().filename().string().starts_with(kSvpiDraftDirectoryPrefix);
@@ -54,9 +54,12 @@ std::vector<std::filesystem::path> discover_media_files(
     const std::filesystem::path& dir, bool recursive) {
   std::vector<std::filesystem::path> result;
   if (recursive) {
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
-      if (is_regular_non_symlink(entry) && is_supported_video(entry.path())) {
-        result.push_back(entry.path());
+    for (auto entry = std::filesystem::recursive_directory_iterator(dir);
+         entry != std::filesystem::recursive_directory_iterator(); ++entry) {
+      if (is_svpi_draft_directory(*entry)) {
+        entry.disable_recursion_pending();
+      } else if (is_regular_non_symlink(*entry) && is_supported_video(entry->path())) {
+        result.push_back(entry->path());
       }
     }
   } else {

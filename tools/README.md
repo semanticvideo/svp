@@ -342,8 +342,9 @@ svp-builder interlace extract <package.svp> --out-dir <dir>
 ```
 
 Extracts both the embedded source media and a matching `.svpi` sidecar from a
-full `.svp` package. A sidecar that fails strict validation is not written: the
-command lists the validation errors and leaves an existing `.svpi` unchanged.
+full `.svp` package. When the sidecar fails strict validation, neither file is
+written: the command lists the validation errors and leaves an existing media
+file and `.svpi` unchanged.
 
 ```
 svp-builder interlace recombine <source-media> <sidecar.svpi> --out <package.svp>

@@ -3,67 +3,47 @@
 #include "svpi_strict_validation_message.hpp"
 #include "validation_error_text.hpp"
 
-#include "svp/exec/exit_cleanup.hpp"
 #include "svp/package/svpi_writer.hpp"
 
 #include <system_error>
 
-#include <unistd.h>
-
 namespace svp::builder {
 namespace {
 
-// A sidecar's private draft: an owner-only directory beside the destination,
-// so the rename that publishes the draft stays on one filesystem and replaces
-// the destination atomically (RC2 §20.5.1). The draft keeps the .svpi suffix
-// the validator reads the format from.
-class SvpiDraft {
- public:
-  SvpiDraft() = default;
-  SvpiDraft(const SvpiDraft&) = delete;
-  SvpiDraft& operator=(const SvpiDraft&) = delete;
-  ~SvpiDraft() { discard(); }
+// The sidecar a publication with media puts back when the media cannot be
+// moved.
+constexpr const char* kPreviousSvpiFileName = ".previous.svpi";
 
-  bool prepare(const std::filesystem::path& output) {
-    std::error_code error;
-    const auto parent = std::filesystem::absolute(output, error).parent_path();
+bool replace_file(const std::filesystem::path& file, const std::filesystem::path& destination) {
+  std::error_code error;
+  std::filesystem::rename(file, destination, error);
+  return !error;
+}
+
+// Replaces the sidecar and the media, or neither. The sidecar moves first and
+// is the one put back when the media cannot follow, because a copy of it is
+// far smaller than a copy of the media.
+bool replace_sidecar_and_media(const std::filesystem::path& draft,
+                               const std::filesystem::path& output,
+                               const SvpiCompanionMedia& media,
+                               const std::filesystem::path& draft_directory) {
+  const auto previous = draft_directory / kPreviousSvpiFileName;
+  std::error_code error;
+  const bool replaces_sidecar = std::filesystem::exists(output, error);
+  if (error) return false;
+  if (replaces_sidecar) {
+    std::filesystem::copy_file(output, previous, error);
     if (error) return false;
-    std::filesystem::create_directories(parent, error);
-    if (error) return false;
-    auto pattern =
-        (parent / (std::string{kSvpiDraftDirectoryPrefix} + kMkdtempPlaceholder)).string();
-    if (::mkdtemp(pattern.data()) == nullptr) return false;
-    directory_ = pattern;
-    svp::exec::register_exit_cleanup(directory_);
-    path_ = directory_ / kSvpiDraftFileName;
-    return true;
   }
-
-  const std::filesystem::path& path() const { return path_; }
-
-  // Replaces `output` with the draft in one rename.
-  bool publish(const std::filesystem::path& output) {
-    std::error_code error;
-    std::filesystem::rename(path_, output, error);
-    return !error;
+  if (!replace_file(draft, output)) return false;
+  if (replace_file(media.staged, media.destination)) return true;
+  if (replaces_sidecar) {
+    (void)replace_file(previous, output);
+  } else {
+    std::filesystem::remove(output, error);
   }
-
-  void discard() {
-    if (directory_.empty()) return;
-    std::error_code error;
-    std::filesystem::remove_all(directory_, error);
-    if (!error) {
-      svp::exec::unregister_exit_cleanup(directory_);
-      directory_.clear();
-    }
-  }
-
- private:
-  // mkdtemp(3) replaces these with a unique suffix.
-  static constexpr const char* kMkdtempPlaceholder = "XXXXXX";
-  std::filesystem::path directory_;
-  std::filesystem::path path_;
-};
+  return false;
+}
 
 }  // namespace
 
@@ -73,11 +53,14 @@ SvpiPublication publish_validated_svpi(
     const nlohmann::json& manifest,
     const svp::package::MediaBindingDocument& binding_doc,
     const svp::validation::SvpiValidatorOptions& validator_options,
-    const std::function<void()>& on_draft_written) {
+    const std::function<void()>& on_draft_written,
+    const std::optional<SvpiCompanionMedia>& media) {
   SvpiPublication publication;
-  SvpiDraft draft;
-  if (!draft.prepare(output) ||
-      !svp::package::write_svpi_package(draft.path(), staging_dir, manifest, binding_doc)) {
+  SvpiDraftDirectory directory;
+  const bool prepared = directory.create_beside(output);
+  const auto draft = directory.path() / kSvpiDraftFileName;
+  if (!prepared ||
+      !svp::package::write_svpi_package(draft, staging_dir, manifest, binding_doc)) {
     publication.error_message = "failed to write SVPI package";
     return publication;
   }
@@ -85,7 +68,7 @@ SvpiPublication publish_validated_svpi(
     on_draft_written();
   }
 
-  const auto report = svp::validation::validate_svpi_package(draft.path(), validator_options);
+  const auto report = svp::validation::validate_svpi_package(draft, validator_options);
   publication.validation_status = svp::validation::to_string(report.status);
   if (svp::validation::exit_code(report) != 0) {
     publication.outcome = SvpiPublicationOutcome::invalid;
@@ -94,9 +77,11 @@ SvpiPublication publish_validated_svpi(
                                 validation_errors_text(publication.validation_errors);
     return publication;
   }
-  if (!draft.publish(output)) {
+  if (!(media ? replace_sidecar_and_media(draft, output, *media, directory.path())
+              : replace_file(draft, output))) {
     publication.outcome = SvpiPublicationOutcome::not_moved;
-    publication.error_message = "failed to move the validated SVPI into place";
+    publication.error_message = media ? "failed to move the validated SVPI and its media into place"
+                                      : "failed to move the validated SVPI into place";
     return publication;
   }
   publication.outcome = SvpiPublicationOutcome::published;

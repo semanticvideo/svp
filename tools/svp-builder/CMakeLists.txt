@@ -102,6 +102,7 @@ add_library(svp-builder-lib
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
   src/interlace/interlace_pipeline_options.cpp
+  src/interlace/svpi_draft_directory.cpp
   src/interlace/svpi_draft_publication.cpp
   src/interlace/svpi_publication.cpp
   src/interlace/svpi_strict_outcome.cpp

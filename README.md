@@ -819,9 +819,9 @@ svp-builder interlace extract \
 ```
 
 That command writes both the embedded source media and a matching `.svpi`.
-The `.svpi` is written only if it passes strict validation; otherwise the
-command lists the validation errors, exits 1, and leaves any existing `.svpi`
-at that path unchanged.
+Both are written only if the `.svpi` passes strict validation; otherwise the
+command lists the validation errors, exits 1, and leaves any existing media
+file and `.svpi` at those paths unchanged.
 
 Recombine source media plus SVPI into a full `.svp`:
 
