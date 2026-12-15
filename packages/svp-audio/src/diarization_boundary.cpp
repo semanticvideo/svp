@@ -264,24 +264,6 @@ DiarizationExecutionBoundary execute_diarization_boundary(
   boundary.preliminary_cluster_count = diar_result.preliminary_cluster_count;
   boundary.word_speaker_assignments = diar_result.word_speaker_assignments;
 
-  // Store similarity matrix and merge decisions as JSON in the boundary
-  nlohmann::json sim_matrix_json = nlohmann::json::array();
-  for (const auto& row : diar_result.pairwise_similarity_matrix) {
-    sim_matrix_json.push_back(nlohmann::json(row));
-  }
-  boundary.pairwise_similarity_matrix_json = sim_matrix_json;
-
-  nlohmann::json merge_decisions_json = nlohmann::json::array();
-  for (const auto& md : diar_result.merge_decisions) {
-    merge_decisions_json.push_back({
-        {"cluster_a", md.cluster_a},
-        {"cluster_b", md.cluster_b},
-        {"cosine_similarity", md.cosine_similarity},
-        {"merged", md.merged}
-    });
-  }
-  boundary.merge_decisions_json = merge_decisions_json;
-
   boundary.raw_diar_result = std::move(diar_result);
 
   return boundary;
@@ -314,12 +296,6 @@ nlohmann::json diarization_execution_boundary_to_json(
   if (!boundary.reconciliation_method.empty()) {
     result["reconciliation_method"] = boundary.reconciliation_method;
     result["preliminary_cluster_count"] = boundary.preliminary_cluster_count;
-  }
-  if (!boundary.pairwise_similarity_matrix_json.is_null()) {
-    result["pairwise_similarity_matrix"] = boundary.pairwise_similarity_matrix_json;
-  }
-  if (!boundary.merge_decisions_json.is_null()) {
-    result["merge_decisions"] = boundary.merge_decisions_json;
   }
 
   return result;
