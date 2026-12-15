@@ -108,6 +108,41 @@ void test_repeated_index_rows_mismatch() {
   }
 }
 
+// Replaces `table` by a copy without its primary key and adds a copy of every
+// embedding row that claims another type, under the ID `new_id` gives it.
+std::string add_rows_of_another_type_sql(const std::string& table, const std::string& id_column,
+                                         const std::string& type_column,
+                                         const std::string& new_id) {
+  const std::string embeddings = " WHERE " + type_column + " = 'embedding'";
+  return "CREATE TABLE copied AS SELECT * FROM " + table + "; "
+         "CREATE TABLE added AS SELECT * FROM " + table + embeddings + "; "
+         "UPDATE added SET " + type_column + " = 'other', " + id_column + " = " + new_id + "; "
+         "INSERT INTO copied SELECT * FROM added; "
+         "DROP TABLE added; DROP TABLE " + table + "; "
+         "ALTER TABLE copied RENAME TO " + table;
+}
+
+// RC2 §8: an ID is unique within the package, so a second row of an embedding
+// or chunk ID is wrong whatever layer it claims, and a row of another layer
+// has an ID of its own.
+void test_rows_of_an_id_under_another_type_mismatch() {
+  for (const auto& [table, id_column, type_column] :
+       {std::array<std::string, 3>{"objects", "object_id", "object_type"},
+        std::array<std::string, 3>{"temporal_spans", "object_id", "object_type"},
+        std::array<std::string, 3>{"binary_blocks", "block_id", "block_type"}}) {
+    require(has_finding(findings_after("other-type-" + table,
+                                       add_rows_of_another_type_sql(table, id_column, type_column,
+                                                                    id_column)),
+                        kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            "a second " + table + " row of an embedding ID is found under another type");
+    require(!has_finding(findings_after("other-layer-" + table,
+                                        add_rows_of_another_type_sql(table, id_column, type_column,
+                                                                     "'other_' || " + id_column)),
+                         kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            table + " rows of another layer with their own IDs are left alone");
+  }
+}
+
 // SQLite stores any bytes as text, and a finding names the row they are in.
 void test_row_id_that_is_not_utf8_is_reported() {
   const auto report = build_and_validate(
@@ -253,6 +288,7 @@ int main() {
     test_written_index_matches_its_records();
     test_index_rows_differing_from_records_mismatch();
     test_repeated_index_rows_mismatch();
+    test_rows_of_an_id_under_another_type_mismatch();
     test_row_id_that_is_not_utf8_is_reported();
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
