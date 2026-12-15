@@ -79,10 +79,6 @@ int main() {
   test_blocked_asr_with_fallback_segments_does_not_create_dangling_speaker_segments();
   test_fallback_provenance_distinguishes_model_missing_from_inference_not_wired();
   test_transcript_writer_ran_with_zero_speakers_and_zero_words();
-  test_reconcile_single_pair_low_similarity_keeps_two_speakers();
-  test_reconcile_single_pair_high_similarity_merges_to_one();
-  test_reconcile_three_cluster_largest_gap_keeps_two_speakers();
-  test_reconcile_three_cluster_min_gap_merges_all_to_one();
   test_speaker_total_speech_us_nonzero_for_single_speaker();
   test_speaker_total_speech_us_overlapping_not_double_counted();
   test_speaker_total_speech_us_multi_speaker();
@@ -97,7 +93,6 @@ int main() {
   test_real_sherpa_diarization_speaker_count_fixtures_when_enabled();
   test_set_sherpa_lib_path_with_invalid_path_leaves_unavailable();
   test_multi_candidate_search_does_not_crash_when_no_candidate_exists();
-  test_reconcile_clusters_still_works_after_lib_discovery();
   test_sequence_decoder_preserves_supported_group_decision();
   test_strong_segment_lock_preserves_supported_group_decision();
   test_punctuated_segment_repair_preserves_supported_group_decision();

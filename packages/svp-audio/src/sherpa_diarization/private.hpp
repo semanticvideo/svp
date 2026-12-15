@@ -13,7 +13,6 @@ inline constexpr int32_t kDiarizationSampleRate = 16000;
 inline constexpr int32_t kMaxDiarizationChunkSamples = kDiarizationSampleRate * 5;
 inline constexpr std::int64_t kUtteranceGapThresholdUs = 750000;
 inline constexpr std::int64_t kUtterancePaddingUs = 150000;
-inline constexpr float kSameSpeakerSimilarityThreshold = 0.60f;
 inline constexpr float kSherpaLocalClusteringThreshold = 0.90f;
 inline constexpr int64_t kDiarizationWindowSamples =
     static_cast<int64_t>(kDiarizationSampleRate) * 300;

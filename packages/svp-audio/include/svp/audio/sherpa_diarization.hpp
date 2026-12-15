@@ -68,17 +68,6 @@ struct SherpaDiarizationResult {
   std::vector<DiarizationVoiceObservation> voice_observations;
 };
 
-struct ReconciliationResult {
-  std::vector<ClusterMergeDecision> merge_decisions;
-  std::map<int32_t, int32_t> cluster_to_final;
-  int32_t final_speaker_count = 0;
-  std::string method_description;
-};
-
-[[nodiscard]] ReconciliationResult reconcile_clusters(
-    const std::vector<std::vector<float>>& similarity_matrix,
-    const std::vector<int32_t>& cluster_ids);
-
 // `threads` is the ThreadPlan sherpa entry; every sherpa-onnx session the
 // call creates uses it.
 [[nodiscard]] SherpaDiarizationResult run_sherpa_diarization(

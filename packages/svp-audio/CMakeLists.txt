@@ -60,7 +60,6 @@ add_library(svp-audio
   src/sherpa_diarization/observation_embedding.cpp
   src/sherpa_diarization/observation_fold.cpp
   src/sherpa_diarization/piece_speakers.cpp
-  src/sherpa_diarization/reconciliation.cpp
   src/sherpa_diarization/runner.cpp
   src/sherpa_diarization/sequence_decoder.cpp
   src/sherpa_diarization/speaker_grouping.cpp
@@ -152,7 +151,6 @@ if(BUILD_TESTING)
     tests/asr_slice_workspace_tests.cpp
     tests/audio_stage_tests.cpp
     tests/diarization_boundary_tests.cpp
-    tests/diarization_reconciliation_tests.cpp
     tests/microphone_transcript_tests.cpp
     tests/punctuated_segment_island_tests.cpp
     tests/audio_transcript_tests.cpp
