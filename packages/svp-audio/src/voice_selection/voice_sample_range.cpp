@@ -1,6 +1,7 @@
 #include "svp/audio/voice_selection/voice_sample_range.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace svp::audio::voice_selection {
 namespace {
@@ -19,6 +20,20 @@ __int128 ceil_divide(__int128 numerator, __int128 denominator) {
   return -floor_divide(-numerator, denominator);
 }
 
+// floor or ceil of value * factor / denominator for any 64-bit operands:
+// multiplying only the remainder keeps every product inside 128 bits.
+__int128 scaled(__int128 value, __int128 factor, __int128 denominator,
+                __int128 (*divide)(__int128, __int128)) {
+  const __int128 whole = floor_divide(value, denominator);
+  const __int128 remainder = value - whole * denominator;
+  return whole * factor + divide(remainder * factor, denominator);
+}
+
+bool fits_int64(__int128 value) {
+  return value >= std::numeric_limits<std::int64_t>::min() &&
+         value <= std::numeric_limits<std::int64_t>::max();
+}
+
 }  // namespace
 
 std::optional<SampleRange> sample_range_inside(std::int64_t start_us,
@@ -31,8 +46,8 @@ std::optional<SampleRange> sample_range_inside(std::int64_t start_us,
   const __int128 start_relative =
       static_cast<__int128>(start_us) - timeline.media_time_origin_us;
   const __int128 end_relative = static_cast<__int128>(end_us) - timeline.media_time_origin_us;
-  __int128 start = ceil_divide(start_relative * rate, kMicrosecondsPerSecond);
-  __int128 end = floor_divide(end_relative * rate, kMicrosecondsPerSecond);
+  __int128 start = scaled(start_relative, rate, kMicrosecondsPerSecond, ceil_divide);
+  __int128 end = scaled(end_relative, rate, kMicrosecondsPerSecond, floor_divide);
   start = std::max<__int128>(start, 0);
   end = std::min<__int128>(end, timeline.analyzed_sample_count);
   if (end <= start) {
@@ -58,6 +73,9 @@ std::optional<MediaEnvelope> media_envelope_of(std::span<const SampleRange> rang
       timeline.media_time_origin_us + floor_divide(first * kMicrosecondsPerSecond, rate);
   const __int128 end =
       timeline.media_time_origin_us + ceil_divide(last * kMicrosecondsPerSecond, rate);
+  if (!fits_int64(start) || !fits_int64(end)) {
+    return std::nullopt;
+  }
   return MediaEnvelope{.start_us = static_cast<std::int64_t>(start),
                        .end_us = static_cast<std::int64_t>(end)};
 }

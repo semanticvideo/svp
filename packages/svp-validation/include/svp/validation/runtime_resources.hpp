@@ -21,4 +21,7 @@ struct RuntimeResourcePaths {
     const std::filesystem::path& schema_root_path,
     const std::filesystem::path& executable_path = {});
 
+// The reference model set (RC2 §5.10) in the resolved registry root.
+[[nodiscard]] std::filesystem::path reference_model_set_path(const RuntimeResourcePaths& resources);
+
 }  // namespace svp::validation

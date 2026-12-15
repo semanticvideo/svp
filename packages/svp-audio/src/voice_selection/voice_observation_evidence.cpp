@@ -8,7 +8,14 @@ VoiceObservationEvidenceDefect check_voice_observation_evidence(
     std::int64_t min_selected_speech_samples) {
   const auto& ranges = evidence.sampled_ranges;
   if (ranges.empty()) {
-    return VoiceObservationEvidenceDefect::no_sampled_ranges;
+    // A below_minimum observation may have been fed nothing; it then has no
+    // envelope to check.
+    if (evidence.status == VoiceObservationStatus::embedded) {
+      return VoiceObservationEvidenceDefect::no_sampled_ranges;
+    }
+    return evidence.sampled_sample_count == 0
+               ? VoiceObservationEvidenceDefect::none
+               : VoiceObservationEvidenceDefect::sample_count_mismatch;
   }
   for (const auto& range : ranges) {
     if (range.end <= range.start) {

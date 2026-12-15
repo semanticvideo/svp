@@ -50,6 +50,8 @@ struct EmbeddingSetRecord {
   std::string model_id;
   std::string model_bundle_id;
   std::string model_blake3;
+  // The embedding artifact inside the bundle.
+  std::string model_file_blake3;
   std::string normalization;
   std::optional<std::int64_t> dimension;
   std::string dtype;

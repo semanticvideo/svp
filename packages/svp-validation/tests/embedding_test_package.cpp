@@ -91,6 +91,12 @@ void write_source_layers(const fs::path& staging) {
   write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
   write_text(staging / svp::package::kDepthIndexRecordPath, "");
   write_text(staging / svp::package::kMaskIndexRecordPath, "");
+  // A completed transcript without speakers: no speaker voice sources (RC2
+  // §16.2.3 rule 1). Speaker voice tests add their own speakers.
+  write_text(staging / "transcript" / "transcript.json",
+             nlohmann::json{{"asr_status", "ran"}, {"diarization", {{"status", "ran"}}}}.dump());
+  write_text(staging / "transcript" / "words.jsonl", "");
+  write_text(staging / "transcript" / "speakers.jsonl", "");
   write_jsonl(staging / "text" / "text_observations.jsonl",
               {{{"text_observation_id", kTextObservationId},
                 {"text_region_id", kTextRegionId},
@@ -149,7 +155,7 @@ void rewrite_vectors(const fs::path& staging,
     const auto fixture = std::find_if(rows.begin(), rows.end(),
                                       [&](const FixtureRow& row) { return row.row.id == id; });
     require(fixture != rows.end(), "fixture row " + id);
-    VectorOverride vector{fixture->vector, svp::package::kVectorIndexDimension};
+    VectorOverride vector{fixture->vector, static_cast<std::uint32_t>(fixture->vector.size())};
     if (const auto found = overrides.find(id); found != overrides.end()) {
       vector = found->second;
     }

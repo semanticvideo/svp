@@ -11,6 +11,8 @@
 
 #include "build_pipeline_internal.hpp"
 
+#include "svp/vision/embedding_generation.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <optional>
@@ -59,8 +61,12 @@ struct AudioStageExit {
 // diarization stage then reports failed.
 // `dispatch` (--distributed only, else null) runs ASR chunks and
 // diarization windows as tasks (engine/audio_work_dispatch.hpp).
+// `voice_embeddings`, when set, receives the speaker voice sets and vectors
+// for the package embedding join; it is left empty when voice embedding does
+// not run.
 [[nodiscard]] std::optional<AudioStageExit> run_audio_transcribe_stage(
     BuildPipelineContext& context, const AudioExtractStageState& extracted,
-    const engine::AudioWorkDispatch* dispatch = nullptr);
+    const engine::AudioWorkDispatch* dispatch = nullptr,
+    svp::vision::EmbeddingGenerationResult* voice_embeddings = nullptr);
 
 }  // namespace svp::builder

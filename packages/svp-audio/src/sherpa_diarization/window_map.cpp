@@ -1,5 +1,7 @@
 #include "window_map.hpp"
 
+#include "observation_embedding.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -167,8 +169,10 @@ DiarizationWindowOutcome map_diarization_window(
         speaker.window_observation = window_observations++;
         speaker.starts_observation = true;
         if (extractor && embedding_dim > 0) {
-          speaker.embedding = compute_bounded_speaker_embedding(
+          ObservationEmbedding embedded = embed_observation(
               api, extractor, embedding_dim, window_samples, win.process_start, segments);
+          speaker.embedding = std::move(embedded.diarization);
+          speaker.voice = std::move(embedded.voice);
         }
         window_local[local_speaker] = {speaker.window_observation, last_end_sec};
       }

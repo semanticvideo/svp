@@ -45,6 +45,11 @@ inline constexpr float kLocalSpeakerAssignmentMaxGapSec = 5.0f;
 inline constexpr int32_t kMaxSpeakerEmbeddingSamples = kDiarizationSampleRate * 10;
 inline constexpr int32_t kMinSpeakerEmbeddingSamples = kDiarizationSampleRate / 10;
 
+// An embedding whose norm, or squared norm, does not exceed this is a zero
+// vector: it has no direction to compare or normalize. It only guards those
+// divisions and says nothing about how much speech the extractor was fed.
+inline constexpr float kZeroEmbeddingNorm = 1e-12f;
+
 struct SherpaOnnxOfflineSpeakerDiarizationSegment {
   float start;
   float end;
@@ -164,6 +169,20 @@ struct SpeakerObservation {
   int32_t observation_id = 0;
   float first_start_sec = 0.0f;
   std::vector<float> embedding;
+  // Where the observation came from and its voice evidence
+  // (DiarizationVoiceObservation). Diarization decides on `embedding` alone.
+  DiarizationVoiceObservation::SourceUnit source_unit =
+      DiarizationVoiceObservation::SourceUnit::window_observation;
+  std::size_t window_index = 0;
+  std::size_t observation_ordinal = 0;
+  DiarizationObservationVoice voice;
+};
+
+// One extractor run.
+struct ExtractedSpeakerEmbedding {
+  // L2-normalized; empty when the extractor returned nothing.
+  std::vector<float> vector;
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
 };
 
 struct WordSpeakerEvidence {
@@ -184,6 +203,34 @@ std::vector<float> read_pcm_s16le_mono_wav_range(
 float cosine_similarity(const std::vector<float>& a, const std::vector<float>& b);
 void normalize_embedding(std::vector<float>& v);
 bool has_embedding_signal(const std::vector<float>& embedding);
+// The samples diarization embeds a speaker from: each segment truncated from
+// seconds to samples, clamped to [sample_base, sample_base + sample_count),
+// slices shorter than kMinSpeakerEmbeddingSamples skipped, and the total
+// capped at kMaxSpeakerEmbeddingSamples.
+enum class SharedSamples {
+  // Overlapping segments repeat the samples they share. Every diarization
+  // decision is tuned on this input.
+  repeated,
+  // No sample is taken twice: a slice starts no earlier than the previous one
+  // ended. Voice observation records name exact, distinct samples.
+  once,
+};
+std::vector<DiarizationSampleRange> bounded_embedding_slices(
+    std::size_t sample_base,
+    std::size_t sample_count,
+    const std::vector<SherpaDiarizationSegment>& speaker_segments,
+    SharedSamples shared);
+// Runs the extractor once over the concatenated slices of `all_samples`,
+// whose first sample is `sample_base`.
+ExtractedSpeakerEmbedding extract_slices_embedding(
+    const SherpaDiarizationApi& api,
+    const void* extractor,
+    int32_t embedding_dim,
+    const std::vector<float>& all_samples,
+    std::size_t sample_base,
+    const std::vector<DiarizationSampleRange>& slices);
+// The embedding diarization uses: bounded_embedding_slices with repeated
+// shared samples, or embedding_dim zeros when there is none.
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,

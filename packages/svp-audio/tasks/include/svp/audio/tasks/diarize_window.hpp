@@ -31,7 +31,8 @@ namespace svp::audio::tasks {
 
 inline constexpr std::string_view kDiarizeWindowTaskType = "diarize.window";
 // Changes whenever the parameter schema, the payload, or their meaning does.
-inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 1;
+// 2: the payload records each observation's voice evidence (RC2 §16.2.8).
+inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 2;
 inline constexpr std::string_view kDiarizeWindowLane = "diarize.window";
 inline constexpr std::string_view kDiarizeWindowMapRole = "diarization_window_map";
 inline constexpr std::string_view kDiarizeWindowMapMediaType = "application/cbor";

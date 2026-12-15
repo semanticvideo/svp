@@ -1,7 +1,12 @@
 #include "internal.hpp"
 
+#include "svp/audio/speaker_voice_embedding.hpp"
+#include "svp/audio/voice_selection/voice_selection_policy.hpp"
+
 #include <algorithm>
+#include <fstream>
 #include <set>
+#include <system_error>
 
 namespace svp::audio::transcript_writer_internal {
 namespace {
@@ -102,3 +107,86 @@ std::vector<nlohmann::json> build_speaker_records(
 }
 
 }  // namespace svp::audio::transcript_writer_internal
+
+namespace svp::audio {
+namespace {
+
+std::string_view speaker_voice_status_name(SpeakerVoiceOutcome::Status status) {
+  switch (status) {
+    case SpeakerVoiceOutcome::Status::embedded: return "embedded";
+    case SpeakerVoiceOutcome::Status::insufficient_speech: return "insufficient_speech";
+    case SpeakerVoiceOutcome::Status::omitted_by_request: return "omitted_by_request";
+    case SpeakerVoiceOutcome::Status::diarization_fallback: return "diarization_fallback";
+  }
+  throw std::logic_error("unknown speaker voice status");
+}
+
+}  // namespace
+
+nlohmann::json speaker_voice_embedding_json(const SpeakerVoiceOutcome& outcome) {
+  nlohmann::json value = {{"status", speaker_voice_status_name(outcome.status)}};
+  // RC2 §11.4 rules 4 and 5: an omitted or fallback speaker carries only its
+  // status.
+  if (outcome.status == SpeakerVoiceOutcome::Status::omitted_by_request ||
+      outcome.status == SpeakerVoiceOutcome::Status::diarization_fallback) {
+    return value;
+  }
+  nlohmann::json ranges = nlohmann::json::array();
+  for (const DiarizationSampleRange& range : outcome.selected_sample_ranges) {
+    ranges.push_back({range.start, range.end});
+  }
+  value["selection_policy_id"] = voice_selection::kBoundedFinalSpeakerPcmV1.id;
+  value["evidence_kind"] = outcome.evidence_kind;
+  if (!outcome.source_audio_ref.empty()) {
+    value["source_audio_ref"] = outcome.source_audio_ref;
+  }
+  value["eligible_sample_count"] = outcome.eligible_sample_count;
+  value["selected_sample_count"] = outcome.selected_sample_count;
+  value["selected_sample_ranges"] = std::move(ranges);
+  value["processor_id"] = kVoiceEmbeddingProcessorId;
+  return value;
+}
+
+void write_speaker_voice_outcomes(const std::filesystem::path& staging_dir,
+                                  const std::map<std::string, SpeakerVoiceOutcome>& outcomes) {
+  const std::filesystem::path path = staging_dir / kSpeakersEntry;
+  std::ifstream input(path);
+  if (!input) {
+    throw SpeakerVoiceEmbeddingError("cannot read " + std::string(kSpeakersEntry));
+  }
+  std::string rewritten;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (line.empty()) continue;
+    nlohmann::json record = nlohmann::json::parse(line, nullptr, false);
+    const auto id = record.is_object() ? record.find("id") : record.end();
+    if (!record.is_object() || id == record.end() || !id->is_string()) {
+      throw SpeakerVoiceEmbeddingError(std::string(kSpeakersEntry) +
+                                       " holds a line that is not a speaker record");
+    }
+    const auto outcome = outcomes.find(id->get<std::string>());
+    if (outcome == outcomes.end()) {
+      throw SpeakerVoiceEmbeddingError("speaker " + id->get<std::string>() +
+                                       " has no voice embedding outcome");
+    }
+    record["voice_embedding"] = speaker_voice_embedding_json(outcome->second);
+    rewritten += record.dump() + "\n";
+  }
+  input.close();
+  const std::filesystem::path temporary = path.string() + ".voice.tmp";
+  {
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    output << rewritten;
+    if (!output) {
+      throw SpeakerVoiceEmbeddingError("cannot write " + std::string(kSpeakersEntry));
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error) {
+    std::filesystem::remove(temporary, error);
+    throw SpeakerVoiceEmbeddingError("cannot replace " + std::string(kSpeakersEntry));
+  }
+}
+
+}  // namespace svp::audio

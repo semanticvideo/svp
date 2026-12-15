@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -226,6 +227,59 @@ void test_selection_is_clamped_to_analyzed_extent() {
   assert((selection.selected_ranges == std::vector<SampleRange>{{.start = 0, .end = extent}}));
 }
 
+// A range spanning far more windows than the budget reaches: every window's
+// samples count as eligible, except the slivers at both ends, and the first
+// windows give the selection.
+void test_range_over_many_windows() {
+  const auto grid = kPolicy.window_grid_samples;
+  const auto sliver = kPolicy.min_span_samples - 1;
+  constexpr std::int64_t kWindows = 1'000;
+  const std::vector<SampleRange> speaker{
+      {.start = grid - sliver, .end = (kWindows + 1) * grid + sliver}};
+  const auto selection =
+      select_speaker_voice_samples(speaker, {}, (kWindows + 2) * grid);
+  assert(selection.eligible_sample_count == kWindows * grid);
+  const auto visit = kPolicy.max_samples_per_window_visit;
+  const std::vector<SampleRange> expected{{.start = grid, .end = grid + visit},
+                                          {.start = 2 * grid, .end = 2 * grid + visit}};
+  assert(selection.selected_ranges == expected);
+}
+
+// Every window but the last gives only its minimum, so the budget reaches as
+// many windows as it ever can; the last one it reaches still contributes.
+void test_every_window_the_budget_reaches_contributes() {
+  const auto grid = kPolicy.window_grid_samples;
+  const auto span = kPolicy.min_span_samples;
+  const std::int64_t reached = kPolicy.max_file_samples / span;
+  std::vector<SampleRange> speaker;
+  for (std::int64_t window = 0; window < reached + 5; ++window) {
+    speaker.push_back({.start = window * grid, .end = window * grid + span});
+  }
+  const auto selection = select_speaker_voice_samples(speaker, {}, (reached + 5) * grid);
+  assert(selection.eligible_sample_count == (reached + 5) * span);
+  assert(selection.selected_sample_count == kPolicy.max_file_samples);
+  assert(selection.selected_ranges.back() == speaker[static_cast<std::size_t>(reached - 1)]);
+}
+
+// The whole 64-bit range is safe, in time and in memory.
+void test_extreme_timelines_are_safe() {
+  constexpr auto kMax = std::numeric_limits<std::int64_t>::max();
+  constexpr auto kMin = std::numeric_limits<std::int64_t>::min();
+  const std::vector<SampleRange> speaker{{.start = 0, .end = kMax}};
+  const auto selection = select_speaker_voice_samples(speaker, {}, kMax);
+  const auto tail = kMax % kPolicy.window_grid_samples;
+  assert(selection.eligible_sample_count ==
+         (tail >= kPolicy.min_span_samples ? kMax : kMax - tail));
+  assert(selection.selected_sample_count == kPolicy.max_file_samples);
+
+  const VoiceSampleTimeline timeline{.sample_rate_hz = kMax,
+                                     .media_time_origin_us = kMin,
+                                     .analyzed_sample_count = kMax};
+  const auto range = sample_range_inside(kMin, kMax, timeline);
+  assert(range.has_value() && (*range == SampleRange{.start = 0, .end = kMax}));
+  assert(!media_envelope_of(speaker, contract_timeline(kMax)).has_value());
+}
+
 void test_observation_evidence() {
   const auto timeline = contract_timeline();
   const auto minimum = kPolicy.min_selected_speech_samples;
@@ -287,8 +341,17 @@ void test_observation_evidence() {
 
   auto none = evidence;
   none.sampled_ranges = {};
+  none.status = VoiceObservationStatus::embedded;
   assert(check_voice_observation_evidence(none, timeline) ==
          VoiceObservationEvidenceDefect::no_sampled_ranges);
+  auto fed_nothing = none;
+  fed_nothing.status = VoiceObservationStatus::below_minimum;
+  fed_nothing.sampled_sample_count = 0;
+  assert(check_voice_observation_evidence(fed_nothing, timeline) ==
+         VoiceObservationEvidenceDefect::none);
+  fed_nothing.sampled_sample_count = 1;
+  assert(check_voice_observation_evidence(fed_nothing, timeline) ==
+         VoiceObservationEvidenceDefect::sample_count_mismatch);
 }
 
 }  // namespace
@@ -306,6 +369,9 @@ int main() {
   test_insufficient_speech_below_selected_minimum();
   test_input_order_does_not_change_selection();
   test_selection_is_clamped_to_analyzed_extent();
+  test_range_over_many_windows();
+  test_every_window_the_budget_reaches_contributes();
+  test_extreme_timelines_are_safe();
   test_observation_evidence();
   return 0;
 }

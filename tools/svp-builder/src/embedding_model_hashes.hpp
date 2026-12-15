@@ -10,7 +10,8 @@
 //   name, source_registry, source_slug, source_revision
 //                    the bundle manifest's, each only when it records one
 //   license          the bundle manifest's
-//   blake3           the lock's digest of the bundle file with the model role
+//   blake3           the lock's digest of the bundle file with the role of the
+//                    set's embedding contract in the reference model set
 //   bundle_blake3    the lock's bundle digest
 //
 // Digests are lowercase hex, as the embedding sets carry them. The optional
@@ -30,8 +31,9 @@ namespace svp::builder {
 
 inline constexpr std::string_view kModelHashesPath = "provenance/model_hashes.jsonl";
 
-// A set's bundle is missing from the model lock or the cache, or the lock's
-// digests differ from the set's.
+// A set's bundle is missing from the model lock or the cache, its embedding
+// contract is not in the reference model set, or the lock's digests differ
+// from the set's.
 class EmbeddingModelHashError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
