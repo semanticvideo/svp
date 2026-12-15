@@ -9,6 +9,6 @@
 
 namespace svp::package::detail {
 
-inline constexpr bool kTranscriptChunkEmbeddingsActive = false;
+inline constexpr bool kTranscriptChunkEmbeddingsActive = true;
 
 }  // namespace svp::package::detail
