@@ -50,6 +50,9 @@ inline constexpr std::uint64_t kTrackWindowFrameBytesPerPixel = 3 + 2;
 // What a window that captures faces holds on top: its two model sessions
 // and their working memory, two face frames at 3 bytes a pixel (the one
 // being read and the decoder's own), and a batch of pictures.
+// kFaceCaptureRuntimeResidentMb covers the sessions and their memory: a
+// process that held two pairs of them and examined a 4K frame peaked a little
+// above 300 MB, so one pair stays below it.
 inline constexpr std::uint64_t kFaceCaptureRuntimeResidentMb = 300;
 [[nodiscard]] std::uint64_t track_window_faces_estimated_peak_rss_mb(
     const face_capture::FrameSize& face_frame);
