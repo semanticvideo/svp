@@ -1845,7 +1845,7 @@ Retuned values ship as a new policy version.
 
 **Linking.** Only neighboring planned samples are compared, so nothing links across an uncovered span. Two detections may link when no shot starts after the earlier sample and at or before the later one, their boxes overlap by at least `min_link_iou`, their heights differ by at most `max_link_scale`, and their similarity is at least `min_link_similarity`. A link is made only when each detection is the other's best overlap and beats the runner-up on both sides by `min_link_margin`. A sample without the face ends the appearance. Nothing is bridged, so a doubtful case becomes two appearances, never one appearance with two people in it.
 
-**Matcher vectors.** The vectors used for linking exist only while the package is being built. They MUST NOT be written to the package, its provenance, or any file that outlives the build.
+**Matcher vectors.** The vectors used for linking exist only while the package is being built. They MUST NOT be written to the package, its provenance, or any file that outlives the build. A recovery journal (Section 20.4) may hold them while its build can still be resumed; the journal is deleted when the build succeeds.
 
 **Snapshots.** An appearance keeps its `snapshots_per_appearance` most confident detections, or all of them when it has fewer. Equal confidence is settled by the earlier sample. `rank` counts from 1 in that order, and a snapshot's ID is `facesnap_N_<rank>`. Every appearance has at least one snapshot.
 
