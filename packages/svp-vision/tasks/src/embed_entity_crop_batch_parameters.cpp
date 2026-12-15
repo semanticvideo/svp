@@ -3,6 +3,9 @@
 #include "onnx_model_parameters_json.hpp"
 #include "parameter_fields.hpp"
 
+#include "svp/media/canonical_raster.hpp"
+#include "svp/vision/entity_crop_decode_groups.hpp"
+
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -81,8 +84,10 @@ void read_group(const Json& group, const std::string& where,
   fields().require_fields(group, {"crops", "height", "width", replays_window ? "window" : "seek_us"},
                           where);
   EntityCropJob job;
-  job.raster_width = fields().integer_at<int>(group, "width", where, 1);
-  job.raster_height = fields().integer_at<int>(group, "height", where, 1);
+  job.raster_width = fields().integer_at<int>(group, "width", where, 1,
+                                              svp::media::kCanonicalLongestDisplayDimension);
+  job.raster_height = fields().integer_at<int>(group, "height", where, 1,
+                                               svp::media::kCanonicalLongestDisplayDimension);
   if (replays_window) {
     job.decode = window_from_json(group, where);
   } else {
@@ -110,6 +115,25 @@ void read_group(const Json& group, const std::string& where,
       fields().reject(crop_where + " is not strictly after the crop before it");
     }
     crops.push_back(std::move(ordered));
+  }
+}
+
+// Crops decoded together (entity_crop_decode_groups.hpp) take their frames
+// from the first one's window, so all of them must name the same timestamps.
+void require_one_window_per_decode(const std::vector<OrderedEntityCrop>& crops) {
+  std::vector<EntityCropJob> jobs;
+  jobs.reserve(crops.size());
+  for (const OrderedEntityCrop& crop : crops) jobs.push_back(crop.job);
+  for (const std::vector<std::size_t>& group : entity_crop_decode_groups(jobs)) {
+    const auto* first = std::get_if<EntityCropWindowReplay>(&jobs[group.front()].decode);
+    if (first == nullptr) continue;
+    for (const std::size_t index : group) {
+      if (std::get<EntityCropWindowReplay>(jobs[index].decode).timestamps_us !=
+          first->timestamps_us) {
+        fields().reject("groups name window " + std::to_string(first->window_index) +
+                        " with different timestamps_us");
+      }
+    }
   }
 }
 
@@ -160,6 +184,7 @@ EmbedEntityCropBatchParameters embed_entity_crop_batch_parameters_from_json(cons
   for (std::size_t index = 0; index < groups.size(); ++index) {
     read_group(groups[index], "groups[" + std::to_string(index) + "]", parameters.crops);
   }
+  require_one_window_per_decode(parameters.crops);
   return parameters;
 }
 

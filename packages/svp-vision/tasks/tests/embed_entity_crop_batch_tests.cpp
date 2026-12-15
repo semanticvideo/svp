@@ -6,6 +6,7 @@
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/exec_error.hpp"
 #include "svp/exec/task_registry.hpp"
+#include "svp/media/canonical_raster.hpp"
 #include "svp/vision/entity_crop_decode_groups.hpp"
 #include "svp/vision/tasks/dispatched_vision_tasks.hpp"
 #include "svp/vision/tasks/embed_entity_crop_batch_spec.hpp"
@@ -275,6 +276,21 @@ void test_parameters_are_checked() {
        [](Json& v) { v["groups"][0]["window"]["timestamps_us"][1] = "x"; }},
       {"ordinals out of order", [](Json& v) { v["groups"][1]["crops"][0]["ordinal"] = 0; }},
       {"a negative seek", [](Json& v) { v["groups"][1]["seek_us"] = -1; }},
+      {"a raster wider than an analysis frame",
+       [](Json& v) {
+         v["groups"][0]["width"] = svp::media::kCanonicalLongestDisplayDimension + 1;
+       }},
+      {"a raster taller than an analysis frame",
+       [](Json& v) {
+         v["groups"][0]["height"] = svp::media::kCanonicalLongestDisplayDimension + 1;
+       }},
+      {"one window with two sets of timestamps",
+       [](Json& v) {
+         v["groups"][1] = v["groups"][0];
+         v["groups"][1]["crops"] = Json::array({v["groups"][0]["crops"][1]});
+         v["groups"][0]["crops"].erase(1);
+         v["groups"][1]["window"]["timestamps_us"].push_back(std::int64_t{60'000'000});
+       }},
       {"threads left to the Mac", [](Json& v) { v["threads"]["intra_op"] = 0; }},
       {"an unnamed decoder", [](Json& v) { v["decode"]["ffmpeg_build"] = "n7"; }},
   };
@@ -284,6 +300,16 @@ void test_parameters_are_checked() {
     require(tasks::validate_embed_entity_crop_batch_parameters(broken).has_value(),
             what + " is refused");
   }
+
+  // A window may be named again after another decode.
+  const std::vector<vision::EntityCropJob> apart = {window_job(0, 1, 0), seek_job(900'000, 3),
+                                                    window_job(0, 2, 5)};
+  const Json again = tasks::make_embed_entity_crop_batch_task_spec(
+                         task_inputs(kTestFfmpegBuild), apart, plan, plan.batches.front())
+                         .parameters;
+  require(again.at("groups").size() == 3 &&
+              !tasks::validate_embed_entity_crop_batch_parameters(again),
+          "a window named twice with the same times is valid");
 }
 
 std::vector<std::byte> bytes_of(const std::string& text) {

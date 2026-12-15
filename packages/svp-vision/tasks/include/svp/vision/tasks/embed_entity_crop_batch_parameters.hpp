@@ -56,9 +56,11 @@ struct EmbedEntityCropBatchParameters {
     const nlohmann::json& value);
 
 // nullopt when valid: known fields only, groups and their crops non-empty,
-// crop ordinals strictly ascending across the batch, a raster of at least
-// 1x1 with every box inside it and not empty, non-negative strictly ascending
-// timestamps that hold every output ordinal, embedding_dim >= 1, the model
+// crop ordinals strictly ascending across the batch, a raster of 1 to
+// svp::media::kCanonicalLongestDisplayDimension on each side with every box
+// inside it and not empty, non-negative strictly ascending timestamps that
+// hold every output ordinal and are the same wherever a window is named again
+// at one raster, embedding_dim >= 1, the model
 // fields, and a decoder "b3:<64 hex>".
 [[nodiscard]] std::optional<std::string> validate_embed_entity_crop_batch_parameters(
     const nlohmann::json& value);
