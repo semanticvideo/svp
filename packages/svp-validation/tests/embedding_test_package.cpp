@@ -192,6 +192,17 @@ void rewrite_vectors(const fs::path& staging,
 
 }  // namespace
 
+void break_block(const fs::path& blocks_path, std::uint64_t block_offset) {
+  // Where the header keeps compressed_size (RC2 §14.5), and a size no stream has.
+  constexpr std::uint64_t kCompressedSizeField = 20;
+  constexpr std::array<char, 8> kSize{'\xff', '\xff', '\xff', '\xff',
+                                      '\xff', '\xff', '\xff', '\x7f'};
+  std::fstream stream(blocks_path, std::ios::binary | std::ios::in | std::ios::out);
+  stream.seekp(static_cast<std::streamoff>(block_offset + kCompressedSizeField));
+  stream.write(kSize.data(), kSize.size());
+  require(stream.good(), "break a staged block");
+}
+
 void require(bool condition, const std::string& what) {
   if (!condition) {
     throw std::runtime_error("requirement failed: " + what);

@@ -14,7 +14,7 @@ namespace svp::validation {
 namespace {
 
 // What is wrong with the record; nullopt when nothing is, or when its block
-// was already rejected.
+// was already rejected or lies where a broken block ended the traversal.
 std::optional<std::string> record_defect(const nlohmann::json& record,
                                          std::string_view blocks_entry,
                                          const BlockStreamEvidence& blocks) {
@@ -22,11 +22,14 @@ std::optional<std::string> record_defect(const nlohmann::json& record,
     return "block index record's block_file is not its layer's block stream";
   }
   const auto offset = json_integer_field(record, "block_offset");
-  const auto found = offset.has_value() && *offset >= 0
-                         ? blocks.blocks.find(static_cast<std::uint64_t>(*offset))
-                         : blocks.blocks.end();
+  constexpr auto kNoBlock = "block index record's block_offset names no block of its block stream";
+  if (!offset.has_value() || *offset < 0) {
+    return kNoBlock;
+  }
+  const auto found = blocks.blocks.find(static_cast<std::uint64_t>(*offset));
   if (found == blocks.blocks.end()) {
-    return "block index record's block_offset names no block of its block stream";
+    return blocks.settles(static_cast<std::uint64_t>(*offset)) ? std::optional<std::string>{kNoBlock}
+                                                               : std::nullopt;
   }
   if (!found->second.valid) {
     return std::nullopt;

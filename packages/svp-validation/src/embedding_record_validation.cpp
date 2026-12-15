@@ -166,6 +166,9 @@ void check_block(EmbeddingRowRecord& row,
   }
   const auto found = blocks.blocks.find(static_cast<std::uint64_t>(*offset));
   if (found == blocks.blocks.end()) {
+    if (!blocks.settles(static_cast<std::uint64_t>(*offset))) {
+      return;
+    }
     check.invalid("block_offset names no block of the embedding block stream");
     return;
   }

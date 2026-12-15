@@ -105,6 +105,7 @@ BlockStreamEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
   }
   BlockStreamEvidence evidence;
   evidence.traversed = true;
+  evidence.sequence_lost_at = result.sequence_lost_at;
   for (const auto& header : result.blocks) {
     const bool valid = !issue_offsets.contains(header.offset) &&
                        !issue_offsets.contains(header.offset + svp::blocks::kBlockHeaderSize);

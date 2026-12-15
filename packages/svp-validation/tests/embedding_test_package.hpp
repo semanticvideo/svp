@@ -31,6 +31,10 @@ inline constexpr std::string_view kTextObservationId = "text_obs_000001";
 inline constexpr std::int64_t kTextRegionStartUs = 1'000'000;
 inline constexpr std::int64_t kTextRegionEndUs = 1'500'000;
 
+// Makes the block at `block_offset` of a staged block stream claim more bytes
+// than the stream has, so the traversal stops there.
+void break_block(const std::filesystem::path& blocks_path, std::uint64_t block_offset);
+
 struct FixtureRow {
   svp::package::EmbeddingRow row;
   std::vector<float> vector;

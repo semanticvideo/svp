@@ -188,12 +188,55 @@ void test_every_committed_field_is_compared() {
   }
 }
 
+// The manifest findings at records once the block at `broken` (counted among
+// the layer's blocks) ends the traversal, with the first record's offset
+// moved by `first_offset_change`.
+std::vector<ValidationFinding> record_findings_beside_broken_block(
+    const SpatialLayer& layer, std::size_t broken, std::uint64_t first_offset_change) {
+  const auto report = build_and_validate(
+      "spatial-broken", {.rows = complete_rows(),
+                         .edit_staging = write_layers,
+                         .edit_after_index = [&](const fs::path& staging) {
+                           auto records = read_jsonl(staging / layer.index_entry);
+                           break_block(staging / layer.blocks_entry,
+                                       records.at(broken).at("block_offset"));
+                           auto& offset = records.front()["block_offset"];
+                           offset = offset.get<std::uint64_t>() + first_offset_change;
+                           write_jsonl(staging / layer.index_entry, records);
+                           commit_to_records(staging);
+                         }});
+  require(std::any_of(report.errors.begin(), report.errors.end(),
+                      [&](const ValidationFinding& finding) {
+                        return finding.code == kCodeInvalidBlockHeader &&
+                               finding.path.starts_with("/" + layer.blocks_entry + "@");
+                      }),
+          layer.blocks_entry + " has a finding for its broken block");
+  std::vector<ValidationFinding> findings;
+  std::copy_if(report.errors.begin(), report.errors.end(), std::back_inserter(findings),
+               [](const ValidationFinding& finding) {
+                 return finding.code == kCodeIndexManifestInvalid;
+               });
+  return findings;
+}
+
+// RC2 §23.6: the broken block is the defect, not the records of blocks the
+// traversal could not reach because of it.
+void test_records_after_a_broken_block_are_not_blamed() {
+  for (const SpatialLayer& layer : layers()) {
+    require(record_findings_beside_broken_block(layer, 0, 0).empty(),
+            layer.index_entry + " records of blocks after a broken one have no finding");
+    require(record_findings_beside_broken_block(layer, 1, 1).size() == 1,
+            layer.index_entry + " record that names no block before a broken one has a finding");
+  }
+}
+
 }  // namespace
 
 int main() {
   try {
     test_records_that_equal_their_headers_are_valid();
     test_every_committed_field_is_compared();
+    test_records_after_a_broken_block_are_not_blamed();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

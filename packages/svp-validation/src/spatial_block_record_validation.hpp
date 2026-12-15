@@ -19,8 +19,8 @@
 namespace svp::validation {
 
 // Compares the records of `index_entry` with the blocks of `blocks_entry`.
-// Records of blocks the traversal rejected keep that block's finding. An
-// index that is absent or cannot be read is reported by the block stream and
+// Records of blocks the traversal rejected, or never reached because of a
+// broken block, keep that block's finding. An index that is absent or cannot be read is reported by the block stream and
 // block manifest checks.
 void add_spatial_block_record_findings(ValidationReport& report,
                                        const ValidationCodeRegistry& registry,

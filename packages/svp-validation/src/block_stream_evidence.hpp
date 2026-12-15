@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 
 namespace svp::validation {
 
@@ -24,6 +25,15 @@ struct BlockStreamEvidence {
   bool traversed = false;
   // Every block the traversal reached, by header offset.
   std::map<std::uint64_t, BlockLocation> blocks;
+  // Where the traversal lost the sequence of blocks (svp/blocks/block_stream.hpp).
+  std::optional<std::uint64_t> sequence_lost_at;
+
+  // Whether `blocks` holds every block that starts at `offset`. Past the point
+  // where the sequence was lost the broken block there is the finding, and an
+  // offset that matches no block proves nothing about its record (RC2 §23.6).
+  [[nodiscard]] bool settles(std::uint64_t offset) const {
+    return !sequence_lost_at.has_value() || offset < *sequence_lost_at;
+  }
 };
 
 }  // namespace svp::validation

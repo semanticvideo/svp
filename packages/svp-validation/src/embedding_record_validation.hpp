@@ -5,7 +5,8 @@
 // source and kind, row/set agreement, the block each row maps to, and its
 // decoded vector. Each set's model record is checked separately
 // (embedding_model_provenance.hpp). Rows on blocks the traversal already
-// rejected keep that block finding and are not decoded. Neither is a row
+// rejected, or never reached because of a broken block, keep that block
+// finding and are not decoded. Neither is a row
 // whose slot another row has, or whose vector dimension is not its set's and
 // its set's contract's: its vector means nothing, and a small block could
 // otherwise stand for any amount of memory. What is decoded is therefore at

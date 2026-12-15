@@ -206,6 +206,34 @@ bool has_row_finding(const std::vector<ValidationFinding>& findings, std::string
   });
 }
 
+// RC2 §23.6: the broken block is the defect, not the rows of blocks the
+// traversal could not reach because of it.
+void test_rows_after_a_broken_block_are_not_blamed() {
+  const auto findings_beside = [](std::size_t broken, std::uint64_t first_offset_change) {
+    const auto report = build_and_validate(
+        "rows-broken-block",
+        {.rows = complete_rows(), .edit_after_index = [&](const fs::path& staging) {
+           const auto path = staging / svp::package::kEmbeddingIndexPath;
+           auto records = read_jsonl(path);
+           break_block(staging / svp::package::kEmbeddingBlocksPath,
+                       records.at(broken).at("block_offset"));
+           auto& offset = records.front()["block_offset"];
+           offset = offset.get<std::uint64_t>() + first_offset_change;
+           write_jsonl(path, records);
+         }});
+    require(std::any_of(report.errors.begin(), report.errors.end(),
+                        [](const ValidationFinding& finding) {
+                          return finding.code == kCodeInvalidBlockHeader;
+                        }),
+            "a broken block has a finding");
+    return embedding_findings(report);
+  };
+  require(!has_row_finding(findings_beside(0, 0), kCodeEmbeddingRecordInvalid),
+          "rows of blocks after a broken one have no finding");
+  require(has_row_finding(findings_beside(1, 1), kCodeEmbeddingRecordInvalid),
+          "a row that names no block before a broken one has a finding");
+}
+
 void test_sets_use_the_contract_of_their_model_and_kind() {
   const std::string sets_path = "/embeddings/embedding_sets.json";
 
@@ -416,6 +444,7 @@ int main() {
     test_record_field_disagreement_is_invalid();
     test_every_set_needs_its_model_record();
     test_blocks_without_rows_are_invalid();
+    test_rows_after_a_broken_block_are_not_blamed();
     test_sets_use_the_contract_of_their_model_and_kind();
     test_only_meaningful_vectors_are_decoded();
     test_slots_are_read_one_vector_at_a_time();
