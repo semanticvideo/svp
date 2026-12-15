@@ -4,6 +4,7 @@
 #include "embedding_coverage_record.hpp"
 #include "embedding_coverage_validation.hpp"
 #include "embedding_model_provenance.hpp"
+#include "embedding_processor_records.hpp"
 #include "embedding_record_validation.hpp"
 #include "embedding_reference_validation.hpp"
 #include "embedding_set_contracts.hpp"
@@ -32,6 +33,7 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
     add_embedding_record_findings(report, registry, package_path, blocks, records);
     add_unreferenced_embedding_block_findings(report, registry, blocks, records);
     add_embedding_model_provenance_findings(report, registry, records, layers);
+    add_unreadable_processor_records_finding(report, registry, layers);
     add_embedding_set_contract_findings(report, registry, records, reference_models);
 
     const auto coverage = read_embedding_coverage_record(report, registry, package_path, layout,

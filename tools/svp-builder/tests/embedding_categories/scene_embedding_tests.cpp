@@ -850,8 +850,9 @@ void test_join_writes_scene_visuals_for_silent_scenes() {
                                      svp::package::kEmbeddingBlocksPath}),
           "the record names the records read and the files of the combined keyframe vectors");
   const auto records = vt::read_jsonl(fixture.staging / std::string(kProcessorsJsonl));
-  require(records.size() == 2 && std::count(records.begin(), records.end(), earlier) == 1,
-          "earlier processor records are kept");
+  require(std::count(records.begin(), records.end(), earlier) == 1 &&
+              std::count(records.begin(), records.end(), record) == 1,
+          "earlier processor records are kept beside one scene record");
 }
 
 // A scene whose visual vector cannot be formed fails the join's scene_visual

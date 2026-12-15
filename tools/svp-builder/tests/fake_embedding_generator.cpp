@@ -168,8 +168,15 @@ EmbeddingGenerationResult generate_fake_embeddings(
   }
 
   if (text_rows) {
-    result.sets.push_back(bundle_set(kTextSetId, "text", *text_bundle,
-                                     svp::vision::kTextEmbeddingPreprocessingId, dimension));
+    // As every real text producer describes it, so the join merges them.
+    const ProducedEmbeddingSet bundle = bundle_set(
+        kTextSetId, "text", *text_bundle, svp::vision::kTextEmbeddingPreprocessingId, dimension);
+    result.sets.push_back(svp::vision::text_embedding_set(
+        {.model_id = bundle.model_id,
+         .model_bundle_id = bundle.model_bundle_id,
+         .model_blake3 = bundle.model_blake3,
+         .model_file_blake3 = bundle.model_file_blake3},
+        dimension));
   }
   if (shot_rows) {
     result.sets.push_back(bundle_set(kVisionSetId, "vision", *vision_bundle,

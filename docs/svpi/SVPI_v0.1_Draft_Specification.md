@@ -154,7 +154,21 @@ minimum valid SVPI = valid SVP core - embedded primary media + media binding
 
 A valid SVPI may have no rich observations yet only when the SVP-compatible core records honestly represent the missing observations through section state, absence, blocker, or not-generated records. Such a sidecar is still useful as a binding artifact, extraction target, searchable catalog entry, or future enrichment target, but it cannot answer semantic queries beyond its stored core records.
 
-Once a sidecar carries observations, RC2 decides which embeddings it needs. An SVPI is semantic when any observation section (`transcript/`, `timeline/`, `text/`, `colors/`, `entities/`, `spatial/`, `relationships/`, or `embeddings/`) contains a file, whatever its manifest says about that section. The required embedding coverage rules of SVP RC2 (Section 16.2) apply to a semantic SVPI exactly as they apply to a full `.svp`: every source its sections hold for a required category needs its vector. A section state never excuses a missing one. A semantic SVPI without entities still carries `entities/entities.jsonl`, with zero records: without that file, entity crop coverage cannot be established, unless the category is recorded as omitted. A category left out on purpose is recorded in `provenance/embedding_coverage.json`, as RC2 Section 16.2.4 defines, and stays recorded when the sidecar is extracted or rewritten. A core-only SVPI, whose observation sections contain no files, has nothing to embed and needs no embeddings.
+Once a sidecar carries observations, RC2 decides which embeddings it needs. An SVPI is semantic when any observation section (`transcript/`, `timeline/`, `text/`, `colors/`, `entities/`, `spatial/`, `relationships/`, or `embeddings/`) contains a file, whatever its manifest says about that section. The required embedding coverage rules of SVP RC2 (Section 16.2) apply to a semantic SVPI exactly as they apply to a full `.svp`: every source its sections hold for a required category needs its vector. A section state never excuses a missing one. A category left out on purpose is recorded in `provenance/embedding_coverage.json`, as RC2 Section 16.2.4 defines, and stays recorded when the sidecar is extracted or rewritten. A core-only SVPI, whose observation sections contain no files, has nothing to embed and needs no embeddings.
+
+A semantic SVPI carries the files that establish the coverage of every category it does not record as omitted, even when they hold nothing to embed. Without one of them, a validator cannot tell an empty category from a missing one, and reports `ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING`:
+
+| Category | Files that establish its coverage |
+| --- | --- |
+| `transcript_chunk` | `transcript/transcript.json`, `transcript/words.jsonl`, `transcript/chunks.jsonl` |
+| `visible_text` | `text/text_observations.jsonl` |
+| `shot_keyframe` | `timeline/shots.jsonl` |
+| `scene_text` | `transcript/transcript.json`, `transcript/words.jsonl`, `timeline/scenes.jsonl` |
+| `scene_visual` | `timeline/scenes.jsonl`, `timeline/shots.jsonl` |
+| `entity_primary_crop` | `entities/entities.jsonl` |
+| `speaker_voice` | `transcript/transcript.json`, `transcript/words.jsonl`, `transcript/speakers.jsonl`, `transcript/speaker_voice_observations.jsonl` |
+
+A file is needed while any category that lists it is not recorded as omitted. `visible_text` and `shot_keyframe` cannot be omitted (RC2 Section 16.2.4), so their files are always needed. Each JSONL file in the table may hold zero records when the source has none of what it lists, such as a completed transcript with no words or a video with no visible text. `transcript/transcript.json` is a document that states whether the transcript completed. A missing `transcript/speaker_voice_observations.jsonl` is reported only when the sidecar has speakers. The table covers coverage only: a sidecar also carries the records its embeddings refer to, such as `timeline/frames.jsonl`, `spatial/regions.jsonl`, and `text/text_regions.jsonl`.
 
 ## 6. Relationship To `.svpsig`
 
@@ -218,9 +232,12 @@ media_binding.json
 media_binding/
   chunks_blake3.jsonl
 transcript/
+  transcript.json
   words.jsonl
+  chunks.jsonl
   speakers.jsonl
   speaker_segments.jsonl
+  speaker_voice_observations.jsonl
 timeline/
   frames.jsonl
   shots.jsonl
@@ -248,6 +265,7 @@ relationships/
   relationships.jsonl
   relationship_provenance.json
 embeddings/
+  embedding_sets.json
   embeddings.index.jsonl
   embeddings.blocks.svpez
 index/
@@ -256,6 +274,7 @@ index/
 provenance/
   processors.jsonl
   model_hashes.jsonl
+  embedding_coverage.json
   interlace_events.jsonl
   validation.json
 extensions/

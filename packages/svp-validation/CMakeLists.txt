@@ -41,6 +41,7 @@ add_library(svp-validation
   src/embedding_index_validation.cpp
   src/embedding_kind_rules.cpp
   src/embedding_model_provenance.cpp
+  src/embedding_processor_records.cpp
   src/embedding_record_validation.cpp
   src/embedding_records.cpp
   src/embedding_reference_validation.cpp

@@ -90,7 +90,7 @@ Current real builder output may include these layer families:
 | Text/OCR | `text_regions.jsonl`, `text_observations.jsonl`, `numeric_values.jsonl`, `evidence_crops.jsonl`, `text_absence.json` |
 | Color | `color_observations.jsonl`, `color_summary.json`, `color_absence.json` |
 | Timeline | `frames.jsonl`, `shots.jsonl`, `scenes.jsonl` |
-| Spatial/depth/embeddings | depth blocks, embedding indexes, source-derived text embeddings |
+| Spatial/depth/embeddings | depth blocks, and embeddings of transcript chunks, visible text, shot keyframes, scenes, entity crops, and speaker voices with their index |
 | Relationships | `relationships/relationships.jsonl` plus relationship processor provenance |
 | Index | SQLite/index manifest outputs |
 | Provenance | processor records, stored validation output, and the source's capture metadata (camera and its serial number, lens, recording time, timecode, location) when it carries any |
@@ -599,6 +599,27 @@ foundation-color
 foundation-ocr
 package
 ```
+
+### Embeddings
+
+By default a build writes every embedding RC2 requires. Four switches leave
+one out on purpose; each takes `on` (the default) or `off`:
+
+| Embeddings | Switch |
+| --- | --- |
+| Transcript chunks: overlapping stretches of the transcript | `--transcript-chunk-embeddings` |
+| Visible text read by OCR | none |
+| Shot keyframes | none |
+| Scenes: the words spoken in each scene, and the look of its shots | `--scene-embeddings` |
+| Entity crops: one picture of each tracked or text-derived entity | `--entity-crop-embeddings` |
+| Speaker voices | `--voice-embeddings` |
+
+`build`, `build-batch`, `interlace create`, and `interlace create-batch` accept
+the switches. A category turned off is recorded in
+`provenance/embedding_coverage.json` as omitted by request, so the package
+still validates. With `--transcript-chunk-embeddings=off` the package has no
+`transcript/chunks.jsonl` either. Anything else that keeps a required
+embedding from being written, such as a missing model, fails the build.
 
 ### Speaker voice embeddings
 
