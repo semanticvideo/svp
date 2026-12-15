@@ -37,7 +37,7 @@ struct DiarizationVoiceObservation {
   std::size_t observation_ordinal = 0;
   // fallback_chunk: the chunk observation's ordinal.
   std::size_t chunk_ordinal = 0;
-  // The exact samples fed to the extractor (DiarizationPieceSpeaker).
+  // The exact samples fed to the extractor (DiarizationObservationVoice).
   std::vector<DiarizationSampleRange> sampled_ranges;
   DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
   // L2-normalized; set only when status is embedded.

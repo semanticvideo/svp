@@ -55,6 +55,7 @@ add_library(svp-audio
   src/sherpa_diarization/api.cpp
   src/sherpa_diarization/asr_word_assignment.cpp
   src/sherpa_diarization/embeddings.cpp
+  src/sherpa_diarization/observation_embedding.cpp
   src/sherpa_diarization/reconciliation.cpp
   src/sherpa_diarization/runner.cpp
   src/sherpa_diarization/sequence_decoder.cpp
@@ -176,6 +177,19 @@ if(BUILD_TESTING)
   target_compile_options(svp-audio-voice-selection-tests PRIVATE -UNDEBUG)
   target_link_libraries(svp-audio-voice-selection-tests PRIVATE svp::audio_voice_selection)
   add_test(NAME svp-audio-voice-selection-tests COMMAND svp-audio-voice-selection-tests)
+
+  add_executable(svp-audio-observation-embedding-tests
+    tests/observation_embedding_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-observation-embedding-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-observation-embedding-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-observation-embedding-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-observation-embedding-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-observation-embedding-tests
+    COMMAND svp-audio-observation-embedding-tests)
 
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).

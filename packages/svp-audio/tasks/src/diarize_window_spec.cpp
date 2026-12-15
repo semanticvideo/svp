@@ -98,6 +98,19 @@ std::vector<svp::audio::DiarizationSampleRange> sample_ranges_from_json(
   return ranges;
 }
 
+nlohmann::json observation_voice_json(const svp::audio::DiarizationObservationVoice& voice) {
+  return {{"embedding", floats_json(voice.embedding)},
+          {"sample_ranges", sample_ranges_json(voice.sample_ranges)},
+          {"status", embedding_status_name(voice.status)}};
+}
+
+svp::audio::DiarizationObservationVoice observation_voice_from_json(const nlohmann::json& value,
+                                                                    const std::string& where) {
+  return {.status = embedding_status_from_json(value.at("status"), where),
+          .sample_ranges = sample_ranges_from_json(value.at("sample_ranges"), where),
+          .embedding = floats_from_json(value.at("embedding"), where + " voice embedding")};
+}
+
 }  // namespace
 
 nlohmann::json diarize_window_parameters_to_json(const DiarizeWindowParameters& parameters) {
@@ -235,8 +248,7 @@ std::optional<svp::audio::DiarizationWindowMap> read_diarize_window_output(
       speaker.window_observation = record.at("observation").get<std::size_t>();
       speaker.starts_observation = record.at("starts").get<bool>();
       speaker.embedding = floats_from_json(record.at("embedding"), where + " embedding");
-      speaker.embedding_sample_ranges = sample_ranges_from_json(record.at("fed"), where);
-      speaker.embedding_status = embedding_status_from_json(record.at("embedding_status"), where);
+      speaker.voice = observation_voice_from_json(record.at("voice"), where);
       const std::vector<float> bounds = floats_from_json(record.at("segments"), where);
       if (bounds.empty() || bounds.size() % 2 != 0) {
         throw std::invalid_argument(where + " has malformed segments");
@@ -264,11 +276,10 @@ nlohmann::json diarize_window_map_json(const svp::audio::DiarizationWindowMap& m
         bounds.push_back(segment.end_sec);
       }
       speakers.push_back({{"embedding", floats_json(speaker.embedding)},
-                          {"embedding_status", embedding_status_name(speaker.embedding_status)},
-                          {"fed", sample_ranges_json(speaker.embedding_sample_ranges)},
                           {"local_speaker", speaker.local_speaker},
                           {"observation", speaker.window_observation},
                           {"segments", floats_json(bounds)},
+                          {"voice", observation_voice_json(speaker.voice)},
                           {"starts", speaker.starts_observation}});
     }
     pieces.push_back(std::move(speakers));

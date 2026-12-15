@@ -81,11 +81,9 @@ std::vector<DiarizationVoiceObservation> voice_observations_of(
       record.window_index = observation.window_index;
       record.observation_ordinal = observation.observation_ordinal;
     }
-    record.sampled_ranges = observation.embedding_sample_ranges;
-    record.status = observation.embedding_status;
-    if (record.status == DiarizationEmbeddingStatus::embedded) {
-      record.embedding = observation.embedding;
-    }
+    record.sampled_ranges = observation.voice.sample_ranges;
+    record.status = observation.voice.status;
+    record.embedding = observation.voice.embedding;
     record.final_tracks.assign(tracks[index].begin(), tracks[index].end());
     voice.push_back(std::move(record));
   }
@@ -311,8 +309,7 @@ SherpaDiarizationResult run_sherpa_diarization(
                                          speaker.embedding};
           observation.window_index = wi;
           observation.observation_ordinal = speaker.window_observation;
-          observation.embedding_sample_ranges = speaker.embedding_sample_ranges;
-          observation.embedding_status = speaker.embedding_status;
+          observation.voice = speaker.voice;
           speaker_observations.push_back(std::move(observation));
           window_observation_ids.push_back(global_speaker);
           ++window_speaker_groups;

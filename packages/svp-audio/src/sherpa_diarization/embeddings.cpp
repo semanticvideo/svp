@@ -28,6 +28,7 @@ void normalize_embedding(std::vector<float>& v) {
 
 namespace {
 
+// A finite vector with a direction.
 bool usable_embedding(const std::vector<float>& embedding) {
   float norm = 0.0f;
   for (const float value : embedding) {
@@ -37,65 +38,64 @@ bool usable_embedding(const std::vector<float>& embedding) {
   return std::isfinite(norm) && norm > 1e-12f;
 }
 
-// Appends [start, end) to `ranges`, merging a range that touches the last.
-void append_fed_range(std::vector<DiarizationSampleRange>& ranges, std::int64_t start,
-                      std::int64_t end) {
-  if (!ranges.empty() && ranges.back().end == start) {
-    ranges.back().end = end;
-  } else {
-    ranges.push_back({start, end});
-  }
-}
-
 }  // namespace
 
-BoundedSpeakerEmbedding measure_bounded_speaker_embedding(
+std::vector<DiarizationSampleRange> bounded_embedding_slices(
+    std::size_t sample_base,
+    std::size_t sample_count,
+    const std::vector<SherpaDiarizationSegment>& speaker_segments,
+    SharedSamples shared) {
+  const auto first_sample = static_cast<std::int64_t>(sample_base);
+  const auto sample_limit = static_cast<std::int64_t>(sample_base + sample_count);
+  std::vector<DiarizationSampleRange> slices;
+  std::int64_t total = 0;
+  for (const auto& seg : speaker_segments) {
+    std::int64_t start = std::max(
+        static_cast<std::int64_t>(seg.start_sec * 16000.0f), first_sample);
+    if (shared == SharedSamples::once && !slices.empty()) {
+      start = std::max(start, slices.back().end);
+    }
+    const std::int64_t end = std::min(
+        static_cast<std::int64_t>(seg.end_sec * 16000.0f), sample_limit);
+    const std::int64_t num_samples = end - start;
+    if (num_samples < kMinSpeakerEmbeddingSamples) continue;
+
+    if (total + num_samples > kMaxSpeakerEmbeddingSamples) {
+      const std::int64_t room = kMaxSpeakerEmbeddingSamples - total;
+      if (room > 0) slices.push_back({start, start + room});
+      break;
+    }
+    slices.push_back({start, end});
+    total += num_samples;
+  }
+  return slices;
+}
+
+ExtractedSpeakerEmbedding extract_slices_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,
     int32_t embedding_dim,
     const std::vector<float>& all_samples,
     std::size_t sample_base,
-    const std::vector<SherpaDiarizationSegment>& speaker_segments) {
-  BoundedSpeakerEmbedding result;
+    const std::vector<DiarizationSampleRange>& slices) {
+  ExtractedSpeakerEmbedding extracted;
   std::vector<float> concatenated;
   concatenated.reserve(static_cast<std::size_t>(kMaxSpeakerEmbeddingSamples));
-
   const auto base = static_cast<std::int64_t>(sample_base);
-  const std::int64_t sample_limit = base + static_cast<std::int64_t>(all_samples.size());
-  // No sample is fed twice: a slice starts no earlier than the previous one
-  // ended.
-  std::int64_t fed_until = base;
-  for (const auto& seg : speaker_segments) {
-    std::int64_t absolute_start =
-        static_cast<std::int64_t>(seg.start_sec * 16000.0f);
-    std::int64_t absolute_end =
-        static_cast<std::int64_t>(seg.end_sec * 16000.0f);
-    absolute_start = std::max(absolute_start, fed_until);
-    if (absolute_end > sample_limit) absolute_end = sample_limit;
-    const std::int64_t num_samples = absolute_end - absolute_start;
-    if (num_samples < kMinSpeakerEmbeddingSamples) continue;
-
-    const auto taken = std::min<std::int64_t>(
-        num_samples,
-        kMaxSpeakerEmbeddingSamples - static_cast<std::int64_t>(concatenated.size()));
-    if (taken <= 0) break;
-    const std::size_t relative_start = static_cast<std::size_t>(absolute_start - base);
-    concatenated.insert(concatenated.end(), all_samples.data() + relative_start,
-                        all_samples.data() + relative_start + static_cast<std::size_t>(taken));
-    append_fed_range(result.fed_ranges, absolute_start, absolute_start + taken);
-    fed_until = absolute_start + taken;
-    if (taken < num_samples) break;
+  for (const DiarizationSampleRange& slice : slices) {
+    concatenated.insert(concatenated.end(),
+                        all_samples.data() + (slice.start - base),
+                        all_samples.data() + (slice.end - base));
   }
-
   if (concatenated.size() < static_cast<std::size_t>(kMinSpeakerEmbeddingSamples)) {
-    result.status = DiarizationEmbeddingStatus::below_minimum;
-    return result;
+    extracted.status = DiarizationEmbeddingStatus::below_minimum;
+    return extracted;
   }
-  result.status = DiarizationEmbeddingStatus::extractor_failed;
+  extracted.status = DiarizationEmbeddingStatus::extractor_failed;
 
   const SherpaOnnxOnlineStream* stream = api.emb_create_stream(extractor);
   if (!stream) {
-    return result;
+    return extracted;
   }
 
   api.stream_accept(stream, 16000, concatenated.data(),
@@ -105,20 +105,20 @@ BoundedSpeakerEmbedding measure_bounded_speaker_embedding(
   if (api.emb_is_ready(extractor, stream)) {
     const float* emb = api.emb_compute(extractor, stream);
     if (emb) {
-      result.embedding.assign(emb, emb + embedding_dim);
+      extracted.vector.assign(emb, emb + embedding_dim);
       api.emb_destroy_vec(emb);
     }
   }
   api.stream_destroy(stream);
 
-  if (result.embedding.empty()) {
-    return result;
+  if (extracted.vector.empty()) {
+    return extracted;
   }
-  if (usable_embedding(result.embedding)) {
-    result.status = DiarizationEmbeddingStatus::embedded;
+  if (usable_embedding(extracted.vector)) {
+    extracted.status = DiarizationEmbeddingStatus::embedded;
   }
-  normalize_embedding(result.embedding);
-  return result;
+  normalize_embedding(extracted.vector);
+  return extracted;
 }
 
 std::vector<float> compute_bounded_speaker_embedding(
@@ -128,14 +128,15 @@ std::vector<float> compute_bounded_speaker_embedding(
     const std::vector<float>& all_samples,
     std::size_t sample_base,
     const std::vector<SherpaDiarizationSegment>& speaker_segments) {
-  BoundedSpeakerEmbedding measured = measure_bounded_speaker_embedding(
-      api, extractor, embedding_dim, all_samples, sample_base, speaker_segments);
-  if (measured.embedding.empty()) {
-    return std::vector<float>(embedding_dim, 0.0f);
+  ExtractedSpeakerEmbedding extracted = extract_slices_embedding(
+      api, extractor, embedding_dim, all_samples, sample_base,
+      bounded_embedding_slices(sample_base, all_samples.size(), speaker_segments,
+                               SharedSamples::repeated));
+  if (extracted.vector.empty()) {
+    return std::vector<float>(static_cast<std::size_t>(embedding_dim), 0.0f);
   }
-  return std::move(measured.embedding);
+  return std::move(extracted.vector);
 }
-
 
 bool has_embedding_signal(const std::vector<float>& embedding) {
   for (float value : embedding) {

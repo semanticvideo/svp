@@ -31,7 +31,7 @@
 
 namespace svp::audio {
 
-// How a diarization observation's bounded embedding came out (RC2 §16.2.8,
+// How a diarization observation's voice embedding came out (RC2 §16.2.8,
 // voice observation rule 4).
 enum class DiarizationEmbeddingStatus {
   // No extractor ran for it: embeddings were not computed, or this speaker
@@ -52,6 +52,17 @@ struct DiarizationSampleRange {
   bool operator==(const DiarizationSampleRange&) const = default;
 };
 
+// The voice evidence of an observation (RC2 §16.2.8, voice observation
+// records): what its record says the extractor was fed, and the result.
+struct DiarizationObservationVoice {
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
+  // The exact samples, ascending and neither overlapping nor touching; empty
+  // when none were fed.
+  std::vector<DiarizationSampleRange> sample_ranges;
+  // L2-normalized; set only when status is embedded.
+  std::vector<float> embedding;
+};
+
 // A window-local speaker within one 5 s feed piece of a window.
 struct DiarizationPieceSpeaker {
   // sherpa-onnx's speaker label within the piece.
@@ -65,14 +76,14 @@ struct DiarizationPieceSpeaker {
   // True when this speaker starts that observation (it then carries the
   // observation's embedding).
   bool starts_observation = false;
-  // The observation's bounded embedding (compute_bounded_speaker_embedding);
-  // empty when embeddings are not computed or this speaker continues an
-  // earlier observation.
+  // The embedding diarization clusters the observation by
+  // (embed_observation); all zeros when the observation has too little
+  // speech, and empty when embeddings are not computed or this speaker
+  // continues an earlier observation.
   std::vector<float> embedding;
-  // The exact analysis-WAV samples the extractor was fed for `embedding`,
-  // ascending and neither overlapping nor touching; empty when none were.
-  std::vector<DiarizationSampleRange> embedding_sample_ranges;
-  DiarizationEmbeddingStatus embedding_status = DiarizationEmbeddingStatus::not_computed;
+  // Equal to `embedding` unless the observation's segments overlap: voice
+  // evidence never takes a sample twice, diarization does.
+  DiarizationObservationVoice voice;
 };
 
 // One feed piece: its speakers in ascending local label order.
