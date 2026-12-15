@@ -1,5 +1,6 @@
 #include "svp/vision/text_embedding_work.hpp"
 
+#include "svp/core/memory_diagnostics.hpp"
 #include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/verification.hpp"
@@ -19,29 +20,14 @@ constexpr std::string_view kModelManifestFileName = "model.svpmodel.json";
 constexpr std::string_view kEmbeddingModelFileRole = "model";
 constexpr std::string_view kTokenizerVocabFileRole = "tokenizer_vocab";
 
-// The bundle directory of `model_id`: <cache_root>/<model_id> when it holds
-// a manifest, otherwise the cache directory whose manifest names the model.
-std::optional<std::filesystem::path> find_text_model_bundle_dir(
-    const std::filesystem::path& cache_root, const std::string& model_id) {
-  if (cache_root.empty() || !std::filesystem::exists(cache_root)) {
-    return std::nullopt;
-  }
-  const std::filesystem::path model_dir = cache_root / model_id;
-  if (std::filesystem::exists(model_dir / kModelManifestFileName)) {
-    return model_dir;
-  }
-  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
-    if (!entry.is_directory()) continue;
-    const auto candidate = entry.path() / kModelManifestFileName;
-    if (!std::filesystem::exists(candidate)) continue;
-    try {
-      if (svp::models::load_model_bundle_manifest(candidate).model_id == model_id) {
-        return entry.path();
-      }
-    } catch (...) {
-    }
-  }
-  return std::nullopt;
+// The build's memory limit is checked around the first item, the last item
+// and every this many items between them. The check reads process counters and
+// writes a trace line when tracing is on, while one item's inference already
+// checks the limit itself (svp/models/runtime.cpp), so the stage only samples.
+constexpr std::size_t kItemsPerMemoryCheck = 25;
+
+bool checks_memory(std::size_t index, std::size_t item_count) {
+  return index == 0 || (index + 1) % kItemsPerMemoryCheck == 0 || index + 1 == item_count;
 }
 
 std::string model_file_digest(const svp::models::ModelBundleManifest& manifest) {
@@ -265,7 +251,7 @@ TextEmbeddingModelLoad load_text_embedding_model(const std::filesystem::path& ca
                                                  const std::string& model_id,
                                                  const std::string& execution_provider,
                                                  const svp::models::OrtThreadCounts& threads) {
-  const auto bundle_dir = find_text_model_bundle_dir(cache_root, model_id);
+  const auto bundle_dir = svp::models::find_model_bundle_dir(cache_root, model_id);
   if (!bundle_dir.has_value()) {
     return blocked("Embedding model bundle not found in cache: " + model_id, false);
   }
@@ -321,6 +307,83 @@ TextEmbeddingModelLoad load_text_embedding_model(const std::filesystem::path& ca
   return load;
 }
 
+std::vector<TextEmbeddingOutcome> embed_search_documents(
+    const LoadedTextEmbeddingModel& model, const SearchDocumentEmbeddingRequest& request,
+    const std::vector<TextEmbeddingItem>& items) {
+  if (request.producer.empty()) {
+    throw std::invalid_argument("search document embeddings need a producer");
+  }
+  if (request.on_progress) {
+    request.on_progress(0, items.size());
+  }
+  std::optional<std::vector<TextEmbeddingOutcome>> dispatched;
+  if (request.dispatcher && !items.empty()) {
+    std::vector<std::size_t> longest_input_tokens;
+    longest_input_tokens.reserve(items.size());
+    for (const TextEmbeddingItem& item : items) {
+      longest_input_tokens.push_back(text_embedding_longest_input_tokens(
+          model.tokenizer, item.text, TextEmbeddingRole::search_document));
+    }
+    dispatched = request.dispatcher(
+        TextEmbeddingDispatch{.producer = request.producer,
+                              .items = items,
+                              .longest_input_tokens = longest_input_tokens},
+        DispatchedModel{.model_id = model.identity.model_id,
+                        .execution_provider = request.execution_provider,
+                        .threads = request.threads},
+        request.embedding_dim, request.on_progress);
+    if (dispatched && dispatched->size() != items.size()) {
+      throw DispatchedWorkError(request.producer + " text embeddings: " +
+                                std::to_string(dispatched->size()) + " outcomes for " +
+                                std::to_string(items.size()) + " items");
+    }
+  }
+  std::vector<TextEmbeddingOutcome> outcomes;
+  outcomes.reserve(items.size());
+  for (std::size_t index = 0; index < items.size(); ++index) {
+    const TextEmbeddingItem& item = items[index];
+    const bool check_memory = checks_memory(index, items.size());
+    if (check_memory) {
+      svp::core::check_memory_limit("text_embedding.item.begin", {
+          {"producer", request.producer},
+          {"index", std::to_string(index)},
+          {"total", std::to_string(items.size())},
+          {"text_id", item.id},
+          {"text_size", std::to_string(item.text.size())}
+      });
+    }
+    if (dispatched && (*dispatched)[index].error.empty()) {
+      outcomes.push_back(std::move((*dispatched)[index]));
+      if (outcomes.back().vector.size() != request.embedding_dim) {
+        throw DispatchedWorkError(request.producer + " text embeddings: vector for " + item.id +
+                                  " has " + std::to_string(outcomes.back().vector.size()) +
+                                  " values, not " + std::to_string(request.embedding_dim));
+      }
+    } else {
+      // No dispatcher, or the dispatched item failed: embed it here, so a
+      // failure is this Mac's (dispatched_work.hpp).
+      outcomes.push_back(
+          embed_text_item(model.session, model.tokenizer, item, request.embedding_dim));
+      if (!outcomes.back().error.empty()) {
+        return outcomes;
+      }
+    }
+    // Dispatched progress was reported as the outcomes arrived.
+    if (request.on_progress && !dispatched) {
+      request.on_progress(index + 1, items.size());
+    }
+    if (check_memory) {
+      svp::core::check_memory_limit("text_embedding.item.complete", {
+          {"producer", request.producer},
+          {"index", std::to_string(index)},
+          {"total", std::to_string(items.size())},
+          {"entries", std::to_string(outcomes.size())}
+      });
+    }
+  }
+  return outcomes;
+}
+
 SearchDocumentEmbeddings embed_search_documents(const SearchDocumentEmbeddingRequest& request,
                                                 const std::vector<TextEmbeddingItem>& items) {
   if (request.producer.empty()) {
@@ -343,54 +406,8 @@ SearchDocumentEmbeddings embed_search_documents(const SearchDocumentEmbeddingReq
     result.blocker = std::move(load.blocker);
     return result;
   }
-  const LoadedTextEmbeddingModel& model = *load.model;
-
-  if (request.on_progress) {
-    request.on_progress(0, items.size());
-  }
-  std::optional<std::vector<TextEmbeddingOutcome>> dispatched;
-  if (request.dispatcher) {
-    std::vector<std::size_t> longest_input_tokens;
-    longest_input_tokens.reserve(items.size());
-    for (const TextEmbeddingItem& item : items) {
-      longest_input_tokens.push_back(text_embedding_longest_input_tokens(
-          model.tokenizer, item.text, TextEmbeddingRole::search_document));
-    }
-    dispatched = request.dispatcher(
-        TextEmbeddingDispatch{.producer = request.producer,
-                              .items = items,
-                              .longest_input_tokens = longest_input_tokens},
-        DispatchedModel{.model_id = model.identity.model_id,
-                        .execution_provider = request.execution_provider,
-                        .threads = request.threads},
-        request.embedding_dim, request.on_progress);
-    if (dispatched && dispatched->size() != items.size()) {
-      throw DispatchedWorkError(request.producer + " text embeddings: " +
-                                std::to_string(dispatched->size()) + " outcomes for " +
-                                std::to_string(items.size()) + " items");
-    }
-  }
-  result.outcomes.reserve(items.size());
-  for (std::size_t index = 0; index < items.size(); ++index) {
-    if (dispatched && (*dispatched)[index].error.empty()) {
-      TextEmbeddingOutcome outcome = std::move((*dispatched)[index]);
-      if (outcome.vector.size() != request.embedding_dim) {
-        throw DispatchedWorkError(request.producer + " text embeddings: vector for " +
-                                  items[index].id + " has " +
-                                  std::to_string(outcome.vector.size()) + " values, not " +
-                                  std::to_string(request.embedding_dim));
-      }
-      result.outcomes.push_back(std::move(outcome));
-      continue;
-    }
-    // No dispatcher, or the dispatched item failed: embed it here.
-    result.outcomes.push_back(
-        embed_text_item(model.session, model.tokenizer, items[index], request.embedding_dim));
-    if (request.on_progress && !dispatched) {
-      request.on_progress(index + 1, items.size());
-    }
-  }
-  result.model = model.identity;
+  result.outcomes = embed_search_documents(*load.model, request, items);
+  result.model = load.model->identity;
   return result;
 }
 

@@ -7,45 +7,13 @@
 
 #include "svp/core/memory_diagnostics.hpp"
 #include "svp/models/cache.hpp"
-#include "svp/models/manifest.hpp"
 #include "svp/models/runtime.hpp"
-#include "svp/models/verification.hpp"
-#include "svp/vision/text_tokenizer.hpp"
 
 #include <fstream>
 #include <map>
 
 namespace svp::vision {
 namespace {
-
-std::optional<std::filesystem::path> find_model_bundle_dir(
-    const std::filesystem::path& cache_root,
-    const std::string& model_id) {
-  if (cache_root.empty() || !std::filesystem::exists(cache_root)) {
-    return std::nullopt;
-  }
-
-  const std::filesystem::path model_dir = cache_root / model_id;
-  if (std::filesystem::exists(model_dir / "model.svpmodel.json")) {
-    return model_dir;
-  }
-
-  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
-    if (!entry.is_directory()) continue;
-    const auto candidate = entry.path() / "model.svpmodel.json";
-    if (std::filesystem::exists(candidate)) {
-      try {
-        auto manifest = svp::models::load_model_bundle_manifest(candidate);
-        if (manifest.model_id == model_id) {
-          return entry.path();
-        }
-      } catch (...) {
-      }
-    }
-  }
-
-  return std::nullopt;
-}
 
 nlohmann::json make_embedding_processor_provenance(
     nlohmann::json model_refs,
@@ -217,104 +185,44 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
     return lane;
   }
   const TextEmbeddingModelIdentity& model = load.model->identity;
-  const WordPieceTokenizer& tokenizer = load.model->tokenizer;
-  const svp::models::OnnxSession& session = load.model->session;
   lane.model_id = model.model_id;
   lane.model_bundle_id = model.model_bundle_id;
 
+  SearchDocumentEmbeddingRequest request;
+  request.execution_provider = options.execution_provider;
+  request.threads = options.threads;
+  request.embedding_dim = options.embedding_dim;
+  request.producer = std::string(kTextObservationInputKind);
+  request.dispatcher = options.text_dispatcher;
   if (options.on_progress) {
-    options.on_progress(0, total_inputs);
+    // The stage's total also counts the shot keyframes that follow.
+    request.on_progress = [&options, total_inputs](std::size_t done, std::size_t) {
+      options.on_progress(done, total_inputs);
+    };
+  }
+  std::vector<TextEmbeddingItem> items;
+  items.reserve(text_inputs.size());
+  for (const TextObservationInput& text_input : text_inputs) {
+    items.push_back({.id = text_input.id, .text = text_input.text});
+  }
+  std::vector<TextEmbeddingOutcome> outcomes =
+      embed_search_documents(*load.model, request, items);
+  if (!outcomes.empty() && !outcomes.back().error.empty()) {
+    lane.error = std::move(outcomes.back().error);
+    return lane;
   }
 
-  // Text observations embedded elsewhere (dispatched_work.hpp), one outcome
-  // per observation in file order.
-  std::optional<std::vector<TextEmbeddingOutcome>> dispatched;
-  if (options.text_dispatcher && !text_inputs.empty()) {
-    std::vector<TextEmbeddingItem> items;
-    items.reserve(text_inputs.size());
-    for (const auto& text_input : text_inputs) {
-      items.push_back({text_input.id, text_input.text});
-    }
-    std::vector<std::size_t> longest_input_tokens;
-    longest_input_tokens.reserve(items.size());
-    for (const TextEmbeddingItem& item : items) {
-      longest_input_tokens.push_back(text_embedding_longest_input_tokens(
-          tokenizer, item.text, TextEmbeddingRole::search_document));
-    }
-    dispatched = options.text_dispatcher(
-        TextEmbeddingDispatch{.producer = kTextObservationInputKind,
-                              .items = items,
-                              .longest_input_tokens = longest_input_tokens},
-        DispatchedModel{.model_id = model.model_id,
-                        .execution_provider = options.execution_provider,
-                        .threads = options.threads},
-        options.embedding_dim,
-        [&options, total_inputs](std::size_t done, std::size_t) {
-          if (options.on_progress) {
-            options.on_progress(done, total_inputs);
-          }
-        });
-    if (dispatched && dispatched->size() != items.size()) {
-      throw DispatchedWorkError("text embeddings: " + std::to_string(dispatched->size()) +
-                                " outcomes for " + std::to_string(items.size()) +
-                                " observations");
-    }
-  }
-
-  for (std::size_t input_index = 0; input_index < text_inputs.size(); ++input_index) {
-    const auto& text_input = text_inputs[input_index];
-    if (input_index == 0 || ((input_index + 1) % 25) == 0 ||
-        input_index + 1 == text_inputs.size()) {
-      svp::core::check_memory_limit("text_embedding.item.begin", {
-          {"index", std::to_string(input_index)},
-          {"total", std::to_string(text_inputs.size())},
-          {"text_id", text_input.id},
-          {"text_size", std::to_string(text_input.text.size())}
-      });
-    }
-    TextEmbeddingOutcome outcome;
-    if (dispatched && (*dispatched)[input_index].error.empty()) {
-      outcome = std::move((*dispatched)[input_index]);
-      if (outcome.vector.size() != options.embedding_dim) {
-        throw DispatchedWorkError("text embeddings: vector for " + text_input.id + " has " +
-                                  std::to_string(outcome.vector.size()) + " values, not " +
-                                  std::to_string(options.embedding_dim));
-      }
-    } else {
-      // No dispatcher, or the dispatched item failed: embed it here, so a
-      // failure is this Mac's (dispatched_work.hpp).
-      outcome = embed_text_item(session, tokenizer, {text_input.id, text_input.text},
-                                options.embedding_dim);
-    }
-    if (!outcome.error.empty()) {
-      lane.error = outcome.error;
-      lane.embeddings.clear();
-      return lane;
-    }
-
+  for (std::size_t index = 0; index < outcomes.size(); ++index) {
+    const TextObservationInput& text_input = text_inputs[index];
     lane.embeddings.push_back({.source_id = text_input.id,
                                .set_id = std::string(kTextEmbeddingSetId),
                                .input_kind = std::string(kTextObservationInputKind),
                                .input_ref = text_input.input_ref,
-                               .source_order = input_index,
+                               .source_order = index,
                                .start_us = text_input.region->start_us,
                                .end_us = text_input.region->end_us,
-                               .vector = std::move(outcome.vector)});
-
-    // Dispatched progress was reported as the outcomes arrived.
-    if (options.on_progress && !dispatched) {
-      options.on_progress(lane.embeddings.size(), total_inputs);
-    }
-    if (input_index == 0 || ((input_index + 1) % 25) == 0 ||
-        input_index + 1 == text_inputs.size()) {
-      svp::core::check_memory_limit("text_embedding.item.complete", {
-          {"index", std::to_string(input_index)},
-          {"total", std::to_string(text_inputs.size())},
-          {"entries", std::to_string(lane.embeddings.size())}
-      });
-    }
+                               .vector = std::move(outcomes[index].vector)});
   }
-
   if (!lane.embeddings.empty()) {
     lane.set = text_embedding_set(model, options.embedding_dim);
   }
@@ -392,7 +300,7 @@ EmbeddingGenerationResult generate_embeddings(
   detail::ShotKeyframeEmbeddings shot_embeddings;
   shot_embeddings.keyframes_requested = shot_keyframes.size();
   if (const auto vision_bundle_dir =
-          find_model_bundle_dir(cache_root, options.vision_model_id)) {
+          svp::models::find_model_bundle_dir(cache_root, options.vision_model_id)) {
     detail::ShotKeyframeEmbeddingRequest request;
     request.media_plan = options.media_plan;
     request.ffmpeg_path = options.ffmpeg_path;

@@ -219,19 +219,29 @@ struct SearchDocumentEmbeddingRequest {
 struct SearchDocumentEmbeddings {
   // The model that embedded the items; nullopt for no items or a blocker.
   std::optional<TextEmbeddingModelIdentity> model;
-  // One outcome per item, in item order, when `blocker` is empty.
+  // One outcome per item, in item order, when `blocker` is empty. An item
+  // whose embedding failed is the last one: the items after it are not run.
   std::vector<TextEmbeddingOutcome> outcomes;
   // Why the model could not be used (runtime, bundle, vocabulary, session).
   std::string blocker;
 };
 
-// Embeds `items` under the search_document role. Dispatched outcomes are
-// used when the dispatcher delivers them; an item it failed is embedded here,
-// so a failure is this Mac's (dispatched_work.hpp). No items load nothing.
-// Throws std::invalid_argument for an empty producer and DispatchedWorkError
-// when the dispatcher cannot deliver or returns a wrong count or size.
+// Embeds `items` under the search_document role: the one path every text
+// producer uses. Dispatched outcomes are used when the dispatcher delivers
+// them; an item it failed is embedded here, so a failure is this Mac's
+// (dispatched_work.hpp). The build's memory limit is checked as items
+// complete. Throws std::invalid_argument for an empty producer,
+// DispatchedWorkError when the dispatcher cannot deliver or returns a wrong
+// count or size, and what svp::core::check_memory_limit throws.
+// No items load nothing.
 [[nodiscard]] SearchDocumentEmbeddings embed_search_documents(
     const SearchDocumentEmbeddingRequest& request, const std::vector<TextEmbeddingItem>& items);
+
+// The same with a model the caller loaded; `request`'s cache root and model ID
+// are not used. Returns SearchDocumentEmbeddings::outcomes.
+[[nodiscard]] std::vector<TextEmbeddingOutcome> embed_search_documents(
+    const LoadedTextEmbeddingModel& model, const SearchDocumentEmbeddingRequest& request,
+    const std::vector<TextEmbeddingItem>& items);
 
 struct ProducedEmbeddingSet;
 
