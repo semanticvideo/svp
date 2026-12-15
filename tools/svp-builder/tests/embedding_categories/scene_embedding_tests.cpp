@@ -24,6 +24,7 @@
 #include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/scene_transcript_window_policy.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/vision/scene_text_input.hpp"
 #include "svp/vision/scene_visual_embedding.hpp"
 
 #include <algorithm>
@@ -653,6 +654,32 @@ void test_join_embeds_spoken_scene(const fs::path& cache) {
   std::cout << "spoken scene join: PASS\n";
 }
 
+// Scene windows are dispatched under their own producer, whatever the caller
+// set, and the dispatched vectors become the rows.
+void test_scene_text_dispatch_producer(const fs::path& cache) {
+  const std::vector<float> vector = vt::unit_vector(svp::vision::kTextEmbeddingDimension, 51);
+  std::string producer;
+  svp::vision::SearchDocumentEmbeddingRequest request;
+  request.model_cache_root = cache;
+  request.threads = {.intra_op = 2, .inter_op = 1};
+  request.producer = "text_observation";
+  request.dispatcher = [&](const svp::vision::TextEmbeddingDispatch& dispatch, const auto&, auto,
+                           const auto&) {
+    producer = dispatch.producer;
+    return std::vector<svp::vision::TextEmbeddingOutcome>(dispatch.items.size(),
+                                                          {.vector = vector});
+  };
+  const std::vector<svp::vision::SceneTranscriptWindowInput> windows{
+      {.scene_id = std::string{kSceneId}, .start_us = 0, .end_us = 10, .text = "hello"}};
+  const auto embedded = svp::vision::embed_scene_transcript_windows(request, windows);
+  require(producer == svp::vision::kSceneTranscriptWindowInputKind,
+          "scene text is dispatched as scene_transcript_window");
+  require(embedded.blocker.empty() && embedded.embeddings.size() == 1 &&
+              embedded.embeddings[0].vector == vector,
+          "the dispatched vector is the scene's row");
+  std::cout << "scene text dispatch: PASS\n";
+}
+
 // Both references of every scene are written together or not at all.
 void test_failed_reference_rewrite_changes_nothing() {
   const fs::path staging = make_staging();
@@ -721,6 +748,7 @@ int main() {
   if (fs::exists(cache / svp::models::kNomicEmbedTextV15ModelId) &&
       fs::exists(cache / svp::models::kNomicEmbedVisionV15ModelId)) {
     test_join_embeds_spoken_scene(cache);
+    test_scene_text_dispatch_producer(cache);
   } else {
     std::cout << "Skipping the spoken scene join: embedding models not installed in " << cache
               << '\n';
