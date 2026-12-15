@@ -770,7 +770,8 @@ if(BUILD_TESTING)
       scene                   # B: scenes and shot coverage
       entity-crop             # C: entity primary crops
       svpi-equivalence        # D: SVPI embedding checks and equivalence pairing
-      speaker-voice)          # E: #223 speaker voice
+      speaker-voice           # E: #223 speaker voice
+      complete-package)       # Every category in one package, through the join
     string(REPLACE "-" "_" embedding_area_file ${embedding_area})
     set(embedding_area_target svp-${embedding_area}-embedding-tests)
     add_executable(${embedding_area_target}
@@ -808,6 +809,7 @@ if(BUILD_TESTING)
     add_test(NAME ${embedding_area_target} COMMAND ${embedding_area_target})
   endforeach()
   target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE svp::vision_tasks)
+  target_link_libraries(svp-complete-package-embedding-tests PRIVATE svp::vision_tasks)
 
   # Speaker voice (E): the producer over a controlled sherpa-onnx, packages
   # around its output, and the validator's checks of them.
@@ -843,9 +845,13 @@ if(BUILD_TESTING)
     nlohmann_json::nlohmann_json
   )
   foreach(voice_sample_target svp-speaker-voice-embedding-tests
-                              svp-svpi-equivalence-embedding-tests)
+                              svp-svpi-equivalence-embedding-tests
+                              svp-complete-package-embedding-tests)
     target_link_libraries(${voice_sample_target} PRIVATE svp-speaker-voice-test-support)
   endforeach()
+  # Decodes a generated clip; skips without ffmpeg (tests/real_media_fixture.hpp).
+  set_tests_properties(svp-complete-package-embedding-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   foreach(voice_test producer replay source spectral_fallback validation)
     string(REPLACE "_" "-" voice_test_name ${voice_test})
     set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)

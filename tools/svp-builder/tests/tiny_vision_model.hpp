@@ -10,57 +10,17 @@
 // primary crops) load the cached vision bundle, so a build over real video
 // needs one that runs.
 
+#include "onnx_wire.hpp"
+
 #include "svp/vision/embedding_generation.hpp"
 
 #include <cstdint>
-#include <initializer_list>
 #include <string>
-#include <string_view>
 
 namespace svp::builder::test {
 
-namespace onnx_wire {
-
-// Protocol Buffers wire format: just what the model below uses.
-inline std::string varint(std::uint64_t value) {
-  std::string bytes;
-  while (value >= 0x80) {
-    bytes.push_back(static_cast<char>((value & 0x7F) | 0x80));
-    value >>= 7;
-  }
-  bytes.push_back(static_cast<char>(value));
-  return bytes;
-}
-
-inline std::string number(int field, std::uint64_t value) {
-  constexpr int kVarintWireType = 0;
-  return varint(static_cast<std::uint64_t>(field) << 3 | kVarintWireType) + varint(value);
-}
-
-inline std::string message(int field, std::string_view bytes) {
-  constexpr int kLengthDelimitedWireType = 2;
-  return varint(static_cast<std::uint64_t>(field) << 3 | kLengthDelimitedWireType) +
-         varint(bytes.size()) + std::string(bytes);
-}
-
-// ValueInfoProto of a float tensor.
-inline std::string float_tensor(std::string_view name, std::initializer_list<std::int64_t> shape) {
-  constexpr int kFloat = 1;  // TensorProto.DataType.FLOAT
-  std::string dimensions;
-  for (const std::int64_t size : shape) {
-    dimensions += message(1, number(1, static_cast<std::uint64_t>(size)));
-  }
-  const std::string tensor = number(1, kFloat) + message(2, dimensions);
-  return message(1, name) + message(2, message(1, tensor));
-}
-
-}  // namespace onnx_wire
-
 inline std::string tiny_vision_model_bytes() {
   using namespace onnx_wire;
-  constexpr int kIrVersion = 8;
-  constexpr int kOpsetVersion = 13;
-  constexpr int kInt64 = 7;  // TensorProto.DataType.INT64
   constexpr std::int64_t kChannels = 3;
   // svp::vision::kVisionEmbeddingInputSide, whose header needs OpenCV; a model
   // of any other size refuses the builder's input.
@@ -79,10 +39,9 @@ inline std::string tiny_vision_model_bytes() {
                             message(8, "features_shape");
   const std::string graph =
       message(1, reshape) + message(2, "tiny_vision_model") + message(5, shape) +
-      message(11, float_tensor("pixel_values", {1, kChannels, kSide, kSide})) +
-      message(12, float_tensor("last_hidden_state", {1, patches, dimension}));
-  return number(1, kIrVersion) + message(7, graph) +
-         message(8, message(1, "") + number(2, kOpsetVersion));
+      message(11, tensor_value("pixel_values", kFloat, {1, kChannels, kSide, kSide})) +
+      message(12, tensor_value("last_hidden_state", kFloat, {1, patches, dimension}));
+  return model(graph);
 }
 
 }  // namespace svp::builder::test
