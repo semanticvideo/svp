@@ -233,6 +233,19 @@ if(BUILD_TESTING)
   target_link_libraries(svp-audio-undecided-voice-tests PRIVATE svp::audio)
   add_test(NAME svp-audio-undecided-voice-tests COMMAND svp-audio-undecided-voice-tests)
 
+  add_executable(svp-audio-kept-segment-speaker-tests
+    tests/kept_segment_speaker_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-kept-segment-speaker-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-kept-segment-speaker-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-kept-segment-speaker-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-kept-segment-speaker-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-kept-segment-speaker-tests
+    COMMAND svp-audio-kept-segment-speaker-tests)
+
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).
   add_executable(svp-audio-exit-teardown-test tests/whisper_exit_teardown_main.cpp)

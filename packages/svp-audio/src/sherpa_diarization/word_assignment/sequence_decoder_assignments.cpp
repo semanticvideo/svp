@@ -22,6 +22,7 @@ void apply_sequence_decoder_assignments(
 
   for (std::size_t i = 0; i < state.assignments.size(); ++i) {
     if (state.group_decision_supported[i]) continue;
+    if (state.segment_speaker_kept[i]) continue;
     if (decoded[i] >= 0) {
       state.assignments[i] = speaker_id_for_index(decoded[i]);
     }

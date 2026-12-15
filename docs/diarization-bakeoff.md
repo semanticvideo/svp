@@ -36,7 +36,10 @@ Word-level refinement then checks short phrases, and words near a change of
 speaker, against each speaker's voice. When a phrase's voice cannot separate
 two speakers by the existing phrase margin (`kUtteranceEmbeddingMinMargin`),
 each of its words keeps the speaker of the segment it lies in. A single word is
-less of the same sound, so its own voice no longer overrides that.
+less of the same sound, so its own voice no longer overrides that, and no later
+step moves the word: the sequence decoder leaves it alone, a run of one or two
+words holding one is not folded into the speaker around it, and a segment's
+speaker is not pulled forward over one that is somebody else's.
 
 Microphone mode keeps every microphone its own speaker, and compares voices
 between microphones only to recognize words that are bleed from another one. It

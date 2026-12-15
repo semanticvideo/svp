@@ -53,7 +53,8 @@ struct AssignmentState {
   std::vector<std::vector<float>> word_embedding_similarities;
   std::vector<bool> word_local_required;
   std::vector<bool> group_decision_supported;
-  // Words that keep their segment's speaker (keep_segment_speakers).
+  // Words that keep their segment's speaker (keep_segment_speakers). No later
+  // step gives them another one.
   std::vector<bool> segment_speaker_kept;
   bool similar_voice_fingerprints = false;
   int32_t dominant_speaker = -1;

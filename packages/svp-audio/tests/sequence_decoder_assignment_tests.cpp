@@ -21,6 +21,7 @@ void test_sequence_decoder_preserves_supported_group_decision() {
       {1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f},
       {1.0f, 0.0f}, {1.0f, 0.0f}};
   state.group_decision_supported = {true, false, false, false, false};
+  state.segment_speaker_kept.assign(words.size(), false);
 
   apply_sequence_decoder_assignments(words, diarization, state);
 
