@@ -25,18 +25,19 @@ struct ClusterMergeDecision {
   bool merged = false;
 };
 
-// One diarization voice observation that produced the final assignment
-// (RC2 §16.2.8, voice observation records): a window-local observation on
-// the windowed path, or a chunk observation when the spectral fallback
-// replaced them.
+// Names the rules that decide the final speakers, in provenance and in the
+// build identity --resume compares. Changes whenever they do: one voice per
+// speaker per 5 s piece from speech nobody else overlaps, joined by match
+// relative to each voice's own match.
+inline constexpr std::string_view kSpeakerGroupingPolicy =
+    "per_piece_clean_voice_relative_match_v1";
+
+// One diarization voice observation (RC2 §16.2.8, voice observation
+// records): one speaker of one 5 s feed piece.
 struct DiarizationVoiceObservation {
-  enum class SourceUnit { window_observation, fallback_chunk };
-  SourceUnit source_unit = SourceUnit::window_observation;
-  // window_observation: the window and the observation's ordinal in it.
+  // The window and the observation's ordinal in it.
   std::size_t window_index = 0;
   std::size_t observation_ordinal = 0;
-  // fallback_chunk: the chunk observation's ordinal.
-  std::size_t chunk_ordinal = 0;
   // The exact samples fed to the extractor (DiarizationObservationVoice).
   std::vector<DiarizationSampleRange> sampled_ranges;
   DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
@@ -63,7 +64,7 @@ struct SherpaDiarizationResult {
   std::vector<std::vector<float>> final_speaker_fingerprints;
   std::vector<std::vector<float>> segment_fingerprint_similarities;
   std::vector<std::string> word_speaker_assignments;
-  // In source order: by window then ordinal, or by chunk ordinal.
+  // In source order: by window then ordinal.
   std::vector<DiarizationVoiceObservation> voice_observations;
 };
 

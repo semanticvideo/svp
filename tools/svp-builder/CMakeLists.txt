@@ -794,7 +794,7 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE
     svp-speaker-voice-test-support)
-  foreach(voice_test producer replay source spectral_fallback validation)
+  foreach(voice_test producer replay source validation)
     string(REPLACE "_" "-" voice_test_name ${voice_test})
     set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
     add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)

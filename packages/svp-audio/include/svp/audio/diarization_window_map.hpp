@@ -7,14 +7,16 @@
 // (build_diarization_windows: 300 s accepted ranges, each processed with 2 s
 // of context on both sides) and, for each window, creates a fresh sherpa-onnx
 // diarization pipeline, feeds it the window in 5 s pieces, clips each piece's
-// segments to the window's accepted range, groups them into window-local
-// speakers, and computes one bounded speaker embedding per window-local
-// observation. Nothing in that work reads another window: a window's map is
-// a pure function of its samples, the two models, and the thread counts.
+// segments to the window's accepted range, and measures the voice of every
+// speaker of every piece on the speech nobody else overlaps. sherpa-onnx
+// numbers each piece's speakers afresh, so nothing links one piece's speakers
+// to another's here. Nothing in that work reads another window: a window's
+// map is a pure function of its samples, the two models, and the thread
+// counts.
 //
 // Everything global stays in run_sherpa_diarization (the fold): observation
-// IDs, cannot-link constraints, clustering, track collapse, fingerprints, and
-// word assignment. It folds the windows' maps in window order, so a map
+// IDs, which speakers overlap, grouping by voice, fingerprints, and word
+// assignment. It folds the windows' maps in window order, so a map
 // computed here or anywhere else gives the same result.
 
 #include "svp/audio/audio_dispatch_error.hpp"
@@ -35,11 +37,10 @@ namespace svp::audio {
 // How a diarization observation's voice embedding came out (RC2 §16.2.8,
 // voice observation rule 4).
 enum class DiarizationEmbeddingStatus {
-  // No extractor ran for it: embeddings were not computed, or this speaker
-  // continues an earlier observation.
+  // Embeddings were not computed.
   not_computed,
   embedded,
-  // Fewer samples were fed than the voice minimum.
+  // Too little speech nobody else overlaps to measure a voice.
   below_minimum,
   // Enough samples were fed but the extractor gave no usable vector.
   extractor_failed,
@@ -59,30 +60,22 @@ struct DiarizationObservationVoice {
   std::vector<float> embedding;
 };
 
-// A window-local speaker within one 5 s feed piece of a window.
+// A speaker of one 5 s feed piece of a window: one observation.
 struct DiarizationPieceSpeaker {
-  // sherpa-onnx's speaker label within the piece.
-  int32_t local_speaker = 0;
-  // Its segments in the piece, clipped to the window's accepted range,
-  // sorted by start (speaker_id is local_speaker).
+  // Its segments in the piece, clipped to the window's accepted range, in
+  // time order (speaker_id is its place in the piece). Never empty.
   std::vector<SherpaDiarizationSegment> segments;
-  // The window-local observation it belongs to, numbered from 0 in the
-  // order the window first sees them.
-  std::size_t window_observation = 0;
-  // True when this speaker starts that observation (it then carries the
-  // observation's embedding).
-  bool starts_observation = false;
-  // The embedding diarization clusters the observation by
-  // (embed_observation); all zeros when the observation has too little
-  // speech, and empty when embeddings are not computed or this speaker
-  // continues an earlier observation.
-  std::vector<float> embedding;
-  // Equal to `embedding` unless the observation's segments overlap: voice
-  // evidence never takes a sample twice, diarization does.
+  // Its voice, measured on the speech nobody else in the piece overlaps.
   DiarizationObservationVoice voice;
+  // Set only when `voice` was fed nothing because somebody always talks over
+  // this speaker: what can be heard of them anyway, L2-normalized. It holds
+  // other voices too, so it only decides which speaker the observation is
+  // closest to. It never makes a speaker and no record carries it.
+  std::vector<float> overlapped_voice;
 };
 
-// One feed piece: its speakers in ascending local label order.
+// One feed piece: its speakers in the order of their segments' times, which
+// no sherpa-onnx speaker number affects.
 struct DiarizationWindowPiece {
   std::vector<DiarizationPieceSpeaker> speakers;
 };

@@ -2,6 +2,7 @@
 
 #include "embedding_coverage_record.hpp"
 
+#include "svp/audio/sherpa_diarization.hpp"
 #include "svp/audio/voice_selection/voice_selection_policy.hpp"
 #include "svp/models/model_lock.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
@@ -59,6 +60,7 @@ nlohmann::json describe_embedding_build_identity(const std::filesystem::path& mo
                 model_identity(lock, svp::models::kSherpaOnnxDiarizationModelId)})},
           {"policies",
            {{"coverage_record", kEmbeddingCoverageSchemaVersion},
+            {"speaker_grouping", svp::audio::kSpeakerGroupingPolicy},
             {"speaker_voice_selection", svp::audio::voice_selection::kBoundedFinalSpeakerPcmV1.id},
             {"voice_observation_selection",
              svp::audio::voice_selection::kDiarizationObservationSamplesV1}}}};

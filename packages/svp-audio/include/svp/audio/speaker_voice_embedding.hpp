@@ -144,11 +144,8 @@ void write_speaker_voice_outcomes(const std::filesystem::path& staging_dir,
 // One record of transcript/speaker_voice_observations.jsonl
 // (speaker_voice_observation_records.cpp).
 struct SpeakerVoiceObservationRecord {
-  DiarizationVoiceObservation::SourceUnit source_unit =
-      DiarizationVoiceObservation::SourceUnit::window_observation;
   std::size_t window_index = 0;
   std::size_t observation_ordinal = 0;
-  std::size_t chunk_ordinal = 0;
   std::vector<std::string> speaker_ids;
   // embedded or below_minimum.
   bool embedded = false;
@@ -161,7 +158,7 @@ struct SpeakerVoiceObservationRecord {
   std::int64_t end_us = 0;
 };
 
-// voiceobs_w<window>_<ordinal> or voiceobs_c<chunk> (RC2 §16.2.8 rule 1).
+// voiceobs_w<window>_<ordinal> (RC2 §16.2.8 rule 1).
 [[nodiscard]] std::string speaker_voice_observation_id(const SpeakerVoiceObservationRecord& record);
 
 [[nodiscard]] nlohmann::json speaker_voice_observation_json(

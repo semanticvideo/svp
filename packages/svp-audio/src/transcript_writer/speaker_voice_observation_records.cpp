@@ -10,17 +10,8 @@
 #include <system_error>
 
 namespace svp::audio {
-namespace {
-
-using SourceUnit = DiarizationVoiceObservation::SourceUnit;
-
-}  // namespace
 
 std::string speaker_voice_observation_id(const SpeakerVoiceObservationRecord& record) {
-  if (record.source_unit == SourceUnit::fallback_chunk) {
-    return voice_selection::chunk_voice_observation_id(
-        static_cast<std::int64_t>(record.chunk_ordinal));
-  }
   return voice_selection::window_voice_observation_id(
       static_cast<std::int64_t>(record.window_index),
       static_cast<std::int64_t>(record.observation_ordinal));
@@ -33,6 +24,9 @@ nlohmann::json speaker_voice_observation_json(const SpeakerVoiceObservationRecor
   }
   nlohmann::json value = {
       {"id", speaker_voice_observation_id(record)},
+      {"source_unit", voice_selection::kWindowObservationUnit},
+      {"window_index", record.window_index},
+      {"observation_ordinal", record.observation_ordinal},
       {"speaker_ids", record.speaker_ids},
       {"status", record.embedded ? "embedded" : "below_minimum"},
       {"source_audio_ref", record.source_audio_ref},
@@ -41,14 +35,6 @@ nlohmann::json speaker_voice_observation_json(const SpeakerVoiceObservationRecor
       {"selection_policy_id", voice_selection::kDiarizationObservationSamplesV1},
       {"processor_id", kVoiceEmbeddingProcessorId},
   };
-  if (record.source_unit == SourceUnit::fallback_chunk) {
-    value["source_unit"] = voice_selection::kFallbackChunkUnit;
-    value["chunk_ordinal"] = record.chunk_ordinal;
-  } else {
-    value["source_unit"] = voice_selection::kWindowObservationUnit;
-    value["window_index"] = record.window_index;
-    value["observation_ordinal"] = record.observation_ordinal;
-  }
   if (record.has_interval) {
     value["start_us"] = record.start_us;
     value["end_us"] = record.end_us;

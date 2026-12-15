@@ -2,9 +2,9 @@
 
 // diarize.window (plan §2.3 diarization row, §2.4 item 8, M5): one window of
 // sherpa-onnx diarization's map (svp/audio/diarization_window_map.hpp):
-// segmentation of its feed pieces and the bounded embedding of each
-// window-local observation. Clustering, track collapse, fingerprints, and
-// word assignment stay on the coordinator (run_sherpa_diarization's fold).
+// segmentation of its feed pieces and the voice of each piece's speakers.
+// Grouping them into final speakers, fingerprints, and word assignment stay
+// on the coordinator (run_sherpa_diarization's fold).
 //
 // sherpa-onnx is loaded with dlopen and is not part of the runtime identity
 // unless it comes from the runtime bundle, so each task names the BLAKE3 of
@@ -32,7 +32,9 @@ namespace svp::audio::tasks {
 inline constexpr std::string_view kDiarizeWindowTaskType = "diarize.window";
 // Changes whenever the parameter schema, the payload, or their meaning does.
 // 2: the payload records each observation's voice evidence (RC2 §16.2.8).
-inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 2;
+// 3: every speaker of every piece is its own observation, its voice measured
+// on speech nobody else overlaps, and the payload has no sherpa-onnx label.
+inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 3;
 inline constexpr std::string_view kDiarizeWindowLane = "diarize.window";
 inline constexpr std::string_view kDiarizeWindowMapRole = "diarization_window_map";
 inline constexpr std::string_view kDiarizeWindowMapMediaType = "application/cbor";

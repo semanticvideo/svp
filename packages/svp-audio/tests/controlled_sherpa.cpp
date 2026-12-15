@@ -30,22 +30,49 @@ using Segments = std::vector<SherpaOnnxOfflineSpeakerDiarizationSegment>;
 const void* create_diarization(const SherpaOnnxOfflineSpeakerDiarizationConfig*) { return &handle; }
 void destroy_handle(const void*) {}
 
+// Who talks at `level`.
+std::vector<long> people_at(long level) {
+  if (level == 0) return {};
+  if (std::abs(level) < kTalkingTogether) return {level};
+  return {level / kTalkingTogether, level % kTalkingTogether};
+}
+
 const void* diarize(const void*, const float* samples, std::int32_t count) {
   auto segments = std::make_unique<Segments>();
+  // Each person's speaker number and, while they talk, their segment.
   std::map<long, std::int32_t> speakers;
+  std::map<long, std::size_t> talking;
   for (std::int32_t start = 0; start < count;) {
     const long level = level_of(samples[start]);
     std::int32_t end = start + 1;
     while (end < count && level_of(samples[end]) == level) ++end;
-    if (level != 0) {
+    std::map<long, std::size_t> still_talking;
+    for (const long person : people_at(level)) {
       const auto speaker =
-          speakers.emplace(level, static_cast<std::int32_t>(speakers.size())).first->second;
-      segments->push_back({.start = static_cast<float>(start) / kDiarizationSampleRate,
-                           .end = static_cast<float>(end) / kDiarizationSampleRate,
-                           .speaker = speaker});
+          speakers.emplace(person, static_cast<std::int32_t>(speakers.size())).first->second;
+      const auto segment = talking.find(person);
+      if (segment == talking.end()) {
+        still_talking[person] = segments->size();
+        segments->push_back({.start = static_cast<float>(start) / kDiarizationSampleRate,
+                             .end = 0.0f,
+                             .speaker = speaker});
+      } else {
+        still_talking[person] = segment->second;
+      }
+      (*segments)[still_talking[person]].end =
+          static_cast<float>(end) / kDiarizationSampleRate;
     }
+    talking = std::move(still_talking);
     start = end;
   }
+  if (active->speaker_labels) {
+    const std::vector<std::int32_t> labels =
+        active->speaker_labels(active->diarization_calls, speakers.size());
+    for (auto& segment : *segments) {
+      segment.speaker = labels.at(static_cast<std::size_t>(segment.speaker));
+    }
+  }
+  ++active->diarization_calls;
   return segments.release();
 }
 
@@ -88,7 +115,9 @@ const float* compute_embedding(const void*, const SherpaOnnxOnlineStream* stream
   if (!active->extractor_returns) return nullptr;
   auto* vector = new float[static_cast<std::size_t>(active->embedding_dimension())]();
   for (const float sample : samples) {
-    vector[std::abs(level_of(sample)) % active->embedding_dimension()] += 1.0f;
+    for (const long person : people_at(level_of(sample))) {
+      vector[std::abs(person) % active->embedding_dimension()] += 1.0f;
+    }
   }
   return vector;
 }

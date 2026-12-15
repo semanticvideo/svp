@@ -74,10 +74,6 @@ int main() {
   test_reconcile_single_pair_high_similarity_merges_to_one();
   test_reconcile_three_cluster_largest_gap_keeps_two_speakers();
   test_reconcile_three_cluster_min_gap_merges_all_to_one();
-  test_fragmented_secondary_policy_collapses_to_two_speakers();
-  test_fragmented_secondary_policy_leaves_flatter_multi_speaker_case();
-  test_fragmented_secondary_policy_preserves_distinct_minority_voices();
-  test_fragmented_secondary_policy_collapses_single_minority_track();
   test_speaker_total_speech_us_nonzero_for_single_speaker();
   test_speaker_total_speech_us_overlapping_not_double_counted();
   test_speaker_total_speech_us_multi_speaker();
@@ -93,11 +89,6 @@ int main() {
   test_set_sherpa_lib_path_with_invalid_path_leaves_unavailable();
   test_multi_candidate_search_does_not_crash_when_no_candidate_exists();
   test_reconcile_clusters_still_works_after_lib_discovery();
-  test_spectral_speaker_count_estimator_finds_three_clusters();
-  test_spectral_speaker_count_estimator_preserves_cannot_link_pair();
-  test_fragmented_speaker_fallback_accepts_dominant_fragment_shape();
-  test_fragmented_speaker_fallback_rejects_balanced_tracks();
-  test_fragmented_speaker_fallback_rejects_dense_observation_history();
   test_sequence_decoder_preserves_supported_group_decision();
   test_strong_segment_lock_preserves_supported_group_decision();
   test_punctuated_segment_repair_preserves_supported_group_decision();
