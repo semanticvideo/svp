@@ -121,14 +121,33 @@ std::string window_frames_output(int width, int height,
   return output.str();
 }
 
-// A window's face frames on `descriptor`. framestep keeps the first of every
-// `stride` frames the window samples.
+// The frames a face output holds: every one up to the last examined.
+std::size_t written_face_frames(const WindowFaceFrames& faces) {
+  return (faces.count - 1) * faces.stride + 1;
+}
+
+// Reads a face output with `read`, which fills a buffer or returns false at
+// the end, and hands on every stride-th frame.
+template <typename Read>
+void read_face_frames(const WindowFaceFrames& faces, const Read& read) {
+  std::vector<std::uint8_t> rgb(static_cast<std::size_t>(faces.width) *
+                                static_cast<std::size_t>(faces.height) * 3);
+  for (std::size_t index = 0; index < written_face_frames(faces); ++index) {
+    if (!read(rgb)) return;
+    if (index % faces.stride == 0) faces.on_frame(rgb);
+  }
+}
+
+// A window's frames at the face size on `descriptor`, up to the last one faces
+// are examined in. ffmpeg repeats a picture where the source has a gap, after
+// every filter, so only an output with the window's own sampling repeats the
+// same ones. Frames between two strides are therefore written and dropped by
+// read_face_frames, never by a filter.
 std::string window_face_output(const WindowFaceFrames& faces,
                                const std::vector<std::int64_t>& timestamps_us, int descriptor) {
   std::ostringstream output;
-  output << window_sampling(timestamps_us) << ",framestep=step=" << faces.stride
-         << ",scale=" << faces.width << ':' << faces.height
-         << " -fps_mode passthrough -frames:v " << faces.count
+  output << window_sampling(timestamps_us) << ",scale=" << faces.width << ':' << faces.height
+         << " -frames:v " << written_face_frames(faces)
          << " -f rawvideo -pix_fmt rgb24 pipe:" << descriptor;
   return output.str();
 }
@@ -148,10 +167,6 @@ void require_face_frames(const WindowFaceFrames& faces) {
   }
 }
 
-std::size_t face_frame_bytes(const WindowFaceFrames& faces) {
-  return static_cast<std::size_t>(faces.width) * static_cast<std::size_t>(faces.height) * 3;
-}
-
 // Reads the second output of a window's command into `faces` on its own
 // thread, so the command never waits for either output.
 class FaceFrameReader {
@@ -159,11 +174,9 @@ class FaceFrameReader {
   FaceFrameReader(detail::TwoOutputCommand& command, const WindowFaceFrames& faces)
       : command_(command), thread_([this, &command, &faces] {
           try {
-            std::vector<std::uint8_t> rgb(face_frame_bytes(faces));
-            for (std::size_t index = 0; index < faces.count; ++index) {
-              if (!command.read_second(rgb.data(), rgb.size())) break;
-              faces.on_frame(rgb);
-            }
+            read_face_frames(faces, [&command](std::vector<std::uint8_t>& rgb) {
+              return command.read_second(rgb.data(), rgb.size());
+            });
           } catch (...) {
             error_ = std::current_exception();
           }
@@ -335,11 +348,9 @@ void decode_window_face_frames(const std::filesystem::path& source_path,
   if (pipe == nullptr) return;
   std::exception_ptr error;
   try {
-    std::vector<std::uint8_t> rgb(face_frame_bytes(faces));
-    for (std::size_t index = 0; index < faces.count; ++index) {
-      if (std::fread(rgb.data(), 1, rgb.size(), pipe) != rgb.size()) break;
-      faces.on_frame(rgb);
-    }
+    read_face_frames(faces, [pipe](std::vector<std::uint8_t>& rgb) {
+      return std::fread(rgb.data(), 1, rgb.size(), pipe) == rgb.size();
+    });
   } catch (...) {
     error = std::current_exception();
   }

@@ -105,6 +105,58 @@ void one_decode_gives_both(const Clip& clip) {
   }
 }
 
+// A copy of the clip whose picture at one second stands still for two more, as
+// in a video of variable frame rate.
+class HeldClip {
+ public:
+  explicit HeldClip(const Clip& clip)
+      : path_(std::filesystem::temp_directory_path() / "svp-window-face-frames-held.mov") {
+    const std::string command = "'" + clip.ffmpeg.string() + "' -nostdin -v error -y -i '" +
+                                clip.path.string() +
+                                "' -vf 'setpts=PTS+gte(T\\,1)*2/TB' -fps_mode passthrough"
+                                " -c:v mjpeg -q:v 2 '" + path_.string() + "'";
+    require(std::system(command.c_str()) == 0, "the clip with a still is written");
+  }
+  ~HeldClip() {
+    std::error_code ignored;
+    std::filesystem::remove(path_, ignored);
+  }
+  HeldClip(const HeldClip&) = delete;
+  HeldClip& operator=(const HeldClip&) = delete;
+  [[nodiscard]] const std::filesystem::path& path() const { return path_; }
+
+ private:
+  std::filesystem::path path_;
+};
+
+// Where the source has a gap, ffmpeg repeats pictures or starts late. A face
+// frame must still be the picture the tracker got for the same sample.
+void a_still_keeps_faces_with_the_tracker(const Clip& clip) {
+  const HeldClip held_file(clip);
+  const Clip held{.path = held_file.path(), .ffmpeg = clip.ffmpeg};
+  for (const std::int64_t start_us : {0, 500'000, 1'100'000, 2'000'000, 2'700'000}) {
+    for (const std::size_t count : {std::size_t{7}, std::size_t{8}}) {
+      const auto timestamps = ticks(start_us, count);
+      const auto at_face_size = pictures(held.window(kFaceWidth, kFaceHeight, timestamps));
+      std::vector<Picture> expected;
+      for (std::size_t index = 0; index < at_face_size.size(); index += kStride) {
+        expected.push_back(at_face_size[index]);
+      }
+      require(!expected.empty(), "the clip with a still decodes");
+      std::vector<Picture> shared;
+      svp::media::MediaIngestPlan plan;
+      plan.source_path = held.path;
+      (void)decode_visual_entity_window_with_faces(plan, held.ffmpeg, kRasterWidth, kRasterHeight,
+                                                   timestamps, face_frames(count, shared));
+      std::vector<Picture> alone;
+      decode_window_face_frames(held.path, held.ffmpeg, timestamps, face_frames(count, alone));
+      require(shared == expected && alone == expected,
+              "face frames stay with the tracker's samples around a still, from " +
+                  std::to_string(start_us) + " us");
+    }
+  }
+}
+
 void an_error_reaches_the_caller(const Clip& clip) {
   const auto timestamps = ticks(0, 8);
   for (const bool tracked : {true, false}) {
@@ -153,6 +205,7 @@ int main() {
   try {
     const Clip clip{.path = SVP_FACE_FIXTURE_CLIP, .ffmpeg = ffmpeg};
     one_decode_gives_both(clip);
+    a_still_keeps_faces_with_the_tracker(clip);
     an_error_reaches_the_caller(clip);
     frames_past_the_end_are_missing(clip);
   } catch (const std::exception& error) {
