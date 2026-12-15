@@ -8,6 +8,8 @@
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/media_binding.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -31,8 +33,9 @@ constexpr std::string_view kShotId = "shot_000001";
 constexpr std::string_view kShotFrameId = "frame_000001";
 constexpr std::int64_t kShotFramePtsUs = 1000;
 constexpr std::int64_t kShotEndUs = 4000;
-// Seeds the shared fixtures' deterministic unit vector for the keyframe.
+// Seeds the shared fixtures' deterministic unit vectors.
 constexpr std::uint32_t kShotVectorSeed = 1;
+constexpr std::uint32_t kChunkVectorSeed = 2;
 
 std::string to_string(const std::vector<std::byte>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -124,6 +127,23 @@ std::string shots_jsonl() {
          "\n";
 }
 
+std::string transcript_json() {
+  return nlohmann::json{{"asr_status", svp::package::kTranscriptCompletedAsrStatus},
+                        {"word_count", 2},
+                        {"speaker_count", 1}}
+      .dump();
+}
+
+// Two words, the second written with an exponent and escapes the export must
+// carry over unchanged.
+std::string words_jsonl() {
+  return "{\"confidence\":0.8782150745391846,\"end_us\":120000,"
+         "\"id\":\"word_000000\",\"speaker_id\":\"speaker_0001\","
+         "\"start_us\":60000,\"text\":\"How\"}\n"
+         "{\"end_us\":180000,\"id\":\"word_000001\",\"start_us\":12e4,"
+         "\"text\":\"caf\\u00e9 \\\"q\\\"\"}\n";
+}
+
 std::string model_hashes_jsonl() {
   std::string text;
   for (const auto& record : svp::validation::test::model_hash_records()) {
@@ -138,15 +158,19 @@ void write_staged(const std::filesystem::path& path, std::string_view bytes) {
 }
 
 // The embedding entries and SQLite index of the SVPI, made the way a build
-// makes them: the shared embedding block writer commits the shot keyframe
-// row and its vector, and the shared index writer indexes them.
+// makes them: the shared embedding block writer commits the transcript chunk
+// and shot keyframe rows with their vectors, and the shared index writer
+// indexes them. The chunk and its record come from the shared chunk policy.
 struct EmbeddingEntries {
   std::string sets;
   std::string index;
   std::string blocks;
   std::string sqlite;
   std::string index_manifest;
-  std::vector<float> vector;
+  std::string transcript_chunks;
+  svp::package::TranscriptChunk chunk;
+  std::vector<float> chunk_vector;
+  std::vector<float> shot_vector;
 };
 
 EmbeddingEntries write_embedding_entries(const nlohmann::json& manifest) {
@@ -155,23 +179,44 @@ EmbeddingEntries write_embedding_entries(const nlohmann::json& manifest) {
   write_staged(staging / "timeline" / "frames.jsonl", frames_jsonl());
   write_staged(staging / "timeline" / "shots.jsonl", shots_jsonl());
   write_staged(staging / "provenance" / "model_hashes.jsonl", model_hashes_jsonl());
+  write_staged(staging / svp::package::kTranscriptMetadataPath, transcript_json());
+  write_staged(staging / svp::package::kTranscriptWordsPath, words_jsonl());
+  const auto chunks = svp::package::plan_staged_transcript_chunks(staging).chunks;
+  if (chunks.size() != 1) {
+    throw std::runtime_error("the fixture transcript must make one chunk");
+  }
+  svp::package::write_transcript_chunk_records(staging, chunks);
   write_staged(staging / svp::package::kDepthIndexRecordPath, "");
   write_staged(staging / svp::package::kMaskIndexRecordPath, "");
 
-  const auto& set = svp::validation::test::vision_set();
+  const auto& text_set = svp::validation::test::text_set();
+  const auto& vision_set = svp::validation::test::vision_set();
   EmbeddingEntries entries;
-  entries.vector = svp::validation::test::unit_vector(set.dimension, kShotVectorSeed);
-  svp::package::EmbeddingRow row;
-  row.id = svp::package::embedding_record_id(svp::package::EmbeddingInputKind::shot_keyframe,
-                                             kShotId);
-  row.set_id = set.id;
-  row.input_kind = svp::package::EmbeddingInputKind::shot_keyframe;
-  row.input_ref = std::string{kShotId};
-  row.time = svp::package::EmbeddingSample{.sample_time_us = kShotFramePtsUs,
-                                           .source_frame_ref = std::string{kShotFrameId}};
+  entries.chunk = chunks.front();
+  entries.chunk_vector =
+      svp::validation::test::unit_vector(text_set.dimension, kChunkVectorSeed);
+  entries.shot_vector =
+      svp::validation::test::unit_vector(vision_set.dimension, kShotVectorSeed);
+  svp::package::EmbeddingRow chunk_row;
+  chunk_row.id = svp::package::transcript_chunk_embedding_id(entries.chunk);
+  chunk_row.set_id = text_set.id;
+  chunk_row.input_kind = svp::package::EmbeddingInputKind::transcript_chunk;
+  chunk_row.input_ref = entries.chunk.id;
+  chunk_row.time = svp::package::EmbeddingInterval{.start_us = entries.chunk.start_us,
+                                                   .end_us = entries.chunk.end_us};
+  svp::package::EmbeddingRow shot_row;
+  shot_row.id = svp::package::embedding_record_id(
+      svp::package::EmbeddingInputKind::shot_keyframe, kShotId);
+  shot_row.set_id = vision_set.id;
+  shot_row.input_kind = svp::package::EmbeddingInputKind::shot_keyframe;
+  shot_row.input_ref = std::string{kShotId};
+  shot_row.time = svp::package::EmbeddingSample{.sample_time_us = kShotFramePtsUs,
+                                                .source_frame_ref = std::string{kShotFrameId}};
   svp::package::EmbeddingBlockWriter writer(staging);
-  writer.declare_set(set);
-  writer.add(row, entries.vector);
+  writer.declare_set(text_set);
+  writer.declare_set(vision_set);
+  writer.add(chunk_row, entries.chunk_vector);
+  writer.add(shot_row, entries.shot_vector);
   (void)writer.commit();
   if (!svp::package::write_index_foundation(staging, manifest)) {
     throw std::runtime_error("the fixture index could not be written");
@@ -182,6 +227,7 @@ EmbeddingEntries write_embedding_entries(const nlohmann::json& manifest) {
   entries.blocks = read_file(staging / svp::package::kEmbeddingBlocksPath);
   entries.sqlite = read_file(staging / "index" / "index.sqlite");
   entries.index_manifest = read_file(staging / "index" / "index_manifest.json");
+  entries.transcript_chunks = read_file(staging / svp::package::kTranscriptChunksPath);
   return entries;
 }
 
@@ -235,7 +281,10 @@ SvpiFixture make_svpi_fixture() {
       "{\"block_file\":\"spatial/depth.blocks.svpdz\",\"block_offset\":7,"
       "\"frame_id\":\"frame_000003\",\"id\":\"depth_frame_000003\"}\n";
   const auto embeddings = write_embedding_entries(nlohmann::json::parse(manifest_json()));
-  facts.embedding_vector = embeddings.vector;
+  facts.transcript_chunk_vector = embeddings.chunk_vector;
+  facts.shot_keyframe_vector = embeddings.shot_vector;
+  facts.transcript_start_us = embeddings.chunk.start_us;
+  facts.transcript_end_us = embeddings.chunk.end_us;
 
   fixture.entries = {
       {"mimetype", std::string{svp::package::kSvpiMimetype}, true},
@@ -262,12 +311,9 @@ SvpiFixture make_svpi_fixture() {
        "{\"crop_file_path\":\"text/evidence_crops/absent.jpg\","
        "\"crop_id\":\"crop_000002\",\"source_frame_id\":\"frame_000003\"}\n"},
       {"text/evidence_crops/crop_000001.jpg", facts.crop_bytes, true},
-      {"transcript/words.jsonl",
-       "{\"confidence\":0.8782150745391846,\"end_us\":120000,"
-       "\"id\":\"word_000000\",\"speaker_id\":\"speaker_0001\","
-       "\"start_us\":60000,\"text\":\"How\"}\n"
-       "{\"id\":\"word_000001\",\"start_us\":1e2,"
-       "\"text\":\"caf\\u00e9 \\\"q\\\"\"}\n"},
+      {std::string{svp::package::kTranscriptMetadataPath}, transcript_json()},
+      {std::string{svp::package::kTranscriptWordsPath}, words_jsonl()},
+      {std::string{svp::package::kTranscriptChunksPath}, embeddings.transcript_chunks},
       {"provenance/processors.jsonl",
        "{\"id\":\"proc_test_0001\",\"temporal_sampling\":"
        "{\"sampled_timestamps_us\":[1000,2000,3500]}}\n"},

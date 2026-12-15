@@ -226,7 +226,14 @@ void test_dispatchers_hand_back_unplanned_work() {
   const vision::DispatchedModel model{.model_id = "model_nomic_embed_text_v1_5",
                                       .execution_provider = "cpu",
                                       .threads = {.intra_op = 2, .inter_op = 1}};
-  require(!dispatch.text_embeddings({{.id = "a", .text = "alpha"}}, model, 768, {}).has_value(),
+  const std::vector<vision::TextEmbeddingItem> text_items{{.id = "a", .text = "alpha"}};
+  const std::vector<std::size_t> text_tokens{8};
+  require(!dispatch
+               .text_embeddings({.producer = vision::kTextObservationInputKind,
+                                 .items = text_items,
+                                 .longest_input_tokens = text_tokens},
+                                model, 768, {})
+               .has_value(),
           "a model the workers were not given is embedded by the stage");
   require(!dispatch.evidence_crops({{.ordinal = 0, .seek_us = 0, .left = 0, .top = 0, .width = 8,
                                      .height = 8, .image_format = "jpeg", .jpeg_quality = 95}},
@@ -285,7 +292,12 @@ void test_dispatcher_failures_fail_the_build() {
                                         .threads = {.intra_op = 2, .inter_op = 1}};
     bool converted = false;
     try {
-      (void)dispatch.text_embeddings({{.id = "a", .text = "alpha"}}, model, 768, {});
+      const std::vector<vision::TextEmbeddingItem> text_items{{.id = "a", .text = "alpha"}};
+      const std::vector<std::size_t> text_tokens{8};
+      (void)dispatch.text_embeddings({.producer = vision::kTextObservationInputKind,
+                                      .items = text_items,
+                                      .longest_input_tokens = text_tokens},
+                                     model, 768, {});
     } catch (const vision::DispatchedWorkError& error) {
       converted = std::string(error.what()).find(what) != std::string::npos;
     } catch (...) {

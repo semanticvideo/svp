@@ -45,6 +45,7 @@ AsrChunkOutcome run_asr_chunk(const std::filesystem::path& input_wav, const AsrC
   AsrChunkOutcome outcome;
   outcome.ran = whisper_result.ran;
   outcome.decoded_word_count = whisper_result.all_words.size();
+  outcome.words_dropped_at_chunk_end = whisper_result.words_dropped_at_chunk_end;
   outcome.alignment_status = whisper_result.alignment_status;
   outcome.alignment_error = whisper_result.alignment_error;
   if (!whisper_result.ran) {

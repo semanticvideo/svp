@@ -61,6 +61,13 @@ void write_lines(const fs::path& path, const std::vector<nlohmann::json>& record
   for (const nlohmann::json& record : records) file << record.dump() << '\n';
 }
 
+// A completed transcript without words (RC2 §16.2.5 item 7): zero
+// transcript chunks are required.
+void write_completed_empty_transcript(const fs::path& staging) {
+  write_lines(staging / "transcript" / "transcript.json", {{{"asr_status", "ran"}}});
+  write_lines(staging / "transcript" / "words.jsonl", {});
+}
+
 struct NullSink : BuildProgressSink {
   void emit(const ProgressEvent&) override {}
 };
@@ -209,6 +216,7 @@ void test_produced_embeddings_round_trip() {
 // file or coverage record, including ones an earlier attempt staged.
 void test_failed_join_leaves_nothing() {
   const fs::path staging = make_staging();
+  write_completed_empty_transcript(staging);
   write_lines(staging / "timeline" / "shots.jsonl", {{{"id", "shot_1"}}});
   for (const std::string_view path :
        {svp::package::kEmbeddingSetsPath, svp::package::kEmbeddingIndexPath,
@@ -244,6 +252,7 @@ void test_failed_join_leaves_nothing() {
 // every category it covers as enabled.
 void test_zero_input_join_is_covered() {
   const fs::path staging = make_staging();
+  write_completed_empty_transcript(staging);
   BuildPipelineOptions options;
   for (const CapabilitySwitchField& field : capability_switch_fields()) {
     options.capability_switches.*field.member = false;
@@ -267,9 +276,11 @@ void test_zero_input_join_is_covered() {
   fs::remove_all(staging);
 }
 
-// Staging with one text observation over a text region and two shots whose
-// first frames have analysis dimensions.
+// Staging with a completed transcript without words, one text observation
+// over a text region and two shots whose first frames have analysis
+// dimensions.
 void write_embedding_sources(const fs::path& staging) {
+  write_completed_empty_transcript(staging);
   write_lines(staging / "text" / "text_regions.jsonl",
               {{{"text_region_id", "text_region_000001"}, {"start_us", 1000}, {"end_us", 5000}}});
   write_lines(staging / "text" / "text_observations.jsonl",

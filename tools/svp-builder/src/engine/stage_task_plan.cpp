@@ -285,7 +285,7 @@ svp::exec::TaskGraph make_stage_task_graph(const std::vector<PlannedStageTask>& 
     spec.build_session_id = build_session_id;
     spec.task_id = std::string(stage_task_id(task.kind));
     spec.task_type = std::string(stage_task_type(task.kind));
-    spec.task_type_version = kStageTaskTypeVersion;
+    spec.task_type_version = stage_task_type_version(task.kind);
     for (const StageTaskKind dependency : task.depends_on) {
       spec.depends_on.emplace_back(stage_task_id(dependency));
     }

@@ -6,6 +6,8 @@
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/package_writer.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/validator.hpp"
@@ -83,6 +85,9 @@ void write_source_layers(const fs::path& staging) {
               {{{"text_region_id", kTextRegionId},
                 {"start_us", kTextRegionStartUs},
                 {"end_us", kTextRegionEndUs}}});
+  // The empty transcript's chunk layer exists and is empty.
+  write_completed_empty_transcript(staging);
+  write_jsonl(staging / svp::package::kTranscriptChunksPath, {});
   write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
   write_text(staging / svp::package::kDepthIndexRecordPath, "");
   write_text(staging / svp::package::kMaskIndexRecordPath, "");
@@ -288,6 +293,16 @@ void write_jsonl(const fs::path& path, const std::vector<nlohmann::json>& record
     text += record.dump() + "\n";
   }
   write_text(path, text);
+}
+
+void write_completed_empty_transcript(const fs::path& staging) {
+  write_text(staging / svp::package::kTranscriptMetadataPath,
+             nlohmann::json{{"language", {{"primary", "zxx"}, {"mode", "none"}}},
+                            {"word_count", 0},
+                            {"speaker_count", 0},
+                            {"asr_status", svp::package::kTranscriptCompletedAsrStatus}}
+                 .dump());
+  write_jsonl(staging / svp::package::kTranscriptWordsPath, {});
 }
 
 BuiltPackage::BuiltPackage(const std::string& name, const PackageSpec& spec)
