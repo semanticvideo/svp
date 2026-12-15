@@ -85,6 +85,8 @@ void write_model_cache(const fs::path& cache) {
   const std::string text = svp::models::kNomicEmbedTextV15ModelId;
   (void)write_valid_model_bundle(cache / text, text, "1.0", tiny_text_model_bytes(),
                                  std::string(kTinyTextVocabulary));
+  // A bundle is found by what its manifest says, not by its folder's name.
+  fs::rename(cache / svp::models::kNomicEmbedVisionV15ModelId, cache / "renamed-vision-bundle");
   std::vector<Json> manifests;
   for (const auto& entry : fs::directory_iterator(cache)) {
     if (!entry.is_directory()) continue;

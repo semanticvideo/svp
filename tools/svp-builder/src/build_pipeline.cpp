@@ -375,10 +375,19 @@ void report_resume(const engine::StartedJournal& started, std::size_t task_count
     std::cerr << " (" << join_task_ids(started.committed) << ")";
   }
   std::cerr << "\n";
+  std::string dependents;
   for (const svp::exec::DemotedTask& demoted : started.resume_report->demoted) {
+    if (demoted.reason == svp::exec::DemotionReason::dependency_demoted) {
+      dependents += (dependents.empty() ? "" : ", ") + demoted.task_id;
+      continue;
+    }
     std::cerr << "svp-builder: task " << demoted.task_id
               << " will run again: its journaled output failed verification ("
               << svp::exec::demotion_reason_name(demoted.reason) << ")\n";
+  }
+  if (!dependents.empty()) {
+    std::cerr << "svp-builder: the stages that come after it will run again too: " << dependents
+              << "\n";
   }
 }
 

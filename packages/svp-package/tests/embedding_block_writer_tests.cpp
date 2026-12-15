@@ -17,6 +17,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <random>
+#include <set>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -603,6 +604,39 @@ void test_empty_commit_and_abandoned_writer() {
   std::cout << "empty commit and abandoned writer: PASS\n";
 }
 
+// A commit that cannot put one of its files in place fails without leaving
+// its temporaries or its scratch file, whichever file it was.
+void test_failed_commit_leaves_no_temporaries() {
+  for (const auto blocked : {svp::package::kEmbeddingBlocksPath, svp::package::kEmbeddingIndexPath,
+                             svp::package::kEmbeddingSetsPath}) {
+    const TemporaryDirectory staging("svp-embedding-writer-failed");
+    // No file can replace a directory that holds something.
+    const fs::path obstacle = staging.path / blocked;
+    fs::create_directories(obstacle / "occupied");
+    bool threw = false;
+    {
+      EmbeddingBlockWriter writer(staging.path);
+      writer.declare_set(set_of("text", 768));
+      writer.add({.id = "embed_text_obs_1", .set_id = "text", .input_ref = "text_region_1"},
+                 unit_vector(768, 5));
+      try {
+        (void)writer.commit();
+      } catch (const EmbeddingWriteError&) {
+        threw = true;
+      }
+    }
+    require(threw, "a commit that cannot place a file fails");
+    const std::set<fs::path> published{staging.path / svp::package::kEmbeddingBlocksPath,
+                                       staging.path / svp::package::kEmbeddingIndexPath,
+                                       staging.path / svp::package::kEmbeddingSetsPath};
+    for (const auto& entry : fs::directory_iterator(staging.path / "embeddings")) {
+      require(published.contains(entry.path()),
+              "a failed commit left " + entry.path().filename().string());
+    }
+  }
+  std::cout << "failed commit leaves no temporaries: PASS\n";
+}
+
 // The vision producer's OCR and shot rows round-trip through the writer with
 // their record IDs, kinds, times and the OCR text-region input_ref.
 void test_vision_producer_commit() {
@@ -723,6 +757,7 @@ int main() {
     test_canonical_order_independent_of_add_order();
     test_writer_rejections();
     test_empty_commit_and_abandoned_writer();
+    test_failed_commit_leaves_no_temporaries();
     test_vision_producer_commit();
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << "\n";

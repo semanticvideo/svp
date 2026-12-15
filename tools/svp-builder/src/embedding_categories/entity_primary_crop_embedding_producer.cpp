@@ -3,6 +3,7 @@
 
 #include "embedding_required_sources.hpp"
 
+#include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/models/runtime.hpp"
@@ -56,19 +57,6 @@ constexpr std::array kEvidenceEntries{
     svp::package::kTextObservationsEntry, svp::package::kFramesEntry,
     svp::package::kProcessorsEntry};
 
-// Every record of staging_dir/relative_path, in file order; a missing file
-// has none.
-std::vector<nlohmann::json> read_records(const std::filesystem::path& staging_dir,
-                                         std::string_view relative_path) {
-  std::vector<nlohmann::json> records;
-  (void)collect_embedding_source_ids(staging_dir, relative_path.data(),
-                                     [&records](const nlohmann::json& record) {
-                                       records.push_back(record);
-                                       return std::optional<std::string>();
-                                     });
-  return records;
-}
-
 std::optional<std::string> entity(const nlohmann::json& record) {
   return embedding_source_string_field(record, "id");
 }
@@ -88,12 +76,17 @@ struct CropModel {
 };
 
 std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std::string& blocker) {
-  const std::filesystem::path bundle =
-      inputs.settings.model_cache_dir / svp::models::kNomicEmbedVisionV15ModelId;
   try {
+    const std::string model_id = svp::models::kNomicEmbedVisionV15ModelId;
+    const std::optional<std::filesystem::path> bundle =
+        svp::models::find_model_bundle_dir(inputs.settings.model_cache_dir, model_id);
+    if (!bundle.has_value()) {
+      blocker = "vision model bundle not found in cache: " + model_id;
+      return std::nullopt;
+    }
     const svp::models::ModelBundleManifest manifest =
-        svp::models::load_model_bundle_manifest(bundle / kModelManifestName);
-    if (!svp::models::verify_manifest_files(manifest, bundle).ok()) {
+        svp::models::load_model_bundle_manifest(*bundle / kModelManifestName);
+    if (!svp::models::verify_manifest_files(manifest, *bundle).ok()) {
       blocker = "vision model bundle failed BLAKE3 verification";
       return std::nullopt;
     }
@@ -108,7 +101,7 @@ std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std:
     svp::models::OnnxSessionOptions options;
     options.execution_provider = kExecutionProvider;
     options.threads = inputs.context.thread_plan.visual_entity_embedding;
-    model.session = svp::models::OnnxSession::load(manifest, bundle, options);
+    model.session = svp::models::OnnxSession::load(manifest, *bundle, options);
     model.set.id = kCropEmbeddingSetId;
     model.set.modality = kVisionModality;
     model.set.model_id = manifest.model_id;
@@ -181,13 +174,13 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   const std::filesystem::path& staging = inputs.context.staging_dir;
   svp::package::remove_entity_primary_crop_embedding_references(staging);
 
-  const auto entities = read_records(staging, svp::package::kEntitiesEntry);
+  const auto entities = read_embedding_source_records(staging, svp::package::kEntitiesEntry);
   svp::vision::EmbeddingGenerationResult result;
   if (entities.empty()) return result;
-  const auto spatial = read_records(staging, svp::package::kSpatialRegionsEntry);
-  const auto text_regions = read_records(staging, svp::package::kTextRegionsEntry);
-  const auto observations = read_records(staging, svp::package::kTextObservationsEntry);
-  const auto frames = read_records(staging, svp::package::kFramesEntry);
+  const auto spatial = read_embedding_source_records(staging, svp::package::kSpatialRegionsEntry);
+  const auto text_regions = read_embedding_source_records(staging, svp::package::kTextRegionsEntry);
+  const auto observations = read_embedding_source_records(staging, svp::package::kTextObservationsEntry);
+  const auto frames = read_embedding_source_records(staging, svp::package::kFramesEntry);
   std::vector<EntityPrimaryCrop> crops;
   try {
     crops = svp::package::select_entity_primary_crops({.entities = entities,
@@ -199,7 +192,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
     throw EmbeddingSourceRecordError(error.what());
   }
   const std::optional<svp::vision::VisualEntityWindowOwnership> ownership =
-      tracker_window_ownership(read_records(staging, svp::package::kProcessorsEntry));
+      tracker_window_ownership(read_embedding_source_records(staging, svp::package::kProcessorsEntry));
 
   // One job per entity whose winner's decode is known, in entity order.
   std::vector<svp::vision::EntityCropJob> jobs;
@@ -282,7 +275,7 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
       .input_refs = {std::string(svp::package::kEntitiesEntry)},
       .runtime = "onnxruntime",
       .execution_provider = kExecutionProvider,
-      .parameters = {{"selection", "largest_clamped_area_earliest_frame_smallest_evidence_id"},
+      .parameters = {{"selection", svp::package::kEntityPrimaryCropSelectionPolicyId},
                      {"preprocessing_id", svp::vision::kEntityCropPreprocessingId}}};
   if (produced.embeddings.empty()) return record;
   for (const std::string_view entry : kEvidenceEntries) {

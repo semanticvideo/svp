@@ -48,7 +48,8 @@ struct SchedulerResumeState {
 };
 
 // RecoveryJournal::resume(current_sources) (source check, pending discard,
-// re-verification and demotion of committed outputs, abandoned attempts),
+// re-verification of committed outputs, demotion of those that fail and of
+// the tasks that depend on them, abandoned attempts),
 // then checks the journal describes this graph: every journaled task is a
 // graph node with the same task type, dependencies, and cache key, so a
 // result committed for different work is never reused. Graph nodes the

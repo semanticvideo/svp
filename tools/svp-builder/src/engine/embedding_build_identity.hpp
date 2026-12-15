@@ -7,12 +7,13 @@
 // mixing vectors from two embedding spaces.
 //
 //   {"models": [{"model_id", "model_bundle_id", "bundle_blake3"} | null ...],
-//    "policies": {"coverage_record": "svp-embedding-coverage-1",
-//                 "speaker_grouping":
-//                     "per_piece_clean_voice_relative_match_v1",
-//                 "speaker_voice_selection": "bounded_final_speaker_pcm_v1",
-//                 "voice_observation_selection":
-//                     "diarization_observation_samples_v1"}}
+//    "policies": {"<policy>": "<its versioned ID>", ...}}
+//
+// The policies are the coverage record's schema, the preprocessing contract of
+// every embedding set (RC2 §5.10), and the rules that choose what is embedded
+// (RC2 §16.2.5-§16.2.8): transcript chunks, scene windows and aggregates,
+// entity crops, speaker grouping and voice samples. A new or changed policy
+// joins the list in embedding_build_identity.cpp.
 //
 // A model the cache's root model lock (model-lock.json) does not name is
 // null: such a build has no vectors for that model, and its coverage check

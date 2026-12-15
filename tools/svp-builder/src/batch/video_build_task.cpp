@@ -4,6 +4,7 @@
 #include "video_build_run.hpp"
 
 #include "../cli/cli_run_telemetry.hpp"
+#include "../model_lock_file.hpp"
 #include "../workers/cas_output_pins.hpp"
 #include "../workers/distributed_fleet.hpp"
 
@@ -30,7 +31,6 @@ static_assert(kVideoBuildTaskType == svp::exec::worker::kCoordinatingTaskType,
 
 constexpr std::string_view kPackageRecordMediaType = "application/json";
 constexpr std::string_view kRunReportMediaType = "application/json";
-constexpr std::string_view kModelLockFileName = "model-lock.json";
 constexpr std::string_view kPinHolderSuffix = ".video-build";
 
 // TaskTypeRegistry::execute validates the result before run_task_attempt

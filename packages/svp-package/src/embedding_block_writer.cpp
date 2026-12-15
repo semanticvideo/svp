@@ -176,6 +176,24 @@ void write_file(const std::filesystem::path& path, const std::string& content) {
   require(static_cast<bool>(out), "failed to write " + path.string());
 }
 
+// Removes the commit's temporary files however the commit ends. Those renamed
+// into place are gone already.
+class TemporaryFiles {
+ public:
+  explicit TemporaryFiles(std::vector<std::filesystem::path> paths) : paths_(std::move(paths)) {}
+  ~TemporaryFiles() {
+    std::error_code ignored;
+    for (const std::filesystem::path& path : paths_) {
+      std::filesystem::remove(path, ignored);
+    }
+  }
+  TemporaryFiles(const TemporaryFiles&) = delete;
+  TemporaryFiles& operator=(const TemporaryFiles&) = delete;
+
+ private:
+  std::vector<std::filesystem::path> paths_;
+};
+
 }  // namespace
 
 bool is_embedding_locator_field(std::string_view key) {
@@ -264,6 +282,8 @@ EmbeddingCommitSummary EmbeddingBlockWriter::commit() {
   const std::filesystem::path blocks_tmp = with_suffix(blocks_path, kTemporarySuffix);
   const std::filesystem::path index_tmp = with_suffix(index_path, kTemporarySuffix);
   const std::filesystem::path sets_tmp = with_suffix(sets_path, kTemporarySuffix);
+  // Before the streams below, so they are closed when it removes the files.
+  const TemporaryFiles temporary_files({blocks_tmp, index_tmp, sets_tmp});
 
   std::ifstream spool_in(spool_path_, std::ios::binary);
   require(static_cast<bool>(spool_in), "failed to reopen embedding scratch file");

@@ -98,8 +98,8 @@ class RecoveryJournal {
 
   // RC2 §20.4 `svp build --resume`: verifies `current_sources` against the
   // recorded fingerprints (throws source_mismatch), discards pending blobs,
-  // re-hashes every completed artifact and demotes tasks whose outputs fail,
-  // resets in-flight tasks, marks open attempts abandoned, and returns the
+  // re-hashes every completed artifact, demotes the tasks whose outputs fail
+  // and every task that depends on them, resets in-flight tasks, marks open attempts abandoned, and returns the
   // reconstructed DAG state.
   ResumeReport resume(std::span<const SourceFingerprintRecord> current_sources);
 
