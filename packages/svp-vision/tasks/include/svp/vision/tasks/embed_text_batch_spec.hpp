@@ -59,7 +59,9 @@ inline constexpr std::string_view kEmbedTextBatchLane = "embed.text_batch";
 // The squared-token cost is the smallest round value whose estimate covers
 // the 19.3 GB footprint, read as GiB; it covers every one-input measurement
 // above. A task of many inputs of 2,048 to 5,120 tokens can peak above its
-// estimate, by up to 24% (3,072 tokens).
+// estimate, by up to 24% (3,072 tokens). The admission reserve (at least
+// 2 GB, svp/exec/worker/admission.hpp) covers the largest measured gap, about
+// 1.5 GB (5,120 tokens).
 inline constexpr std::uint64_t kEmbedTextBatchBaseFootprintMb = 1024;
 inline constexpr std::size_t kEmbedTextBatchBaseTokens = 800;
 inline constexpr double kEmbedTextBatchFootprintMbPerSquaredToken = 2.8e-4;
