@@ -30,55 +30,6 @@ constexpr std::string_view kIndexSqliteEntry = "index/index.sqlite";
 // Unique names for the copy of an embedded sidecar; a clash is retried.
 constexpr int kTemporaryNameAttempts = 32;
 
-nlohmann::json load_json_file(const std::filesystem::path& path) {
-  std::ifstream input{path};
-  if (!input) {
-    throw std::runtime_error("could not open JSON file: " + path.string());
-  }
-  return nlohmann::json::parse(input);
-}
-
-// The schemas the full package validator loads for the embedding checks.
-EmbeddingSchemas load_embedding_schemas(const std::filesystem::path& schema_root) {
-  return EmbeddingSchemas{
-      .embedding_set = load_json_file(schema_root / "embedding-set.schema.json"),
-      .embedding_index_record = load_json_file(schema_root / "embedding-index-record.schema.json"),
-      .embedding_coverage = load_json_file(schema_root / "embedding-coverage.schema.json"),
-      .transcript_chunk_record =
-          load_json_file(schema_root / "transcript-chunk-record.schema.json"),
-      .schema_root = schema_root,
-  };
-}
-
-// Block stream findings under the embeddings directory, e.g.
-// "/embeddings/embeddings.blocks.svpez@0".
-std::string embedding_finding_path_prefix() {
-  return "/" +
-         std::filesystem::path{std::string{svp::package::kEmbeddingBlocksPath}}
-             .parent_path()
-             .string() +
-         "/";
-}
-
-// Traverses the block streams and keeps only the embedding stream's findings:
-// the depth and mask streams are outside the SVPI embedding checks.
-EmbeddingBlockEvidence embedding_block_evidence(ValidationReport& report,
-                                                const ValidationCodeRegistry& registry,
-                                                const std::filesystem::path& sidecar,
-                                                const svp::package::PackageLayout& layout) {
-  ValidationReport traversal;
-  EmbeddingBlockEvidence evidence = add_block_stream_findings(traversal, registry, sidecar, layout);
-  const std::string prefix = embedding_finding_path_prefix();
-  for (const auto* bucket : {&traversal.errors, &traversal.warnings, &traversal.infos}) {
-    for (const auto& finding : *bucket) {
-      if (finding.path.starts_with(prefix)) {
-        add_finding(report, finding);
-      }
-    }
-  }
-  return evidence;
-}
-
 std::filesystem::path unique_temporary_sidecar_path() {
   const auto base = std::filesystem::temp_directory_path();
   std::random_device random;
@@ -197,7 +148,8 @@ void add_svpi_embedding_findings(ValidationReport& report,
   }
   const std::filesystem::path sidecar = embedded_copy ? embedded_copy->path() : package_path;
 
-  const EmbeddingBlockEvidence blocks = embedding_block_evidence(report, registry, sidecar, layout);
+  const EmbeddingBlockEvidence blocks =
+      add_embedding_block_stream_findings(report, registry, sidecar, layout);
   EmbeddingSourceLayers layers{sidecar, layout};
   const EmbeddingRecordSet records = add_embedding_findings(
       report, registry, sidecar, layout, blocks, layers, schemas, reference_models);

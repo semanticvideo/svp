@@ -176,6 +176,14 @@ EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
                                       options);
   }
 
+  return add_embedding_block_stream_findings(report, registry, package_path, layout);
+}
+
+EmbeddingBlockEvidence add_embedding_block_stream_findings(
+    ValidationReport& report,
+    const ValidationCodeRegistry& registry,
+    const std::filesystem::path& package_path,
+    const svp::package::PackageLayout& layout) {
   if (!layout.has_entry(std::string{kEmbeddingSetsEntry})) {
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingSetsEntry);
