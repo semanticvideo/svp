@@ -18,7 +18,7 @@
 #include "engine/tracking_window_plan.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "speaker_voice/voice_model_bundle.hpp"
-#include "speaker_voice/voice_package.hpp"
+#include "speaker_voice/voice_package_contents.hpp"
 #include "speaker_voice/voice_scenarios.hpp"
 #include "speaker_voice/voice_staging.hpp"
 

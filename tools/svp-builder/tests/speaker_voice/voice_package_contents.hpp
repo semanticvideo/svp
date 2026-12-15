@@ -59,6 +59,13 @@ struct VoicePackageContents {
 [[nodiscard]] std::vector<svp::vision::ProducedEmbedding> produced_embeddings(
     const std::vector<svp::validation::test::FixtureRow>& rows);
 
+// What builds the package around `contents`, which must outlive it.
+[[nodiscard]] svp::validation::test::PackageSpec voice_package_spec(
+    const VoicePackageContents& contents);
+
+// The findings about speaker voice in a report.
+[[nodiscard]] std::vector<svp::validation::ValidationFinding> voice_findings_of(
+    const svp::validation::ValidationReport& report);
 // The built package's findings about speaker voice.
 [[nodiscard]] std::vector<svp::validation::ValidationFinding> voice_findings(
     const VoicePackageContents& contents, const std::string& name);

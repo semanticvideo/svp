@@ -1,7 +1,9 @@
 #include "speaker_voice/processor_check.hpp"
 
 #include "speaker_voice/processor_model_check.hpp"
+#include "speaker_voice/speaker_source.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 
@@ -49,6 +51,30 @@ bool counts_equal(const nlohmann::json& processor, std::string_view object,
   return true;
 }
 
+// The record's sources are the audio the voice evidence is on, each listed
+// once with a timeline the packaged audio confirms (RC2 §16.2.8, Provenance).
+void check_sources(const VoiceCheck& check, const std::string& path, const std::string& subject) {
+  const auto finding = [&](std::string cause) {
+    check.findings.add(kCodeSpeakerVoiceEvidenceInvalid, path, std::move(cause), subject);
+  };
+  auto& timelines = check.package.timelines();
+  if (timelines.repeated()) {
+    finding("voice processor record lists a source more than once");
+  }
+  const auto expected = voice_waveform_refs(check.package);
+  if (!std::includes(expected.begin(), expected.end(), timelines.refs().begin(),
+                     timelines.refs().end())) {
+    finding("voice processor record lists a source that is not the package's analysis audio for "
+            "voice evidence");
+    return;
+  }
+  if (!timelines.named() ||
+      !std::all_of(timelines.refs().begin(), timelines.refs().end(),
+                   [&](const std::string& ref) { return timelines.confirmed(ref).has_value(); })) {
+    finding("voice processor record's sources are not timelines the packaged audio confirms");
+  }
+}
+
 }  // namespace
 
 void check_voice_processor(const VoiceCheck& check) {
@@ -88,21 +114,7 @@ void check_voice_processor(const VoiceCheck& check) {
                        subject);
   }
   check_processor_model(check, record);
-  const auto sources = processor.find("sources");
-  bool sources_valid = sources != processor.end() && sources->is_array();
-  if (sources_valid) {
-    for (const auto& source : *sources) {
-      const auto ref = json_string_field(source, "source_audio_ref");
-      sources_valid = sources_valid && ref.has_value() &&
-                      check.package.confirmed_timeline(processor, *ref).has_value();
-    }
-  }
-  if (!sources_valid) {
-    check.findings.add(kCodeSpeakerVoiceEvidenceInvalid, record_path,
-                       "voice processor record's sources are not timelines the packaged audio "
-                       "confirms",
-                       subject);
-  }
+  check_sources(check, record_path, subject);
 
   const auto counts = status_counts(check.package);
   if (!counts_equal(processor, "speaker_counts",

@@ -26,6 +26,10 @@ inline constexpr std::string_view kUnassignedSpeakerId = "speaker_unknown";
 // The diarization.status whose speaker is fabricated and supplies no evidence.
 inline constexpr std::string_view kDiarizationFallbackStatus = "fallback_one_speaker";
 
+// The canonical analysis WAV (RC2 §10.3): every speaker's waveform outside
+// microphone mode, and every voice observation's.
+inline constexpr std::string_view kAnalysisAudioRef = "media/audio/analysis_mono_16k.wav";
+
 // The evidence a diarization.status supplies, or nullopt for a status with no
 // voice evidence: the fallback, and every status of a diarization that did
 // not complete.

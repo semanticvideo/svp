@@ -2,7 +2,6 @@
 
 #include "json_schema_subset.hpp"
 #include "record_file_reader.hpp"
-#include "speaker_voice/voice_source_timeline.hpp"
 #include "svp/package/transcript_chunk_policy.hpp"
 
 #include <cstddef>
@@ -46,6 +45,14 @@ std::map<std::string, std::string> stream_audio_refs(const nlohmann::json& audio
   return refs;
 }
 
+std::vector<const JsonLineRecord*> voice_processor_records(const SourceLayer& processors) {
+  std::vector<const JsonLineRecord*> records;
+  for (const auto& record : processors.records) {
+    if (is_voice_processor(record.value)) records.push_back(&record);
+  }
+  return records;
+}
+
 nlohmann::json load_schema(const std::filesystem::path& path) {
   std::ifstream input(path);
   nlohmann::json schema = nlohmann::json::parse(input, nullptr, false);
@@ -80,7 +87,11 @@ VoicePackage::VoicePackage(EmbeddingSourceLayers& layers)
     : layers_(layers),
       speakers_(layers.layer(kSpeakersEntry, "id")),
       observations_(layers.layer(kVoiceObservationsEntry, "id")),
-      processors_(layers.layer(kProcessorsEntry, "id")) {
+      sidecar_(is_sidecar_package(layers.package_path())),
+      leaves_out_microphone_map_(sidecar_ && !layers.has_entry(kAudioAbsenceEntry)),
+      voice_processors_(voice_processor_records(layers.layer(kProcessorsEntry, "id"))),
+      timelines_(layers, sidecar_,
+                 voice_processors_.size() == 1 ? &voice_processors_.front()->value : nullptr) {
   const auto transcript =
       read_json_from_package(layers.package_path(), std::string{kTranscriptEntry});
   if (transcript.has_value()) {
@@ -93,11 +104,6 @@ VoicePackage::VoicePackage(EmbeddingSourceLayers& layers)
   const auto audio =
       read_json_from_package(layers.package_path(), std::string{kAudioAbsenceEntry});
   if (audio.has_value()) microphone_stream_audio_refs_ = stream_audio_refs(audio.value);
-  for (const auto& record : processors_.records) {
-    if (is_voice_processor(record.value)) {
-      voice_processors_.push_back(&record);
-    }
-  }
 }
 
 std::optional<selection::VoiceEvidenceKind> VoicePackage::evidence_kind() const {
@@ -108,39 +114,10 @@ const SourceLayer& VoicePackage::evidence_layer(selection::VoiceEvidenceKind kin
   return layers_.layer(selection::voice_evidence_entry(kind), "id");
 }
 
-const nlohmann::json* VoicePackage::voice_processor(const nlohmann::json& owner) const {
+bool VoicePackage::names_voice_processor(const nlohmann::json& owner) const {
   const auto id = json_string_field(owner, "processor_id");
-  if (!id.has_value()) return nullptr;
-  const auto* record = processors_.find(*id);
-  return record != nullptr && is_voice_processor(record->value) ? &record->value : nullptr;
-}
-
-std::optional<selection::VoiceSampleTimeline> VoicePackage::timeline(
-    const nlohmann::json& processor, std::string_view source_audio_ref) {
-  const auto found = processor.find("sources");
-  if (found == processor.end() || !found->is_array()) return std::nullopt;
-  for (const auto& source : *found) {
-    if (json_string_field(source, "source_audio_ref") != source_audio_ref) continue;
-    const auto rate = json_integer_field(source, "sample_rate_hz");
-    const auto origin = json_integer_field(source, "media_time_origin_us");
-    const auto analyzed = json_integer_field(source, "analyzed_sample_count");
-    if (!rate || !origin || !analyzed || *analyzed < 0) return std::nullopt;
-    return selection::VoiceSampleTimeline{
-        .sample_rate_hz = *rate, .media_time_origin_us = *origin, .analyzed_sample_count = *analyzed};
-  }
-  return std::nullopt;
-}
-
-std::optional<selection::VoiceSampleTimeline> VoicePackage::confirmed_timeline(
-    const nlohmann::json& processor, const std::string& source_audio_ref) {
-  const auto [entry, added] = confirmed_timelines_.try_emplace({&processor, source_audio_ref});
-  if (added) {
-    const auto recorded = timeline(processor, source_audio_ref);
-    if (recorded.has_value() && package_confirms_timeline(layers_, source_audio_ref, *recorded)) {
-      entry->second = recorded;
-    }
-  }
-  return entry->second;
+  return id.has_value() && voice_processors_.size() == 1 &&
+         json_string_field(voice_processors_.front()->value, "id") == id;
 }
 
 void check_schema(const VoiceCheck& check, const SourceLayer& layer, std::string_view entry,

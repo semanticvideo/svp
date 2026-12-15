@@ -82,10 +82,10 @@ std::optional<WavExtent> wav_extent(ZipEntryReader& reader) {
 
 }  // namespace
 
-std::optional<WavExtent> packaged_wav_extent(const std::filesystem::path& package_path,
+std::optional<WavExtent> packaged_wav_extent(const std::shared_ptr<zip_t>& package,
                                              std::string_view entry) {
   try {
-    ZipEntryReader reader(package_path, entry);
+    ZipEntryReader reader(package, entry);
     return wav_extent(reader);
   } catch (const std::runtime_error&) {
     return std::nullopt;

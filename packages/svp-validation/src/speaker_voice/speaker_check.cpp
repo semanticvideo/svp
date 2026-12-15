@@ -1,12 +1,10 @@
 #include "speaker_voice/speaker_check.hpp"
 
+#include "speaker_voice/waveform_evidence.hpp"
 #include "speaker_voice/speaker_source.hpp"
 #include "svp/audio/voice_selection/speaker_voice_selection.hpp"
 
-#include <cstdint>
-#include <map>
 #include <span>
-#include <utility>
 
 namespace svp::validation::speaker_voice {
 namespace {
@@ -23,103 +21,38 @@ constexpr std::string_view kInsufficientVoiceFields[] = {
     "selection_policy_id", "evidence_kind", "eligible_sample_count", "selected_sample_count",
     "processor_id"};
 
-struct SpeakerEvidenceInterval {
-  std::int64_t start_us = 0;
-  std::int64_t end_us = 0;
-};
-
-// One speaker's evidence in media time and the analysis audio it is on.
-struct SpeakerEvidence {
-  std::vector<SpeakerEvidenceInterval> intervals;
-  std::optional<std::string> source_audio_ref;
-};
-using SpeakersEvidence = std::map<std::string, SpeakerEvidence>;
-
-// Every speaker's evidence by speaker ID (RC2 §16.2.8 policy step 1).
-// speaker_unknown is not one person and supplies none. nullopt when the
-// evidence layer cannot be read.
-std::optional<SpeakersEvidence> speakers_evidence(const VoiceCheck& check) {
-  const auto kind = check.package.evidence_kind();
-  if (!kind.has_value()) return std::nullopt;
-  const auto& layer = check.package.evidence_layer(*kind);
-  if (!layer.readable()) return std::nullopt;
-  SpeakersEvidence evidence;
-  for (const auto& speaker : check.package.speakers().records) {
-    const auto id = json_string_field(speaker.value, "id");
-    if (!id.has_value() || *id == selection::kUnassignedSpeakerId) continue;
-    evidence[*id].source_audio_ref =
-        speaker_voice_source(check.package, speaker.value).source_audio_ref;
-  }
-  for (const auto& record : layer.records) {
-    const auto speaker = json_string_field(record.value, "speaker_id");
-    const auto owner = speaker.has_value() ? evidence.find(*speaker) : evidence.end();
-    if (owner == evidence.end()) continue;
-    const auto start = json_integer_field(record.value, "start_us");
-    const auto end = json_integer_field(record.value, "end_us");
-    if (!start.has_value() || !end.has_value()) return std::nullopt;
-    owner->second.intervals.push_back({.start_us = *start, .end_us = *end});
-  }
-  return evidence;
-}
-
-std::vector<selection::SampleRange> evidence_ranges(
-    const std::vector<SpeakerEvidenceInterval>& intervals,
-    const selection::VoiceSampleTimeline& timeline) {
-  std::vector<selection::SampleRange> ranges;
-  for (const auto& interval : intervals) {
-    if (const auto range =
-            selection::sample_range_inside(interval.start_us, interval.end_us, timeline)) {
-      ranges.push_back(*range);
-    }
-  }
-  return ranges;
-}
-
-// Whether two speakers are on one waveform, so that their shared time is
-// overlap: in microphone mode only on the same stream's audio, otherwise
-// always, on the one analysis waveform.
-bool share_waveform(const VoicePackage& package, const SpeakerEvidence& first,
-                    const SpeakerEvidence& second) {
-  return package.evidence_kind() != selection::VoiceEvidenceKind::microphone_stream_words ||
-         (first.source_audio_ref.has_value() && first.source_audio_ref == second.source_audio_ref);
-}
-
 // Replays bounded_final_speaker_pcm_v1 for one speaker and compares the
 // recorded result (RC2 §16.2.8 steps 1 to 4, §11.4 rules 2 and 3).
 void replay_speaker_selection(const VoiceCheck& check, const JsonLineRecord& speaker,
-                              const nlohmann::json& voice, const nlohmann::json& processor,
-                              const SpeakersEvidence& evidence) {
+                              const nlohmann::json& voice, WaveformEvidence& evidence) {
   const auto id = json_string_field(speaker.value, "id").value_or("");
-  const auto source = speaker_voice_source(check.package, speaker.value);
-  if (!source.defect.empty()) {
+  const auto waveform = speaker_waveform_ref(check.package, speaker.value);
+  if (!waveform.has_value()) {
     check.speaker_finding(kCodeSpeakerVoiceEvidenceInvalid, speaker.line,
-                          std::string{source.defect}, id);
+                          "speaker's primary microphone stream has no analysis audio", id);
     return;
   }
-  if (!source.source_audio_ref.has_value()) {
-    return;  // An insufficient_speech row need not name its source.
+  // An insufficient_speech row may leave its source out (RC2 §11.4 rule 3).
+  const auto recorded_source = json_string_field(voice, "source_audio_ref");
+  if (recorded_source.has_value() && recorded_source != waveform) {
+    check.speaker_finding(kCodeSpeakerVoiceEvidenceInvalid, speaker.line,
+                          "speaker voice source is not the analysis audio the speaker's evidence "
+                          "is on",
+                          id);
+    return;
   }
-  const auto timeline = check.package.confirmed_timeline(processor, *source.source_audio_ref);
-  if (!timeline.has_value()) {
+  const auto timeline = check.package.timelines().confirmed(*waveform);
+  const auto* ranges = evidence.exclusive_ranges(id);
+  if (!timeline.has_value() || ranges == nullptr) {
     check.speaker_finding(kCodeSpeakerVoiceEvidenceInvalid, speaker.line,
                           "speaker voice source has no timeline in the voice processor record "
                           "that the packaged audio confirms",
                           id);
     return;
   }
-  const auto speaker_evidence = evidence.find(id);
-  if (speaker_evidence == evidence.end()) return;
-  const auto own = evidence_ranges(speaker_evidence->second.intervals, *timeline);
-  std::vector<selection::SampleRange> others;
-  for (const auto& [other_id, other] : evidence) {
-    if (other_id == id || !share_waveform(check.package, speaker_evidence->second, other)) {
-      continue;
-    }
-    const auto ranges = evidence_ranges(other.intervals, *timeline);
-    others.insert(others.end(), ranges.begin(), ranges.end());
-  }
+  // The overlap is already subtracted, for all speakers at once.
   const auto replayed = selection::select_speaker_voice_samples(
-      own, others, timeline->analyzed_sample_count, kPolicy);
+      *ranges, {}, timeline->analyzed_sample_count, kPolicy);
 
   const auto status = json_string_field(voice, "status");
   const bool embedded = status == kStatusEmbedded;
@@ -157,7 +90,7 @@ void check_unassigned_speaker(const VoiceCheck& check, const JsonLineRecord& spe
 // One speaker's voice_embedding against its status rules (RC2 §11.4 rules 1
 // to 5) and, for an evaluated speaker, the replayed selection.
 void check_speaker(const VoiceCheck& check, const JsonLineRecord& speaker,
-                   const std::optional<SpeakersEvidence>& evidence) {
+                   WaveformEvidence& evidence) {
   const auto id = json_string_field(speaker.value, "id").value_or("");
   const auto* voice = object_field(speaker.value, "voice_embedding");
   if (voice == nullptr) {
@@ -217,28 +150,27 @@ void check_speaker(const VoiceCheck& check, const JsonLineRecord& speaker,
   if (json_string_field(*voice, "selection_policy_id") != kPolicy.id) {
     return;  // The schema check reports an unknown selection policy.
   }
-  const auto* processor = check.package.voice_processor(*voice);
-  if (processor == nullptr) {
+  if (!check.package.names_voice_processor(*voice)) {
     check.speaker_finding(kCodeSpeakerVoiceEvidenceInvalid, speaker.line,
-                          "speaker voice_embedding names no voice processor record", id);
+                          "speaker voice_embedding does not name the package's one voice processor record", id);
     return;
   }
   if (id == selection::kUnassignedSpeakerId) {
     check_unassigned_speaker(check, speaker, *voice);
     return;
   }
-  if (!evidence.has_value()) {
+  if (!evidence.readable()) {
     check.speaker_finding(kCodeSpeakerVoiceEvidenceInvalid, speaker.line,
                           "speaker voice evidence records cannot be read for the replay", id);
     return;
   }
-  replay_speaker_selection(check, speaker, *voice, *processor, *evidence);
+  replay_speaker_selection(check, speaker, *voice, evidence);
 }
 
 }  // namespace
 
 void check_speakers(const VoiceCheck& check) {
-  const auto evidence = speakers_evidence(check);
+  WaveformEvidence evidence(check.package);
   for (const auto& speaker : check.package.speakers().records) {
     check_speaker(check, speaker, evidence);
   }

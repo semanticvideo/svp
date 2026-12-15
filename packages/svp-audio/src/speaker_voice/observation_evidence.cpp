@@ -1,6 +1,7 @@
 #include "speaker_voice/observation_evidence.hpp"
 
 #include "speaker_voice/voice_extractor.hpp"
+#include "svp/audio/voice_selection/voice_evidence_kind.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -57,7 +58,7 @@ SpeakerVoiceObservationRecord observation_record(
   record.chunk_ordinal = observation.chunk_ordinal;
   const std::string id = speaker_voice_observation_id(record);
   record.speaker_ids = speakers_of(observation, track_speaker_ids, id);
-  record.source_audio_ref = std::string(kAnalysisAudioRef);
+  record.source_audio_ref = std::string(selection::kAnalysisAudioRef);
   record.sampled_ranges = observation.sampled_ranges;
   for (const DiarizationSampleRange& range : record.sampled_ranges) {
     record.sampled_sample_count += range.length();
@@ -85,7 +86,7 @@ ObservationEvidence observation_evidence(const SpeakerVoiceEmbeddingRequest& req
     SpeakerVoiceObservationRecord record;
     std::vector<float> vector;
   };
-  const VoiceSource& analysis = sources.at(std::string(kAnalysisAudioRef));
+  const VoiceSource& analysis = sources.at(std::string(selection::kAnalysisAudioRef));
   std::vector<Evaluated> evaluated;
   for (const DiarizationVoiceObservation& observation : *request.observations) {
     Evaluated entry;

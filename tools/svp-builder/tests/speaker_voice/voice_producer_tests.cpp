@@ -8,7 +8,7 @@
 #include "audio_task_runtime.hpp"
 #include "embedding_test_package.hpp"
 #include "speaker_voice/voice_model_bundle.hpp"
-#include "speaker_voice/voice_package.hpp"
+#include "speaker_voice/voice_package_contents.hpp"
 #include "speaker_voice/voice_scenarios.hpp"
 #include "speaker_voice/voice_staging.hpp"
 

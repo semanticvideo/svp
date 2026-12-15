@@ -14,10 +14,15 @@
 
 namespace svp::validation {
 
+// Opens a package for reading several of its entries. Throws
+// std::runtime_error when it is not a readable archive.
+[[nodiscard]] std::shared_ptr<zip_t> open_zip_archive(const std::filesystem::path& package_path);
+
 class ZipEntryReader {
  public:
   // Throws std::runtime_error when the archive or entry cannot be opened.
   ZipEntryReader(const std::filesystem::path& package_path, std::string_view entry);
+  ZipEntryReader(std::shared_ptr<zip_t> archive, std::string_view entry);
 
   [[nodiscard]] std::uint64_t size() const;
   [[nodiscard]] bool is_stored() const noexcept;
@@ -29,14 +34,11 @@ class ZipEntryReader {
   bool skip(std::uint64_t byte_count, std::string& error_message);
 
  private:
-  struct ArchiveDeleter {
-    void operator()(zip_t* archive) const noexcept;
-  };
   struct FileDeleter {
     void operator()(zip_file_t* file) const noexcept;
   };
 
-  std::unique_ptr<zip_t, ArchiveDeleter> archive_;
+  std::shared_ptr<zip_t> archive_;
   std::unique_ptr<zip_file_t, FileDeleter> file_;
   zip_stat_t stat_{};
 };

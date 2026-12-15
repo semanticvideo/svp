@@ -6,6 +6,7 @@
 #include "embedding_category_validation.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_source_layers.hpp"
+#include "speaker_voice/voice_source_timelines.hpp"
 #include "svp/audio/voice_selection/voice_evidence_kind.hpp"
 #include "svp/audio/voice_selection/voice_sample_range.hpp"
 #include "svp/audio/voice_selection/voice_selection_policy.hpp"
@@ -61,6 +62,9 @@ class VoicePackage {
   [[nodiscard]] const std::map<std::string, std::string>& microphone_stream_audio_refs() const {
     return microphone_stream_audio_refs_;
   }
+  // A sidecar may leave audio_absence.json out with the audio it describes.
+  // Only then does nothing map its microphone streams.
+  [[nodiscard]] bool leaves_out_microphone_map() const { return leaves_out_microphone_map_; }
   // The evidence the diarization mode supplies (RC2 §16.2.8 policy step 1),
   // or nullopt for a mode with none.
   [[nodiscard]] std::optional<svp::audio::voice_selection::VoiceEvidenceKind> evidence_kind() const;
@@ -73,30 +77,23 @@ class VoicePackage {
   [[nodiscard]] const std::vector<const JsonLineRecord*>& voice_processors() const {
     return voice_processors_;
   }
-  // The voice processor record `owner`'s processor_id names, or nullptr.
-  [[nodiscard]] const nlohmann::json* voice_processor(const nlohmann::json& owner) const;
-
-  // The timeline the processor records for `source_audio_ref`, or nullopt.
-  // Only a claim: compute nothing sized by it.
-  [[nodiscard]] static std::optional<svp::audio::voice_selection::VoiceSampleTimeline> timeline(
-      const nlohmann::json& processor, std::string_view source_audio_ref);
-  // That timeline when the packaged audio confirms it, otherwise nullopt.
-  [[nodiscard]] std::optional<svp::audio::voice_selection::VoiceSampleTimeline> confirmed_timeline(
-      const nlohmann::json& processor, const std::string& source_audio_ref);
+  // Whether `owner`'s processor_id names the package's one voice processor
+  // record. Nothing does while the package has none or several.
+  [[nodiscard]] bool names_voice_processor(const nlohmann::json& owner) const;
+  // The source timelines of that record.
+  [[nodiscard]] VoiceSourceTimelines& timelines() { return timelines_; }
 
  private:
   EmbeddingSourceLayers& layers_;
   const SourceLayer& speakers_;
   const SourceLayer& observations_;
-  const SourceLayer& processors_;
   std::string diarization_status_;
   bool transcript_completed_ = false;
   std::map<std::string, std::string> microphone_stream_audio_refs_;
-  // By processor record and source, so each packaged WAV is opened once.
-  std::map<std::pair<const nlohmann::json*, std::string>,
-           std::optional<svp::audio::voice_selection::VoiceSampleTimeline>>
-      confirmed_timelines_;
+  bool sidecar_ = false;
+  bool leaves_out_microphone_map_ = false;
   std::vector<const JsonLineRecord*> voice_processors_;
+  VoiceSourceTimelines timelines_;
 };
 
 // Shared state of one category check.

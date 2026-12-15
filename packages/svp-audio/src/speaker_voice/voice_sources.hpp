@@ -15,9 +15,6 @@
 
 namespace svp::audio::speaker_voice {
 
-// The analysis waveform every speaker shares outside microphone mode.
-inline constexpr std::string_view kAnalysisAudioRef = "media/audio/analysis_mono_16k.wav";
-
 struct VoiceSource {
   sherpa_diarization_internal::PcmS16MonoWavInfo wav;
   voice_selection::VoiceSampleTimeline timeline;

@@ -95,14 +95,20 @@ void check_observation(const VoiceCheck& check, const JsonLineRecord& record) {
                               "voice observation record's embedding_ref disagrees with its status",
                               id);
   }
-  const auto* processor = check.package.voice_processor(value);
-  const auto source = json_string_field(value, "source_audio_ref");
-  const auto timeline = processor != nullptr && source.has_value()
-                            ? check.package.confirmed_timeline(*processor, *source)
-                            : std::nullopt;
+  if (json_string_field(value, "source_audio_ref") != selection::kAnalysisAudioRef) {
+    check.observation_finding(record.line,
+                              "voice observation record's source is not the canonical analysis "
+                              "audio",
+                              id);
+    return;
+  }
+  const auto timeline =
+      check.package.names_voice_processor(value)
+          ? check.package.timelines().confirmed(std::string{selection::kAnalysisAudioRef})
+          : std::nullopt;
   if (!timeline.has_value()) {
     check.observation_finding(record.line,
-                              "voice observation record's source has no timeline in a voice "
+                              "voice observation record's source has no timeline in the voice "
                               "processor record that the packaged audio confirms",
                               id);
     return;

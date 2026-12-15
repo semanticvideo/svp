@@ -759,11 +759,13 @@ if(BUILD_TESTING)
   endforeach()
   target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE svp::vision_tasks)
 
-  # Speaker voice (E): the producer over a controlled sherpa-onnx, and packages
-  # around its output.
+  # Speaker voice (E): the producer over a controlled sherpa-onnx, packages
+  # around its output, and the validator's checks of them.
   add_library(svp-speaker-voice-test-support STATIC
-    tests/speaker_voice/voice_package.cpp
+    tests/speaker_voice/voice_package_contents.cpp
+    tests/speaker_voice/voice_package_checks.cpp
     tests/speaker_voice/voice_scenarios.cpp
+    tests/speaker_voice/voice_sidecar.cpp
     tests/speaker_voice/voice_staging.cpp
     ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests/controlled_sherpa.cpp
     ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
@@ -773,6 +775,7 @@ if(BUILD_TESTING)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_SOURCE_DIR}/packages/svp-audio/src
     ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/src
     ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
   )
   target_compile_definitions(svp-speaker-voice-test-support PRIVATE
@@ -791,8 +794,9 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE
     svp-speaker-voice-test-support)
-  foreach(voice_test producer validation)
-    set(voice_test_target svp-speaker-voice-${voice_test}-tests)
+  foreach(voice_test producer replay source spectral_fallback validation)
+    string(REPLACE "_" "-" voice_test_name ${voice_test})
+    set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
     add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)
     target_link_libraries(${voice_test_target} PRIVATE svp-speaker-voice-test-support)
     add_test(NAME ${voice_test_target} COMMAND ${voice_test_target})

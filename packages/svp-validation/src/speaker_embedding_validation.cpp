@@ -7,6 +7,7 @@
 #include "speaker_voice/omission_check.hpp"
 #include "speaker_voice/processor_check.hpp"
 #include "speaker_voice/speaker_check.hpp"
+#include "speaker_voice/speaker_row_check.hpp"
 #include "speaker_voice/voice_package.hpp"
 
 #include <optional>
@@ -41,6 +42,7 @@ void check_category(const EmbeddingCategoryCheck& category) {
     check_omission(check);
   } else {
     check_speakers(check);
+    check_speaker_rows(check);
     check_observations(check);
     check_voice_processor(check);
   }
@@ -76,36 +78,12 @@ ExpectedEmbeddingSources speaker_voice_sources(EmbeddingCoverageContext& context
   return expected;
 }
 
-// A speaker row's interval is the envelope of the selected samples; an
-// observation row's is its record's (RC2 §16.2.2, §16.2.8).
+// An observation row's interval is its record's (RC2 §16.2.2). A speaker
+// row's needs the voice timelines (speaker_row_check.hpp).
 void check_row(const EmbeddingRowCheck& check) {
-  if (check.row.kind == EmbeddingInputKind::speaker_voice_observation) {
-    if (!same_embedding_interval(check.row, check.source)) {
-      check.reference.unresolved("row interval differs from its source record's interval");
-    }
-    return;
-  }
-  const auto* voice = object_field(check.source, "voice_embedding");
-  if (voice == nullptr || json_string_field(*voice, "status") != kStatusEmbedded) {
-    return;  // Coverage validation reports a row without an embedded speaker.
-  }
-  const auto& processors = check.layers.layer(kProcessorsEntry, "id");
-  const auto processor_id = json_string_field(*voice, "processor_id");
-  const auto* processor = processor_id.has_value() ? processors.find(*processor_id) : nullptr;
-  const auto source = json_string_field(*voice, "source_audio_ref");
-  const auto ranges_value = voice->find("selected_sample_ranges");
-  if (processor == nullptr || !source.has_value() || ranges_value == voice->end()) {
-    return;  // The category check reports incomplete voice evidence.
-  }
-  const auto timeline = VoicePackage::timeline(processor->value, *source);
-  const auto ranges = sample_ranges(*ranges_value);
-  if (!timeline.has_value() || !ranges.has_value()) {
-    return;
-  }
-  const auto envelope = selection::media_envelope_of(*ranges, *timeline);
-  if (!envelope.has_value() || check.row.start_us != envelope->start_us ||
-      check.row.end_us != envelope->end_us) {
-    check.reference.unresolved("row interval is not the envelope of the speaker's selected samples");
+  if (check.row.kind == EmbeddingInputKind::speaker_voice_observation &&
+      !same_embedding_interval(check.row, check.source)) {
+    check.reference.unresolved("row interval differs from its source record's interval");
   }
 }
 

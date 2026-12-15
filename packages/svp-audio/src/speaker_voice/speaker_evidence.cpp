@@ -33,7 +33,7 @@ std::vector<SpeakerEvidence> speaker_evidence(const SpeakerVoiceEmbeddingRequest
       }
       entry.source_audio_ref = ref->second;
     } else {
-      entry.source_audio_ref = std::string(kAnalysisAudioRef);
+      entry.source_audio_ref = std::string(selection::kAnalysisAudioRef);
     }
     index_of[entry.speaker_id] = evidence.size();
     evidence.push_back(std::move(entry));

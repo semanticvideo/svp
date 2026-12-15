@@ -1,4 +1,4 @@
-#include "speaker_voice/voice_package.hpp"
+#include "speaker_voice/voice_package_contents.hpp"
 
 #include "svp/package/embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
@@ -94,45 +94,6 @@ void declare_unused_set(const fs::path& staging, const svp::package::EmbeddingSe
   write_file(path, document.dump(2) + "\n");
 }
 
-PackageSpec package_spec(const VoicePackageContents& contents) {
-  PackageSpec spec;
-  spec.rows = complete_rows();
-  spec.rows.insert(spec.rows.end(), contents.voice_rows.begin(), contents.voice_rows.end());
-  if (!contents.voice_rows.empty()) spec.sets.push_back(contents.voice_set);
-  spec.coverage = contents.coverage;
-  spec.edit_staging = [&contents](const fs::path& staging) {
-    write_file(staging / kTranscriptEntry, contents.transcript.dump());
-    write_jsonl(staging / kWordsEntry, contents.words);
-    write_jsonl(staging / svp::audio::kSpeakersEntry, contents.speakers);
-    write_jsonl(staging / kSegmentsEntry, contents.segments);
-    if (contents.observations.has_value()) {
-      write_jsonl(staging / svp::audio::kSpeakerVoiceObservationsEntry, *contents.observations);
-    }
-    // The join's owning references for the committed voice rows.
-    if (!contents.voice_rows.empty()) {
-      svp::package::apply_speaker_voice_embedding_references(
-          staging, produced_embeddings(contents.voice_rows));
-    }
-    for (const auto& [ref, bytes] : contents.audio) write_file(staging / ref, bytes);
-    if (contents.audio_absence.has_value()) {
-      write_file(staging / kAudioAbsenceEntry, contents.audio_absence->dump());
-    }
-    if (!contents.waveform.empty()) write_jsonl(staging / kWaveformEntry, contents.waveform);
-    std::vector<nlohmann::json> processors;
-    if (contents.processor.has_value()) processors.push_back(*contents.processor);
-    write_jsonl(staging / "provenance" / "processors.jsonl", processors);
-    auto models = model_hash_records();
-    if (!contents.voice_set.id.empty()) {
-      models.push_back({{"id", contents.voice_set.model_id},
-                        {"model_bundle_id", contents.voice_set.model_bundle_id},
-                        {"bundle_blake3", "blake3:" + contents.voice_set.model_blake3}});
-    }
-    write_jsonl(staging / "provenance" / "model_hashes.jsonl", models);
-    if (contents.unused_voice_set) declare_unused_set(staging, contents.voice_set);
-  };
-  return spec;
-}
-
 }  // namespace
 
 VoicePackageContents voice_package(const VoiceStaging& staging,
@@ -187,9 +148,51 @@ std::vector<svp::vision::ProducedEmbedding> produced_embeddings(
   return produced;
 }
 
+PackageSpec voice_package_spec(const VoicePackageContents& contents) {
+  PackageSpec spec;
+  spec.rows = complete_rows();
+  spec.rows.insert(spec.rows.end(), contents.voice_rows.begin(), contents.voice_rows.end());
+  if (!contents.voice_rows.empty()) spec.sets.push_back(contents.voice_set);
+  spec.coverage = contents.coverage;
+  spec.edit_staging = [&contents](const fs::path& staging) {
+    write_file(staging / kTranscriptEntry, contents.transcript.dump());
+    write_jsonl(staging / kWordsEntry, contents.words);
+    write_jsonl(staging / svp::audio::kSpeakersEntry, contents.speakers);
+    write_jsonl(staging / kSegmentsEntry, contents.segments);
+    if (contents.observations.has_value()) {
+      write_jsonl(staging / svp::audio::kSpeakerVoiceObservationsEntry, *contents.observations);
+    }
+    // The join's owning references for the committed voice rows.
+    if (!contents.voice_rows.empty()) {
+      svp::package::apply_speaker_voice_embedding_references(
+          staging, produced_embeddings(contents.voice_rows));
+    }
+    for (const auto& [ref, bytes] : contents.audio) write_file(staging / ref, bytes);
+    if (contents.audio_absence.has_value()) {
+      write_file(staging / kAudioAbsenceEntry, contents.audio_absence->dump());
+    }
+    if (!contents.waveform.empty()) write_jsonl(staging / kWaveformEntry, contents.waveform);
+    std::vector<nlohmann::json> processors;
+    if (contents.processor.has_value()) processors.push_back(*contents.processor);
+    write_jsonl(staging / "provenance" / "processors.jsonl", processors);
+    auto models = model_hash_records();
+    if (!contents.voice_set.id.empty()) {
+      models.push_back({{"id", contents.voice_set.model_id},
+                        {"model_bundle_id", contents.voice_set.model_bundle_id},
+                        {"bundle_blake3", "blake3:" + contents.voice_set.model_blake3}});
+    }
+    write_jsonl(staging / "provenance" / "model_hashes.jsonl", models);
+    if (contents.unused_voice_set) declare_unused_set(staging, contents.voice_set);
+  };
+  return spec;
+}
+
 std::vector<ValidationFinding> voice_findings(const VoicePackageContents& contents,
                                               const std::string& name) {
-  const auto report = build_and_validate(name, package_spec(contents));
+  return voice_findings_of(build_and_validate(name, voice_package_spec(contents)));
+}
+
+std::vector<ValidationFinding> voice_findings_of(const svp::validation::ValidationReport& report) {
   auto findings = embedding_findings(report);
   for (const auto* bucket : {&report.errors, &report.warnings, &report.infos}) {
     for (const auto& finding : *bucket) {
