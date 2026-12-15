@@ -4,18 +4,23 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d)
 add_library(svp-vision
   src/canonical_frame_input.cpp
   src/color_frame_sampling.cpp
+  src/face_capture/best_snapshots.cpp
+  src/face_capture/face_appearance_builder.cpp
   src/face_capture/face_capture_parameters.cpp
   src/face_capture/face_capture_policy.cpp
   src/face_capture/face_finder.cpp
   src/face_capture/face_frame_analysis.cpp
   src/face_capture/face_geometry.cpp
+  src/face_capture/face_linking.cpp
   src/face_capture/face_matcher.cpp
   src/face_capture/face_models.cpp
   src/face_capture/face_record_names.cpp
+  src/face_capture/face_sample_check.cpp
   src/face_capture/face_sampling.cpp
   src/face_capture/face_selection.cpp
   src/face_capture/face_snapshot_encoder.cpp
   src/face_capture/jpeg_stream.cpp
+  src/face_capture/sample_coverage.cpp
   src/face_capture/snapshot_cut.cpp
   src/face_capture/yunet_decoder.cpp
   src/frame_catalog.cpp
@@ -195,9 +200,9 @@ if(BUILD_TESTING)
 
   # Finding faces: the detector's answer, what the policy keeps, and the
   # pixels cut out of a frame. Then their pictures: the encoder's output taken
-  # apart, and the encoder itself.
+  # apart, and the encoder itself. Then the appearances they form.
   foreach(face_test yunet-decoder face-selection face-pixels face-frame-analysis
-                    jpeg-stream face-snapshot-encoder)
+                    jpeg-stream face-snapshot-encoder face-appearance-builder)
     string(REPLACE "-" "_" face_test_source ${face_test})
     add_executable(svp-vision-${face_test}-tests
       tests/face_capture/${face_test_source}_tests.cpp
