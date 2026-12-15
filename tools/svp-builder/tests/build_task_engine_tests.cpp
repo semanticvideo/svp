@@ -184,6 +184,8 @@ void test_embedding_join_follows_lanes() {
     require(scope_covers(scope_of(StageTaskKind::embeddings),
                          "provenance/embedding_coverage.json"),
             "the join writes the coverage record");
+    require(scope_covers(scope_of(StageTaskKind::embeddings), "provenance/processors.jsonl"),
+            "the join adds its units' processor records");
     require(scope_of(StageTaskKind::text_embeddings).prefixes.empty(),
             "the vision producer stages nothing");
   }

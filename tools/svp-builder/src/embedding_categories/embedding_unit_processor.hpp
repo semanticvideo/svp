@@ -22,7 +22,9 @@ struct EmbeddingUnitProcessor {
   std::string id;
   std::string name;
   std::string version;
-  // The package entries the unit read.
+  // The package entries that hold exactly what the unit read (RC2 §18.1). A
+  // vector it took from another unit in memory is named by the embedding
+  // files the join commits it to.
   std::vector<std::string> input_refs;
   std::string runtime;
   std::string execution_provider;

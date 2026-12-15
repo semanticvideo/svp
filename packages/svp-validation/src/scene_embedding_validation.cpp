@@ -210,60 +210,74 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
   findings.flush(check.report, check.registry);
 }
 
-// The scenes the scene processor record says have an empty transcript window;
-// nullopt when there is no record, or its field is not a list of IDs.
-std::optional<std::vector<std::string>> recorded_empty_windows(const nlohmann::json* processor) {
-  if (processor == nullptr || !processor->is_object()) {
+// The strings of a JSON array; nullopt when `value` is anything else.
+std::optional<std::set<std::string>> string_set(const nlohmann::json& value) {
+  if (!value.is_array()) {
     return std::nullopt;
   }
-  const auto field =
-      processor->find(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField});
-  if (field == processor->end() || !field->is_array()) {
-    return std::nullopt;
-  }
-  std::vector<std::string> ids;
-  for (const auto& id : *field) {
-    if (!id.is_string()) {
+  std::set<std::string> strings;
+  for (const auto& item : value) {
+    if (!item.is_string()) {
       return std::nullopt;
     }
-    ids.push_back(id.get<std::string>());
+    strings.insert(item.get<std::string>());
   }
-  return ids;
+  return strings;
 }
 
-// Provenance records which scene windows were empty (RC2 §16.2.6 item 1).
+// Checks the scenes that this builder's own scene processor record lists as
+// having an empty transcript window against the recomputed windows, as a set.
+// RC2 §16.2.6 item 1 fixes no shape for that provenance, so a package without
+// that record and field has nothing to check here.
 void check_empty_windows(const EmbeddingCategoryCheck& check) {
   if (check.state != EmbeddingCategoryState::enabled ||
       !built_embedding_coverage_activation().active(EmbeddingCoverageCategory::scene_text)) {
     return;
   }
-  const auto& processors = check.layers.layer(kProcessorsEntry, "id");
   const std::string id{svp::package::kSceneEmbeddingProcessorId};
+  EmbeddingFindingAggregator findings;
+  const auto& processors = check.layers.layer(kProcessorsEntry, "id");
+  if (processors.present && !processors.readable()) {
+    findings.add(kCodeEmbeddingRecordInvalid, entry_report_path(kProcessorsEntry),
+                 "the processor records cannot be read: " + processors.error, id);
+    findings.flush(check.report, check.registry);
+    return;
+  }
   const auto* record = processors.find(id);
-  const std::string path = record != nullptr ? record_report_path(kProcessorsEntry, record->line)
-                                             : entry_report_path(kProcessorsEntry);
-  const auto recorded = recorded_empty_windows(record != nullptr ? &record->value : nullptr);
+  if (record == nullptr) {
+    return;
+  }
+  const auto field =
+      record->value.find(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField});
+  if (field == record->value.end()) {
+    return;
+  }
 
+  const auto path = record_report_path(kProcessorsEntry, record->line);
+  const auto recorded = string_set(*field);
   EmbeddingCoverageContext context{check.report, check.registry, check.layers, check.schemas};
   std::optional<std::string> cause;
   const auto windows = recomputed_windows(context, cause);
-  EmbeddingFindingAggregator findings;
-  if (!windows.has_value()) {
+  if (!recorded.has_value()) {
+    findings.add(kCodeEmbeddingRecordInvalid, path,
+                 "the scene processor record's empty transcript windows are not a list of scene IDs",
+                 id);
+  } else if (!windows.has_value()) {
     // Coverage reports why the windows cannot be established.
-    if (recorded.has_value() && !recorded->empty()) {
+    if (!recorded->empty()) {
       findings.add(kCodeEmbeddingRecordInvalid, path,
                    "the scene processor record lists empty transcript windows that the packaged "
                    "transcript cannot establish",
                    id);
     }
-  } else if (const auto expected = svp::package::empty_transcript_window_scene_ids(*windows);
-             recorded.value_or(std::vector<std::string>{}) != expected) {
-    findings.add(kCodeEmbeddingRecordInvalid, path,
-                 recorded.has_value()
-                     ? "the scene processor record's empty transcript windows differ from the "
-                       "recomputed windows"
-                     : "no scene processor record lists the scenes whose transcript window is empty",
-                 id);
+  } else {
+    const auto expected = svp::package::empty_transcript_window_scene_ids(*windows);
+    if (*recorded != std::set<std::string>(expected.begin(), expected.end())) {
+      findings.add(kCodeEmbeddingRecordInvalid, path,
+                   "the scene processor record's empty transcript windows differ from the "
+                   "recomputed windows",
+                   id);
+    }
   }
   findings.flush(check.report, check.registry);
 }

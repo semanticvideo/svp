@@ -4,6 +4,7 @@
 #include "embedding_required_sources.hpp"
 #include "engine/stage_task_environment.hpp"
 
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/scene_embedding_provenance.hpp"
 #include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/scene_transcript_window_policy.hpp"
@@ -27,7 +28,6 @@ using svp::package::EmbeddingCoverageCategory;
 constexpr std::array kCategories{EmbeddingCoverageCategory::scene_text,
                                  EmbeddingCoverageCategory::scene_visual};
 constexpr std::array<std::string_view, 1> kOwnerEntries{svp::package::kSceneRecordsEntry};
-constexpr std::string_view kShotRecordsEntry = "timeline/shots.jsonl";
 
 std::vector<nlohmann::json> read_records(const std::filesystem::path& staging_dir,
                                          std::string_view relative_path) {
@@ -198,24 +198,36 @@ bool transcript_completed(const std::filesystem::path& staging_dir) {
                                        svp::package::kTranscriptCompletedAsrStatus;
 }
 
+// Its inputs are the records it read and, when it aggregated any scene, the
+// embedding files that hold the shot_keyframe vectors it combined. A blocked
+// transcript's words are not read.
 EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
-                                 const svp::vision::EmbeddingGenerationResult& /*produced*/) {
+                                 const svp::vision::EmbeddingGenerationResult& produced) {
   const std::filesystem::path& staging_dir = inputs.context.staging_dir;
   EmbeddingUnitProcessor record{
       .id = std::string(svp::package::kSceneEmbeddingProcessorId),
       .name = "SVP scene embedding",
       .version = "svp-scene-embedding-v1",
-      .input_refs = {std::string(svp::package::kSceneRecordsEntry), std::string(kShotRecordsEntry),
-                     std::string(svp::package::kTranscriptMetadataPath),
-                     std::string(svp::package::kTranscriptWordsPath)},
+      .input_refs = {std::string(svp::package::kSceneRecordsEntry),
+                     std::string(svp::package::kTranscriptMetadataPath)},
       .runtime = "onnxruntime",
       .execution_provider = text_request(inputs).execution_provider,
       .parameters = {{"transcript_window", "owning_word_start_in_half_open_scene_interval"},
                      {"visual_aggregation", "equal_weight_shot_keyframe_sum_l2_normalized"}}};
   if (transcript_completed(staging_dir)) {
+    record.input_refs.emplace_back(svp::package::kTranscriptWordsPath);
     record.fields[std::string(svp::package::kEmptyTranscriptWindowSceneIdsField)] =
         svp::package::empty_transcript_window_scene_ids(
             plan_windows(staging_dir, read_scenes(staging_dir)).windows);
+  }
+  const bool aggregated = std::any_of(
+      produced.embeddings.begin(), produced.embeddings.end(),
+      [](const svp::vision::ProducedEmbedding& row) {
+        return row.input_kind == svp::vision::kSceneVisualInputKind;
+      });
+  if (aggregated) {
+    record.input_refs.emplace_back(svp::package::kEmbeddingIndexPath);
+    record.input_refs.emplace_back(svp::package::kEmbeddingBlocksPath);
   }
   return record;
 }

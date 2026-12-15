@@ -47,6 +47,7 @@
 #include <optional>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -246,6 +247,17 @@ void test_scene_window_policy() {
     blocked = error.kind() == svp::package::TranscriptChunkPolicyError::Kind::transcript_not_completed;
   }
   require(blocked, "a blocked transcript never establishes empty windows");
+
+  std::vector<TranscriptChunkWord> unordered = words;
+  std::swap(unordered.front(), unordered.back());
+  bool malformed = false;
+  try {
+    (void)svp::package::plan_scene_transcript_windows(svp::package::kTranscriptCompletedAsrStatus,
+                                                      unordered, scenes);
+  } catch (const svp::package::TranscriptChunkPolicyError& error) {
+    malformed = error.kind() == svp::package::TranscriptChunkPolicyError::Kind::malformed_word;
+  }
+  require(malformed, "words out of start order fail instead of joining another scene's window");
 }
 
 // Member keyframes sum in keyframe-time order; one member is used directly; a
@@ -546,8 +558,9 @@ void test_vector_index_outside_its_block() {
   }
 }
 
-// The scene processor record lists exactly the scenes whose recomputed window
-// is empty (RC2 §16.2.6 item 1).
+// This builder's own list of empty windows holds exactly the scenes whose
+// recomputed window is empty, in any order; provenance without that record or
+// field is another builder's way of recording them and is not a finding.
 void test_empty_windows_are_recorded() {
   const auto silent_package = [](std::vector<std::string> empty_windows) {
     vt::PackageSpec spec;
@@ -566,15 +579,55 @@ void test_empty_windows_are_recorded() {
                           svp::validation::kCodeEmbeddingRecordInvalid, record_path),
           "an empty window the record leaves out is a finding");
 
-  vt::PackageSpec unrecorded = silent_package({});
-  unrecorded.edit_after_index = [](const fs::path& staging) { write_processors(staging, {}); };
-  require(vt::has_finding(scene_findings("scene-window-unrecorded", unrecorded),
-                          svp::validation::kCodeEmbeddingRecordInvalid, kProcessorsPath),
-          "an empty window without a scene processor record is a finding");
-  unrecorded.coverage.reset();
-  require(!vt::has_finding(scene_findings("scene-window-legacy", unrecorded),
-                           svp::validation::kCodeEmbeddingRecordInvalid, kProcessorsPath),
-          "a package without a coverage record has only its coverage gaps reported");
+  const nlohmann::json another_shape{{"id", svp::package::kSceneEmbeddingProcessorId},
+                                     {"silent_scenes", {kSceneId}}};
+  for (const std::vector<nlohmann::json>& records :
+       {std::vector<nlohmann::json>{}, std::vector<nlohmann::json>{another_shape}}) {
+    vt::PackageSpec other = silent_package({});
+    other.edit_after_index = [&records](const fs::path& staging) {
+      write_processors(staging, records);
+    };
+    require_no_findings(scene_findings("scene-window-other-shape", other),
+                        "an empty window recorded another way is conforming");
+  }
+  vt::PackageSpec no_processors = silent_package({});
+  no_processors.edit_after_index = [](const fs::path& staging) {
+    fs::remove(staging / "provenance" / "processors.jsonl");
+  };
+  require_no_findings(scene_findings("scene-window-no-processors", no_processors),
+                      "a package without processor records has no scene record to check");
+
+  vt::PackageSpec malformed = silent_package({});
+  malformed.edit_after_index = [](const fs::path& staging) {
+    nlohmann::json record = scene_processor({});
+    record[std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}] = kSceneId;
+    write_processors(staging, {record});
+  };
+  require(vt::has_finding(scene_findings("scene-window-malformed", malformed),
+                          svp::validation::kCodeEmbeddingRecordInvalid, record_path),
+          "a list that is not a list of scene IDs is a finding");
+
+  vt::PackageSpec unreadable = silent_package({std::string{kSceneId}});
+  unreadable.edit_after_index = [](const fs::path& staging) {
+    std::ofstream(staging / "provenance" / "processors.jsonl", std::ios::app) << "not a record\n";
+  };
+  const auto unread = scene_findings("scene-window-unreadable", unreadable);
+  require(vt::has_finding(unread, svp::validation::kCodeEmbeddingRecordInvalid, kProcessorsPath) &&
+              !vt::has_finding(unread, svp::validation::kCodeEmbeddingRecordInvalid, record_path),
+          "processor records that cannot be read are reported as the file, not as a scene record");
+
+  nlohmann::json second = spoken_scene();
+  second["id"] = kSilentSceneId;
+  vt::PackageSpec reordered = silent_package({});
+  reordered.rows.push_back(scene_row(Kind::scene_visual, kSilentSceneId,
+                                     vt::shot_keyframe_row().vector, 0, vt::kTextRegionEndUs));
+  reordered.edit_staging = scene_layers(
+      {spoken_scene(), second}, {},
+      {{std::string{kSceneId}, {{"visual_embedding_ref", visual_ref(kSceneId)}}},
+       {std::string{kSilentSceneId}, {{"visual_embedding_ref", visual_ref(kSilentSceneId)}}}},
+      {std::string{kSilentSceneId}, std::string{kSceneId}});
+  require_no_findings(scene_findings("scene-window-reordered", reordered),
+                      "the listed scenes are a set, not a sequence");
 
   vt::PackageSpec spoken = spoken_scene_package();
   spoken.edit_staging =
@@ -789,6 +842,13 @@ void test_join_writes_scene_visuals_for_silent_scenes() {
   require(record.at("model_refs") ==
               nlohmann::json::array({svp::models::kNomicEmbedVisionV15ModelId}),
           "without scene text only the vision model is named");
+  require(record.at("input_refs") ==
+              nlohmann::json::array({svp::package::kSceneRecordsEntry,
+                                     svp::package::kTranscriptMetadataPath,
+                                     svp::package::kTranscriptWordsPath,
+                                     svp::package::kEmbeddingIndexPath,
+                                     svp::package::kEmbeddingBlocksPath}),
+          "the record names the records read and the files of the combined keyframe vectors");
   const auto records = vt::read_jsonl(fixture.staging / std::string(kProcessorsJsonl));
   require(records.size() == 2 && std::count(records.begin(), records.end(), earlier) == 1,
           "earlier processor records are kept");
