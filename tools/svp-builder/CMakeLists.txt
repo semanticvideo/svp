@@ -305,6 +305,38 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-package-publication-tests COMMAND svp-builder-package-publication-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 
+  # A build's own failure while its workers are still being supplied. Skips in
+  # a build without the model runtime, which never prepares workers.
+  add_executable(svp-builder-distributed-build-failure-tests
+    tests/distributed_build_failure_tests.cpp
+    tests/fake_embedding_generator.cpp
+  )
+  target_include_directories(svp-builder-distributed-build-failure-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
+  )
+  target_compile_features(svp-builder-distributed-build-failure-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-distributed-build-failure-tests PRIVATE
+    svp::builder
+    svp::exec
+    svp::models
+    svp::validation
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-builder-distributed-build-failure-tests
+           COMMAND svp-builder-distributed-build-failure-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+  # Its checks that decode video: also skips without ffmpeg and ffprobe
+  # (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-distributed-build-failure-real-media-tests
+           COMMAND svp-builder-distributed-build-failure-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
     tests/fake_embedding_generator.cpp
@@ -693,6 +725,21 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-tracking-window-plan-tests
            COMMAND svp-builder-tracking-window-plan-tests)
 
+  # When the OCR stage splits into frame batches (engine/ocr_frame_batch_plan).
+  add_executable(svp-builder-ocr-work-plan-tests tests/ocr_work_plan_tests.cpp)
+  target_include_directories(svp-builder-ocr-work-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-ocr-work-plan-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-ocr-work-plan-tests
+    PRIVATE
+      svp::builder
+      svp::models
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-ocr-work-plan-tests COMMAND svp-builder-ocr-work-plan-tests)
+
   # The package embedding join: coverage categories, record, gaps, sources.
   add_executable(svp-builder-embedding-join-tests
     tests/embedding_join_tests.cpp
@@ -981,6 +1028,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-processor-provenance-tests)
   add_test(NAME svp-builder-pipeline-tests COMMAND svp-builder-pipeline-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  # The checks that decode video, as a test of their own: skips without ffmpeg
+  # and ffprobe (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-pipeline-real-media-tests
+           COMMAND svp-builder-pipeline-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-pipeline-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-model-cache-preflight-tests
            COMMAND svp-builder-model-cache-preflight-tests)
   add_test(NAME svp-builder-help-without-model-cache COMMAND svp-builder --help)
@@ -1114,6 +1168,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
                    $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-path-real-media-tests
+           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-path-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
 
@@ -1143,8 +1204,20 @@ if(BUILD_TESTING)
            COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
                    $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-format-real-media-tests
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-format-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-interlace-real-media-tests
+           COMMAND svp-interlace-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-interlace-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-batch-tests COMMAND svp-interlace-batch-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 endif()

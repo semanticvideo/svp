@@ -1,8 +1,9 @@
 #pragma once
 
-// Minimal synthetic pipeline inputs: a probe JSON describing a short
-// audio+video clip and placeholder media bytes. Used with ffmpeg=/usr/bin/true
-// and a synthetic model cache so package-stage builds run without real media.
+// Minimal placeholder pipeline inputs: a probe JSON describing a short
+// audio+video clip and media bytes no ffmpeg can decode. For builds that stop
+// before any frame is decoded or that must fail there. A build that writes a
+// package needs decodable media (real_media_fixture.hpp).
 
 #include <filesystem>
 #include <fstream>

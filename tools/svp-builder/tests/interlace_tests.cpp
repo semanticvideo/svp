@@ -1,7 +1,7 @@
 #include "svp/builder/interlace.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "model_cache_test_fixture.hpp"
-#include "pipeline_input_fixture.hpp"
+#include "real_media_fixture.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -958,21 +958,19 @@ void test_interlace_create_emits_progress_events() {
 
 // A stage that stops the build (here the transcribe stage: diarization is
 // required, as neither --allow-fallback-diarization nor --force-single-speaker
-// is given, and cannot run on placeholder media) fails interlace create: no
+// is given, and cannot run without its model) fails interlace create: no
 // SVPI is written, the error says why, the diarization stage reports failed,
 // and the recovery journal is kept for --resume.
-void test_interlace_create_fails_when_a_stage_stops_the_build() {
-  const auto root = make_test_dir("svp_interlace_stage_stops_build");
-  const auto source_path = svp::builder::test::write_mock_media_file(root);
+void test_interlace_create_fails_when_a_stage_stops_the_build(
+    const svp::builder::test::RealMedia& media, const std::filesystem::path& root) {
   const auto svpi_path = root / "output.svpi";
   auto sink = std::make_shared<CapturingProgressSink>();
 
   svp::builder::InterlaceCreateOptions opts;
-  opts.source_path = source_path.string();
+  opts.source_path = media.clip.string();
   opts.output_path = svpi_path.string();
-  opts.probe_json_path = svp::builder::test::write_minimal_probe_json(root).string();
-  opts.ffprobe_path = "/usr/bin/true";
-  opts.ffmpeg_path = "/usr/bin/true";
+  opts.ffprobe_path = media.ffprobe.string();
+  opts.ffmpeg_path = media.ffmpeg.string();
   opts.compute_chunk_proof = false;
   opts.model_cache_dir = svp::builder::test::write_valid_model_cache(
                              root / "model-cache").string();
@@ -992,7 +990,6 @@ void test_interlace_create_fails_when_a_stage_stops_the_build() {
   CHECK(!has_event(sink->events, svp::builder::ProgressEventKind::stage_started,
                    svp::builder::ProgressStageId::svpi_write));
 
-  std::filesystem::remove_all(root);
   std::cout << "  test_interlace_create_fails_when_a_stage_stops_the_build passed\n";
 }
 
@@ -1265,7 +1262,25 @@ void test_interlace_recombine_preserves_explicit_staging() {
 
 }  // namespace
 
-int main() {
+namespace {
+
+int run_real_media_tests() {
+  const auto root = make_test_dir("svp_interlace_stage_stops_build");
+  const auto media = svp::builder::test::write_real_media(root);
+  if (media) {
+    test_interlace_create_fails_when_a_stage_stops_the_build(*media, root);
+    std::cout << "All interlace real-media tests passed!\n";
+  }
+  std::filesystem::remove_all(root);
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc == 2 && argv[1] == svp::builder::test::kRealMediaFlag) {
+    return run_real_media_tests();
+  }
   std::cout << "Running SVPI Phase 2 interlace tests...\n";
 
   test_media_binding_factory_creates_binding_with_blake3();
@@ -1289,7 +1304,6 @@ int main() {
   test_extract_preserves_existing_provenance_events();
 
   test_interlace_create_emits_progress_events();
-  test_interlace_create_fails_when_a_stage_stops_the_build();
   test_interlace_validate_emits_progress_events();
   test_interlace_extract_emits_progress_events();
   test_interlace_recombine_emits_progress_events();
