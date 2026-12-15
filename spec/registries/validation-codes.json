@@ -150,7 +150,7 @@
       "affects_core_status": true,
       "status_effect": "invalid",
       "section": "17.6",
-      "description": "index/index_manifest.json is missing, malformed, missing a required field, or fails schema validation, or its created_from.binary_blocks_manifest_blake3 does not equal the digest recomputed from the package's block records.",
+      "description": "index/index_manifest.json is missing, malformed, missing a required field, or fails schema validation, or its created_from.binary_blocks_manifest_blake3 does not equal the digest recomputed from the package's block records, or a depth or mask index record differs from the header of the block it references.",
       "introduced": "1.0-rc.1"
     },
     {

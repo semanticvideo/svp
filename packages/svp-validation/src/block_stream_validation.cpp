@@ -1,5 +1,6 @@
 #include "block_stream_validation.hpp"
 
+#include "spatial_block_record_validation.hpp"
 #include "svp/blocks/block_stream.hpp"
 #include "svp/package/package_layout.hpp"
 #include "zip_entry_reader.hpp"
@@ -158,8 +159,11 @@ BlockStreamEvidence add_block_stream_findings(ValidationReport& report,
     svp::blocks::ParseOptions options;
     options.required_block_type = svp::blocks::BlockType::depth;
     options.required_raster_extent = raster;
-    (void)validate_block_stream_entry(report, registry, package_path, kDepthBlocksEntry,
-                                      options);
+    if (const auto result = validate_block_stream_entry(report, registry, package_path,
+                                                        kDepthBlocksEntry, options)) {
+      add_spatial_block_record_findings(report, registry, package_path, layout, kDepthIndexEntry,
+                                        kDepthBlocksEntry, block_evidence_of(*result));
+    }
   }
 
   if (!layout.has_entry(std::string{kMaskIndexEntry})) {
@@ -172,8 +176,11 @@ BlockStreamEvidence add_block_stream_findings(ValidationReport& report,
     options.required_block_type = svp::blocks::BlockType::mask;
     options.required_raster_extent = raster;
     options.allow_empty = true;
-    (void)validate_block_stream_entry(report, registry, package_path, kMaskBlocksEntry,
-                                      options);
+    if (const auto result = validate_block_stream_entry(report, registry, package_path,
+                                                        kMaskBlocksEntry, options)) {
+      add_spatial_block_record_findings(report, registry, package_path, layout, kMaskIndexEntry,
+                                        kMaskBlocksEntry, block_evidence_of(*result));
+    }
   }
 
   return add_embedding_block_stream_findings(report, registry, package_path, layout);

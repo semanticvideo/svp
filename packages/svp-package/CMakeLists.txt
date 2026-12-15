@@ -31,6 +31,7 @@ add_library(svp-package
   src/index_writer.cpp
   src/binary_block_rows.cpp
   src/binary_blocks_manifest.cpp
+  src/block_index_record.cpp
   src/embedding_index_rows.cpp
   src/index_record_fields.cpp
   src/index_row_insert.cpp

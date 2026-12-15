@@ -2860,7 +2860,7 @@ created_from
 4. Entries are ordered by `block_file` in ascending byte order, then by ascending `block_offset`.
 5. A package with no blocks has empty manifest bytes, and the digest is the BLAKE3 of zero bytes.
 
-A validator recomputes the digest from the package's block index records and the block headers, independently of `index/index.sqlite`, and reports a mismatch as `ERR_CORE_INDEX_MANIFEST_INVALID`. Across packages, the digest covers the derived locators and digests of embedding blocks, so it is compared under the Section 17.5 rule for hash columns of tolerance-governed payloads, not exactly.
+A validator recomputes the digest from the package's block index records and the block headers, independently of `index/index.sqlite`, and reports a mismatch as `ERR_CORE_INDEX_MANIFEST_INVALID`. It reports a depth or mask index record that differs from the verified header of the block it references the same way, at the record, because the manifest takes its entries from the records. Across packages, the digest covers the derived locators and digests of embedding blocks, so it is compared under the Section 17.5 rule for hash columns of tolerance-governed payloads, not exactly.
 
 The required schema file is:
 
@@ -3174,7 +3174,7 @@ RC1 defines this initial validation code registry. The authoritative machine-rea
 - `ERR_CORE_INVALID_BLOCK_HASH` (`error`): a block payload, header, or block hash does not verify.
 - `ERR_CORE_FORBIDDEN_BLOCK_TYPE` (`error`): a reserved, experimental, sentinel, or unknown block type appears in a strict v1.0 package.
 - `ERR_CORE_INDEX_SCHEMA_INVALID` (`error`): `index/index.sqlite` does not contain the required schema.
-- `ERR_CORE_INDEX_MANIFEST_INVALID` (`error`): `index/index_manifest.json` is missing, malformed, or fails schema validation.
+- `ERR_CORE_INDEX_MANIFEST_INVALID` (`error`): `index/index_manifest.json` is missing, malformed, or fails schema validation, its block manifest digest does not match, or a depth or mask index record differs from the header of the block it references (Section 17.6).
 - `ERR_CORE_INDEX_LOGICAL_MISMATCH` (`error`): SQLite single-package logical integrity failed, or exact-governed SQLite values failed during equivalence validation.
 - `ERR_CORE_HASH_MISMATCH` (`error`): a required BLAKE3 digest does not match.
 - `ERR_CORE_PATH_TRAVERSAL` (`fatal`): a ZIP entry path escapes the package root or is not normalized.

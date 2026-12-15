@@ -1,12 +1,12 @@
 #include "embedding_record_validation.hpp"
 
 #include "blake3_digest.hpp"
-#include "digest_hex.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_kind_rules.hpp"
 #include "embedding_set_contracts.hpp"
 #include "embedding_vector_reader.hpp"
 #include "json_record_fields.hpp"
+#include "svp/package/block_index_record.hpp"
 #include "svp/package/embedding_vector_validity.hpp"
 
 #include <cstddef>
@@ -175,20 +175,14 @@ void check_block(EmbeddingRowRecord& row,
   const auto& header = found->second.header;
   row.block = header;
 
-  const auto header_size = static_cast<std::int64_t>(svp::blocks::kBlockHeaderSize);
-  if (check.text("block_file") != kEmbeddingBlocksEntry ||
-      check.integer("block_length") !=
-          header_size + static_cast<std::int64_t>(header.compressed_size) ||
-      check.integer("payload_offset") != *offset + header_size ||
-      check.integer("uncompressed_size") != static_cast<std::int64_t>(header.uncompressed_size) ||
-      check.integer("compressed_size") != static_cast<std::int64_t>(header.compressed_size)) {
+  const auto agreement = svp::package::compare_block_record(row.value, header);
+  if (check.text("block_file") != kEmbeddingBlocksEntry || !agreement.locators) {
     check.invalid("row block locator or sizes differ from the referenced block header");
   }
   if (check.integer("dimension") != static_cast<std::int64_t>(header.extent_1)) {
     check.invalid("row dimension differs from the referenced block's vector dimension");
   }
-  if (check.text("payload_blake3") != digest_hex(header.payload_blake3) ||
-      check.text("block_blake3") != digest_hex(header.header_blake3)) {
+  if (!agreement.digests) {
     check.invalid("row payload_blake3 or block_blake3 differs from the referenced block header");
   }
   const auto [start, end] = expected_header_time(row);

@@ -9,7 +9,8 @@
 
 namespace svp::validation {
 
-// Validates the depth, mask and embedding block streams and returns what the
+// Validates the depth, mask and embedding block streams, and the depth and
+// mask index records against the blocks they reference, and returns what the
 // traversal of the embedding stream found, for the embedding record checks.
 [[nodiscard]] BlockStreamEvidence add_block_stream_findings(
     ValidationReport& report,

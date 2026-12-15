@@ -74,6 +74,7 @@ add_library(svp-validation
   src/index_validation.cpp
   src/json_schema_subset.cpp
   src/loudness_record_validation.cpp
+  src/spatial_block_record_validation.cpp
   src/spectrum_record_validation.cpp
   src/ocr_color_spec.cpp
   src/ocr_color_index_consistency.cpp
@@ -190,10 +191,12 @@ if(BUILD_TESTING)
   target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
   add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
 
-  foreach(embedding_test IN ITEMS record coverage index)
-    set(embedding_test_target svp-embedding-${embedding_test}-validation-tests)
+  # The tests of records and blocks, on packages the shared fixture builds.
+  foreach(record_test IN ITEMS
+      embedding_record embedding_coverage embedding_index spatial_block_record)
+    string(REPLACE "_" "-" embedding_test_target svp-${record_test}-validation-tests)
     add_executable(${embedding_test_target}
-      tests/embedding_${embedding_test}_validation_tests.cpp
+      tests/${record_test}_validation_tests.cpp
       tests/embedding_test_package.cpp
     )
     target_compile_features(${embedding_test_target} PRIVATE cxx_std_20)
