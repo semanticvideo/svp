@@ -1,6 +1,7 @@
 find_package(CLI11 CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(libzip CONFIG REQUIRED)
+find_package(SQLite3 REQUIRED)
 
 add_library(svp-builder-lib
   src/audio_stage.cpp
@@ -26,6 +27,13 @@ add_library(svp-builder-lib
   src/embedding_coverage_check.cpp
   src/embedding_coverage_record.cpp
   src/embedding_coverage_switches.cpp
+  src/embedding_categories/embedding_category_producers.cpp
+  # One embedding join producer unit each.
+  src/embedding_categories/transcript_chunk_embedding_producer.cpp
+  src/embedding_categories/vision_lane_embedding_producer.cpp
+  src/embedding_categories/scene_embedding_producer.cpp
+  src/embedding_categories/entity_primary_crop_embedding_producer.cpp
+  src/embedding_categories/speaker_voice_embedding_producer.cpp
   src/embedding_join_measure.cpp
   src/embedding_model_hashes.cpp
   src/embedding_required_sources.cpp
@@ -702,6 +710,53 @@ if(BUILD_TESTING)
       nlohmann_json::nlohmann_json
   )
   add_test(NAME svp-builder-embedding-join-tests COMMAND svp-builder-embedding-join-tests)
+
+  # One test target per Wave 2 embedding area; each area adds its tests to
+  # its own file. They reach the builder, package, vision, audio and
+  # validation code of their categories, the validation test packages and the
+  # fake embedding producer.
+  foreach(embedding_area IN ITEMS
+      transcript-chunk        # A: transcript chunks
+      scene                   # B: scenes and shot coverage
+      entity-crop             # C: entity primary crops
+      svpi-equivalence        # D: SVPI embedding checks and equivalence pairing
+      speaker-voice)          # E: #223 speaker voice
+    string(REPLACE "-" "_" embedding_area_file ${embedding_area})
+    set(embedding_area_target svp-${embedding_area}-embedding-tests)
+    add_executable(${embedding_area_target}
+      tests/embedding_categories/${embedding_area_file}_embedding_tests.cpp
+      tests/fake_embedding_generator.cpp
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
+    )
+    target_compile_features(${embedding_area_target} PRIVATE cxx_std_20)
+    target_compile_options(${embedding_area_target} PRIVATE -UNDEBUG)
+    target_include_directories(${embedding_area_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
+      ${CMAKE_SOURCE_DIR}/packages/svp-vision/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-audio/src
+    )
+    target_compile_definitions(${embedding_area_target} PRIVATE
+      SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(${embedding_area_target} PRIVATE
+      svp::builder
+      svp::audio
+      svp::audio_voice_selection
+      svp::blocks
+      svp::exec
+      svp::models
+      svp::package
+      svp::validation
+      svp::vision
+      libzip::zip
+      SQLite::SQLite3
+      nlohmann_json::nlohmann_json
+    )
+    add_test(NAME ${embedding_area_target} COMMAND ${embedding_area_target})
+  endforeach()
 
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp

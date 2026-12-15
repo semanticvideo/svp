@@ -1,29 +1,18 @@
 #include "embedding_required_sources.hpp"
 
-#include <nlohmann/json.hpp>
+#include "embedding_categories/embedding_category_producers.hpp"
 
 #include <fstream>
-#include <functional>
-#include <optional>
 
 namespace svp::builder {
 
-using svp::package::EmbeddingCoverageCategory;
-namespace {
-
-constexpr const char* kTextObservationsPath = "text/text_observations.jsonl";
-constexpr const char* kShotsPath = "timeline/shots.jsonl";
-
-std::string string_field(const nlohmann::json& record, const char* key) {
-  const auto found = record.find(key);
-  return found != record.end() && found->is_string() ? found->get<std::string>()
-                                                     : std::string();
+std::vector<std::string> required_embedding_sources(
+    svp::package::EmbeddingCoverageCategory category, const std::filesystem::path& staging_dir) {
+  return embedding_category_producer_of(category).required_sources(category, staging_dir);
 }
 
-// The ID of each record `select` keeps, in file order. `select` returns
-// nullopt for a record that needs no vector.
-std::vector<std::string> collect(
-    const std::filesystem::path& staging_dir, const char* relative_path,
+std::vector<std::string> collect_embedding_source_ids(
+    const std::filesystem::path& staging_dir, std::string_view relative_path,
     const std::function<std::optional<std::string>(const nlohmann::json&)>& select) {
   std::vector<std::string> ids;
   std::ifstream input(staging_dir / relative_path);
@@ -49,39 +38,10 @@ std::vector<std::string> collect(
   return ids;
 }
 
-std::optional<std::string> observation_with_text(const nlohmann::json& observation) {
-  std::string text = string_field(observation, "normalized_text");
-  if (text.empty()) {
-    text = string_field(observation, "raw_text");
-  }
-  if (text.empty()) {
-    return std::nullopt;
-  }
-  return string_field(observation, "text_observation_id");
-}
-
-std::optional<std::string> shot(const nlohmann::json& record) {
-  return string_field(record, "id");
-}
-
-}  // namespace
-
-std::vector<std::string> required_embedding_sources(EmbeddingCoverageCategory category,
-                                                    const std::filesystem::path& staging_dir) {
-  switch (category) {
-    case EmbeddingCoverageCategory::visible_text:
-      return collect(staging_dir, kTextObservationsPath, observation_with_text);
-    case EmbeddingCoverageCategory::shot_keyframe:
-      return collect(staging_dir, kShotsPath, shot);
-    case EmbeddingCoverageCategory::transcript_chunk:
-    case EmbeddingCoverageCategory::scene_text:
-    case EmbeddingCoverageCategory::scene_visual:
-    case EmbeddingCoverageCategory::entity_primary_crop:
-    case EmbeddingCoverageCategory::speaker_voice:
-      break;
-  }
-  throw std::logic_error("no required-source enumerator for embedding category " +
-                         std::string(svp::package::embedding_coverage_category_info(category).key));
+std::string embedding_source_string_field(const nlohmann::json& record, const char* key) {
+  const auto found = record.find(key);
+  return found != record.end() && found->is_string() ? found->get<std::string>()
+                                                     : std::string();
 }
 
 }  // namespace svp::builder

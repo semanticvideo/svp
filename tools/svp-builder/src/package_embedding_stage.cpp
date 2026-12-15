@@ -1,5 +1,6 @@
 #include "package_embedding_stage.hpp"
 
+#include "embedding_categories/embedding_category_producers.hpp"
 #include "embedding_coverage_check.hpp"
 #include "embedding_coverage_record.hpp"
 #include "embedding_join_measure.hpp"
@@ -14,8 +15,10 @@
 #include <exception>
 #include <optional>
 #include <stdexcept>
+#include <iterator>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace svp::builder {
@@ -73,14 +76,32 @@ std::vector<EmbeddingCoverageCategory> built_categories() {
   for (const svp::package::EmbeddingCoverageCategoryInfo& info :
        svp::package::embedding_coverage_categories()) {
     if (!info.active) continue;
-    if (std::find(kVisionLaneEmbeddingCategories.begin(), kVisionLaneEmbeddingCategories.end(),
-                  info.category) == kVisionLaneEmbeddingCategories.end()) {
-      throw std::logic_error("embedding coverage category " + std::string(info.key) +
-                             " is built but no producer covers it");
-    }
+    (void)embedding_category_producer_of(info.category);
     built.push_back(info.category);
   }
   return built;
+}
+
+// A unit runs when its categories are active and their switch is on.
+bool unit_runs(const EmbeddingCategoryProducer& producer, const CapabilitySwitches& switches) {
+  return std::any_of(producer.categories.begin(), producer.categories.end(),
+                     [&switches](EmbeddingCoverageCategory category) {
+                       return svp::package::embedding_coverage_category_info(category).active &&
+                              embedding_coverage_category_enabled(category, switches);
+                     });
+}
+
+// Adds `unit`'s sets and vectors to `produced`. A set both declare once.
+void merge_produced(svp::vision::EmbeddingGenerationResult& produced,
+                    svp::vision::EmbeddingGenerationResult&& unit) {
+  for (svp::vision::ProducedEmbeddingSet& set : unit.sets) {
+    if (std::find(produced.sets.begin(), produced.sets.end(), set) == produced.sets.end()) {
+      produced.sets.push_back(std::move(set));
+    }
+  }
+  produced.embeddings.insert(produced.embeddings.end(),
+                             std::make_move_iterator(unit.embeddings.begin()),
+                             std::make_move_iterator(unit.embeddings.end()));
 }
 
 }  // namespace
@@ -92,7 +113,8 @@ PackageEmbeddingSettings make_package_embedding_settings(const BuildPipelineOpti
 
 PackageEmbeddingStageResult run_package_embedding_stage(
     BuildPipelineContext& context, const PackageEmbeddingSettings& settings,
-    const svp::vision::EmbeddingGenerationResult& vision_lane) {
+    const svp::vision::EmbeddingGenerationResult& vision_lane,
+    const engine::StageTaskEnvironment* environment) {
   const std::filesystem::path& staging_dir = context.staging_dir;
   emit_stage_started(context, ProgressStageId::embeddings);
   EmbeddingJoinMeasure measure;
@@ -101,26 +123,38 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     remove_join_outputs(staging_dir);
     const std::vector<EmbeddingCoverageCategory> built = built_categories();
 
-    require_covered_kinds(vision_lane, kVisionLaneEmbeddingCategories);
-    for (const EmbeddingCoverageCategory category : kVisionLaneEmbeddingCategories) {
-      const std::vector<std::string> required = required_embedding_sources(category, staging_dir);
-      const std::vector<std::string> produced = produced_sources(vision_lane, category);
-      if (const std::optional<EmbeddingCoverageGap> gap =
-              find_embedding_coverage_gap(category, required, produced)) {
-        throw EmbeddingCoverageError(*gap, vision_lane.blocker);
+    const EmbeddingJoinInputs inputs{.context = context,
+                                     .settings = settings,
+                                     .vision_lane = vision_lane,
+                                     .environment = environment};
+    svp::vision::EmbeddingGenerationResult produced;
+    std::vector<const EmbeddingCategoryProducer*> ran;
+    for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
+      if (!unit_runs(producer, settings.capability_switches)) continue;
+      svp::vision::EmbeddingGenerationResult unit = producer.produce(inputs);
+      require_covered_kinds(unit, producer.categories);
+      for (const EmbeddingCoverageCategory category : producer.categories) {
+        const std::vector<std::string> required = required_embedding_sources(category, staging_dir);
+        const std::vector<std::string> sources = produced_sources(unit, category);
+        if (const std::optional<EmbeddingCoverageGap> gap =
+                find_embedding_coverage_gap(category, required, sources)) {
+          throw EmbeddingCoverageError(*gap, unit.blocker);
+        }
+        measure.mark("producer", svp::package::embedding_coverage_category_info(category).key,
+                     sources.size());
       }
-      measure.mark("producer", svp::package::embedding_coverage_category_info(category).key,
-                   produced.size());
+      merge_produced(produced, std::move(unit));
+      ran.push_back(&producer);
     }
 
     const svp::package::EmbeddingCommitSummary committed =
-        svp::package::commit_package_embeddings(staging_dir, vision_lane);
+        svp::package::commit_package_embeddings(staging_dir, produced);
     result.embedding_count = committed.embedding_count;
     result.set_count = committed.set_count;
     measure.mark("writer", {}, committed.embedding_count);
 
     const std::vector<nlohmann::json> model_hashes =
-        embedding_model_hash_records(vision_lane.sets, settings.model_cache_dir);
+        embedding_model_hash_records(produced.sets, settings.model_cache_dir);
     write_model_hash_records(staging_dir, model_hashes);
     result.model_hash_count = model_hashes.size();
     measure.mark("model_hashes", {}, model_hashes.size());
@@ -129,6 +163,10 @@ PackageEmbeddingStageResult run_package_embedding_stage(
         make_embedding_coverage_record(built, settings.capability_switches);
     write_embedding_coverage_record(staging_dir, result.coverage_record);
     measure.mark("coverage_record", {}, 0);
+
+    for (const EmbeddingCategoryProducer* producer : ran) {
+      producer->apply_references(staging_dir, produced.embeddings);
+    }
   } catch (const std::exception& error) {
     remove_join_outputs(staging_dir);
     emit_stage_failed(context, ProgressStageId::embeddings, error.what());
