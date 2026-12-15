@@ -67,7 +67,9 @@ struct DistributedOnnxWork {
 struct DistributedVisionWork {
   bool evidence_crops = false;
   std::optional<DistributedOnnxWork> text_embeddings;      // embed.text_batch
-  std::optional<DistributedOnnxWork> keyframe_embeddings;  // embed.keyframe_batch
+  // embed.keyframe_batch, and embed.entity_crop_batch, which runs the same
+  // model with the same settings.
+  std::optional<DistributedOnnxWork> keyframe_embeddings;
   std::optional<DistributedOnnxWork> depth;                // depth.frame_batch
   std::uint32_t embedding_dim = 0;
 };
@@ -210,8 +212,9 @@ struct DistributedFleet {
   // Measured seconds one ocr.frame_batch sample takes on one of this Mac's
   // slots (batch sizing). Empty when not measured.
   std::optional<double> seconds_per_sample;
-  // The dispatched vision task types this Mac measured a capacity for, by
-  // type name; a type missing here is not dispatched.
+  // The dispatched vision task types this Mac has a capacity for, by type
+  // name: measured, or taken from a type that measures the same work
+  // (calibration/shared_capacity.hpp); a type missing here is not dispatched.
   std::map<std::string, DispatchedTypeCapacity, std::less<>> dispatched_capacity;
   // The workers' executors for those types; null when no worker is ready.
   std::shared_ptr<DispatchedWorkerExecutors> dispatched_workers;

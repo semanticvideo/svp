@@ -677,6 +677,18 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
 
+  foreach(embedding_join_test IN ITEMS entity_crop_dispatch)
+    string(REPLACE "_" "-" embedding_join_test_name ${embedding_join_test})
+    set(embedding_join_target svp-builder-${embedding_join_test_name}-tests)
+    add_executable(${embedding_join_target} tests/${embedding_join_test}_tests.cpp)
+    target_include_directories(${embedding_join_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(${embedding_join_target} PRIVATE cxx_std_20)
+    target_link_libraries(${embedding_join_target} PRIVATE
+      svp::builder svp::exec svp::models svp::package svp::vision svp::vision_tasks
+      nlohmann_json::nlohmann_json)
+    add_test(NAME ${embedding_join_target} COMMAND ${embedding_join_target})
+  endforeach()
+
   add_executable(svp-builder-asr-batch-plan-tests tests/asr_batch_plan_tests.cpp)
   target_include_directories(svp-builder-asr-batch-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(svp-builder-asr-batch-plan-tests PRIVATE cxx_std_20)

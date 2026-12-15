@@ -1,8 +1,9 @@
 #pragma once
 
 // Registration of the dispatched vision task types that run one ONNX model:
-// embed.text_batch, embed.keyframe_batch, depth.frame_batch. They share one
-// model pool per registry (a runtime's sessions are reused across its tasks).
+// embed.text_batch, embed.keyframe_batch, embed.entity_crop_batch,
+// depth.frame_batch. They share one model pool per registry (a runtime's
+// sessions are reused across its tasks).
 
 #include "svp/exec/task_registry.hpp"
 #include "svp/vision/tasks/dispatched_task_environment.hpp"
@@ -23,6 +24,13 @@ namespace svp::vision::tasks {
 // keyframe (ordinal, embedded, and the vector's byte range when embedded)
 // and the vectors.
 //
+// Registers embed.entity_crop_batch version 1. Crops and embeds the entity
+// crops with embed_entity_crop_batch (svp/vision/entity_crop_embedding_work
+// .hpp): crops that share a decode are decoded once, decodes run beside the
+// model's load and inference, and the model runs one crop at a time. Returns one record per
+// crop (ordinal, embedded, and the vector's byte range when embedded) and
+// the vectors.
+//
 // Registers depth.frame_batch version 1. For each canonical frame, decodes
 // it from the `source` input, checks its pixels against the coordinator's
 // (pixels_blake3), and runs infer_depth_frame_outcome
@@ -31,12 +39,13 @@ namespace svp::vision::tasks {
 // fields. A frame that does not decode to the coordinator's pixels is
 // status `unavailable`; the stage runs it itself.
 //
-// For all three: model_refs must name exactly the parameters' model
+// For all four: model_refs must name exactly the parameters' model
 // (permanent otherwise); a model that cannot load here (or ffmpeg that
 // cannot run) is a retryable failure on a worker and every item failed on
 // the coordinator (environment.record_start_failures); a loaded bundle or
 // ffmpeg build other than the spec's is a retryable model_mismatch or
-// decoder_mismatch. Cancellation is checked between items.
+// decoder_mismatch. Cancellation is checked between items (entity
+// crops: before each inference).
 //
 // Returns a function that frees the models these registrations keep loaded
 // between tasks (a runtime calls it once a stage's tasks are done, so later

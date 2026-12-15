@@ -4,6 +4,7 @@
 
 #include "svp/vision/dispatched_work.hpp"
 #include "svp/vision/tasks/depth_frame_batch_spec.hpp"
+#include "svp/vision/tasks/embed_entity_crop_batch_spec.hpp"
 #include "svp/vision/tasks/embed_keyframe_batch_spec.hpp"
 #include "svp/vision/tasks/embed_text_batch_spec.hpp"
 #include "svp/vision/tasks/item_batch_policy.hpp"
@@ -118,6 +119,19 @@ std::vector<Outcome> run_and_read(const std::string& task_type, std::vector<svp:
                                            " items");
   }
   return outcomes;
+}
+
+// How many `task_type` tasks this Mac and its ready workers run at once, from
+// their measured capacities.
+std::size_t fleet_slots(const VisionDispatchSetup& setup, std::string_view task_type) {
+  const auto local = setup.capacity.find(task_type);
+  std::size_t slots = local == setup.capacity.end() ? 0 : local->second.coordinator_slots;
+  if (setup.workers) {
+    for (const DispatchedWorkerCapacity& worker : setup.workers->capacities(task_type)) {
+      slots += worker.slots;
+    }
+  }
+  return slots;
 }
 
 struct PlannedTasks {
@@ -303,6 +317,55 @@ svp::package::VisionWorkDispatch make_vision_work_dispatch(
         registry, artifacts, tasks::read_embed_keyframe_batch_output);
   };
 
+  dispatch.entity_crop_embeddings =
+      [setup, &registry, &artifacts](const std::vector<svp::vision::EntityCropJob>& jobs,
+                                     const svp::vision::DispatchedModel& model,
+                                     std::uint32_t embedding_dim)
+      -> std::optional<svp::vision::EntityCropVectors> {
+    const std::string type(tasks::kEmbedEntityCropBatchTaskType);
+    const std::optional<tasks::ItemBatchPolicy> policy = batch_policy(*setup, type);
+    const auto ref = model_ref(*setup, model.model_id);
+    if (!policy || !ref || jobs.empty()) {
+      return std::nullopt;
+    }
+    const tasks::EmbedEntityCropBatchTaskInputs inputs{
+        .build_session_id = setup->build_session_id,
+        .depends_on = {},
+        .source = setup->source,
+        .model_ref = *ref,
+        .model = onnx_model(model),
+        .embedding_dim = embedding_dim,
+        .ffmpeg_build = setup->ffmpeg_build,
+        .batch_policy = *policy};
+    std::vector<std::size_t> order;
+    std::optional<PlannedTasks> planned = plan_or_skip(*setup, type, [&] {
+      tasks::EntityCropBatchPlan plan = tasks::plan_entity_crop_batches(
+          jobs, *policy, fleet_slots(*setup, type), embedding_dim);
+      PlannedTasks tasks_of_stage;
+      for (const tasks::ItemBatch& batch : plan.batches) {
+        tasks_of_stage.nodes.push_back(
+            {.spec = tasks::make_embed_entity_crop_batch_task_spec(inputs, jobs, plan, batch),
+             .order_key = tasks::embed_entity_crop_batch_order_key(batch)});
+      }
+      tasks_of_stage.batches = std::move(plan.batches);
+      order = std::move(plan.order);
+      return tasks_of_stage;
+    });
+    if (!planned) {
+      return std::nullopt;
+    }
+    std::vector<std::optional<std::vector<float>>> ordered =
+        run_and_read<std::optional<std::vector<float>>>(
+            type, std::move(planned->nodes), planned->batches, jobs.size(), {}, *setup, registry,
+            artifacts, tasks::read_embed_entity_crop_batch_output);
+    // Back from the batches' order to the caller's.
+    svp::vision::EntityCropVectors vectors(jobs.size());
+    for (std::size_t position = 0; position < order.size(); ++position) {
+      vectors[order[position]] = std::move(ordered[position]);
+    }
+    return vectors;
+  };
+
   dispatch.depth_frames =
       [setup, &registry, &artifacts](const std::vector<svp::vision::ColorRasterFrame>& frames,
                                      const svp::vision::DispatchedModel& model,
@@ -354,6 +417,8 @@ svp::package::VisionWorkDispatch make_vision_work_dispatch(
       guarded(std::string(tasks::kEmbedTextBatchTaskType), std::move(dispatch.text_embeddings));
   dispatch.keyframe_embeddings = guarded(std::string(tasks::kEmbedKeyframeBatchTaskType),
                                          std::move(dispatch.keyframe_embeddings));
+  dispatch.entity_crop_embeddings = guarded(std::string(tasks::kEmbedEntityCropBatchTaskType),
+                                            std::move(dispatch.entity_crop_embeddings));
   dispatch.depth_frames =
       guarded(std::string(tasks::kDepthFrameBatchTaskType), std::move(dispatch.depth_frames));
   return dispatch;

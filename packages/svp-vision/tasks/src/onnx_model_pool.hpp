@@ -2,8 +2,8 @@
 
 // ONNX model sessions kept alive across tasks of one runtime, for the
 // dispatched vision task types that load one model each (embed.text_batch:
-// nomic-embed-text; embed.keyframe_batch: nomic-embed-vision;
-// depth.frame_batch: Depth Anything V2). Like PpOcrSessionPool, a session is
+// nomic-embed-text; embed.keyframe_batch and embed.entity_crop_batch:
+// nomic-embed-vision; depth.frame_batch: Depth Anything V2). Like PpOcrSessionPool, a session is
 // reused only by a later task with the same session settings (model cache
 // root, model id, execution provider, thread counts), so reuse cannot change
 // output; each running task holds its own session, so the pool grows to the
