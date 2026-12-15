@@ -23,6 +23,7 @@
 #include "svp/package/embedding_reference_writer.hpp"
 #include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/scene_transcript_window_policy.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/vision/scene_text_input.hpp"
 #include "svp/vision/scene_visual_embedding.hpp"
@@ -93,7 +94,8 @@ std::vector<nlohmann::json> one_word() {
 }
 
 // Writes `scenes` and a completed transcript, then sets each scene's
-// references as `refs` lists them.
+// references as `refs` lists them. The package has no chunk layer, because
+// scene_coverage() omits transcript chunks.
 std::function<void(const fs::path&)> scene_layers(
     std::vector<nlohmann::json> scenes, std::vector<nlohmann::json> words,
     std::map<std::string, std::map<std::string, std::string>> refs,
@@ -107,6 +109,7 @@ std::function<void(const fs::path&)> scene_layers(
     }
     vt::write_jsonl(staging / "timeline" / "scenes.jsonl", scenes);
     write_transcript(staging, asr_status, words);
+    fs::remove(staging / svp::package::kTranscriptChunksPath);
   };
 }
 
