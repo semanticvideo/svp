@@ -33,6 +33,8 @@ int main() {
   test_asr_chunk_plan_exact_multiple_has_no_trailing_chunk();
   test_asr_chunk_context_uses_declared_overlap_as_decoder_preroll();
   test_asr_chunk_context_discards_preroll_words_and_restores_local_time();
+  test_asr_chunk_end_drops_words_collapsed_onto_the_last_timed_word();
+  test_asr_chunk_end_keeps_words_collapsed_before_later_speech();
   test_overlap_reconciliation_deduplicates_boundary_words();
   test_overlap_reconciliation_duplicate_in_actual_overlap_region();
   test_overlap_reconciliation_word_start_equals_prior_end_at_boundary();
@@ -61,6 +63,12 @@ int main() {
   test_transcript_writer_produces_honest_zero_duration_absence();
   test_whisper_runtime_available_reports_honestly();
   test_whisper_inference_blocks_when_model_dir_missing();
+  test_spoken_word_order_keeps_times_that_agree();
+  test_spoken_word_order_moves_decoder_words_around_aligned_words();
+  test_spoken_word_order_sets_aside_an_alignment_without_time();
+  test_spoken_word_order_times_words_the_decoder_collapsed();
+  test_spoken_word_order_holds_for_every_small_pattern();
+  test_spoken_word_order_rejects_a_window_without_room();
   test_diarization_boundary_fallback_when_model_unavailable();
   test_diarization_boundary_no_fallback_when_model_unavailable();
   test_diarization_boundary_unavailable_when_no_audio();

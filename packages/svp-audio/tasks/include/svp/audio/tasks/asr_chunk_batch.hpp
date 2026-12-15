@@ -25,8 +25,11 @@
 namespace svp::audio::tasks {
 
 inline constexpr std::string_view kAsrChunkBatchTaskType = "asr.chunk_batch";
-// Changes whenever the parameter schema, the payload, or their meaning does.
-inline constexpr std::uint64_t kAsrChunkBatchTaskTypeVersion = 1;
+// Changes whenever the parameter schema, the payload, or their meaning does,
+// or the same chunk yields other words or times (2: words the decoder gave no
+// time of their own are kept and timed in order, and the payload counts the
+// ones dropped at the chunk's end).
+inline constexpr std::uint64_t kAsrChunkBatchTaskTypeVersion = 2;
 inline constexpr std::string_view kAsrChunkBatchLane = "asr.chunk_batch";
 inline constexpr std::string_view kAsrChunkOutcomesRole = "asr_chunk_outcomes";
 inline constexpr std::string_view kAsrChunkOutcomesMediaType = "application/cbor";

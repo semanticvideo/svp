@@ -104,6 +104,8 @@ std::vector<std::optional<svp::audio::AsrChunkOutcome>> read_asr_chunk_batch_out
     outcome.ran = true;
     outcome.alignment_status = record.at("alignment_status").get<std::string>();
     outcome.decoded_word_count = record.at("decoded_word_count").get<std::size_t>();
+    outcome.words_dropped_at_chunk_end =
+        record.at("words_dropped_at_chunk_end").get<std::size_t>();
     for (const nlohmann::json& word : record.at("words")) {
       if (!word.is_array() || word.size() != 6) {
         throw std::invalid_argument(where + " has a malformed word");

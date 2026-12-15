@@ -425,6 +425,7 @@ AsrExecutionBoundary execute_asr_boundary(AsrExecutionBoundary boundary,
         continue;
       }
 
+      boundary.words_dropped_at_chunk_end += outcome.words_dropped_at_chunk_end;
       chunk_words.push_back(std::move(outcome.words));
       chunk_alignment_status.push_back(outcome.alignment_status);
     }
@@ -547,6 +548,7 @@ nlohmann::json asr_execution_boundary_to_json(const AsrExecutionBoundary& bounda
       {"speakers_written", boundary.speakers_written},
       {"chunk_provenance_written", boundary.chunk_provenance_written},
       {"raw_word_count", boundary.raw_word_count},
+      {"words_dropped_at_chunk_end", boundary.words_dropped_at_chunk_end},
       {"reconciled_word_count", boundary.reconciled_word_count},
       {"speaker_count", boundary.speaker_count},
       {"one_speaker_mode", boundary.one_speaker_mode},

@@ -135,7 +135,8 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
     records.push_back({{"alignment_status", outcome->alignment_status},
                        {"decoded_word_count", outcome->decoded_word_count},
                        {"ordinal", item.ordinal},
-                       {"words", std::move(words)}});
+                       {"words", std::move(words)},
+                       {"words_dropped_at_chunk_end", outcome->words_dropped_at_chunk_end}});
     ++ran;
   }
   svp::exec::throw_if_cancelled(cancellation, "asr.chunk_batch before output");

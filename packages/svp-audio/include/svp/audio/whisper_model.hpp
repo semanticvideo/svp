@@ -3,6 +3,7 @@
 #include "svp/audio/whisper_runtime_threads.hpp"
 #include "svp/audio/asr_chunk_planner.hpp"
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -22,6 +23,8 @@ struct WhisperInferenceResult {
   bool ran = false;
   std::vector<WhisperSegment> segments;
   std::vector<AsrWord> all_words;
+  // Decoded words missing from all_words (drop_words_collapsed_at_chunk_end).
+  std::size_t words_dropped_at_chunk_end = 0;
   std::vector<int> decoded_token_ids;
   std::string termination_reason;
   // not_requested | applied | applied_partial | fallback

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
 
@@ -329,6 +330,47 @@ DipEdge gap_dip(const EnergyGrid& grid, double prev_end, double cur_start) {
   return dip;
 }
 
+// The starts closest to the words' `starts` (least squares) that leave every
+// word at least `minimum_us` between its start and its successor's, inside
+// [window_start_us, window_end_us). Starts that already do are returned
+// unchanged. Subtracting each word's index in minimum durations turns that
+// into "never decreasing", which pooling adjacent violators solves.
+std::vector<std::int64_t> nearest_ordered_starts(
+    const std::vector<std::int64_t>& starts, std::int64_t minimum_us,
+    std::int64_t window_start_us, std::int64_t window_end_us) {
+  struct Pool {
+    double sum = 0.0;
+    std::size_t size = 0;
+    [[nodiscard]] double mean() const {
+      return sum / static_cast<double>(size);
+    }
+  };
+  const auto offset = [&](std::size_t i) {
+    return static_cast<std::int64_t>(i) * minimum_us;
+  };
+  std::vector<Pool> pools;
+  for (std::size_t i = 0; i < starts.size(); ++i) {
+    Pool pool{static_cast<double>(starts[i] - offset(i)), 1};
+    while (!pools.empty() && pools.back().mean() > pool.mean()) {
+      pool.sum += pools.back().sum;
+      pool.size += pools.back().size;
+      pools.pop_back();
+    }
+    pools.push_back(pool);
+  }
+  std::vector<std::int64_t> ordered;
+  ordered.reserve(starts.size());
+  for (const Pool& pool : pools) {
+    const std::int64_t level = std::clamp<std::int64_t>(
+        std::llround(pool.mean()), window_start_us,
+        window_end_us - offset(starts.size()));
+    for (std::size_t k = 0; k < pool.size; ++k) {
+      ordered.push_back(level + offset(ordered.size()));
+    }
+  }
+  return ordered;
+}
+
 }  // namespace
 
 std::vector<double> snap_word_starts_to_resumptions(
@@ -496,6 +538,91 @@ std::vector<double> convert_aligned_word_starts(
     starts.push_back((prev_end + cur_start) / 2.0);
   }
   return starts;
+}
+
+std::vector<SpokenWordTiming> order_spoken_word_timings(
+    const std::vector<WordTimingEvidence>& words, std::int64_t window_start_us,
+    std::int64_t window_end_us) {
+  const std::size_t count = words.size();
+  if (count == 0) return {};
+  const std::int64_t minimum_us =
+      std::min(kMinimumSpokenWordDurationUs,
+               (window_end_us - window_start_us) /
+                   static_cast<std::int64_t>(count));
+  if (minimum_us < 1) {
+    throw std::invalid_argument(
+        "a decoded slice is too short to time its words");
+  }
+  const auto room = [&](std::size_t word_count) {
+    return static_cast<std::int64_t>(word_count) * minimum_us;
+  };
+  const auto decoder_start = [&](std::size_t i) {
+    const WordInterval& decoder = words[i].decoder;
+    const std::optional<std::int64_t>& resumed = words[i].resumed_start_us;
+    return resumed && *resumed > decoder.start_us && *resumed < decoder.end_us
+               ? *resumed
+               : decoder.start_us;
+  };
+
+  std::vector<std::int64_t> starts(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    starts[i] = words[i].aligned ? words[i].aligned->start_us
+                                 : decoder_start(i);
+  }
+  // Which alignments stand, from the last word back. next_aligned is the
+  // closest later one that does, or the window's end.
+  std::vector<bool> aligned(count, false);
+  std::size_t next_aligned = count;
+  std::int64_t next_aligned_start_us = window_end_us;
+  for (std::size_t i = count; i-- > 0;) {
+    if (!words[i].aligned) continue;
+    const WordInterval& span = *words[i].aligned;
+    const std::int64_t next_start_us =
+        i + 1 < count ? starts[i + 1] : window_end_us;
+    aligned[i] =
+        std::min(span.end_us, next_start_us) > span.start_us &&
+        span.start_us >= window_start_us + room(i) &&
+        span.start_us + room(next_aligned - i) <= next_aligned_start_us;
+    if (aligned[i]) {
+      next_aligned = i;
+      next_aligned_start_us = span.start_us;
+    }
+  }
+
+  // The words between two standing alignments keep their decoder starts, as
+  // far as those fit between the two.
+  std::int64_t earliest_us = window_start_us;
+  for (std::size_t first = 0; first < count;) {
+    if (aligned[first]) {
+      earliest_us = starts[first] + minimum_us;
+      ++first;
+      continue;
+    }
+    std::size_t last = first;
+    std::vector<std::int64_t> between;
+    for (; last < count && !aligned[last]; ++last) {
+      between.push_back(decoder_start(last));
+    }
+    const std::vector<std::int64_t> ordered = nearest_ordered_starts(
+        between, minimum_us, earliest_us,
+        last < count ? starts[last] : window_end_us);
+    std::copy(ordered.begin(), ordered.end(),
+              starts.begin() + static_cast<std::ptrdiff_t>(first));
+    first = last;
+  }
+
+  std::vector<SpokenWordTiming> timings(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::int64_t end_us =
+        aligned[i] ? words[i].aligned->end_us : words[i].decoder.end_us;
+    const std::int64_t next_start_us =
+        i + 1 < count ? starts[i + 1] : window_end_us;
+    timings[i] = {
+        {starts[i],
+         std::min(std::max(end_us, starts[i] + minimum_us), next_start_us)},
+        aligned[i]};
+  }
+  return timings;
 }
 
 }  // namespace svp::audio

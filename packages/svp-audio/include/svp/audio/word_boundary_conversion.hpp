@@ -2,6 +2,8 @@
 
 #include "svp/audio/ctc_forced_aligner.hpp"
 
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace svp::audio {
@@ -61,5 +63,58 @@ struct AlignedWordSpan {
 [[nodiscard]] std::vector<double> snap_word_starts_to_resumptions(
     const std::vector<AlignedWordSpan>& words,
     const std::vector<float>& samples);
+
+// A word's interval on the decoded slice's clock.
+struct WordInterval {
+  std::int64_t start_us = 0;
+  std::int64_t end_us = 0;
+
+  bool operator==(const WordInterval&) const = default;
+};
+
+// The shortest interval a spoken word is given when its evidence leaves it
+// none: one step of whisper.cpp's timestamp clock (a centisecond), the
+// shortest interval the decoder itself can express. Words share the window
+// evenly when it has no room for one step each.
+inline constexpr std::int64_t kMinimumSpokenWordDurationUs = 10'000;
+
+// What is known about when one decoded word was spoken.
+struct WordTimingEvidence {
+  // The decoder's interval, which may be empty, reversed or out of order.
+  WordInterval decoder;
+  // The decoder's start moved out of a silence inside the decoder interval
+  // (snap_word_starts_to_resumptions); ignored outside that interval.
+  std::optional<std::int64_t> resumed_start_us;
+  // The aligned interval, its start in the NLE convention
+  // (convert_aligned_word_starts); nullopt when the aligner cannot time the
+  // word.
+  std::optional<WordInterval> aligned;
+};
+
+struct SpokenWordTiming {
+  WordInterval interval;
+  // The interval comes from phone alignment, not from the decoder.
+  bool aligned = false;
+};
+
+// Decides every word's interval in [window_start_us, window_end_us). Words
+// keep their decoded (reading) order and none is dropped: every interval is
+// positive, starts increase strictly, and a word ends by its successor's
+// start.
+//
+// Only words that contradict each other move. An alignment is better evidence
+// than a decoder time, so aligned words stay where they are and the decoder's
+// words move: by the least total amount that fits them between the aligned
+// words around them, each with at least kMinimumSpokenWordDurationUs.
+// An alignment is set aside for the decoder's time only when it leaves the
+// word itself no time, because it starts at or past its end or its
+// successor's start, or leaves no room for the words around it. That happens
+// next to a word the aligner cannot pronounce: it spreads that word's audio
+// over the neighbours.
+// Throws std::invalid_argument for a window shorter than one microsecond
+// per word.
+[[nodiscard]] std::vector<SpokenWordTiming> order_spoken_word_timings(
+    const std::vector<WordTimingEvidence>& words, std::int64_t window_start_us,
+    std::int64_t window_end_us);
 
 }  // namespace svp::audio
