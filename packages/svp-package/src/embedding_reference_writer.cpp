@@ -1,12 +1,13 @@
 #include "svp/package/embedding_reference_writer.hpp"
 
+#include "svp/package/staged_file_replace.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <fstream>
 #include <map>
-#include <system_error>
+#include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace svp::package {
 namespace {
@@ -41,7 +42,7 @@ void write_embedding_references(const std::filesystem::path& staging_dir,
     throw EmbeddingReferenceError("cannot read " + std::string(entry));
   }
 
-  std::vector<std::string> lines;
+  std::string rewritten;
   std::string line;
   while (std::getline(input, line)) {
     if (line.empty()) {
@@ -60,7 +61,8 @@ void write_embedding_references(const std::filesystem::path& staging_dir,
         pending.erase(owner);
       }
     }
-    lines.push_back(record.dump());
+    rewritten += record.dump();
+    rewritten += '\n';
   }
   // A read error also ends the loop; replacing the file then would drop the
   // records after the failure.
@@ -72,26 +74,10 @@ void write_embedding_references(const std::filesystem::path& staging_dir,
                                   " names no record of " + std::string(entry));
   }
 
-  std::filesystem::path temporary = path;
-  temporary += ".references.tmp";
-  {
-    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-    for (const std::string& record : lines) {
-      output << record << '\n';
-    }
-    if (!output.flush()) {
-      std::error_code ignored;
-      std::filesystem::remove(temporary, ignored);
-      throw EmbeddingReferenceError("cannot write " + std::string(entry));
-    }
-  }
-  std::error_code error;
-  std::filesystem::rename(temporary, path, error);
-  if (error) {
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    throw EmbeddingReferenceError("cannot replace " + std::string(entry) + ": " +
-                                  error.message());
+  try {
+    replace_staged_file(path, rewritten);
+  } catch (const std::runtime_error& error) {
+    throw EmbeddingReferenceError(error.what());
   }
 }
 

@@ -2,8 +2,13 @@
 
 // The exact bytes of staged files before a stage rewrites them, so a failed
 // stage can put every one back as it was: a changed file gets its bytes back
-// and a file that did not exist is removed.
+// through a renamed temporary, an unchanged file is not written, and a file
+// that did not exist is removed.
 
+#include "svp/package/staged_file_replace.hpp"
+
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -35,9 +40,8 @@ class StagingEntrySnapshot {
       entries_.emplace(key, std::nullopt);
       return;
     }
-    std::ifstream input(path, std::ios::binary);
-    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (!input || input.bad()) {
+    std::optional<std::string> bytes = read_file(path);
+    if (!bytes.has_value()) {
       throw std::runtime_error("cannot read " + key);
     }
     entries_.emplace(key, std::move(bytes));
@@ -57,6 +61,22 @@ class StagingEntrySnapshot {
   }
 
  private:
+  // The file's bytes, or nullopt when they cannot all be read. A failed read
+  // ends the stream like the end of the file does, so the size decides.
+  static std::optional<std::string> read_file(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(path, error);
+    if (error) {
+      return std::nullopt;
+    }
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (!input || bytes.size() != size) {
+      return std::nullopt;
+    }
+    return bytes;
+  }
+
   static bool restore_entry(const std::filesystem::path& path,
                             const std::optional<std::string>& bytes) {
     if (!bytes.has_value()) {
@@ -64,9 +84,15 @@ class StagingEntrySnapshot {
       std::filesystem::remove(path, error);
       return !error;
     }
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    output.write(bytes->data(), static_cast<std::streamsize>(bytes->size()));
-    return static_cast<bool>(output.flush());
+    if (read_file(path) == bytes) {
+      return true;
+    }
+    try {
+      svp::package::replace_staged_file(path, *bytes);
+    } catch (const std::exception&) {
+      return false;
+    }
+    return true;
   }
 
   std::filesystem::path staging_dir_;
