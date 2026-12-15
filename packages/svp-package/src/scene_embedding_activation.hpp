@@ -9,6 +9,6 @@
 
 namespace svp::package::detail {
 
-inline constexpr bool kSceneEmbeddingsActive = false;
+inline constexpr bool kSceneEmbeddingsActive = true;
 
 }  // namespace svp::package::detail
