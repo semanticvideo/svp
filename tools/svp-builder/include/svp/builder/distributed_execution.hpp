@@ -76,12 +76,12 @@ struct DistributedVisionWork {
 
 // What workers need to run this build's track.window tasks (M4).
 struct DistributedTrackingWork {
-  // The detector, depth, and embedding bundles the tasks load.
+  // The bundles the tasks load: the tracker's, the face models, or both.
   std::vector<svp::exec::TaskModelRef> model_refs;
   // The tracking stage's options (explicit thread counts, quality).
   svp::vision::VisualEntityPipelineOptions options;
   // Estimated peak memory of the build's largest window
-  // (track_window_estimated_peak_rss_mb): this Mac never runs more windows
+  // (track_window_spec.hpp): this Mac never runs more windows
   // at once than its free memory admits at that size.
   std::uint64_t window_peak_rss_mb = 0;
 };

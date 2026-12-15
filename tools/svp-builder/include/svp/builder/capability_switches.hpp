@@ -1,8 +1,10 @@
 #pragma once
 
-// The build's capability switches: one on|off switch per optional embedding
-// category, each on by default so a default build is fully conforming. Off
-// skips that category's work, and the package records the request.
+// The build's capability switches, each on or off. One per optional embedding
+// category, on by default so a default build is fully conforming: off skips
+// that category's work, and the package records the request. And one for the
+// face appearance layer, off by default because face pictures identify people
+// (RC2 §24); the package records whether it ran.
 //
 // This holder is the one owner of every switch: its table drives the CLI
 // options (`--<flag>=on|off` on build, build-batch, interlace create and
@@ -20,6 +22,7 @@ struct CapabilitySwitches {
   bool transcript_chunk_embeddings = true;
   bool scene_embeddings = true;
   bool entity_crop_embeddings = true;
+  bool face_capture = false;
   bool voice_embeddings = true;
 
   bool operator==(const CapabilitySwitches&) const = default;

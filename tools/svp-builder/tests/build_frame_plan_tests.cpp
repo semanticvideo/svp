@@ -63,7 +63,7 @@ void test_stop_after_stage_selection() {
     const auto stage_plan = svp::builder::execution_plan_for_stage(c.stage);
     svp::vision::FrameCatalog catalog;
     svp::builder::plan_build_frames(catalog, stage_plan, media, "medium",
-                                    /*model_runtime_available=*/true);
+                                    /*face_capture=*/false, /*model_runtime_available=*/true);
     const std::string name(svp::builder::build_stage_name(c.stage));
     require(catalog.locked_to_plan(), "catalog locked for " + name);
     require(purposes_of(catalog) == c.purposes,
@@ -77,24 +77,56 @@ void test_visual_tracking_gates() {
       svp::builder::BuildStage::package_skeleton);
 
   const auto off = svp::builder::build_frame_plan_inputs(
-      package, media, "off", true, std::nullopt);
+      package, media, "off", false, true, std::nullopt);
   require(off.visual_tracking == svp::vision::VisualTrackingQuality::off,
           "quality off plans no tracking");
 
   const auto no_runtime = svp::builder::build_frame_plan_inputs(
-      package, media, "high", false, std::nullopt);
+      package, media, "high", true, false, std::nullopt);
   require(no_runtime.visual_tracking ==
               svp::vision::VisualTrackingQuality::off,
           "tracking is skipped without the model runtime");
+  require(!no_runtime.face_capture, "so is face capture");
   require(no_runtime.color && no_runtime.canonical && no_runtime.ocr,
           "color, canonical, and OCR still run without the model runtime");
 
   for (const auto quality : {"low", "medium", "high"}) {
     const auto inputs = svp::builder::build_frame_plan_inputs(
-        package, media, quality, true, std::nullopt);
+        package, media, quality, false, true, std::nullopt);
     require(inputs.visual_tracking ==
                 svp::vision::parse_visual_tracking_quality(quality),
             std::string("tracking quality carried through: ") + quality);
+  }
+}
+
+// Faces come from frames tracking already decodes, so with tracking on the
+// plan and its frame IDs do not change. With tracking off they add frames of
+// their own, after every other stage's.
+void test_face_capture_frames() {
+  const auto media = media_plan(30'150'000);
+  const auto package = svp::builder::execution_plan_for_stage(
+      svp::builder::BuildStage::package_skeleton);
+  const auto planned = [&](const char* quality, bool face_capture) {
+    svp::vision::FrameCatalog catalog;
+    svp::builder::plan_build_frames(catalog, package, media, quality, face_capture,
+                                    /*model_runtime_available=*/true);
+    return catalog;
+  };
+  for (const char* quality : {"low", "medium", "high"}) {
+    const auto without = planned(quality, false);
+    const auto with = planned(quality, true);
+    require(with.planned_entries().size() == without.planned_entries().size() &&
+                purposes_of(with) == purposes_of(without),
+            std::string("faces add no frame to tracking at ") + quality);
+  }
+  const auto without = planned("off", false);
+  const auto with = planned("off", true);
+  require(with.planned_entries().size() > without.planned_entries().size(),
+          "with tracking off faces plan their own frames");
+  for (std::size_t index = 0; index < without.planned_entries().size(); ++index) {
+    require(with.planned_entries()[index].timestamp_us ==
+                without.planned_entries()[index].timestamp_us,
+            "and the other stages' frames keep their IDs");
   }
 }
 
@@ -104,7 +136,7 @@ void test_ocr_override_reaches_plan() {
       svp::builder::BuildStage::foundation_ocr);
   const std::vector<std::int64_t> override_us = {0, 12'345'678};
   const auto inputs = svp::builder::build_frame_plan_inputs(
-      ocr_stage, media, "medium", true, override_us);
+      ocr_stage, media, "medium", false, true, override_us);
   svp::vision::FrameCatalog catalog;
   svp::vision::load_frame_plan(
       catalog, svp::vision::plan_frame_registrations(inputs));
@@ -121,6 +153,7 @@ void test_ocr_override_reaches_plan() {
 int main() {
   test_stop_after_stage_selection();
   test_visual_tracking_gates();
+  test_face_capture_frames();
   test_ocr_override_reaches_plan();
   if (g_failures != 0) {
     std::cerr << g_failures << " builder frame plan check(s) failed\n";

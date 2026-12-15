@@ -9,9 +9,11 @@
 #include "embedding_required_sources.hpp"
 #include "engine/embedding_build_identity.hpp"
 #include "engine/produced_embeddings_codec.hpp"
+#include "face_model_hashes.hpp"
 #include "fake_embedding_generator.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "package_embedding_stage.hpp"
+#include "processor_provenance.hpp"
 #include "staging_entry_snapshot.hpp"
 
 #include "svp/models/reference_model_set.hpp"
@@ -23,6 +25,7 @@
 #include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/package/vision_lane_stages.hpp"
 #include "svp/validation/runtime_resources.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
 #include "svp/vision/scene_visual_embedding.hpp"
 
 #include <array>
@@ -81,8 +84,8 @@ struct NullSink : BuildProgressSink {
 };
 
 // Every category's omission switch is a builder capability switch with the
-// same option and name, every capability switch omits some category, and
-// turning one off disables exactly the categories it names.
+// same option and name, and turning one off disables exactly the categories it
+// names. Face capture is the one switch that names none.
 void test_switches_control_their_categories() {
   for (const svp::package::EmbeddingCoverageCategoryInfo& info : categories()) {
     const std::optional<CapabilitySwitchField> field = embedding_coverage_switch(info.category);
@@ -105,7 +108,8 @@ void test_switches_control_their_categories() {
       require(embedding_coverage_category_enabled(info.category, switches) == !controlled,
               std::string(field.name) + " decides exactly its own categories");
     }
-    require(controls_any, std::string(field.name) + " controls a coverage category");
+    require(controls_any == (field.member != &CapabilitySwitches::face_capture),
+            std::string(field.name) + " controls a coverage category");
   }
 }
 
@@ -355,6 +359,19 @@ void test_model_hash_records_match_committed_sets() {
     }
     require(matches == 1, "each committed set has exactly one model hash record");
   }
+
+  // A package whose faces were captured also names the models that ran for
+  // them, after the embedding models. Any two locked bundles stand in here.
+  write_lines(staging / std::string(kProcessorsJsonl),
+              {{{"id", svp::vision::face_capture::kFaceCaptureProcessorId},
+                {"models",
+                 {{"detector", {{"model_bundle_id", sets.at(1).at("model_bundle_id")}}},
+                  {"matcher", {{"model_bundle_id", sets.at(0).at("model_bundle_id")}}}}}}});
+  const std::vector<nlohmann::json> face_records = face_model_hash_records(staging, cache);
+  require(face_records.size() == 2 && face_records.at(0) == records.at(1) &&
+              face_records.at(1) == records.at(0),
+          "the face models' records come from the lock, the detector's first");
+  write_lines(staging / std::string(kProcessorsJsonl), {});
 
   svp::vision::EmbeddingGenerationResult wrong = produced;
   wrong.sets.front().model_blake3 = wrong.sets.back().model_blake3;

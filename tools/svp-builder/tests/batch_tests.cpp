@@ -74,6 +74,7 @@ batch::VideoBuildParameters sample_parameters() {
   parameters.source_name = "clip one.mp4";
   parameters.performance.ocr_performance_profile = "fast";
   parameters.visual_tracking_quality = "off";
+  parameters.capability_switches.face_capture = true;
   parameters.capability_switches.scene_embeddings = false;
   parameters.capability_switches.voice_embeddings = false;
   parameters.force_single_speaker = true;

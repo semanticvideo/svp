@@ -37,6 +37,7 @@ add_library(svp-builder-lib
   src/embedding_categories/speaker_voice_embedding_producer.cpp
   src/embedding_join_measure.cpp
   src/embedding_model_hashes.cpp
+  src/face_model_hashes.cpp
   src/embedding_required_sources.cpp
   src/package_embedding_stage.cpp
   src/package_final_stages.cpp

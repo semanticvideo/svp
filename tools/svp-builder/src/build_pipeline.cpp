@@ -235,13 +235,20 @@ DistributedTrackingWork distributed_tracking_work(const engine::TrackingWorkPlan
   for (const svp::vision::VisualEntitySamplingWindow& window : tracking.plan.windows) {
     largest_window = std::max(largest_window, window.timestamps_us.size());
   }
-  return DistributedTrackingWork{
-      .model_refs = tracking.model_refs,
-      .options = tracking.options,
-      .window_peak_rss_mb = svp::vision::tasks::track_window_estimated_peak_rss_mb(
-          largest_window, tracking.frame_width, tracking.frame_height,
-          tracking.options.detector.maximum_detections,
-          tracking.options.embedding_threads.intra_op)};
+  std::uint64_t peak_rss_mb = 0;
+  if (svp::vision::visual_tracking_enabled(tracking.options.quality)) {
+    peak_rss_mb += svp::vision::tasks::track_window_estimated_peak_rss_mb(
+        largest_window, tracking.frame_width, tracking.frame_height,
+        tracking.options.detector.maximum_detections,
+        tracking.options.embedding_threads.intra_op);
+  }
+  if (tracking.plan.faces) {
+    peak_rss_mb += svp::vision::tasks::track_window_faces_estimated_peak_rss_mb(
+        tracking.plan.faces->face_frame);
+  }
+  return DistributedTrackingWork{.model_refs = tracking.model_refs,
+                                 .options = tracking.options,
+                                 .window_peak_rss_mb = peak_rss_mb};
 }
 
 PlannedSplitExecution plan_split_execution(
@@ -495,6 +502,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     svp::vision::FrameCatalog planned_catalog;
     plan_build_frames(planned_catalog, stage_plan, plan,
                       effective_options.visual_tracking_quality,
+                      effective_options.capability_switches.face_capture,
                       model_runtime_available);
 
     // Plan the build as whole-stage tasks.

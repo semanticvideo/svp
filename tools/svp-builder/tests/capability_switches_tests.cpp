@@ -43,10 +43,13 @@ bool rejects(const nlohmann::json& value) {
   return false;
 }
 
-void test_defaults_are_on() {
+// Every embedding category is on by default, and face capture is off: its
+// pictures identify people (RC2 §24).
+void test_defaults() {
   const CapabilitySwitches defaults;
   for (const auto& field : svp::builder::capability_switch_fields()) {
-    require(defaults.*field.member, std::string(field.name) + " defaults to on");
+    const bool face_capture = field.member == &CapabilitySwitches::face_capture;
+    require(defaults.*field.member == !face_capture, std::string(field.name) + " default");
     require(field.flag == "--" + [&] {
               std::string flag(field.name);
               for (char& c : flag) c = c == '_' ? '-' : c;
@@ -54,8 +57,8 @@ void test_defaults_are_on() {
             }(),
             std::string(field.name) + " has the matching CLI flag");
   }
-  require(svp::builder::capability_switch_fields().size() == 4, "four switches");
-  std::cout << "defaults are on: PASS\n";
+  require(svp::builder::capability_switch_fields().size() == 5, "five switches");
+  std::cout << "defaults: PASS\n";
 }
 
 void test_json_round_trip_and_strictness() {
@@ -110,7 +113,7 @@ void test_distinct_build_input_digests() {
 
 int main() {
   try {
-    test_defaults_are_on();
+    test_defaults();
     test_json_round_trip_and_strictness();
     test_distinct_build_input_digests();
   } catch (const std::exception& error) {

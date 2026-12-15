@@ -2,6 +2,7 @@
 #include "processor_provenance.hpp"
 
 #include "svp/package/entity_writer.hpp"
+#include "svp/package/face_entity_writer.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/package_writer.hpp"
 #include "svp/package/relationship_provenance_writer.hpp"
@@ -83,6 +84,7 @@ PackageEntitiesStageResult run_package_entities_stage(
   emit_stage_started(context, ProgressStageId::entities);
   const svp::package::EntityWriteSummary entity_summary =
       svp::package::write_entity_artifacts(context.staging_dir);
+  (void)svp::package::append_face_entities(context.staging_dir);
   emit_stage_completed(context, ProgressStageId::entities);
   result.entity_artifacts = svp::package::entity_write_summary_to_json(entity_summary);
   return result;

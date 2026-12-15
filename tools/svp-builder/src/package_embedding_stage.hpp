@@ -16,7 +16,8 @@
 //   2. commits every vector through the embedding block writer
 //      (svp::package::commit_package_embeddings);
 //   3. writes provenance/model_hashes.jsonl for the committed sets' model
-//      bundles (embedding_model_hashes.hpp);
+//      bundles (embedding_model_hashes.hpp), and for the face models when the
+//      package captured faces (face_model_hashes.hpp);
 //   4. writes provenance/embedding_coverage.json
 //      (embedding_coverage_record.hpp) for every category this version
 //      builds, from the build's capability switches;

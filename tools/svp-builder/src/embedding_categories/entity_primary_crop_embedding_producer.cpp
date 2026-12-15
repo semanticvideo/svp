@@ -18,6 +18,9 @@
 #include "svp/vision/entity_crop_frame_source.hpp"
 #include "svp/vision/entity_crop_input.hpp"
 #include "svp/vision/entity_crop_lanes.hpp"
+#include "svp/vision/face_capture/face_capture_parameters.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
+#include "svp/vision/face_capture/face_sampling.hpp"
 #include "svp/vision/parallel_group_memory.hpp"
 #include "svp/vision/visual_entity_window_ownership.hpp"
 
@@ -39,6 +42,7 @@ using svp::package::EmbeddingCoverageCategory;
 using svp::package::EntityCropCandidate;
 using svp::package::EntityCropEvidenceKind;
 using svp::package::EntityPrimaryCrop;
+namespace faces = svp::vision::face_capture;
 
 constexpr std::array kCategories{EmbeddingCoverageCategory::entity_primary_crop};
 constexpr std::array kOwnerEntries{svp::package::kEntitiesEntry};
@@ -56,11 +60,12 @@ constexpr const char* kExecutionProvider = "cpu";
 // raster, which are not a package entry.
 constexpr const char* kAnalysisFramesRef = "canonical_analysis_raster_frames";
 // The evidence records the crop policy reads besides the entities, and the
-// processor records that hold the tracker's window ownership.
+// processor records that hold the tracker's window ownership and the face
+// sampling plan.
 constexpr std::array kEvidenceEntries{
     svp::package::kSpatialRegionsEntry, svp::package::kTextRegionsEntry,
     svp::package::kTextObservationsEntry, svp::package::kFramesEntry,
-    svp::package::kProcessorsEntry};
+    svp::package::kProcessorsEntry, faces::kFaceAppearancesEntry, faces::kFaceDetectionsEntry};
 
 std::optional<std::string> entity(const nlohmann::json& record) {
   return embedding_source_string_field(record, "id");
@@ -144,11 +149,28 @@ std::optional<svp::vision::VisualEntityWindowOwnership> tracker_window_ownership
   return std::nullopt;
 }
 
-// The decode that produced the winner's evidence; nullopt when the tracker
-// recorded no window that emitted it.
+// The face samples' windows, from the face capture processor record; nullopt
+// when the package has no face layer.
+std::optional<faces::FaceSamplingPlan> face_sampling_plan(
+    std::span<const nlohmann::json> processor_records) {
+  for (const nlohmann::json& record : processor_records) {
+    if (embedding_source_string_field(record, "id") != faces::kFaceCaptureProcessorId) continue;
+    try {
+      return faces::face_capture_parameters_from_json(record.at("parameters")).sampling;
+    } catch (const std::exception& error) {
+      throw EmbeddingSourceRecordError("face capture processor record: " +
+                                       std::string(error.what()));
+    }
+  }
+  return std::nullopt;
+}
+
+// The decode that produced the winner's evidence; nullopt when no window of
+// the tracker or of face capture is known to have emitted it.
 std::optional<svp::vision::EntityCropJob> crop_job(
     const EntityCropCandidate& winner,
-    const std::optional<svp::vision::VisualEntityWindowOwnership>& ownership) {
+    const std::optional<svp::vision::VisualEntityWindowOwnership>& ownership,
+    const std::optional<faces::FaceSamplingPlan>& face_samples) {
   svp::vision::EntityCropJob job{.decode = svp::vision::EntityCropSampleSeek{winner.frame_pts_us},
                                  .raster_width = static_cast<int>(winner.raster_width),
                                  .raster_height = static_cast<int>(winner.raster_height),
@@ -164,6 +186,15 @@ std::optional<svp::vision::EntityCropJob> crop_job(
         .window_index = owner->window_index,
         .timestamps_us = ownership->windows[owner->window_index].timestamps_us,
         .output_ordinal = owner->output_ordinal};
+  } else if (winner.kind == EntityCropEvidenceKind::face_detection) {
+    if (!face_samples.has_value()) return std::nullopt;
+    const auto position = faces::find_face_sample(*face_samples, winner.frame_pts_us);
+    if (!position.has_value()) return std::nullopt;
+    const faces::FaceSample& sample = face_samples->samples[*position];
+    job.decode = svp::vision::EntityCropWindowReplay{
+        .window_index = sample.window_index,
+        .timestamps_us = face_samples->windows[sample.window_index].timestamps_us,
+        .output_ordinal = sample.output_ordinal};
   }
   return job;
 }
@@ -190,18 +221,25 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   const auto text_regions = read_embedding_source_records(staging, svp::package::kTextRegionsEntry);
   const auto observations = read_embedding_source_records(staging, svp::package::kTextObservationsEntry);
   const auto frames = read_embedding_source_records(staging, svp::package::kFramesEntry);
+  const auto face_appearances =
+      read_embedding_source_records(staging, faces::kFaceAppearancesEntry);
+  const auto face_detections = read_embedding_source_records(staging, faces::kFaceDetectionsEntry);
   std::vector<EntityPrimaryCrop> crops;
   try {
     crops = svp::package::select_entity_primary_crops({.entities = entities,
                                                        .spatial_regions = spatial,
                                                        .text_regions = text_regions,
                                                        .text_observations = observations,
-                                                       .frames = frames});
+                                                       .frames = frames,
+                                                       .face_appearances = face_appearances,
+                                                       .face_detections = face_detections});
   } catch (const svp::package::EntityPrimaryCropEvidenceError& error) {
     throw EmbeddingSourceRecordError(error.what());
   }
+  const auto processors = read_embedding_source_records(staging, svp::package::kProcessorsEntry);
   const std::optional<svp::vision::VisualEntityWindowOwnership> ownership =
-      tracker_window_ownership(read_embedding_source_records(staging, svp::package::kProcessorsEntry));
+      tracker_window_ownership(processors);
+  const std::optional<faces::FaceSamplingPlan> face_samples = face_sampling_plan(processors);
 
   // One job per entity whose winner's decode is known, in entity order.
   std::vector<svp::vision::EntityCropJob> jobs;
@@ -210,7 +248,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   for (std::size_t index = 0; index < crops.size(); ++index) {
     const auto& winner = crops[index].winner;
     std::optional<svp::vision::EntityCropJob> job;
-    if (winner.has_value()) job = crop_job(*winner, ownership);
+    if (winner.has_value()) job = crop_job(*winner, ownership, face_samples);
     if (!job.has_value()) {
       unresolved.push_back(crops[index].entity_id);
       continue;
@@ -220,7 +258,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   }
   if (!unresolved.empty()) {
     result.blocker = missing_crops_blocker(
-        unresolved, "has no eligible evidence frame its tracker window or OCR sample replays");
+        unresolved, "has no eligible evidence frame its tracker window, face sample or OCR sample replays");
   }
   if (jobs.empty()) return result;
 

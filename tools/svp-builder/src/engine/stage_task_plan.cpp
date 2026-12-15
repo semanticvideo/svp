@@ -8,6 +8,7 @@
 
 #include "svp/exec/cache_key.hpp"
 #include "svp/exec/parameters_digest.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -57,7 +58,8 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
       // Infers only; its vectors are a task state for the embedding join.
       return {};
     case StageTaskKind::tracking:
-      return {{"spatial/masks.", "spatial/regions.", "entities/"}};
+      return {{"spatial/masks.", "spatial/regions.", "entities/",
+               std::string(svp::vision::face_capture::kFaceCaptureRecordEntry)}};
     case StageTaskKind::entities:
       // Composes processors.jsonl from the fragments and removes them.
       return {{std::string(kProcessorsJsonl), std::string(kStageProcessorFragmentDir),
