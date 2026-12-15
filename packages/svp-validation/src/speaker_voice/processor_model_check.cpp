@@ -51,6 +51,7 @@ bool same_model(const nlohmann::json& processor, const EmbeddingSetRecord& set) 
   return json_string_field(processor, "model_id") == set.model_id &&
          json_string_field(processor, "model_bundle_id") == set.model_bundle_id &&
          json_string_field(processor, "model_blake3") == set.model_blake3 &&
+         json_string_field(processor, "model_file_blake3") == set.model_file_blake3 &&
          json_string_field(processor, "preprocessing_id") == set.preprocessing_id &&
          json_integer_field(processor, "dimension") == set.dimension;
 }
