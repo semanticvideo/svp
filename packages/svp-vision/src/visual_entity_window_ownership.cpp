@@ -33,10 +33,22 @@ std::optional<VisualEntityWindowOwnership> read_visual_entity_window_ownership(
   if (!parameters.is_object()) return std::nullopt;
   const auto ownership = parameters.find(std::string(kVisualEntityWindowOwnershipKey));
   if (ownership == parameters.end()) return std::nullopt;
+  if (!ownership->is_object()) {
+    throw VisualEntityWindowOwnershipError("tracker window ownership is not an object");
+  }
   const auto sampling = parameters.find(std::string(kVisualEntitySamplingKey));
-  if (!ownership->is_object() || sampling == parameters.end() || !sampling->is_object()) {
+  if (sampling == parameters.end()) {
+    // The fold adds the sampling options with each tracked window, so a
+    // tracker whose windows all failed records none. It owns no region.
+    const auto indices = ownership->find(kAssembledWindowsKey);
+    if (indices != ownership->end() && indices->is_array() && indices->empty()) {
+      return std::nullopt;
+    }
     throw VisualEntityWindowOwnershipError(
-        "tracker window ownership has no sampling options to rebuild its plan");
+        "tracker window ownership names assembled windows but has no sampling options");
+  }
+  if (!sampling->is_object()) {
+    throw VisualEntityWindowOwnershipError("tracker sampling options are not an object");
   }
   const VisualEntitySamplingOptions options{
       .sample_interval_us = required_integer(*sampling, "sample_interval_us"),

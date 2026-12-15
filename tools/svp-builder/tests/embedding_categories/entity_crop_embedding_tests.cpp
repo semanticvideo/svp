@@ -45,6 +45,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -802,6 +803,66 @@ void test_join_covers_no_entities_and_fails_without_a_crop() {
   fs::remove_all(staging);
 }
 
+// A tracker whose windows all failed records window_ownership without
+// sampling options. It owns no region, and text-region winners are cropped
+// exactly as with no tracker record at all.
+void test_all_failed_tracking_keeps_text_crops() {
+  svp::vision::VisualEntityPipelineOptions options;
+  options.assembly.retain_artifacts_in_memory = true;
+  svp::vision::VisualEntityPipelinePlan plan;
+  plan.sampling = {.sample_interval_us = 500'000,
+                   .window_duration_us = 2'000'000,
+                   .window_overlap_us = 500'000};
+  plan.duration_us = 5'000'000;
+  plan.windows = svp::vision::make_visual_entity_sampling_plan(plan.duration_us, plan.sampling);
+  svp::vision::VisualEntityWindowFold fold(options, plan, {}, nullptr);
+  for (std::size_t index = 0; index < plan.windows.size(); ++index) {
+    svp::vision::VisualEntityWindowOutcome outcome;
+    outcome.status = svp::vision::VisualEntityWindowStatus::decode_failed;
+    fold.append(index, std::move(outcome));
+  }
+  const Json parameters = fold.finish().assembled.tracker_result.parameters_json;
+  require(parameters.contains(std::string(svp::vision::kVisualEntityWindowOwnershipKey)) &&
+              !parameters.contains(std::string(svp::vision::kVisualEntitySamplingKey)),
+          "a tracker with no tracked window records ownership without sampling options");
+  require(!svp::vision::read_visual_entity_window_ownership(parameters).has_value(),
+          "a tracker with no tracked window owns no region");
+
+  svp::builder::BuildPipelineOptions build;
+  Json output;
+  NullSink sink;
+  const fs::path cache = make_directory("all-failed-cache") / "no-model-cache";
+  build.model_cache_dir = cache;
+  const auto join_blocker = [&](const fs::path& staging) -> std::optional<std::string> {
+    svp::builder::BuildPipelineContext context{build, {}, {}, staging, {}, false, output, {}, sink};
+    try {
+      (void)svp::builder::run_package_embedding_stage(
+          context, svp::builder::make_package_embedding_settings(build), {});
+    } catch (const svp::builder::EmbeddingCoverageError& error) {
+      if (error.gap().category == Category::entity_primary_crop &&
+          error.gap().missing_count == 1) {
+        return error.producer_blocker();
+      }
+    } catch (const std::exception&) {
+      // Any other failure is not the coverage path the text crop takes.
+    }
+    return std::nullopt;
+  };
+  const fs::path untracked = make_directory("untracked");
+  write_join_entities(untracked);
+  const fs::path failed = make_directory("all-failed");
+  write_join_entities(failed);
+  write_lines(failed / std::string(svp::package::kProcessorsEntry),
+              {{{"id", "proc_visual_entity_tracker_0001"}, {"parameters", parameters}}});
+  const auto expected = join_blocker(untracked);
+  require(expected.has_value(), "without a model the text crop fails coverage");
+  require(join_blocker(failed) == expected,
+          "with every window failed, the text crop takes the same path as with no tracker");
+  fs::remove_all(untracked);
+  fs::remove_all(failed);
+  fs::remove_all(cache.parent_path());
+}
+
 void test_references_apply_and_roll_back() {
   const fs::path staging = make_directory("refs");
   write_lines(staging / "entities" / "entities.jsonl",
@@ -849,6 +910,7 @@ int main() {
   test_validator_replays_winners_and_bounds();
   test_switch_off_writes_nothing_and_records_the_omission();
   test_join_covers_no_entities_and_fails_without_a_crop();
+  test_all_failed_tracking_keeps_text_crops();
   test_references_apply_and_roll_back();
   std::cout << "All entity crop embedding tests passed.\n";
   return 0;

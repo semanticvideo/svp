@@ -67,8 +67,9 @@ class VisualEntityWindowOwnershipError : public std::runtime_error {
 };
 
 // The ownership a tracker processor's `parameters` record; nullopt when they
-// carry no window_ownership. Throws VisualEntityWindowOwnershipError when
-// the record or its sampling options are malformed.
+// carry no window_ownership, or one that assembled no window and so has no
+// sampling options. Throws VisualEntityWindowOwnershipError when the record
+// or its sampling options are malformed.
 [[nodiscard]] std::optional<VisualEntityWindowOwnership> read_visual_entity_window_ownership(
     const nlohmann::json& parameters);
 
