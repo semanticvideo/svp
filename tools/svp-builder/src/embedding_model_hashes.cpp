@@ -2,6 +2,8 @@
 
 #include "svp/models/manifest.hpp"
 #include "svp/models/model_lock.hpp"
+#include "svp/models/reference_model_set.hpp"
+#include "svp/validation/runtime_resources.hpp"
 
 #include <fstream>
 #include <optional>
@@ -15,8 +17,27 @@ namespace {
 // The root model lock, as the model cache preflight verifies it.
 constexpr const char* kModelLockFileName = "model-lock.json";
 constexpr const char* kBundleManifestFileName = "model.svpmodel.json";
-// The bundle file role whose digest embedding sets record (RC2 §5.10).
-constexpr const char* kModelFileRole = "model";
+
+// The reference model set the packaged validator checks embedding sets
+// against, from the same runtime resources.
+svp::models::ReferenceModelSet reference_models() {
+  return svp::models::load_reference_model_set(svp::validation::reference_model_set_path(
+      svp::validation::resolve_default_runtime_resource_paths()));
+}
+
+// The bundle file role of the set's embedding contract (RC2 §5.10): the file
+// whose digest the set records.
+const std::string& contract_model_file_role(const svp::models::ReferenceModelSet& reference,
+                                            const svp::vision::ProducedEmbeddingSet& set) {
+  for (const svp::models::ReferenceModel& model : reference.models) {
+    if (model.model_id != set.model_id) continue;
+    for (const svp::models::EmbeddingContract& contract : model.embedding_contracts) {
+      if (contract.preprocessing_id == set.preprocessing_id) return contract.model_file_role;
+    }
+  }
+  throw EmbeddingModelHashError("embedding set " + set.id +
+                                " names no embedding contract of the reference model set");
+}
 
 const svp::models::ModelLockEntry& lock_entry(const svp::models::ModelLock& lock,
                                               const std::string& model_bundle_id) {
@@ -45,14 +66,14 @@ svp::models::ModelBundleManifest bundle_manifest(const std::filesystem::path& mo
                                 " has no manifest in " + model_cache_dir.string());
 }
 
-std::string model_file_digest(const svp::models::ModelLockEntry& entry) {
+std::string model_file_digest(const svp::models::ModelLockEntry& entry, const std::string& role) {
   for (const svp::models::ModelBundleFile& file : entry.files) {
-    if (file.role == kModelFileRole) {
+    if (file.role == role) {
       return file.blake3.hex_value();
     }
   }
   throw EmbeddingModelHashError("embedding model bundle " + entry.model_bundle_id +
-                                " locks no file with the model role");
+                                " locks no file with the " + role + " role");
 }
 
 void add_optional(nlohmann::json& record, const char* key,
@@ -71,12 +92,14 @@ std::vector<nlohmann::json> embedding_model_hash_records(
   }
   const svp::models::ModelLock lock =
       svp::models::load_model_lock(model_cache_dir / kModelLockFileName);
+  const svp::models::ReferenceModelSet reference = reference_models();
   std::set<std::string> written;
   for (const svp::vision::ProducedEmbeddingSet& set : sets) {
     if (!written.insert(set.model_bundle_id).second) continue;
     const svp::models::ModelLockEntry& entry = lock_entry(lock, set.model_bundle_id);
     const std::string bundle_digest = entry.bundle_blake3.hex_value();
-    const std::string file_digest = model_file_digest(entry);
+    const std::string file_digest =
+        model_file_digest(entry, contract_model_file_role(reference, set));
     if (entry.model_id != set.model_id || bundle_digest != set.model_blake3 ||
         file_digest != set.model_file_blake3) {
       throw EmbeddingModelHashError("embedding set " + set.id +
