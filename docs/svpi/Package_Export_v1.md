@@ -432,9 +432,9 @@ are exported by the same rules.
 | `media_binding.json` | `layers/media_binding.json` + `export.json` `media_binding` | SVPI only. Media identity, streams, `duration_us`. |
 | `transcript/words.jsonl` | records | Word `text`, `start_us`, `end_us`, `speaker_id`, `confidence`, as declared. |
 | `transcript/chunks.jsonl` | records | Transcript chunks: `first_word_id`, `last_word_id`, `word_count`, `start_us`, `end_us`, and the `embedding_ref` of the chunk's text vector, as declared. The chunk text is not stored; it is rebuilt from the words. Absent when transcript chunk embeddings were omitted by request. |
-| `transcript/speakers.jsonl` | records | Speakers as declared, including any `voice_embedding` status and `embedding_ref`. |
+| `transcript/speakers.jsonl` | records | Speakers as declared, including any `voice_embedding` object (status, evidence, and selected sample ranges) and `embedding_ref`. The ID `speaker_unknown` holds words no speaker could be assigned to; it never has a voice vector. |
 | `transcript/speaker_segments.jsonl` | records | `speaker_id`, `start_us`, `end_us`. |
-| `transcript/speaker_voice_observations.jsonl` | records | Diarization voice observations: associated `speaker_ids`, the sampled ranges, `status`, and `embedding_ref`, as declared. Absent when voice embeddings were omitted by request. |
+| `transcript/speaker_voice_observations.jsonl` | records | Diarization voice observations: associated `speaker_ids`, the sampled ranges, `status`, and `embedding_ref`, as declared. An observation fed no audio has no `start_us` or `end_us`. Empty when voice observations do not apply: microphone streams, a declared single speaker, the diarization fallback, or a blocked transcript. Absent when voice embeddings were omitted by request. |
 | `transcript/transcript.json` | document | Transcript summary as declared. |
 | `text/text_regions.jsonl` | records | Region boxes and `start_us` / `end_us`. |
 | `text/text_observations.jsonl` | records + `svp_export` | `source_frame_ids` resolved to frame `pts_us` (the sample times the observation was seen at); `evidence_crop_refs` resolved to crop image files. |
