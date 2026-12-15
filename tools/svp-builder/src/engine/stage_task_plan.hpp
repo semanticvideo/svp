@@ -14,12 +14,12 @@
 //
 // embedding.text only infers vectors: it writes no staging files and hands
 // them on as a task state. The package embedding join (`embeddings`), after
-// both lanes have joined, creates the transcript chunk vectors from the
-// finished transcript, checks every vector against the required sources,
-// commits embeddings/ and writes transcript/chunks.jsonl and
-// provenance/embedding_coverage.json. It feeds nothing back into either lane. Relationships then read the committed embeddings and
-// number their embedding_source_is support edges after every base
-// relationship.
+// both lanes have joined, creates the transcript chunk, scene and entity
+// crop vectors from the finished records, checks every vector against the
+// required sources, commits embeddings/ and writes transcript/chunks.jsonl
+// and provenance/embedding_coverage.json. It feeds nothing back into either
+// lane. Relationships then read the committed embeddings and number their
+// embedding_source_is support edges after every base relationship.
 //
 // The audio and vision lanes overlap only when the concurrency policy allows
 // two heavy lanes; otherwise the vision lane waits for the audio lane, as

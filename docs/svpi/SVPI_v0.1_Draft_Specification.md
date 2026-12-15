@@ -154,7 +154,7 @@ minimum valid SVPI = valid SVP core - embedded primary media + media binding
 
 A valid SVPI may have no rich observations yet only when the SVP-compatible core records honestly represent the missing observations through section state, absence, blocker, or not-generated records. Such a sidecar is still useful as a binding artifact, extraction target, searchable catalog entry, or future enrichment target, but it cannot answer semantic queries beyond its stored core records.
 
-Once a sidecar carries observations, RC2 decides which embeddings it needs. An SVPI is semantic when any observation section (`transcript/`, `timeline/`, `text/`, `colors/`, `entities/`, `spatial/`, `relationships/`, or `embeddings/`) contains a file, whatever its manifest says about that section. The required embedding coverage rules of SVP RC2 (Section 16.2) apply to a semantic SVPI exactly as they apply to a full `.svp`: every source its sections hold for a required category needs its vector. A section state never excuses a missing one. A semantic SVPI without entities still carries `entities/entities.jsonl`, with zero records: without that file, entity crop coverage cannot be established, unless the category is recorded as omitted. A category left out on purpose is recorded in `provenance/embedding_coverage.json`, as RC2 Section 16.2.4 defines, and stays recorded when the sidecar is extracted or rewritten. A core-only SVPI, whose observation sections contain no files, has nothing to embed and needs no embeddings.
+Once a sidecar carries observations, RC2 decides which embeddings it needs. An SVPI is semantic when any observation section (`transcript/`, `timeline/`, `text/`, `colors/`, `entities/`, `spatial/`, `relationships/`, or `embeddings/`) contains a file, whatever its manifest says about that section. The required embedding coverage rules of SVP RC2 (Section 16.2) apply to a semantic SVPI exactly as they apply to a full `.svp`: every source its sections hold for a required category needs its vector. A section state never excuses a missing one. A semantic SVPI without entities still carries `entities/entities.jsonl`, with zero records: without that file, entity crop coverage cannot be established, unless the category is recorded as omitted. It also carries `transcript/transcript.json`, `transcript/words.jsonl`, and `transcript/chunks.jsonl`, which transcript chunk and scene text coverage are checked against. When a completed transcript has no words, the last two are present with zero records. `transcript/chunks.jsonl` is left out only when transcript chunks are recorded as omitted. A category left out on purpose is recorded in `provenance/embedding_coverage.json`, as RC2 Section 16.2.4 defines, and stays recorded when the sidecar is extracted or rewritten. A core-only SVPI, whose observation sections contain no files, has nothing to embed and needs no embeddings.
 
 ## 6. Relationship To `.svpsig`
 
@@ -218,9 +218,12 @@ media_binding.json
 media_binding/
   chunks_blake3.jsonl
 transcript/
+  transcript.json
   words.jsonl
+  chunks.jsonl
   speakers.jsonl
   speaker_segments.jsonl
+  speaker_voice_observations.jsonl
 timeline/
   frames.jsonl
   shots.jsonl
@@ -248,6 +251,7 @@ relationships/
   relationships.jsonl
   relationship_provenance.json
 embeddings/
+  embedding_sets.json
   embeddings.index.jsonl
   embeddings.blocks.svpez
 index/
@@ -256,6 +260,7 @@ index/
 provenance/
   processors.jsonl
   model_hashes.jsonl
+  embedding_coverage.json
   interlace_events.jsonl
   validation.json
 extensions/
