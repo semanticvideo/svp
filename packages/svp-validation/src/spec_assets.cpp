@@ -9,7 +9,7 @@
 namespace svp::validation {
 namespace {
 
-constexpr std::array<SpecAsset, 21> kRequiredRc2SpecAssets{{
+constexpr std::array<SpecAsset, 23> kRequiredRc2SpecAssets{{
     {"color-buckets.json", SpecAssetKind::registry},
     {"color-spaces.json", SpecAssetKind::registry},
     {"ocr-observation-types.json", SpecAssetKind::registry},
@@ -31,6 +31,8 @@ constexpr std::array<SpecAsset, 21> kRequiredRc2SpecAssets{{
     {"embedding-index-record.schema.json", SpecAssetKind::schema},
     {"embedding-coverage.schema.json", SpecAssetKind::schema},
     {"transcript-chunk-record.schema.json", SpecAssetKind::schema},
+    {"speaker.schema.json", SpecAssetKind::schema},
+    {"speaker-voice-observation.schema.json", SpecAssetKind::schema},
 }};
 
 }  // namespace

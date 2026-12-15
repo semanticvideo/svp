@@ -20,6 +20,9 @@ struct SpecAsset {
   SpecAssetKind kind = SpecAssetKind::registry;
 };
 
+// Every registry and schema the validators read, besides the validation codes.
+// A check that reads another one adds it here, so an installation without it
+// is reported as incomplete (spec_asset_validation.hpp).
 [[nodiscard]] std::span<const SpecAsset> required_rc2_spec_assets() noexcept;
 void load_json_spec_asset(const std::filesystem::path& path);
 

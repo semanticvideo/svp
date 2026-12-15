@@ -187,3 +187,6 @@ hostile block cannot make the validator hold more than its rows could need.
 header of its block. The index writer uses it for every layer, and here
 `spatial_block_record_validation.cpp` uses it for depth and mask records and
 `embedding_record_validation.cpp` for embedding rows.
+
+`spec_assets.cpp` lists every registry and schema the validators read. A missing
+one makes the report unreadable, not the package invalid.

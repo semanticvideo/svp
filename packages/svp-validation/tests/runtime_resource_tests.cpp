@@ -1,8 +1,11 @@
 #include "svp/core/executable_path.hpp"
+#include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
 #include "svp/validation/runtime_resources.hpp"
+#include "svp/validation/svpi_validator.hpp"
 #include "svp/validation/validator.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +13,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -260,6 +264,77 @@ void test_staged_resources_are_complete_and_byte_identical() {
   }
 }
 
+// Every registry and schema a validation source names, as "<directory>/<file>".
+std::set<std::string> spec_files_named_in_sources() {
+  const std::filesystem::path source_root(SVP_SOURCE_DIR);
+  std::string sources;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(
+           source_root / "packages" / "svp-validation" / "src")) {
+    if (entry.is_regular_file()) {
+      sources += read_bytes(entry.path());
+    }
+  }
+  std::set<std::string> named;
+  for (const std::string directory : {"registries", "schemas"}) {
+    for (const auto& file : relative_files(source_root / "spec" / directory)) {
+      if (sources.find('"' + file.string() + '"') != std::string::npos) {
+        named.insert(directory + "/" + file.string());
+      }
+    }
+  }
+  return named;
+}
+
+bool has_error(const svp::validation::ValidationReport& report, std::string_view code,
+               const std::filesystem::path& path) {
+  return std::any_of(report.errors.begin(), report.errors.end(), [&](const auto& finding) {
+    return finding.code == code && finding.path == path.string();
+  });
+}
+
+// An incomplete installation is named as such for a package and a sidecar
+// alike, never reported as a defect of the package.
+void test_every_file_the_validator_reads_is_required() {
+  using namespace svp::validation;
+  TemporaryDirectory temporary("svp-runtime-required-files");
+  const auto root = temporary.path() / "prefix" / "share" / "svp";
+  const auto executable = copy_test_executable(temporary.path() / "prefix" / "bin" / "tool");
+  const auto sidecar = temporary.path() / "fixture.svpi";
+  std::filesystem::copy_file(SVP_VALID_FIXTURE, sidecar);
+  copy_runtime_resources(root);
+  const auto codes = root / "registries" / "validation-codes.json";
+
+  const auto named = spec_files_named_in_sources();
+  CHECK(!named.empty());
+  for (const std::string& name : named) {
+    const auto missing = root / name;
+    const auto kept = temporary.path() / "kept.json";
+    std::filesystem::rename(missing, kept);
+    if (missing == codes) {
+      std::filesystem::rename(kept, missing);
+      continue;  // Without the codes no finding can be made at all.
+    }
+    const auto code = name.starts_with("schemas/") ? kTempCodeSchemaUnreadable
+                                                   : kTempCodeRegistryUnreadable;
+    for (const auto& report :
+         {validate_package(SVP_VALID_FIXTURE, {.validation_codes_path = codes}),
+          validate_svpi_package(sidecar, {.validation_codes_path = codes})}) {
+      if (report.status != ValidationStatus::unreadable || !has_error(report, code, missing)) {
+        std::cerr << name << " is read but not required\n";
+        CHECK(false);
+      }
+    }
+    bool refused = false;
+    try {
+      (void)resolve_default_runtime_resource_paths(executable);
+    } catch (const std::runtime_error&) {
+      refused = true;
+    }
+    CHECK(refused);
+    std::filesystem::rename(kept, missing);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -272,5 +347,6 @@ int main() {
   test_missing_default_resources_reports_every_candidate();
   test_default_discovery_is_cwd_independent();
   test_staged_resources_are_complete_and_byte_identical();
+  test_every_file_the_validator_reads_is_required();
   return 0;
 }

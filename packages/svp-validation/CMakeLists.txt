@@ -83,6 +83,7 @@ add_library(svp-validation
   src/report.cpp
   src/report_json.cpp
   src/runtime_resources.cpp
+  src/spec_asset_validation.cpp
   src/spec_assets.cpp
   src/sqlite_index_access.cpp
   src/temporary_path.cpp
