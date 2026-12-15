@@ -2,7 +2,6 @@
 
 #include "svp/exec/blake3_digest.hpp"
 #include "svp/models/manifest.hpp"
-#include "svp/vision/text_embedding_work.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -12,7 +11,6 @@
 #include <map>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -28,10 +26,6 @@ using svp::vision::ProducedEmbeddingSet;
 // The real producer's set IDs (svp-vision embedding_generation.cpp).
 constexpr const char* kTextSetId = "embedset_text_nomic_v15";
 constexpr const char* kVisionSetId = "embedset_vision_nomic_v15";
-// The real producer's shot keyframe contract (svp-vision
-// embedding_generation/shot_keyframe_embedding.hpp, which is private to that
-// package). Its text contract is public: kTextEmbeddingPreprocessingId.
-constexpr std::string_view kShotKeyframePreprocessingId = "nomic_vision_v1_5_frame_stretch_v1";
 constexpr const char* kBundleManifestFileName = "model.svpmodel.json";
 constexpr const char* kModelFileRole = "model";
 
@@ -72,7 +66,7 @@ std::optional<svp::models::ModelBundleManifest> cached_bundle(const fs::path& ca
 
 ProducedEmbeddingSet bundle_set(const char* id, const char* modality,
                                 const svp::models::ModelBundleManifest& manifest,
-                                std::string_view preprocessing_id, std::uint32_t dimension) {
+                                std::uint32_t dimension) {
   std::string model_file_blake3;
   for (const svp::models::ModelBundleFile& file : manifest.files) {
     if (file.role == kModelFileRole) model_file_blake3 = file.blake3.hex_value();
@@ -83,7 +77,6 @@ ProducedEmbeddingSet bundle_set(const char* id, const char* modality,
           .model_bundle_id = manifest.model_bundle_id,
           .model_blake3 = manifest.bundle_blake3.hex_value(),
           .model_file_blake3 = model_file_blake3,
-          .preprocessing_id = std::string(preprocessing_id),
           .source_slug = manifest.source_slug.value_or(""),
           .dimension = dimension};
 }
@@ -171,12 +164,10 @@ EmbeddingGenerationResult generate_fake_embeddings(
   }
 
   if (text_rows) {
-    result.sets.push_back(bundle_set(kTextSetId, "text", *text_bundle,
-                                        svp::vision::kTextEmbeddingPreprocessingId, dimension));
+    result.sets.push_back(bundle_set(kTextSetId, "text", *text_bundle, dimension));
   }
   if (shot_rows) {
-    result.sets.push_back(bundle_set(kVisionSetId, "vision", *vision_bundle,
-                                        kShotKeyframePreprocessingId, dimension));
+    result.sets.push_back(bundle_set(kVisionSetId, "vision", *vision_bundle, dimension));
   }
   if (!text_bundle || !vision_bundle) {
     result.blocker = "test fake: an embedding model bundle is not in the model cache";
