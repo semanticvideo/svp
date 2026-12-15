@@ -1,16 +1,20 @@
 #include "embedding_record_validation.hpp"
 
+#include "blake3_digest.hpp"
 #include "digest_hex.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_kind_rules.hpp"
+#include "embedding_set_contracts.hpp"
 #include "embedding_vector_reader.hpp"
 #include "json_record_fields.hpp"
 #include "svp/package/embedding_vector_validity.hpp"
 
-#include <blake3.h>
-
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -145,12 +149,13 @@ std::pair<std::int64_t, std::int64_t> expected_header_time(const EmbeddingRowRec
 }
 
 // Resolves the row's block and checks every locator, size, extent, slot and
-// digest field against the verified header. Sets the row's block and the slot
-// to decode.
+// digest field against the verified header. Sets the row's block and, when
+// its vector can be what the row claims, the slot to decode.
 void check_block(EmbeddingRowRecord& row,
                  const EmbeddingRecordSet& records,
-                 const EmbeddingBlockEvidence& blocks,
-                 std::set<std::pair<std::uint64_t, std::uint32_t>>& slots,
+                 const BlockStreamEvidence& blocks,
+                 const svp::models::ReferenceModelSet& reference_models,
+                 std::set<EmbeddingSlot>& slots,
                  const RowChecker& check) {
   const auto offset = check.integer("block_offset");
   if (!offset.has_value() || *offset < 0) {
@@ -190,8 +195,8 @@ void check_block(EmbeddingRowRecord& row,
   if (header.start_us != start || header.end_us != end) {
     check.invalid("referenced block header time differs from the row's time");
   }
-  if (const auto* set = records.find_set(row.set_id);
-      set != nullptr && set->dimension != static_cast<std::int64_t>(header.extent_1)) {
+  const auto* set = records.find_set(row.set_id);
+  if (set != nullptr && set->dimension != static_cast<std::int64_t>(header.extent_1)) {
     check.invalid("referenced block's vector dimension differs from the row's set dimension");
   }
 
@@ -207,61 +212,44 @@ void check_block(EmbeddingRowRecord& row,
   } else {
     return;
   }
-  if (!slots.emplace(header.offset, slot).second) {
+  if (!slots.insert({.block_offset = header.offset, .slot = slot}).second) {
     check.invalid("block slot is referenced by more than one row");
+  } else if (embedding_vector_dimension_is_plausible(set, header.extent_1, reference_models)) {
+    row.slot = slot;
   }
-  row.slot = slot;
 }
 
-void check_vectors(ValidationReport& report,
-                   const std::filesystem::path& package_path,
-                   const EmbeddingBlockEvidence& blocks,
+void check_vectors(const std::filesystem::path& package_path,
+                   const BlockStreamEvidence& blocks,
                    EmbeddingRecordSet& records,
                    EmbeddingFindingAggregator& findings) {
-  (void)report;
-  std::map<std::uint64_t, std::vector<std::size_t>> rows_by_offset;
-  std::set<std::uint64_t> offsets;
-  for (std::size_t position = 0; position < records.rows.size(); ++position) {
-    const auto& row = records.rows[position];
-    if (!row.slot.has_value()) {
-      continue;
+  std::map<EmbeddingSlot, EmbeddingRowRecord*> row_of_slot;
+  std::set<EmbeddingSlot> slots;
+  for (auto& row : records.rows) {
+    if (row.slot.has_value()) {
+      const EmbeddingSlot slot{.block_offset = row.block->offset, .slot = *row.slot};
+      row_of_slot.emplace(slot, &row);
+      slots.insert(slot);
     }
-    rows_by_offset[row.block->offset].push_back(position);
-    offsets.insert(row.block->offset);
   }
 
-  read_embedding_block_payloads(
-      package_path, blocks, offsets,
-      [&](std::uint64_t offset, std::span<const std::byte> payload) {
-        for (const auto position : rows_by_offset[offset]) {
-          auto& row = records.rows[position];
-          const RowChecker check{findings, row};
-          const auto& header = *row.block;
-          const auto bytes = embedding_slot_bytes(payload, header, *row.slot);
-          const auto values = decode_little_endian_float32(bytes);
-          const auto* set = records.find_set(row.set_id);
-          const auto dimension = set != nullptr && set->dimension.has_value() && *set->dimension > 0
-                                     ? static_cast<std::uint32_t>(*set->dimension)
-                                     : header.extent_1;
-          const auto vector = svp::package::check_embedding_vector(values, dimension);
-          if (vector.defect != svp::package::EmbeddingVectorDefect::none) {
-            check.invalid("decoded vector is not finite unit-norm float32 of the set dimension: " +
-                          std::string{svp::package::embedding_vector_defect_name(vector.defect)});
-            continue;
-          }
-          std::array<std::uint8_t, 32> digest{};
-          blake3_hasher hasher;
-          blake3_hasher_init(&hasher);
-          blake3_hasher_update(&hasher, bytes.data(), bytes.size());
-          blake3_hasher_finalize(&hasher, digest.data(), digest.size());
-          row.vector_digest = digest;
+  read_embedding_slots(
+      package_path, blocks, slots,
+      [&](const EmbeddingSlot& slot, std::span<const std::byte> bytes) {
+        auto& row = *row_of_slot.at(slot);
+        const auto vector = svp::package::check_embedding_vector(
+            decode_little_endian_float32(bytes), row.block->extent_1);
+        if (vector.defect != svp::package::EmbeddingVectorDefect::none) {
+          RowChecker{findings, row}.invalid(
+              "decoded vector is not finite unit-norm float32 of the set dimension: " +
+              std::string{svp::package::embedding_vector_defect_name(vector.defect)});
+          return;
         }
+        row.vector_digest = blake3_of(bytes);
       },
-      [&](std::uint64_t offset, const std::string& message) {
-        for (const auto position : rows_by_offset[offset]) {
-          const RowChecker check{findings, records.rows[position]};
-          check.invalid("referenced block payload cannot be decoded: " + message);
-        }
+      [&](const EmbeddingSlot& slot, const std::string& message) {
+        RowChecker{findings, *row_of_slot.at(slot)}.invalid(
+            "referenced block payload cannot be decoded: " + message);
       });
 }
 
@@ -270,23 +258,23 @@ void check_vectors(ValidationReport& report,
 void add_embedding_record_findings(ValidationReport& report,
                                    const ValidationCodeRegistry& registry,
                                    const std::filesystem::path& package_path,
-                                   const EmbeddingBlockEvidence& blocks,
+                                   const BlockStreamEvidence& blocks,
+                                   const svp::models::ReferenceModelSet& reference_models,
                                    EmbeddingRecordSet& records) {
   EmbeddingFindingAggregator findings;
   check_identity(records, findings);
 
-  std::set<std::pair<std::uint64_t, std::uint32_t>> slots;
-  for (std::size_t position = 0; position < records.rows.size(); ++position) {
-    auto& row = records.rows[position];
+  std::set<EmbeddingSlot> slots;
+  for (auto& row : records.rows) {
     const RowChecker check{findings, row};
     if (!row.kind.has_value()) {
       continue;
     }
     check_set_agreement(records, row, check);
     check_time_shape(row, check);
-    check_block(row, records, blocks, slots, check);
+    check_block(row, records, blocks, reference_models, slots, check);
   }
-  check_vectors(report, package_path, blocks, records, findings);
+  check_vectors(package_path, blocks, records, findings);
   findings.flush(report, registry);
 }
 

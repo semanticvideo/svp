@@ -142,7 +142,9 @@ case-insensitive media extension.
 
 ## svp-blocks
 
-SVPB binary block header parsing, validation, and hash verification.
+SVPB binary block header parsing, validation, and hash verification, and
+payload decompression: a whole payload (`block_payload.hpp`), or parts of one in
+bounded memory (`block_payload_reader.hpp`).
 
 ## svp-query
 
@@ -175,4 +177,7 @@ SVPI validation currently enforces:
 `embedding_validation.cpp` runs the embedding checks. Each category has its own
 `*_embedding_validation.cpp`, `embedding_coverage_validation.cpp` compares the
 rows with the sources each package requires, and
-`embedding_processor_records.cpp` checks the chunk and crop processor records.
+`embedding_processor_records.cpp` checks the chunk and crop processor records. `embedding_record_validation.cpp` decodes a row's vector only when the
+row has a block slot of its own and the dimension of its set's contract, and
+`embedding_vector_reader.cpp` streams those vectors one at a time, so a small
+hostile block cannot make the validator hold more than its rows could need.

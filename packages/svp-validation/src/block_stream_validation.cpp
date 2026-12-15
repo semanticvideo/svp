@@ -97,17 +97,17 @@ void add_parser_findings(ValidationReport& report,
 
 // A block is valid when the traversal raised no issue at its header or at
 // its payload; issues name the offset of the part they concern.
-EmbeddingBlockEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
+BlockStreamEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
   std::set<std::uint64_t> issue_offsets;
   for (const auto& issue : result.issues) {
     issue_offsets.insert(issue.offset);
   }
-  EmbeddingBlockEvidence evidence;
+  BlockStreamEvidence evidence;
   evidence.traversed = true;
   for (const auto& header : result.blocks) {
     const bool valid = !issue_offsets.contains(header.offset) &&
                        !issue_offsets.contains(header.offset + svp::blocks::kBlockHeaderSize);
-    evidence.blocks.emplace(header.offset, EmbeddingBlockLocation{.header = header, .valid = valid});
+    evidence.blocks.emplace(header.offset, BlockLocation{.header = header, .valid = valid});
   }
   return evidence;
 }
@@ -143,7 +143,7 @@ std::optional<svp::blocks::ParseResult> validate_block_stream_entry(
 
 }  // namespace
 
-EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
+BlockStreamEvidence add_block_stream_findings(ValidationReport& report,
                                                  const ValidationCodeRegistry& registry,
                                                  const std::filesystem::path& package_path,
                                                  const svp::package::PackageLayout& layout) {
@@ -179,7 +179,7 @@ EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
   return add_embedding_block_stream_findings(report, registry, package_path, layout);
 }
 
-EmbeddingBlockEvidence add_embedding_block_stream_findings(
+BlockStreamEvidence add_embedding_block_stream_findings(
     ValidationReport& report,
     const ValidationCodeRegistry& registry,
     const std::filesystem::path& package_path,
@@ -192,7 +192,7 @@ EmbeddingBlockEvidence add_embedding_block_stream_findings(
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingIndexEntry);
   }
-  EmbeddingBlockEvidence embedding_blocks;
+  BlockStreamEvidence embedding_blocks;
   if (!layout.has_entry(std::string{kEmbeddingBlocksEntry})) {
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingBlocksEntry);

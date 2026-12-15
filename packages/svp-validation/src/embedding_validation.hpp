@@ -4,7 +4,7 @@
 // references and required coverage. The SQLite comparison (rule 6) runs
 // inside the index checks with the records this returns.
 
-#include "embedding_block_evidence.hpp"
+#include "block_stream_evidence.hpp"
 #include "embedding_records.hpp"
 #include "embedding_source_layers.hpp"
 #include "svp/models/reference_model_set.hpp"
@@ -20,7 +20,7 @@ namespace svp::validation {
                                                         const ValidationCodeRegistry& registry,
                                                         const std::filesystem::path& package_path,
                                                         const svp::package::PackageLayout& layout,
-                                                        const EmbeddingBlockEvidence& blocks,
+                                                        const BlockStreamEvidence& blocks,
                                                         EmbeddingSourceLayers& layers,
                                                         const EmbeddingSchemas& schemas,
                                                         const svp::models::ReferenceModelSet& reference_models);

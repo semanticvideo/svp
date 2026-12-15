@@ -208,6 +208,7 @@ if(BUILD_TESTING)
       svp::validation
       svp::blocks
       svp::exec
+      svp::models
       svp::package
       SQLite::SQLite3
     )

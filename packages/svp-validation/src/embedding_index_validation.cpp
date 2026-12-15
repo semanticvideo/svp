@@ -1,5 +1,6 @@
 #include "embedding_index_validation.hpp"
 
+#include "blake3_digest.hpp"
 #include "digest_hex.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_vector_reader.hpp"
@@ -10,7 +11,6 @@
 #include "svp/package/vector_index_table.hpp"
 #include "vec0_storage_tables.hpp"
 
-#include <blake3.h>
 #include <sqlite3.h>
 
 #include <array>
@@ -104,6 +104,13 @@ struct VectorRow {
   std::optional<std::int64_t> end_us;
 
   bool operator==(const VectorRow&) const = default;
+};
+
+// A stored vector as its size and digest: holding the bytes of every row would
+// cost memory in proportion to what the table claims to hold.
+struct VectorBlob {
+  std::size_t size = 0;
+  std::array<std::uint8_t, 32> digest{};
 };
 
 class IndexComparison {
@@ -315,7 +322,7 @@ class IndexComparison {
       return;
     }
 
-    std::map<std::int64_t, std::pair<VectorRow, std::vector<std::byte>>> actual;
+    std::map<std::int64_t, std::pair<VectorRow, VectorBlob>> actual;
     auto statement = prepare(database_, "SELECT rowid, embedding, object_id, object_type, "
                                         "embedding_set_id, start_us, end_us FROM " + table);
     while (step(database_, *statement)) {
@@ -325,7 +332,7 @@ class IndexComparison {
           VectorRow{column_text(*statement, 2), column_text(*statement, 3),
                     column_text(*statement, 4), column_integer(*statement, 5),
                     column_integer(*statement, 6)},
-          std::vector<std::byte>(blob, blob + (blob == nullptr ? 0 : size))};
+          VectorBlob{.size = size, .digest = blake3_of({blob, size})}};
     }
 
     // RC2 §17.5: the rowid is the 1-based position of the record among the
@@ -347,12 +354,7 @@ class IndexComparison {
       }
       if (record.vector_digest.has_value()) {
         const auto& blob = found->second.second;
-        std::array<std::uint8_t, 32> digest{};
-        blake3_hasher hasher;
-        blake3_hasher_init(&hasher);
-        blake3_hasher_update(&hasher, blob.data(), blob.size());
-        blake3_hasher_finalize(&hasher, digest.data(), digest.size());
-        if (blob.size() != dimension * kFloat32Bytes || digest != *record.vector_digest) {
+        if (blob.size != dimension * kFloat32Bytes || blob.digest != *record.vector_digest) {
           mismatch(table, "vector_index embedding differs from the decoded block vector",
                    record.id);
         }
