@@ -6,10 +6,10 @@
 
 #include "svp/vision/entity_crop_embedding_work.hpp"
 #include "svp/vision/entity_crop_frame_source.hpp"
-#include "svp/vision/entity_crop_lanes.hpp"
-#include "svp/vision/parallel_group_memory.hpp"
 #include "svp/vision/tasks/embed_entity_crop_batch_parameters.hpp"
+#include "svp/vision/tasks/embed_entity_crop_batch_spec.hpp"
 
+#include <chrono>
 #include <future>
 #include <mutex>
 #include <utility>
@@ -91,12 +91,19 @@ svp::exec::TaskResult execute_embed_entity_crop_batch(
       ffmpeg_entity_crop_frame_source(
           inputs.at(std::string(kEmbedEntityCropBatchSourceInput)).path, environment.ffmpeg_path),
       parameters.embedding_dim,
-      {.decode = {.parallel_groups = local_entity_crop_lanes(parameters.model.threads.intra_op),
-                  .can_start_parallel_group = memory_allows_parallel_group},
+      {.decode = {.parallel_groups = kEmbedEntityCropBatchDecodeLanes,
+                  .can_start_parallel_group = {},
+                  .can_start_decode = {}},
        .inference = inference,
-       .check_continue = [&cancellation] {
-         svp::exec::throw_if_cancelled(cancellation, "embed.entity_crop_batch between crops");
-       }});
+       .check_continue =
+           [&cancellation] {
+             svp::exec::throw_if_cancelled(cancellation, "embed.entity_crop_batch between crops");
+           },
+       .model_unavailable =
+           [starting] {
+             return starting.wait_for(std::chrono::seconds(0)) == std::future_status::ready &&
+                    starting.get().result.has_value();
+           }});
   if (starting.get().result) {
     return *starting.get().result;
   }

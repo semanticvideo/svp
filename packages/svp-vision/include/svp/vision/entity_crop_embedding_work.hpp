@@ -39,8 +39,13 @@ struct EntityCropEmbeddingExecution {
   // Held for each inference: the crops run one at a time, in any order, and
   // take turns with whatever else holds it.
   std::mutex& inference;
-  // Called before each inference; a throw ends the batch. May be empty.
+  // Called before each decode and each inference, from any lane; a throw ends
+  // the batch. May be empty.
   std::function<void()> check_continue;
+  // True once the session is known not to load; never waits for it. Nothing
+  // more is decoded then, as no crop can get a vector. Called from any lane.
+  // May be empty.
+  std::function<bool()> model_unavailable;
 };
 
 [[nodiscard]] EntityCropVectors embed_entity_crop_batch(

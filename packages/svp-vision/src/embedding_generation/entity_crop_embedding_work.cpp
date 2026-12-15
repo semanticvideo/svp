@@ -15,8 +15,14 @@ EntityCropVectors embed_entity_crop_batch(const EntityCropSession& session,
                                           std::uint32_t embedding_dim,
                                           const EntityCropEmbeddingExecution& execution) {
   EntityCropVectors vectors(jobs.size());
+  EntityCropBatchExecution decode = execution.decode;
+  decode.can_start_decode = [&execution] {
+    if (execution.check_continue) execution.check_continue();
+    if (execution.model_unavailable && execution.model_unavailable()) return false;
+    return !execution.decode.can_start_decode || execution.decode.can_start_decode();
+  };
   (void)run_entity_crop_batch(
-      jobs, frames, execution.decode, [&](std::size_t job_index, EntityCropPixels&& pixels) {
+      jobs, frames, decode, [&](std::size_t job_index, EntityCropPixels&& pixels) {
         const std::vector<float> input = entity_crop_fit_model_input(pixels);
         const svp::models::OnnxSession* const model = session();
         if (model == nullptr) return;

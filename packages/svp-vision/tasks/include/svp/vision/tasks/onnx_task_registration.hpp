@@ -26,10 +26,11 @@ namespace svp::vision::tasks {
 //
 // Registers embed.entity_crop_batch version 1. Crops and embeds the entity
 // crops with embed_entity_crop_batch (svp/vision/entity_crop_embedding_work
-// .hpp): crops that share a decode are decoded once, decodes run beside the
-// model's load and inference, and the model runs one crop at a time. Returns one record per
-// crop (ordinal, embedded, and the vector's byte range when embedded) and
-// the vectors.
+// .hpp): crops that share a decode are decoded once, the first decodes run
+// beside the model's load, and decodes and inferences then take turns, one at
+// a time (kEmbedEntityCropBatchDecodeLanes). Returns one record per crop
+// (ordinal, embedded, and the vector's byte range when embedded) and the
+// vectors.
 //
 // Registers depth.frame_batch version 1. For each canonical frame, decodes
 // it from the `source` input, checks its pixels against the coordinator's
@@ -45,7 +46,7 @@ namespace svp::vision::tasks {
 // the coordinator (environment.record_start_failures); a loaded bundle or
 // ffmpeg build other than the spec's is a retryable model_mismatch or
 // decoder_mismatch. Cancellation is checked between items (entity
-// crops: before each inference).
+// crops: before each decode and each inference).
 //
 // Returns a function that frees the models these registrations keep loaded
 // between tasks (a runtime calls it once a stage's tasks are done, so later

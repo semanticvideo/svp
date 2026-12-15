@@ -47,9 +47,12 @@ dispatcher, `entity_crop_batch.cpp` crops a batch with shared decodes,
 `entity_crop_decode_groups.cpp` finds the crops that share one,
 `entity_crop_frame_source.cpp` decodes the frames, stopping a window's replay
 after the last one needed, `entity_crop_lanes.cpp`
-chooses how many groups run at once, and `entity_crop_input.cpp` builds the
-model input. `visual_entity_window_ownership.cpp` records and recovers which
-tracking window produced a region. `parallel_group_memory.cpp` owns the memory
+chooses how many groups run at once where the embedding join decodes them
+itself, and `entity_crop_input.cpp` builds the model input. A dispatched task
+decodes one group at a time, and `tasks/src/source_decoder_memory.cpp`
+estimates what its decoder adds to the task's memory.
+`visual_entity_window_ownership.cpp` records and recovers which tracking
+window produced a region. `parallel_group_memory.cpp` owns the memory
 check that evidence crops and entity crops make before starting another
 parallel group.
 

@@ -332,6 +332,8 @@ svp::package::VisionWorkDispatch make_vision_work_dispatch(
         .build_session_id = setup->build_session_id,
         .depends_on = {},
         .source = setup->source,
+        .source_width = setup->source_width,
+        .source_height = setup->source_height,
         .model_ref = *ref,
         .model = onnx_model(model),
         .embedding_dim = embedding_dim,

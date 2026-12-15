@@ -22,6 +22,7 @@
 #include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <future>
 #include <optional>
@@ -236,9 +237,16 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
       .execution = {.decode = {.parallel_groups =
                                    svp::vision::local_entity_crop_lanes(threads.intra_op),
                                .can_start_parallel_group =
-                                   svp::vision::memory_allows_parallel_group},
+                                   svp::vision::memory_allows_parallel_group,
+                               .can_start_decode = {}},
                     .inference = inputs.shared.inference(),
-                    .check_continue = {}},
+                    .check_continue = {},
+                    .model_unavailable =
+                        [loading] {
+                          return loading.wait_for(std::chrono::seconds(0)) ==
+                                     std::future_status::ready &&
+                                 !loading.get().model;
+                        }},
       .dispatcher = {},
       .model = {.model_id = kCropModelId,
                 .execution_provider = kExecutionProvider,

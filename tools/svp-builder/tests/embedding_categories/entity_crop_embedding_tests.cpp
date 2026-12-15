@@ -358,7 +358,8 @@ std::map<std::size_t, EntityCropPixels> crop_all(std::span<const EntityCropJob> 
   std::map<std::size_t, EntityCropPixels> crops;
   std::mutex mutex;
   const auto missing = svp::vision::run_entity_crop_batch(
-      jobs, source, {.parallel_groups = lanes, .can_start_parallel_group = {}},
+      jobs, source, {.parallel_groups = lanes, .can_start_parallel_group = {},
+                     .can_start_decode = {}},
       [&](std::size_t index, EntityCropPixels&& pixels) {
         std::scoped_lock lock(mutex);
         require(crops.emplace(index, std::move(pixels)).second, "each job is cropped once");

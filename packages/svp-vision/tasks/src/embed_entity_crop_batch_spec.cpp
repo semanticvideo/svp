@@ -4,6 +4,8 @@
 #include "task_results.hpp"
 #include "task_spec_assembly.hpp"
 
+#include "svp/vision/tasks/source_decoder_memory.hpp"
+
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
@@ -12,6 +14,12 @@ namespace svp::vision::tasks {
 
 svp::exec::TaskOrderKey embed_entity_crop_batch_order_key(const ItemBatch& batch) {
   return detail::item_batch_order_key(kEmbedEntityCropBatchLane, batch);
+}
+
+std::uint64_t embed_entity_crop_batch_estimated_peak_mb(int source_width, int source_height) {
+  return kEmbedEntityCropBatchProcessPeakRssMb +
+         kEmbedEntityCropBatchDecodeLanes *
+             source_decoder_estimated_peak_mb(source_width, source_height);
 }
 
 svp::exec::TaskSpec make_embed_entity_crop_batch_task_spec(
@@ -39,9 +47,13 @@ svp::exec::TaskSpec make_embed_entity_crop_batch_task_spec(
       .source_input_name = std::string(kEmbedEntityCropBatchSourceInput),
       .parameters = embed_entity_crop_batch_parameters_to_json(parameters),
       .resources = svp::exec::TaskResources{
-          .est_peak_rss_mb = kEmbedEntityCropBatchEstimatedPeakRssMb,
+          .est_peak_rss_mb = embed_entity_crop_batch_estimated_peak_mb(inputs.source_width,
+                                                                       inputs.source_height),
+          // The inference threads, and the least a decoder needs: ffmpeg sizes
+          // its own threads from the Mac it runs on.
           .est_cpu_threads =
-              static_cast<std::uint64_t>(std::max(1, inputs.model.threads.intra_op)),
+              static_cast<std::uint64_t>(std::max(1, inputs.model.threads.intra_op)) +
+              kEmbedEntityCropBatchDecodeLanes,
           .est_seconds = item_batch_estimated_seconds(inputs.batch_policy, batch.count)},
   });
 }

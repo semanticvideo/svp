@@ -6,6 +6,7 @@
 
 #include "calibration/dispatched_capacity_workloads.hpp"
 #include "calibration/shared_capacity.hpp"
+#include "engine/local_slot_memory.hpp"
 #include "engine/stage_output_access.hpp"
 #include "engine/vision_work_dispatch.hpp"
 
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -37,6 +39,8 @@ namespace tasks = svp::vision::tasks;
 namespace vision = svp::vision;
 
 constexpr std::uint32_t kDim = 2;
+constexpr int kSourceWidth = 1920;
+constexpr int kSourceHeight = 1080;
 constexpr const char* kModelId = "model_nomic_embed_vision_v1_5";
 const std::string kType(tasks::kEmbedEntityCropBatchTaskType);
 
@@ -161,6 +165,8 @@ std::shared_ptr<engine::VisionDispatchSetup> crop_setup() {
                         .bundle_blake3 = digest}};
   setup->source = {.blake3 = digest, .bytes = 1, .media_type = "application/octet-stream",
                    .role = std::string(tasks::kOcrFrameBatchSourceRole)};
+  setup->source_width = kSourceWidth;
+  setup->source_height = kSourceHeight;
   setup->capacity[kType] = {.coordinator_slots = 2, .seconds_per_item = 0.1};
   return setup;
 }
@@ -246,7 +252,8 @@ void test_join_embeds_what_is_missing() {
   vision::EntityCropEmbeddingRequest request{
       .frames = counting_frames(decodes),
       .embedding_dim = kDim,
-      .execution = {.decode = {}, .inference = inference, .check_continue = {}},
+      .execution = {.decode = {}, .inference = inference, .check_continue = {},
+                    .model_unavailable = {}},
       .dispatcher = {},
       .model = crop_model()};
   const auto with = [&](std::optional<vision::EntityCropVectors> answer) {
@@ -278,25 +285,63 @@ void test_join_embeds_what_is_missing() {
     require(threw, "an answer that does not fit the crops fails the build");
   }
 
-  // A stop between crops ends the batch.
-  std::size_t checks = 0;
-  bool stopped = false;
-  try {
-    (void)vision::embed_entity_crop_batch(
-        session, jobs, request.frames, kDim,
-        {.decode = {.parallel_groups = 1, .can_start_parallel_group = {}},
-         .inference = inference,
-         .check_continue = [&checks] {
-           if (++checks == 2) throw std::runtime_error("stopped");
-         }});
-  } catch (const std::runtime_error& error) {
-    stopped = std::string(error.what()) == "stopped";
-  }
-  require(stopped && checks == 2, "a stop between crops ends the batch");
 }
 
-// Crops take the keyframes' measurement, and their slots are sized for a
-// task no larger than theirs.
+// A stopped build or a model that cannot load ends the batch at the next
+// decode, even when no crop ever reaches the model.
+void test_batch_ends_early() {
+  const std::vector<vision::EntityCropJob> jobs = crop_jobs();
+  const svp::models::OnnxSession unloaded;
+  std::mutex inference;
+  std::atomic<std::size_t> decodes{0};
+  const vision::EntityCropFrameSource frames = counting_frames(decodes);
+  vision::EntityCropFrameSource undecodable;
+  undecodable.decode_window = [&decodes](const std::vector<std::int64_t>&,
+                                         std::span<const std::size_t>, int, int) {
+    ++decodes;
+    return std::vector<vision::ColorRasterFrame>{};
+  };
+  const auto run = [&](const vision::EntityCropFrameSource& source,
+                       std::function<void()> check_continue,
+                       std::function<bool()> model_unavailable) {
+    decodes = 0;
+    return vision::embed_entity_crop_batch(
+        [&unloaded] { return &unloaded; }, jobs, source, kDim,
+        {.decode = {}, .inference = inference, .check_continue = std::move(check_continue),
+         .model_unavailable = std::move(model_unavailable)});
+  };
+  const vision::EntityCropVectors none(jobs.size());
+
+  // The check that comes after the first decode, and the one after its first
+  // inference, each end it.
+  for (const std::size_t last : {std::size_t{2}, std::size_t{3}}) {
+    std::size_t checks = 0;
+    bool stopped = false;
+    try {
+      (void)run(frames, [&] { if (++checks == last) throw std::runtime_error("stopped"); }, {});
+    } catch (const std::runtime_error& error) {
+      stopped = std::string(error.what()) == "stopped";
+    }
+    require(stopped && checks == last && decodes == 1, "a stop between crops ends the batch");
+  }
+  bool stopped = false;
+  try {
+    (void)run(undecodable, [&] { if (decodes == 1) throw std::runtime_error("stopped"); }, {});
+  } catch (const std::runtime_error&) {
+    stopped = true;
+  }
+  require(stopped && decodes == 1, "a stop ends a batch whose crops do not decode");
+
+  require(run(frames, {}, [] { return true; }) == none && decodes == 0,
+          "a model already known not to load decodes nothing");
+  require(run(undecodable, {}, [&] { return decodes == 2; }) == none && decodes == 2,
+          "nothing more is decoded once the model is known not to load");
+  (void)run(undecodable, {}, [] { return false; });
+  require(decodes > 7, "with a model every window is decoded, and its crops again alone");
+}
+
+// Crops take the keyframes' slots and rate, and count their decoders in their
+// own memory.
 void test_crops_share_the_keyframe_capacity() {
   std::map<std::string, svp::builder::DispatchedTypeCapacity, std::less<>> capacities;
   calibration::add_shared_capacities(capacities);
@@ -310,9 +355,28 @@ void test_crops_share_the_keyframe_capacity() {
   require(capacities.size() == 2 && capacities.at(kType).coordinator_slots == 3 &&
               capacities.at(kType).seconds_per_item == 0.25,
           "crops take the keyframes' slots and rate");
-  require(tasks::kEmbedEntityCropBatchEstimatedPeakRssMb <=
+  require(tasks::kEmbedEntityCropBatchProcessPeakRssMb <=
               *capacities.at(kType).calibrated_peak_rss_mb,
-          "a crop task fits the memory those slots were sized for");
+          "a crop task's process fits the memory those slots were sized for");
+
+  // Its decoder was not sized for, so a second one starts on this Mac only
+  // where the free memory covers it.
+  const std::uint64_t task_mb =
+      tasks::embed_entity_crop_batch_estimated_peak_mb(kSourceWidth, kSourceHeight);
+  std::uint64_t free_mb = 2 * task_mb - 1;
+  engine::LocalSlotMemory memory([&free_mb] { return free_mb * 1024 * 1024; });
+  const auto start = [&] {
+    return memory.start(task_mb, capacities.at(kType).calibrated_peak_rss_mb);
+  };
+  {
+    const auto first = start();
+    require(first.reservation.has_value() && !start().reservation.has_value(),
+            "two crop tasks do not start in the memory of one");
+  }
+  free_mb = 2 * task_mb;
+  const auto first = start();
+  require(first.reservation.has_value() && start().reservation.has_value(),
+          "two crop tasks start where both fit");
 }
 
 }  // namespace
@@ -321,6 +385,7 @@ int main() {
   test_vectors_keep_their_crops();
   test_crops_are_handed_back();
   test_join_embeds_what_is_missing();
+  test_batch_ends_early();
   test_crops_share_the_keyframe_capacity();
   std::cout << "entity crop dispatch tests passed\n";
   return 0;

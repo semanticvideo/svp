@@ -663,9 +663,12 @@ void test_entity_crop_tasks(Fixture& fixture) {
   const vision::EntityCropEmbeddingRequest request{
       .frames = vision::ffmpeg_entity_crop_frame_source(fixture.clip, fixture.ffmpeg),
       .embedding_dim = kEmbeddingDim,
-      .execution = {.decode = {.parallel_groups = 4, .can_start_parallel_group = {}},
+      .execution = {.decode = {.parallel_groups = 4,
+                               .can_start_parallel_group = {},
+                               .can_start_decode = {}},
                     .inference = inference,
-                    .check_continue = {}},
+                    .check_continue = {},
+                    .model_unavailable = {}},
       .dispatcher = {},
       .model = dispatched_model(svp::models::kNomicEmbedVisionV15ModelId)};
   const vision::EntityCropVectors direct = vision::embed_entity_crops(session, jobs, request);
@@ -680,6 +683,8 @@ void test_entity_crop_tasks(Fixture& fixture) {
       .build_session_id = "bs_dispatched_test",
       .depends_on = {},
       .source = fixture.source,
+      .source_width = fixture.raster.width,
+      .source_height = fixture.raster.height,
       .model_ref =
           tasks::cached_model_ref(fixture.model_cache, svp::models::kNomicEmbedVisionV15ModelId),
       .model = onnx_parameters(svp::models::kNomicEmbedVisionV15ModelId),

@@ -552,9 +552,11 @@ tasks of each kind at once as its calibration found worthwhile (tracking is
 measured on a short synthetic window with the build's tracking options, once
 per tracking quality). A text-embedding task can need more memory than
 calibration allowed for, when one of its texts is far longer than an ordinary
-transcript chunk. This Mac starts such a task only when it fits beside the
-tasks its slots are running, and while one runs, starts other tasks only when
-they fit beside it, so ordinary tasks can wait in that one case. With nothing
+transcript chunk. An entity crop task always does: besides the model the
+calibration ran, it decodes the source's frames, one window at a time, and its
+estimate grows with the frame size. This Mac starts such a task only when it
+fits beside the tasks its slots are running, and while one runs, starts other
+tasks only when they fit beside it, so ordinary tasks can wait in those cases. With nothing
 running on its slots this Mac starts any task, whatever it needs, so none
 waits forever. A task this Mac puts off can run on a worker instead; otherwise it
 is offered here again as tasks end, and may run after its stage's other tasks,

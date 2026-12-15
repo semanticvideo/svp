@@ -11,6 +11,7 @@
 #include "svp/vision/tasks/embed_entity_crop_batch_spec.hpp"
 #include "svp/vision/tasks/ffmpeg_build_identity.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_parameters.hpp"
+#include "svp/vision/tasks/source_decoder_memory.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -39,6 +40,8 @@ void require(bool condition, const std::string& message) {
 }
 
 constexpr std::uint32_t kDim = 4;
+constexpr int kSourceWidth = 1920;
+constexpr int kSourceHeight = 1080;
 constexpr const char* kModelId = "model_nomic_embed_vision_v1_5";
 const std::string kTestFfmpegBuild = "b3:" + std::string(64, 'a');
 
@@ -88,6 +91,8 @@ tasks::EmbedEntityCropBatchTaskInputs task_inputs(const std::string& ffmpeg_buil
   return {.build_session_id = "bs_test",
           .depends_on = {},
           .source = fake_source(),
+          .source_width = kSourceWidth,
+          .source_height = kSourceHeight,
           .model_ref = {.model_id = kModelId,
                         .model_bundle_id = std::string(kModelId) + "@test+blake3_" +
                                            exec::blake3_hex(digest).substr(0, 12),
@@ -179,13 +184,19 @@ void test_spec_carries_the_jobs() {
       tasks::plan_entity_crop_batches(jobs, policy(0.1), 2, kDim);
   require(plan.batches.size() > 1, "the test needs several batches");
   std::set<std::string> ids;
+  const tasks::EmbedEntityCropBatchTaskInputs inputs = task_inputs(kTestFfmpegBuild);
   for (const tasks::ItemBatch& batch : plan.batches) {
-    const exec::TaskSpec spec = tasks::make_embed_entity_crop_batch_task_spec(
-        task_inputs(kTestFfmpegBuild), jobs, plan, batch);
+    const exec::TaskSpec spec =
+        tasks::make_embed_entity_crop_batch_task_spec(inputs, jobs, plan, batch);
     require(ids.insert(spec.task_id).second, "every batch has its own task ID");
     require(spec.inputs.contains(std::string(tasks::kEmbedEntityCropBatchSourceInput)) &&
-                spec.resources.est_peak_rss_mb == tasks::kEmbedEntityCropBatchEstimatedPeakRssMb,
+                spec.resources.est_peak_rss_mb ==
+                    tasks::embed_entity_crop_batch_estimated_peak_mb(kSourceWidth, kSourceHeight),
             "the spec names its source and its memory");
+    require(spec.resources.est_cpu_threads ==
+                static_cast<std::uint64_t>(inputs.model.threads.intra_op) +
+                    tasks::kEmbedEntityCropBatchDecodeLanes,
+            "the spec counts the inference threads and its decoders");
     const tasks::EmbedEntityCropBatchParameters read =
         tasks::embed_entity_crop_batch_parameters_from_json(spec.parameters);
     require(read.crops.size() == batch.count, "the spec carries its crops");
@@ -212,6 +223,31 @@ void test_spec_carries_the_jobs() {
     threw = true;
   }
   require(threw, "a batch outside the crops is refused");
+}
+
+// A task's memory counts every decoder it runs, and a decoder's follows the
+// source's frames, not the raster the crops are cut from.
+void test_memory_counts_the_decoders() {
+  const auto estimate = [](int width, int height) {
+    return tasks::embed_entity_crop_batch_estimated_peak_mb(width, height);
+  };
+  const std::uint64_t decoder = tasks::source_decoder_estimated_peak_mb(kSourceWidth, kSourceHeight);
+  require(estimate(kSourceWidth, kSourceHeight) ==
+              tasks::kEmbedEntityCropBatchProcessPeakRssMb +
+                  tasks::kEmbedEntityCropBatchDecodeLanes * decoder,
+          "a task needs its process and its decoders");
+  require(estimate(2 * kSourceWidth, 2 * kSourceHeight) > estimate(kSourceWidth, kSourceHeight) &&
+              estimate(kSourceHeight, kSourceWidth) == estimate(kSourceWidth, kSourceHeight),
+          "a source with more pixels needs more, whichever way it is turned");
+  std::size_t refused = 0;
+  for (const auto& [width, height] : {std::pair{0, kSourceHeight}, std::pair{kSourceWidth, 0}}) {
+    try {
+      (void)estimate(width, height);
+    } catch (const std::invalid_argument&) {
+      ++refused;
+    }
+  }
+  require(refused == 2, "a source without a size has no estimate");
 }
 
 void test_parameters_are_checked() {
@@ -358,6 +394,7 @@ int main() {
   test_batches_keep_decodes_together();
   test_batches_respect_the_task_limits();
   test_spec_carries_the_jobs();
+  test_memory_counts_the_decoders();
   test_parameters_are_checked();
   test_output_reads_back();
   test_runtime_failures();

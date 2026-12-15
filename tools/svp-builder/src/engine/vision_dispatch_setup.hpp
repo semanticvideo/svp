@@ -42,6 +42,10 @@ struct VisionDispatchSetup {
   // The build's source (role kOcrFrameBatchSourceRole), resolvable by every
   // executor.
   svp::exec::ArtifactRef source;
+  // The stored frame size of its primary video stream. Tasks whose decoders
+  // are counted in their memory estimate need it.
+  int source_width = 0;
+  int source_height = 0;
   // ffmpeg_build_identity() of this Mac's ffmpeg.
   std::string ffmpeg_build;
   // Every model bundle the workers were given; a stage whose model is not

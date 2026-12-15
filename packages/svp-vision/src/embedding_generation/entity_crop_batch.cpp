@@ -64,6 +64,9 @@ std::vector<std::size_t> run_entity_crop_batch(
   const auto groups = entity_crop_decode_groups(jobs);
   std::vector<char> cropped(jobs.size(), 0);
   std::atomic<std::size_t> next{0};
+  const auto may_decode = [&] {
+    return !execution.can_start_decode || execution.can_start_decode();
+  };
 
   const auto run_groups = [&](bool additional_lane) {
     try {
@@ -74,6 +77,10 @@ std::vector<std::size_t> run_entity_crop_batch(
         }
         const std::size_t group_index = next.fetch_add(1);
         if (group_index >= groups.size()) return;
+        if (!may_decode()) {
+          next.store(groups.size());
+          return;
+        }
         const auto& group = groups[group_index];
         // One decode serves the group. Its frames are released before any
         // retry decodes again.
@@ -92,6 +99,10 @@ std::vector<std::size_t> run_entity_crop_batch(
         // A frame the shared decode did not supply is decoded again for
         // that job alone, keeping its winning box.
         for (const std::size_t index : retry) {
+          if (!may_decode()) {
+            next.store(groups.size());
+            return;
+          }
           if (auto crop = crop_from(decode_for(jobs, {&index, 1}, frames), jobs[index])) {
             cropped[index] = 1;
             on_crop(index, std::move(*crop));

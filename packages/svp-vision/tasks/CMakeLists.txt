@@ -39,6 +39,7 @@ add_library(svp-vision-tasks
   src/entity_crop_batch_plan.cpp
   src/embed_entity_crop_batch_parameters.cpp
   src/embed_entity_crop_batch_spec.cpp
+  src/source_decoder_memory.cpp
   src/embed_entity_crop_batch_execution.cpp
   src/depth_frame_batch_parameters.cpp
   src/depth_frame_batch_spec.cpp
