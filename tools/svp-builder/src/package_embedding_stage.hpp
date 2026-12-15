@@ -25,9 +25,9 @@
 // The relationship stage then reads the committed embeddings and numbers its
 // embedding_source_is support edges after every base relationship.
 //
-// Units today: the vision lane's text observation and shot keyframe vectors,
-// inferred upstream by the embedding.text task. Every other unit's
-// categories are inactive.
+// A unit either commits vectors that an earlier task inferred (the vision
+// lane's, from the embedding.text task) or infers its own here, from sources
+// that are final only once both lanes have joined.
 //
 // A failed attempt removes everything it may have staged under embeddings/,
 // the model hash records and the coverage record before it rethrows, so no

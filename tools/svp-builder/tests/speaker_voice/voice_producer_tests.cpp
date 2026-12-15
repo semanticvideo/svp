@@ -181,10 +181,11 @@ void test_blocked_transcript() {
               contents.observations->empty(),
           "a blocked transcript has no speakers and no observation records");
   const auto findings = voice_findings(contents, "producer-blocked");
-  require(findings.size() == 1 &&
-              findings.front().code ==
-                  svp::validation::kCodeEmbeddingRequiredCoverageMissing &&
-              findings.front().path == kVoiceCoveragePath,
+  // Neither the speakers nor the words of a blocked transcript are known.
+  constexpr auto kMissing = svp::validation::kCodeEmbeddingRequiredCoverageMissing;
+  require(findings.size() == 2 &&
+              svp::validation::test::has_finding(findings, kMissing, kVoiceCoveragePath) &&
+              svp::validation::test::has_finding(findings, kMissing, kChunkCoveragePath),
           "only the missing coverage is reported:" + describe(findings));
 }
 

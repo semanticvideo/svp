@@ -1,18 +1,31 @@
+find_package(SQLite3 REQUIRED)
+
+# The SVPI fixture's embeddings come from the shared embedding fixtures of
+# the validation tests (embedding_test_package.hpp).
 add_library(svp-inspector-export-test-support STATIC
   export_test_support.cpp
   svpi_fixture_builder.cpp
+  ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
 )
 target_compile_features(svp-inspector-export-test-support PUBLIC cxx_std_20)
 target_include_directories(svp-inspector-export-test-support
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+  PRIVATE ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
+)
+target_compile_definitions(svp-inspector-export-test-support PRIVATE
+  SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 target_link_libraries(svp-inspector-export-test-support
   PUBLIC
     nlohmann_json::nlohmann_json
   PRIVATE
     libzip::zip
+    svp::audio
+    svp::audio_voice_selection
     svp::blocks
     svp::package
+    svp::validation
+    SQLite::SQLite3
 )
 
 add_executable(svp-inspector-export-unit-tests export_unit_tests.cpp)

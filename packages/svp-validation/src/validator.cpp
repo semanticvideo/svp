@@ -303,15 +303,7 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
   try {
     const auto registry_root = registry_root_for(resolved_options);
     const auto schema_root = schema_root_for(resolved_options, registry_root);
-    const EmbeddingSchemas embedding_schemas{
-        .embedding_set = load_json_document(schema_root / "embedding-set.schema.json"),
-        .embedding_index_record =
-            load_json_document(schema_root / "embedding-index-record.schema.json"),
-        .embedding_coverage = load_json_document(schema_root / "embedding-coverage.schema.json"),
-        .transcript_chunk_record =
-            load_json_document(schema_root / "transcript-chunk-record.schema.json"),
-        .schema_root = schema_root,
-    };
+    const EmbeddingSchemas embedding_schemas = load_embedding_schemas(schema_root);
     const auto reference_models = svp::models::load_reference_model_set(
         registry_root / std::string{kReferenceModelSetAsset});
     EmbeddingSourceLayers embedding_layers{probe.path, layout_result.value()};

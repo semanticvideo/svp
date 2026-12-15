@@ -2,6 +2,7 @@
 
 #include "equivalence/build_metadata_registry.hpp"
 #include "equivalence/derived_digest_registry.hpp"
+#include "equivalence/equivalence_profile.hpp"
 #include "equivalence/json_pointer_pattern.hpp"
 
 #include <algorithm>
@@ -13,6 +14,7 @@ namespace svp::validation::equivalence {
 namespace {
 
 constexpr std::string_view kDigestPlaceholder = "<digest decided by source layer>";
+constexpr std::string_view kDerivedLocatorPlaceholder = "<locator decided by source layer>";
 
 bool is_absolute_host_path(const nlohmann::json& value) {
   if (!value.is_string()) {
@@ -141,6 +143,37 @@ void defer_derived_digests(std::string_view entry,
                                value = kDigestPlaceholder;
                              });
     }
+  }
+}
+
+void defer_embedding_derived_fields(std::string_view entry,
+                                    nlohmann::json& left,
+                                    nlohmann::json& right,
+                                    const std::string& location_prefix,
+                                    const std::string& pair_source_key,
+                                    EquivalenceLedger& ledger) {
+  for (const auto& field : DefaultEquivalenceProfileV1::kEmbeddingDerivedFields) {
+    if (!field.in_index_record) {
+      continue;
+    }
+    const std::string name{field.name};
+    const auto left_value = left.find(name);
+    const auto right_value = right.find(name);
+    if (left_value == left.end() || right_value == right.end() || *left_value == *right_value) {
+      continue;
+    }
+    const std::string pointer = "/" + name;
+    ledger.defer_digest(DeferredDigestCheck{
+        .entry = std::string{entry},
+        .location = with_prefix(location_prefix, pointer),
+        .rule = std::string{field.digest ? "derived_digest:" : "derived_locator:"} + pointer,
+        .source_keys = {pair_source_key},
+        .subject = field.digest ? "Digest" : "Derived locator",
+    });
+    const std::string_view placeholder =
+        field.digest ? kDigestPlaceholder : kDerivedLocatorPlaceholder;
+    *left_value = std::string{placeholder};
+    *right_value = std::string{placeholder};
   }
 }
 

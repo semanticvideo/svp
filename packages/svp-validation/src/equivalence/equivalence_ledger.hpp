@@ -24,6 +24,9 @@ struct DeferredDigestCheck {
   std::string location;
   std::string rule;
   std::vector<std::string> source_keys;
+  // What differs, for the finding detail: a digest, or a derived locator of
+  // an embedding block.
+  std::string subject = "Digest";
 };
 
 // Collects findings, folds repeated occurrences of one rule inside one entry

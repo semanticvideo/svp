@@ -1,8 +1,7 @@
 #pragma once
 
 // The same records as a sidecar, written by the sidecar writer, which leaves
-// every WAV out. The sidecar validator does not read embeddings yet, so the
-// speaker voice checks are run on the sidecar directly.
+// every WAV out.
 
 #include "speaker_voice/voice_package_contents.hpp"
 
@@ -20,8 +19,8 @@ namespace svp::builder::test {
 void with_voice_sidecar(const VoicePackageContents& contents, const std::string& name,
                         const std::function<void(const std::filesystem::path&)>& use);
 
-// Requires the sidecar validator to accept the .svpi and returns the speaker
-// voice checks' findings about it.
+// The sidecar validator's embedding and speaker voice findings about the
+// .svpi. Requires that it reports no other error.
 [[nodiscard]] std::vector<svp::validation::ValidationFinding> sidecar_voice_findings(
     const VoicePackageContents& contents, const std::string& name);
 

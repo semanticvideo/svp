@@ -1,5 +1,11 @@
 #include "svp/vision/text_embedding_work.hpp"
 
+#include "svp/core/memory_diagnostics.hpp"
+#include "svp/models/cache.hpp"
+#include "svp/models/manifest.hpp"
+#include "svp/models/verification.hpp"
+#include "svp/vision/embedding_generation.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -7,6 +13,38 @@
 
 namespace svp::vision {
 namespace {
+
+// The manifest file of a model bundle, and the role of the file that
+// computes each embedding (the nomic bundles name it "model").
+constexpr std::string_view kModelManifestFileName = "model.svpmodel.json";
+constexpr std::string_view kEmbeddingModelFileRole = "model";
+constexpr std::string_view kTokenizerVocabFileRole = "tokenizer_vocab";
+
+// The build's memory limit is checked around the first item, the last item
+// and every this many items between them. The check reads process counters and
+// writes a trace line when tracing is on, while one item's inference already
+// checks the limit itself (svp/models/runtime.cpp), so the stage only samples.
+constexpr std::size_t kItemsPerMemoryCheck = 25;
+
+bool checks_memory(std::size_t index, std::size_t item_count) {
+  return index == 0 || (index + 1) % kItemsPerMemoryCheck == 0 || index + 1 == item_count;
+}
+
+std::string model_file_digest(const svp::models::ModelBundleManifest& manifest) {
+  for (const auto& file : manifest.files) {
+    if (file.role == kEmbeddingModelFileRole) {
+      return file.blake3.hex_value();
+    }
+  }
+  return {};
+}
+
+TextEmbeddingModelLoad blocked(std::string blocker, bool bundle_found = true) {
+  TextEmbeddingModelLoad load;
+  load.bundle_found = bundle_found;
+  load.blocker = std::move(blocker);
+  return load;
+}
 
 TextEmbeddingOutcome failed(std::string blocker) {
   TextEmbeddingOutcome outcome;
@@ -138,6 +176,19 @@ std::vector<float> combine_text_embedding_segments(const std::vector<std::vector
   return l2_normalized(sum);
 }
 
+std::size_t text_embedding_longest_input_tokens(const WordPieceTokenizer& tokenizer,
+                                                std::string_view text, TextEmbeddingRole role) {
+  const std::size_t tokens = tokenizer.encode(text_embedding_prefix(role)).size() +
+                             tokenizer.encode(text).size() + kTextEmbeddingSpecialTokenCount;
+  return std::min(tokens, kTextEmbeddingMaxSequenceTokens);
+}
+
+std::size_t text_embedding_input_token_bound(std::string_view text, TextEmbeddingRole role) {
+  const std::size_t bytes =
+      text_embedding_prefix(role).size() + text.size() + kTextEmbeddingSpecialTokenCount;
+  return std::min(bytes, kTextEmbeddingMaxSequenceTokens);
+}
+
 TextEmbeddingOutcome embed_text(const svp::models::OnnxSession& session,
                                 const WordPieceTokenizer& tokenizer, std::string_view id,
                                 std::string_view text, TextEmbeddingRole role,
@@ -194,6 +245,183 @@ TextEmbeddingOutcome embed_text_item(const svp::models::OnnxSession& session,
                                      std::uint32_t embedding_dim) {
   return embed_text(session, tokenizer, item.id, item.text, TextEmbeddingRole::search_document,
                     embedding_dim);
+}
+
+TextEmbeddingModelLoad load_text_embedding_model(const std::filesystem::path& cache_root,
+                                                 const std::string& model_id,
+                                                 const std::string& execution_provider,
+                                                 const svp::models::OrtThreadCounts& threads) {
+  const auto bundle_dir = svp::models::find_model_bundle_dir(cache_root, model_id);
+  if (!bundle_dir.has_value()) {
+    return blocked("Embedding model bundle not found in cache: " + model_id, false);
+  }
+  std::optional<svp::models::ModelBundleManifest> manifest;
+  try {
+    manifest = svp::models::load_model_bundle_manifest(*bundle_dir / kModelManifestFileName);
+  } catch (const std::exception& e) {
+    return blocked(std::string("Failed to load model manifest: ") + e.what());
+  }
+  const auto verify_report = svp::models::verify_manifest_files(*manifest, *bundle_dir);
+  if (!verify_report.ok()) {
+    std::string verify_errors;
+    for (const auto& issue : verify_report.issues) {
+      if (issue.severity == svp::models::VerificationSeverity::error) {
+        verify_errors += issue.message + "; ";
+      }
+    }
+    return blocked("Manifest file BLAKE3 hash verification failed: " + verify_errors);
+  }
+  const std::string model_file_blake3 = model_file_digest(*manifest);
+  if (model_file_blake3.empty()) {
+    return blocked("Text model bundle manifest names no file with the model role");
+  }
+  std::filesystem::path vocab_path;
+  for (const auto& file : manifest->files) {
+    if (file.role == kTokenizerVocabFileRole) {
+      vocab_path = *bundle_dir / file.path;
+      break;
+    }
+  }
+  if (vocab_path.empty()) {
+    return blocked("Tokenizer vocabulary file not found in model bundle manifest");
+  }
+  TextEmbeddingModelLoad load;
+  load.bundle_found = true;
+  load.model.emplace();
+  if (!load.model->tokenizer.load(vocab_path)) {
+    return blocked("Failed to load tokenizer vocabulary: " + vocab_path.string());
+  }
+  try {
+    svp::models::OnnxSessionOptions session_options;
+    session_options.execution_provider = execution_provider;
+    session_options.threads = threads;
+    load.model->session = svp::models::OnnxSession::load(*manifest, *bundle_dir, session_options);
+  } catch (const std::exception& e) {
+    return blocked(std::string("Failed to load ONNX session: ") + e.what());
+  }
+  load.model->identity = TextEmbeddingModelIdentity{
+      .model_id = manifest->model_id,
+      .model_bundle_id = manifest->model_bundle_id,
+      .model_blake3 = manifest->bundle_blake3.hex_value(),
+      .model_file_blake3 = model_file_blake3};
+  return load;
+}
+
+std::vector<TextEmbeddingOutcome> embed_search_documents(
+    const LoadedTextEmbeddingModel& model, const SearchDocumentEmbeddingRequest& request,
+    const std::vector<TextEmbeddingItem>& items) {
+  if (request.producer.empty()) {
+    throw std::invalid_argument("search document embeddings need a producer");
+  }
+  if (request.on_progress) {
+    request.on_progress(0, items.size());
+  }
+  std::optional<std::vector<TextEmbeddingOutcome>> dispatched;
+  if (request.dispatcher && !items.empty()) {
+    std::vector<std::size_t> longest_input_tokens;
+    longest_input_tokens.reserve(items.size());
+    for (const TextEmbeddingItem& item : items) {
+      longest_input_tokens.push_back(text_embedding_longest_input_tokens(
+          model.tokenizer, item.text, TextEmbeddingRole::search_document));
+    }
+    dispatched = request.dispatcher(
+        TextEmbeddingDispatch{.producer = request.producer,
+                              .items = items,
+                              .longest_input_tokens = longest_input_tokens},
+        DispatchedModel{.model_id = model.identity.model_id,
+                        .execution_provider = request.execution_provider,
+                        .threads = request.threads},
+        request.embedding_dim, request.on_progress);
+    if (dispatched && dispatched->size() != items.size()) {
+      throw DispatchedWorkError(request.producer + " text embeddings: " +
+                                std::to_string(dispatched->size()) + " outcomes for " +
+                                std::to_string(items.size()) + " items");
+    }
+  }
+  std::vector<TextEmbeddingOutcome> outcomes;
+  outcomes.reserve(items.size());
+  for (std::size_t index = 0; index < items.size(); ++index) {
+    const TextEmbeddingItem& item = items[index];
+    const bool check_memory = checks_memory(index, items.size());
+    if (check_memory) {
+      svp::core::check_memory_limit("text_embedding.item.begin", {
+          {"producer", request.producer},
+          {"index", std::to_string(index)},
+          {"total", std::to_string(items.size())},
+          {"text_id", item.id},
+          {"text_size", std::to_string(item.text.size())}
+      });
+    }
+    if (dispatched && (*dispatched)[index].error.empty()) {
+      outcomes.push_back(std::move((*dispatched)[index]));
+      if (outcomes.back().vector.size() != request.embedding_dim) {
+        throw DispatchedWorkError(request.producer + " text embeddings: vector for " + item.id +
+                                  " has " + std::to_string(outcomes.back().vector.size()) +
+                                  " values, not " + std::to_string(request.embedding_dim));
+      }
+    } else {
+      // No dispatcher, or the dispatched item failed: embed it here, so a
+      // failure is this Mac's (dispatched_work.hpp).
+      outcomes.push_back(
+          embed_text_item(model.session, model.tokenizer, item, request.embedding_dim));
+      if (!outcomes.back().error.empty()) {
+        return outcomes;
+      }
+    }
+    // Dispatched progress was reported as the outcomes arrived.
+    if (request.on_progress && !dispatched) {
+      request.on_progress(index + 1, items.size());
+    }
+    if (check_memory) {
+      svp::core::check_memory_limit("text_embedding.item.complete", {
+          {"producer", request.producer},
+          {"index", std::to_string(index)},
+          {"total", std::to_string(items.size())},
+          {"entries", std::to_string(outcomes.size())}
+      });
+    }
+  }
+  return outcomes;
+}
+
+SearchDocumentEmbeddings embed_search_documents(const SearchDocumentEmbeddingRequest& request,
+                                                const std::vector<TextEmbeddingItem>& items) {
+  if (request.producer.empty()) {
+    throw std::invalid_argument("search document embeddings need a producer");
+  }
+  SearchDocumentEmbeddings result;
+  if (items.empty()) {
+    return result;
+  }
+  if (!svp::models::OnnxSession::is_available()) {
+    result.blocker = "ONNX Runtime is not available in this build";
+    return result;
+  }
+  const std::filesystem::path cache_root = request.model_cache_root.empty()
+                                               ? svp::models::model_cache_root()
+                                               : request.model_cache_root;
+  TextEmbeddingModelLoad load = load_text_embedding_model(
+      cache_root, request.text_model_id, request.execution_provider, request.threads);
+  if (!load.model.has_value()) {
+    result.blocker = std::move(load.blocker);
+    return result;
+  }
+  result.outcomes = embed_search_documents(*load.model, request, items);
+  result.model = load.model->identity;
+  return result;
+}
+
+ProducedEmbeddingSet text_embedding_set(const TextEmbeddingModelIdentity& model,
+                                        std::uint32_t dimension) {
+  return ProducedEmbeddingSet{.id = std::string(kTextEmbeddingSetId),
+                              .modality = std::string(kTextEmbeddingModality),
+                              .model_id = model.model_id,
+                              .model_bundle_id = model.model_bundle_id,
+                              .model_blake3 = model.model_blake3,
+                              .model_file_blake3 = model.model_file_blake3,
+                              .preprocessing_id = std::string(kTextEmbeddingPreprocessingId),
+                              .source_slug = std::string(kTextEmbeddingSourceSlug),
+                              .dimension = dimension};
 }
 
 }  // namespace svp::vision

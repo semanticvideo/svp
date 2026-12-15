@@ -1,18 +1,14 @@
 #include "speaker_voice/voice_sidecar.hpp"
 
-#include "embedding_category_validation.hpp"
-#include "embedding_records.hpp"
-#include "embedding_source_layers.hpp"
 #include "embedding_test_package.hpp"
-#include "speaker_embedding_validation.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/svpi_writer.hpp"
-#include "svp/validation/code_registry.hpp"
 #include "svp/validation/svpi_validator.hpp"
 #include "svp/validation/validator.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -59,35 +55,12 @@ svp::package::MediaBindingDocument pending_binding() {
   return document;
 }
 
-std::vector<ValidationFinding> checked_voice_findings(const fs::path& sidecar) {
-  const auto registry =
-      load_validation_code_registry(kSpecRoot / "registries" / "validation-codes.json");
-  const auto schema = [](const char* file) {
-    std::ifstream input(kSpecRoot / "schemas" / file);
-    return nlohmann::json::parse(input);
-  };
-  const EmbeddingSchemas schemas{
-      .embedding_set = schema("embedding-set.schema.json"),
-      .embedding_index_record = schema("embedding-index-record.schema.json"),
-      .embedding_coverage = schema("embedding-coverage.schema.json"),
-      .transcript_chunk_record = schema("transcript-chunk-record.schema.json"),
-      .schema_root = kSpecRoot / "schemas"};
+void require_no_wav(const fs::path& sidecar) {
   const auto layout = svp::package::read_package_layout(sidecar);
   require(layout.has_value(), "sidecar readable");
   for (const auto& entry : layout.value().entries) {
     require(!entry.ends_with(".wav"), "the sidecar carries no WAV");
   }
-  ValidationReport report;
-  const auto records =
-      read_embedding_records(report, registry, sidecar, layout.value(), schemas);
-  EmbeddingSourceLayers layers{sidecar, layout.value()};
-  speaker_embedding_validation().check_category({.report = report,
-                                                 .registry = registry,
-                                                 .records = records,
-                                                 .layers = layers,
-                                                 .schemas = schemas,
-                                                 .state = EmbeddingCategoryState::enabled});
-  return voice_findings_of(report);
 }
 
 }  // namespace
@@ -110,12 +83,19 @@ std::vector<ValidationFinding> sidecar_voice_findings(const VoicePackageContents
                                                       const std::string& name) {
   std::vector<ValidationFinding> findings;
   with_voice_sidecar(contents, name, [&](const fs::path& sidecar) {
+    require_no_wav(sidecar);
     const auto report = validate_svpi_package(
         sidecar, {.validation_codes_path = kSpecRoot / "registries" / "validation-codes.json",
                   .registry_root_path = kSpecRoot / "registries",
                   .schema_root_path = kSpecRoot / "schemas"});
-    require(report.errors.empty(), name + " is a valid sidecar:" + describe(report.errors));
-    findings = checked_voice_findings(sidecar);
+    findings = voice_findings_of(report);
+    const bool only_these = std::all_of(
+        report.errors.begin(), report.errors.end(), [&](const ValidationFinding& error) {
+          return std::any_of(findings.begin(), findings.end(), [&](const auto& finding) {
+            return finding.code == error.code && finding.path == error.path;
+          });
+        });
+    require(only_these, name + " has no other error:" + describe(report.errors));
   });
   return findings;
 }

@@ -4,6 +4,7 @@
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/speaker_voice_embedding_references.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 #include "svp/validation/code_registry.hpp"
 
 #include <fstream>
@@ -24,9 +25,6 @@ constexpr std::string_view kWordsEntry = "transcript/words.jsonl";
 constexpr std::string_view kSegmentsEntry = "transcript/speaker_segments.jsonl";
 constexpr std::string_view kAudioAbsenceEntry = "media/audio/audio_absence.json";
 constexpr std::string_view kWaveformEntry = "media/audio/waveform.jsonl";
-// Words also ask for transcript chunk rows, which these packages leave out:
-// another category's findings.
-constexpr std::string_view kTranscriptChunkCategory = "transcript_chunk";
 
 std::string read_file(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
@@ -46,6 +44,7 @@ VoicePackageContents staged_contents(const VoiceStaging& staging) {
   contents.words = read_jsonl(dir / kWordsEntry);
   contents.speakers = read_jsonl(dir / svp::audio::kSpeakersEntry);
   contents.segments = read_jsonl(dir / kSegmentsEntry);
+  contents.chunks = svp::package::plan_staged_transcript_chunks(dir).chunks;
   if (fs::exists(dir / svp::audio::kSpeakerVoiceObservationsEntry)) {
     contents.observations = read_jsonl(dir / svp::audio::kSpeakerVoiceObservationsEntry);
   }
@@ -60,6 +59,19 @@ VoicePackageContents staged_contents(const VoiceStaging& staging) {
     }
   }
   return contents;
+}
+
+FixtureRow chunk_row(const svp::package::TranscriptChunk& chunk, std::size_t ordinal) {
+  FixtureRow fixture;
+  fixture.row.id = svp::package::transcript_chunk_embedding_id(chunk);
+  fixture.row.set_id = text_set().id;
+  fixture.row.input_kind = EmbeddingInputKind::transcript_chunk;
+  fixture.row.input_ref = chunk.id;
+  fixture.row.source_order = ordinal;
+  fixture.row.time =
+      svp::package::EmbeddingInterval{.start_us = chunk.start_us, .end_us = chunk.end_us};
+  fixture.vector = unit_vector(text_set().dimension, static_cast<std::uint32_t>(ordinal));
+  return fixture;
 }
 
 FixtureRow voice_row(const svp::audio::SpeakerVoiceVector& vector, const std::string& set_id) {
@@ -151,6 +163,9 @@ std::vector<svp::vision::ProducedEmbedding> produced_embeddings(
 PackageSpec voice_package_spec(const VoicePackageContents& contents) {
   PackageSpec spec;
   spec.rows = complete_rows();
+  for (std::size_t ordinal = 0; ordinal < contents.chunks.size(); ++ordinal) {
+    spec.rows.push_back(chunk_row(contents.chunks[ordinal], ordinal));
+  }
   spec.rows.insert(spec.rows.end(), contents.voice_rows.begin(), contents.voice_rows.end());
   if (!contents.voice_rows.empty()) spec.sets.push_back(contents.voice_set);
   spec.coverage = contents.coverage;
@@ -159,6 +174,7 @@ PackageSpec voice_package_spec(const VoicePackageContents& contents) {
     write_jsonl(staging / kWordsEntry, contents.words);
     write_jsonl(staging / svp::audio::kSpeakersEntry, contents.speakers);
     write_jsonl(staging / kSegmentsEntry, contents.segments);
+    svp::package::write_transcript_chunk_records(staging, contents.chunks);
     if (contents.observations.has_value()) {
       write_jsonl(staging / svp::audio::kSpeakerVoiceObservationsEntry, *contents.observations);
     }
@@ -201,9 +217,6 @@ std::vector<ValidationFinding> voice_findings_of(const svp::validation::Validati
       }
     }
   }
-  std::erase_if(findings, [](const ValidationFinding& finding) {
-    return finding.path.find(kTranscriptChunkCategory) != std::string::npos;
-  });
   return findings;
 }
 

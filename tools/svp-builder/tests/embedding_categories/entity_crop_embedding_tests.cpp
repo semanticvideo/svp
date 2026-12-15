@@ -729,7 +729,10 @@ struct NullSink : svp::builder::BuildProgressSink {
   void emit(const svp::builder::ProgressEvent&) override {}
 };
 
+// Staging for the join: the completed transcript every real build has by
+// then, and one OCR-derived entity with its text evidence.
 void write_join_entities(const fs::path& staging) {
+  vt::write_completed_empty_transcript(staging);
   write_lines(staging / "timeline" / "frames.jsonl", {frame("frame_000001", 0, 100, 50)});
   write_lines(staging / "entities" / "entities.jsonl",
               {text_entity("entity_000001", {"text_region_000001"})});
@@ -776,6 +779,7 @@ void test_switch_off_writes_nothing_and_records_the_omission() {
 
 void test_join_covers_no_entities_and_fails_without_a_crop() {
   const fs::path empty = make_directory("none");
+  vt::write_completed_empty_transcript(empty);
   svp::builder::BuildPipelineOptions options;
   Json output;
   NullSink sink;

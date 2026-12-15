@@ -369,6 +369,7 @@ MicrophoneAsrStageResult run_microphone_asr_stage(
   result.boundary.chunk_plan.total_duration_us = 0;
   result.boundary.blockers.clear();
   result.boundary.raw_word_count = 0;
+  result.boundary.words_dropped_at_chunk_end = 0;
   for (std::size_t stream_ordinal = 0; stream_ordinal < boundaries.size();
        ++stream_ordinal) {
     const auto& boundary = boundaries[stream_ordinal];
@@ -376,6 +377,8 @@ MicrophoneAsrStageResult run_microphone_asr_stage(
                                       boundary.input_refs.begin(),
                                       boundary.input_refs.end());
     result.boundary.raw_word_count += boundary.raw_word_count;
+    result.boundary.words_dropped_at_chunk_end +=
+        boundary.words_dropped_at_chunk_end;
     result.boundary.chunk_plan.total_duration_us = std::max(
         result.boundary.chunk_plan.total_duration_us,
         boundary.chunk_plan.total_duration_us);

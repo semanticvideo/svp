@@ -2,6 +2,7 @@
 
 #include "equivalence/block_compare.hpp"
 #include "equivalence/canonical_json_compare.hpp"
+#include "equivalence/embedding_block_pairing.hpp"
 #include "equivalence/entry_layers.hpp"
 #include "equivalence/equivalence_ledger.hpp"
 #include "equivalence/equivalence_profile.hpp"
@@ -9,6 +10,7 @@
 #include "equivalence/json_field_rules.hpp"
 #include "equivalence/package_archive.hpp"
 
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
 
@@ -136,6 +138,32 @@ void add_exact_bytes_finding(const std::string& entry,
   });
 }
 
+// The Section 5.16.2 pairing of the two packages' embedding records, or
+// nullopt when either package lacks the embedding index or its records cannot
+// be paired; the embedding entries then keep the positional comparison.
+std::optional<EmbeddingPairing> embedding_pairing(const std::set<std::string>& left_entries,
+                                                  const std::set<std::string>& right_entries,
+                                                  const PackageArchive& left,
+                                                  const PackageArchive& right) {
+  const std::string index{svp::package::kEmbeddingIndexPath};
+  if (!left_entries.contains(index) || !right_entries.contains(index)) {
+    return std::nullopt;
+  }
+  try {
+    return EmbeddingPairing::build(left.read_entry(index), right.read_entry(index));
+  } catch (const std::exception&) {
+    // An unreadable index is reported by its own entry comparison.
+    return std::nullopt;
+  }
+}
+
+// Paired embedding blocks are compared even when the stream bytes match:
+// their records' locators may still pair different blocks.
+bool compared_through_pairing(const std::string& entry,
+                              const std::optional<EmbeddingPairing>& pairing) {
+  return pairing.has_value() && entry == svp::package::kEmbeddingBlocksPath;
+}
+
 void compare_differing_entry(const std::string& entry,
                              std::uint64_t first_difference,
                              const std::filesystem::path& left_path,
@@ -143,6 +171,7 @@ void compare_differing_entry(const std::string& entry,
                              const PackageArchive& left,
                              const PackageArchive& right,
                              const JsonCompareSettings& settings,
+                             const std::optional<EmbeddingPairing>& pairing,
                              EquivalenceLedger& ledger) {
   const auto layer = classify_entry(entry);
   switch (layer.layer) {
@@ -150,14 +179,25 @@ void compare_differing_entry(const std::string& entry,
       return;
     case EntryLayer::sqlite_index:
       compare_index_entry(entry, left_path, right_path, settings.normalize_build_metadata,
-                          ledger);
+                          pairing ? &*pairing : nullptr, ledger);
       return;
     case EntryLayer::block_stream:
+      if (compared_through_pairing(entry, pairing)) {
+        compare_paired_embedding_block_streams(entry, left.read_entry(entry),
+                                               right.read_entry(entry), *pairing, ledger);
+        return;
+      }
       compare_block_stream_entry(entry, *layer.block_type, left.read_entry(entry),
                                  right.read_entry(entry), ledger);
       return;
     case EntryLayer::canonical_json:
     case EntryLayer::canonical_jsonl: {
+      if (pairing && entry == svp::package::kEmbeddingIndexPath) {
+        compare_paired_embedding_index_entry(entry, left.read_entry(entry),
+                                             right.read_entry(entry), settings, *pairing,
+                                             ledger);
+        return;
+      }
       const auto kind = layer.layer == EntryLayer::canonical_json ? JsonEntryKind::json
                                                                   : JsonEntryKind::jsonl;
       if (!compare_json_entry(entry, kind, left.read_entry(entry), right.read_entry(entry),
@@ -193,6 +233,7 @@ void compare_package_contents(const std::filesystem::path& left_path,
       .normalize_build_metadata = options.normalize_build_metadata,
       .raster = manifest_raster(left, *left_entries),
   };
+  const auto pairing = embedding_pairing(*left_entries, *right_entries, left, right);
 
   for (const auto& entry : *left_entries) {
     if (!right_entries->contains(entry)) {
@@ -202,9 +243,11 @@ void compare_package_contents(const std::filesystem::path& left_path,
     ledger.mark_compared(entry);
     try {
       const auto difference = PackageArchive::first_difference(left, right, entry);
-      if (difference.has_value()) {
-        compare_differing_entry(entry, *difference, left_path, right_path, left, right,
-                                settings, ledger);
+      if (difference.has_value() || compared_through_pairing(entry, pairing)) {
+        compare_differing_entry(entry, difference.value_or(0), left_path, right_path, left,
+                                right, settings, pairing, ledger);
+      } else if (classify_entry(entry).layer == EntryLayer::sqlite_index) {
+        compare_identical_index_entry(entry, left_path, ledger);
       }
     } catch (const std::exception& error) {
       ledger.add(EquivalenceFinding{

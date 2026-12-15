@@ -832,6 +832,9 @@ svp-builder interlace extract \
 ```
 
 That command writes both the embedded source media and a matching `.svpi`.
+Both are written only if the `.svpi` passes strict validation; otherwise the
+command lists the validation errors, exits 1, and leaves any existing media
+file and `.svpi` at those paths unchanged.
 
 Recombine source media plus SVPI into a full `.svp`:
 
@@ -860,9 +863,10 @@ svp-builder build \
 ```
 
 The same command accepts `--output-format svp` (the default) and
-`--output-format svpi`. An SVPI or embedded SVPI build exits 1 if the SVPI it
-wrote fails strict validation ("the SVPI failed strict validation"), keeping
-the recovery journal. `--quiet` applies to every output format: with
+`--output-format svpi`. An SVPI or embedded SVPI build exits 1 if its SVPI, or
+the package its sections come from, fails strict validation. It lists the
+validation errors, leaves the destination unchanged, and keeps the recovery
+journal. `--quiet` applies to every output format: with
 `--progress json`, standard error holds only JSON progress lines and errors
 by default. Developers can opt in to [timing logs](tools/README.md#progress-output---progress)
 with `SVP_MEASURE=1`.

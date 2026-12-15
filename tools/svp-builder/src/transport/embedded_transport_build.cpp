@@ -4,6 +4,7 @@
 #include "embed_step_journal.hpp"
 #include "embedding_interrupt.hpp"
 #include "engine/build_journal_session.hpp"
+#include "validation_error_text.hpp"
 
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/journal_error.hpp"
@@ -133,7 +134,8 @@ EmbeddedTransportBuildResult build_embedded_svpi_transport(
     result.error_message = "Embedded SVPI Transport build failed: " + embedded.error_message +
                            "; the recovery journal is kept at " +
                            svp::exec::journal_layout_for(options.output_path).root.string() +
-                           " for --resume";
+                           " for --resume" +
+                           validation_errors_text(result.validation_report.errors);
     return result;
   }
 

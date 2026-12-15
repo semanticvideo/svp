@@ -235,6 +235,7 @@ MicrophoneEvidence microphone_evidence(std::mt19937& random, std::size_t speaker
   }
   // The rows are never committed: only the evidence is read back.
   contents.voice_rows.clear();
+  contents.chunks.clear();
   return evidence;
 }
 

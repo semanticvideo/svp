@@ -1,13 +1,24 @@
 #include "svpi_fixture_builder.hpp"
 
+#include "embedding_test_package.hpp"
+#include "svp/audio/speaker_voice_embedding.hpp"
+#include "svp/audio/voice_selection/voice_evidence_kind.hpp"
 #include "svp/blocks/block_writer.hpp"
+#include "svp/package/binary_blocks_manifest.hpp"
+#include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/embedding_record_id.hpp"
+#include "svp/package/index_writer.hpp"
 #include "svp/package/media_binding.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <limits>
+#include <filesystem>
 #include <stdexcept>
+#include <string_view>
 
 namespace export_test {
 namespace {
@@ -17,6 +28,17 @@ static_assert(std::endian::native == std::endian::little,
 
 constexpr std::uint32_t kDepthWidth = 4;
 constexpr std::uint32_t kDepthHeight = 2;
+
+// The fixture's one shot starts on its first frame. RC2 §16.2.2 requires a
+// shot_keyframe embedding sampled at that designated frame and time.
+constexpr std::string_view kShotId = "shot_000001";
+constexpr std::string_view kShotFrameId = "frame_000001";
+constexpr std::int64_t kShotFramePtsUs = 1000;
+constexpr std::int64_t kShotEndUs = 4000;
+// Seeds the shared fixtures' deterministic unit vectors.
+constexpr std::uint32_t kShotVectorSeed = 1;
+constexpr std::uint32_t kChunkVectorSeed = 2;
+constexpr auto kDiarizationStatus = svp::audio::voice_selection::kDiarizationFallbackStatus;
 
 std::string to_string(const std::vector<std::byte>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -86,8 +108,147 @@ std::string manifest_json() {
       {"sections",
        {{"text", {{"state", "generated"}}},
         {"spatial", {{"state", "generated"}}},
-        {"entities", {{"state", "not_generated"}}}}},
+        {"entities", {{"state", "generated"}}},
+        {"relationships", {{"state", "not_generated"}}}}},
   }.dump();
+}
+
+std::string frames_jsonl() {
+  return "{\"frame_index\":0,\"id\":\"" + std::string{kShotFrameId} +
+         "\",\"pts_us\":" + std::to_string(kShotFramePtsUs) +
+         "}\n"
+         "{\"frame_index\":1,\"id\":\"frame_000002\",\"pts_us\":2000}\n"
+         "{\"frame_index\":2,\"id\":\"frame_000003\",\"pts_us\":3500}\n";
+}
+
+std::string shots_jsonl() {
+  return nlohmann::json{{"id", kShotId},
+                        {"start_frame_id", kShotFrameId},
+                        {"start_us", 0},
+                        {"end_us", kShotEndUs}}
+             .dump() +
+         "\n";
+}
+
+std::string transcript_json() {
+  return nlohmann::json{{"asr_status", svp::package::kTranscriptCompletedAsrStatus},
+                        {"word_count", 2},
+                        {"speaker_count", 1},
+                        {"diarization", {{"status", kDiarizationStatus}}}}
+      .dump();
+}
+
+// The one speaker a build without diarization makes up, who therefore has no
+// voice vector (RC2 §11.4 rule 5).
+std::string speakers_jsonl() {
+  return nlohmann::json{{"id", "speaker_0001"},
+                        {"display_name", "Speaker 1"},
+                        {"total_speech_us", 120000},
+                        {"confidence", 0.0},
+                        {"processor_id", "proc_test_0001"},
+                        {"diarization_status", kDiarizationStatus},
+                        {"voice_embedding", {{"status", "diarization_fallback"}}}}
+             .dump() +
+         "\n";
+}
+
+// Two words, the second written with an exponent and escapes the export must
+// carry over unchanged.
+std::string words_jsonl() {
+  return "{\"confidence\":0.8782150745391846,\"end_us\":120000,"
+         "\"id\":\"word_000000\",\"speaker_id\":\"speaker_0001\","
+         "\"start_us\":60000,\"text\":\"How\"}\n"
+         "{\"end_us\":180000,\"id\":\"word_000001\",\"start_us\":12e4,"
+         "\"text\":\"caf\\u00e9 \\\"q\\\"\"}\n";
+}
+
+std::string model_hashes_jsonl() {
+  std::string text;
+  for (const auto& record : svp::validation::test::model_hash_records()) {
+    text += record.dump() + "\n";
+  }
+  return text;
+}
+
+void write_staged(const std::filesystem::path& path, std::string_view bytes) {
+  std::filesystem::create_directories(path.parent_path());
+  write_file(path, bytes);
+}
+
+// The embedding entries and SQLite index of the SVPI, made the way a build
+// makes them: the shared embedding block writer commits the transcript chunk
+// and shot keyframe rows with their vectors, and the shared index writer
+// indexes them. The chunk and its record come from the shared chunk policy.
+struct EmbeddingEntries {
+  std::string sets;
+  std::string index;
+  std::string blocks;
+  std::string sqlite;
+  std::string index_manifest;
+  std::string transcript_chunks;
+  svp::package::TranscriptChunk chunk;
+  std::vector<float> chunk_vector;
+  std::vector<float> shot_vector;
+};
+
+EmbeddingEntries write_embedding_entries(const nlohmann::json& manifest) {
+  const TempDir scratch{"svpi-fixture-embeddings"};
+  const auto& staging = scratch.path();
+  write_staged(staging / "timeline" / "frames.jsonl", frames_jsonl());
+  write_staged(staging / "timeline" / "shots.jsonl", shots_jsonl());
+  write_staged(staging / "provenance" / "model_hashes.jsonl", model_hashes_jsonl());
+  write_staged(staging / svp::package::kTranscriptMetadataPath, transcript_json());
+  write_staged(staging / svp::package::kTranscriptWordsPath, words_jsonl());
+  write_staged(staging / svp::audio::kSpeakersEntry, speakers_jsonl());
+  write_staged(staging / svp::audio::kSpeakerVoiceObservationsEntry, "");
+  const auto chunks = svp::package::plan_staged_transcript_chunks(staging).chunks;
+  if (chunks.size() != 1) {
+    throw std::runtime_error("the fixture transcript must make one chunk");
+  }
+  svp::package::write_transcript_chunk_records(staging, chunks);
+  write_staged(staging / svp::package::kDepthIndexRecordPath, "");
+  write_staged(staging / svp::package::kMaskIndexRecordPath, "");
+
+  const auto& text_set = svp::validation::test::text_set();
+  const auto& vision_set = svp::validation::test::vision_set();
+  EmbeddingEntries entries;
+  entries.chunk = chunks.front();
+  entries.chunk_vector =
+      svp::validation::test::unit_vector(text_set.dimension, kChunkVectorSeed);
+  entries.shot_vector =
+      svp::validation::test::unit_vector(vision_set.dimension, kShotVectorSeed);
+  svp::package::EmbeddingRow chunk_row;
+  chunk_row.id = svp::package::transcript_chunk_embedding_id(entries.chunk);
+  chunk_row.set_id = text_set.id;
+  chunk_row.input_kind = svp::package::EmbeddingInputKind::transcript_chunk;
+  chunk_row.input_ref = entries.chunk.id;
+  chunk_row.time = svp::package::EmbeddingInterval{.start_us = entries.chunk.start_us,
+                                                   .end_us = entries.chunk.end_us};
+  svp::package::EmbeddingRow shot_row;
+  shot_row.id = svp::package::embedding_record_id(
+      svp::package::EmbeddingInputKind::shot_keyframe, kShotId);
+  shot_row.set_id = vision_set.id;
+  shot_row.input_kind = svp::package::EmbeddingInputKind::shot_keyframe;
+  shot_row.input_ref = std::string{kShotId};
+  shot_row.time = svp::package::EmbeddingSample{.sample_time_us = kShotFramePtsUs,
+                                                .source_frame_ref = std::string{kShotFrameId}};
+  svp::package::EmbeddingBlockWriter writer(staging);
+  writer.declare_set(text_set);
+  writer.declare_set(vision_set);
+  writer.add(chunk_row, entries.chunk_vector);
+  writer.add(shot_row, entries.shot_vector);
+  (void)writer.commit();
+  if (!svp::package::write_index_foundation(staging, manifest)) {
+    throw std::runtime_error("the fixture index could not be written");
+  }
+
+  entries.sets = read_file(staging / "embeddings" / "embedding_sets.json");
+  entries.index = read_file(staging / svp::package::kEmbeddingIndexPath);
+  entries.blocks = read_file(staging / svp::package::kEmbeddingBlocksPath);
+  entries.sqlite = read_file(staging / "index" / "index.sqlite");
+  entries.index_manifest = read_file(staging / "index" / "index_manifest.json");
+  entries.transcript_chunks = read_file(staging / svp::package::kTranscriptChunksPath);
+  return entries;
 }
 
 }  // namespace
@@ -120,7 +281,6 @@ SvpiFixture make_svpi_fixture() {
   auto& facts = fixture.facts;
   facts.depth_block_0 = {0, 1000, 2000, 3000, 4000, 5000, 6000, 65535};
   facts.depth_block_1 = {65535, 7, 6, 5, 4, 3, 2, 0};
-  facts.embedding_vector = {0.25F, -1.5F, 3.0F};
   facts.crop_bytes = std::string{"\xFF\xD8\xFF\xE0" "fake-jpeg\x00\x01\x02", 16};
   facts.extension_bytes = std::string{"\x00\x01\x02\x03vendor", 10};
 
@@ -131,23 +291,6 @@ SvpiFixture make_svpi_fixture() {
       append_depth_block(depth_stream, facts.depth_block_1, 1, 2000, 3000);
   facts.depth_block_1_offset = depth_1.block_offset;
 
-  std::vector<std::byte> embedding_stream;
-  const auto vector_bytes = as_bytes(facts.embedding_vector);
-  const auto embedding = svp::blocks::write_block(
-      embedding_stream,
-      svp::blocks::BlockWriteSpec{
-          .block_type = svp::blocks::BlockType::embedding,
-          .extent_0 = 1,
-          .extent_1 = static_cast<std::uint32_t>(facts.embedding_vector.size()),
-          .extent_2 = 1,
-          .dtype = svp::blocks::DType::float32,
-          .start_frame = std::numeric_limits<std::uint64_t>::max(),
-          .frame_count = 0,
-          .start_us = -1,
-          .end_us = -1,
-      },
-      vector_bytes.data(), vector_bytes.size());
-
   const auto depth_index =
       "{\"block_file\":\"spatial/depth.blocks.svpdz\",\"block_offset\":" +
       std::to_string(depth_0.block_offset) +
@@ -157,19 +300,21 @@ SvpiFixture make_svpi_fixture() {
       ",\"frame_id\":\"frame_000002\",\"id\":\"depth_frame_000002\"}\n"
       "{\"block_file\":\"spatial/depth.blocks.svpdz\",\"block_offset\":7,"
       "\"frame_id\":\"frame_000003\",\"id\":\"depth_frame_000003\"}\n";
-  const auto embedding_index =
-      "{\"block_file\":\"embeddings/embeddings.blocks.svpez\",\"block_offset\":" +
-      std::to_string(embedding.block_offset) +
-      ",\"id\":\"embed_text_obs_000001\",\"vector_index\":0}\n";
+  const auto embeddings = write_embedding_entries(nlohmann::json::parse(manifest_json()));
+  facts.transcript_chunk_vector = embeddings.chunk_vector;
+  facts.shot_keyframe_vector = embeddings.shot_vector;
+  facts.transcript_start_us = embeddings.chunk.start_us;
+  facts.transcript_end_us = embeddings.chunk.end_us;
 
   fixture.entries = {
       {"mimetype", std::string{svp::package::kSvpiMimetype}, true},
       {"manifest.json", manifest_json()},
       {"media_binding.json", media_binding_json()},
-      {"timeline/frames.jsonl",
-       "{\"frame_index\":0,\"id\":\"frame_000001\",\"pts_us\":1000}\n"
-       "{\"frame_index\":1,\"id\":\"frame_000002\",\"pts_us\":2000}\n"
-       "{\"frame_index\":2,\"id\":\"frame_000003\",\"pts_us\":3500}\n"},
+      {"timeline/frames.jsonl", frames_jsonl()},
+      {"timeline/shots.jsonl", shots_jsonl()},
+      // No retained entities: the required layer holds zero records, so no
+      // entity crop vector is required (RC2 §16.2.3 rule 1).
+      {"entities/entities.jsonl", ""},
       {"text/text_observations.jsonl",
        "{\"evidence_crop_refs\":[\"crop_000001\"],\"raw_text\":\"SUBTO\","
        "\"source_frame_ids\":[\"frame_000002\",\"frame_000001\","
@@ -186,28 +331,28 @@ SvpiFixture make_svpi_fixture() {
        "{\"crop_file_path\":\"text/evidence_crops/absent.jpg\","
        "\"crop_id\":\"crop_000002\",\"source_frame_id\":\"frame_000003\"}\n"},
       {"text/evidence_crops/crop_000001.jpg", facts.crop_bytes, true},
-      {"transcript/words.jsonl",
-       "{\"confidence\":0.8782150745391846,\"end_us\":120000,"
-       "\"id\":\"word_000000\",\"speaker_id\":\"speaker_0001\","
-       "\"start_us\":60000,\"text\":\"How\"}\n"
-       "{\"id\":\"word_000001\",\"start_us\":1e2,"
-       "\"text\":\"caf\\u00e9 \\\"q\\\"\"}\n"},
+      {std::string{svp::package::kTranscriptMetadataPath}, transcript_json()},
+      {std::string{svp::package::kTranscriptWordsPath}, words_jsonl()},
+      {std::string{svp::package::kTranscriptChunksPath}, embeddings.transcript_chunks},
+      {std::string{svp::audio::kSpeakersEntry}, speakers_jsonl()},
+      {std::string{svp::audio::kSpeakerVoiceObservationsEntry}, ""},
       {"provenance/processors.jsonl",
        "{\"id\":\"proc_test_0001\",\"temporal_sampling\":"
        "{\"sampled_timestamps_us\":[1000,2000,3500]}}\n"},
       {"provenance/interlace_events.jsonl",
        "{\"event_id\":\"evt_interlace_create_000001\","
        "\"event_type\":\"svpi_created_from_media\"}\n"},
-      {"index/index.sqlite", std::string{"SQLite format 3\0fixture", 23}, true},
-      {"index/index_manifest.json",
-       "{\"schema_version\":\"svp-index-manifest-v1\"}"},
+      {"provenance/model_hashes.jsonl", model_hashes_jsonl()},
+      {"index/index.sqlite", embeddings.sqlite, true},
+      {"index/index_manifest.json", embeddings.index_manifest},
       {"colors/color_summary.json", "{\"color_observation_count\":0}"},
       {"spatial/depth.index.jsonl", depth_index},
       {"spatial/depth.blocks.svpdz", to_string(depth_stream), true},
       {"spatial/masks.index.jsonl", ""},
       {"spatial/masks.blocks.svpmz", "", true},
-      {"embeddings/embeddings.index.jsonl", embedding_index},
-      {"embeddings/embeddings.blocks.svpez", to_string(embedding_stream), true},
+      {"embeddings/embedding_sets.json", embeddings.sets},
+      {"embeddings/embeddings.index.jsonl", embeddings.index},
+      {"embeddings/embeddings.blocks.svpez", embeddings.blocks, true},
       {"extensions/vendor.example/blob.bin", facts.extension_bytes},
   };
   return fixture;

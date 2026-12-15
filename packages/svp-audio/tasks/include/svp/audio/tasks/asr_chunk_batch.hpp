@@ -25,8 +25,11 @@
 namespace svp::audio::tasks {
 
 inline constexpr std::string_view kAsrChunkBatchTaskType = "asr.chunk_batch";
-// Changes whenever the parameter schema, the payload, or their meaning does.
-inline constexpr std::uint64_t kAsrChunkBatchTaskTypeVersion = 1;
+// Changes whenever the parameter schema, the payload, or their meaning does,
+// or the same chunk yields other words or times (2: words the decoder gave no
+// time of their own are kept and timed in order, and the payload counts the
+// ones dropped at the chunk's end).
+inline constexpr std::uint64_t kAsrChunkBatchTaskTypeVersion = 2;
 inline constexpr std::string_view kAsrChunkBatchLane = "asr.chunk_batch";
 inline constexpr std::string_view kAsrChunkOutcomesRole = "asr_chunk_outcomes";
 inline constexpr std::string_view kAsrChunkOutcomesMediaType = "application/cbor";
@@ -99,6 +102,11 @@ struct AsrChunkBatchTaskInputs {
 
 [[nodiscard]] svp::exec::TaskOrderKey asr_chunk_batch_order_key(
     std::uint64_t boundary_ordinal, const svp::vision::tasks::ItemBatch& batch);
+
+// The output record of chunk `ordinal`'s outcome, read back by
+// read_asr_chunk_batch_output.
+[[nodiscard]] nlohmann::json asr_chunk_outcome_record(
+    std::uint64_t ordinal, const svp::audio::AsrChunkOutcome& outcome);
 
 // One entry per spec chunk, in order: the outcome whisper ran, or nullopt for
 // a chunk the task records as not run there. Throws std::invalid_argument

@@ -397,8 +397,18 @@ if(BUILD_TESTING)
       svp::vision
   )
 
+  target_compile_definitions(svp-vision-foundation-color-staging-tests
+    PRIVATE
+      SVP_COLOR_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/vfr_irregular_pts.mp4"
+  )
+
   add_test(NAME svp-vision-foundation-color-staging-tests
            COMMAND svp-vision-foundation-color-staging-tests)
+  # The checks that decode the fixture clip; skips without ffmpeg.
+  add_test(NAME svp-vision-foundation-color-staging-real-media-tests
+           COMMAND svp-vision-foundation-color-staging-tests --real-media)
+  set_tests_properties(svp-vision-foundation-color-staging-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-vision-real-frame-color-sampling-tests
     tests/real_frame_color_sampling_tests.cpp
