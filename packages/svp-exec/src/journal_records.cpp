@@ -66,6 +66,8 @@ std::string_view demotion_reason_name(DemotionReason reason) noexcept {
       return "artifact_record_invalid";
     case DemotionReason::output_digest_missing:
       return "output_digest_missing";
+    case DemotionReason::dependency_demoted:
+      return "dependency_demoted";
   }
   return "unknown";
 }

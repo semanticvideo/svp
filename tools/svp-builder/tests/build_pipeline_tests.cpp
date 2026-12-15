@@ -1,4 +1,5 @@
 #include "accepting_draft_verdict.hpp"
+#include "damaged_journal_resume_checks.hpp"
 #include "fake_embedding_generator.hpp"
 #include "svp/builder/build_pipeline.hpp"
 #include "svp/validation/report.hpp"
@@ -1530,6 +1531,7 @@ int run_real_media_tests() {
   if (const auto media = svp::builder::test::write_real_media(media_dir)) {
     test_pipeline_package_write_failure_emits_stage_failed_no_validate(*media);
     test_failed_publication_keeps_recovery_journal(*media);
+    svp::builder::test::test_resume_past_damage_equals_an_uninterrupted_build(*media);
     test_refused_draft_leaves_the_json_sidecar_untouched(*media);
     test_package_build_removes_default_foundation_json_sidecar(*media);
     test_verbose_package_build_writes_foundation_json_sidecar(*media);
