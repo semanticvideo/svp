@@ -45,6 +45,7 @@ add_library(svp-vision
   src/ocr_recognition_reuse.cpp
   src/ocr_sample_plan.cpp
   src/ocr_temporal_sampling.cpp
+  src/parallel_group_memory.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
   src/pp_ocr/recognition.cpp

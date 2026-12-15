@@ -15,6 +15,7 @@
 #include "svp/vision/entity_crop_input.hpp"
 #include "svp/vision/entity_crop_lanes.hpp"
 #include "svp/vision/keyframe_embedding_work.hpp"
+#include "svp/vision/parallel_group_memory.hpp"
 #include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <array>
@@ -226,7 +227,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
       jobs, source,
       {.parallel_groups = svp::vision::local_entity_crop_lanes(
            inputs.context.thread_plan.visual_entity_embedding.intra_op),
-       .can_start_parallel_group = svp::vision::entity_crop_memory_allows_parallel_group},
+       .can_start_parallel_group = svp::vision::memory_allows_parallel_group},
       [&](std::size_t job_index, svp::vision::EntityCropPixels&& pixels) {
         const std::vector<float> input = svp::vision::entity_crop_fit_model_input(pixels);
         std::scoped_lock lock(inference);
