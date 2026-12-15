@@ -1,30 +1,586 @@
-// Owned by Wave 2 area D (SVPI embedding checks and equivalence pairing):
-// the area's tests. Add them here.
+// Wave 2 area D: the shared embedding checks of SVPI sidecars and the
+// Section 5.16.2 pairing of embedding blocks across packages. Every package
+// is generated here from the shared embedding writer and index writer
+// (embedding_test_package.hpp); nothing is checked in.
 
+#include "embedding_test_package.hpp"
+#include "equivalence/derived_digest_registry.hpp"
+#include "equivalence/equivalence_profile.hpp"
+#include "svpi_embedding_validation.hpp"
+
+#include "svp/blocks/block_stream.hpp"
+#include "svp/builder/build_progress.hpp"
+#include "svp/builder/interlace.hpp"
+#include "svp/package/embedded_svpi.hpp"
+#include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/package_layout.hpp"
+#include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/validation/embedded_svpi_transport_validator.hpp"
+#include "svp/validation/package_equivalence.hpp"
+#include "svp/validation/svpi_validator.hpp"
 
-#include <cstdlib>
+#include <nlohmann/json.hpp>
+#include <sqlite3.h>
+#include <zip.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace {
 
-void require(bool condition, const std::string& what) {
-  if (!condition) {
-    std::cerr << "FAILED: " << what << '\n';
-    std::abort();
+namespace fs = std::filesystem;
+namespace test = svp::validation::test;
+using svp::validation::EquivalenceClass;
+using svp::validation::EquivalenceOutcome;
+using svp::validation::EquivalenceReport;
+using svp::validation::ValidationReport;
+using Profile = svp::validation::equivalence::DefaultEquivalenceProfileV1;
+using test::require;
+
+const fs::path kSourceRoot{SVP_SOURCE_DIR};
+// RC2 §14.5: an SVPB block stream entry is stored, not deflated.
+constexpr bool kStoredEntry = true;
+
+// A scratch folder removed with its contents.
+class ScratchDirectory {
+ public:
+  explicit ScratchDirectory(const std::string& name)
+      : path_(fs::temp_directory_path() /
+              ("svp-area-d-" + name + "-" + std::to_string(std::random_device{}()))) {
+    fs::remove_all(path_);
+    fs::create_directories(path_);
+  }
+  ~ScratchDirectory() {
+    std::error_code ignored;
+    fs::remove_all(path_, ignored);
+  }
+  ScratchDirectory(const ScratchDirectory&) = delete;
+  ScratchDirectory& operator=(const ScratchDirectory&) = delete;
+
+  [[nodiscard]] const fs::path& path() const noexcept { return path_; }
+
+ private:
+  fs::path path_;
+};
+
+std::string read_file(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+void write_file(const fs::path& path, const std::string& bytes) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output << bytes;
+  require(static_cast<bool>(output), "write " + path.string());
+}
+
+std::string read_entry(const fs::path& package, const std::string& entry) {
+  const auto bytes = svp::package::read_package_entry(package, entry);
+  require(bytes.has_value(), "read " + entry + " from " + package.string());
+  return bytes.value();
+}
+
+// Adds or replaces one ZIP entry.
+void put_entry(const fs::path& package, const std::string& entry, const std::string& bytes,
+               bool stored = false) {
+  int error = 0;
+  zip_t* archive = zip_open(package.string().c_str(), 0, &error);
+  require(archive != nullptr, "open " + package.string());
+  // libzip reads the buffer at close, so it must outlive zip_close.
+  const auto buffer = std::make_unique<std::string>(bytes);
+  zip_source_t* source = zip_source_buffer(archive, buffer->data(), buffer->size(), 0);
+  require(source != nullptr, "source for " + entry);
+  const auto index = zip_file_add(archive, entry.c_str(), source, ZIP_FL_OVERWRITE | ZIP_FL_ENC_UTF_8);
+  require(index >= 0, "add " + entry);
+  zip_set_file_compression(archive, static_cast<zip_uint64_t>(index),
+                           stored ? ZIP_CM_STORE : ZIP_CM_DEFLATE, 0);
+  require(zip_close(archive) == 0, "close " + package.string());
+}
+
+svp::validation::SvpiValidatorOptions svpi_validator_options() {
+  svp::validation::SvpiValidatorOptions options;
+  options.validation_codes_path = kSourceRoot / "spec" / "registries" / "validation-codes.json";
+  options.registry_root_path = kSourceRoot / "spec" / "registries";
+  options.schema_root_path = kSourceRoot / "spec" / "schemas";
+  return options;
+}
+
+ValidationReport validate_svpi(const fs::path& svpi) {
+  return svp::validation::validate_svpi_package(svpi, svpi_validator_options());
+}
+
+std::string report_text(const ValidationReport& report) {
+  std::string text;
+  for (const auto* bucket : {&report.errors, &report.warnings, &report.infos}) {
+    for (const auto& finding : *bucket) {
+      text += "  " + finding.code + " " + finding.path + ": " + finding.message + "\n";
+    }
+  }
+  return text;
+}
+
+void require_no_embedding_findings(const ValidationReport& report, const std::string& what) {
+  const auto findings = test::embedding_findings(report);
+  if (!findings.empty()) {
+    std::cerr << report_text(report);
+  }
+  require(findings.empty(), what + ": no embedding findings");
+}
+
+// A full package built by the shared writers, with source media added so
+// the builder's extraction route can turn it into a sidecar.
+struct ExtractedSvpi {
+  ScratchDirectory scratch;
+  fs::path svpi;
+
+  ExtractedSvpi(const std::string& name, const test::PackageSpec& spec) : scratch(name) {
+    const test::BuiltPackage package(name, spec);
+    const fs::path svp = scratch.path() / "source.svp";
+    fs::copy_file(package.package(), svp);
+    put_entry(svp, "media/original/source_000.mp4", "media bytes", kStoredEntry);
+    svp::builder::InterlaceExtractOptions options;
+    options.svp_path = svp.string();
+    options.out_dir = (scratch.path() / "extracted").string();
+    options.ffprobe_path = "/usr/bin/true";
+    options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+    const auto extracted = svp::builder::interlace_extract(options);
+    require(extracted.success, "extract " + name + ": " + extracted.error_message);
+    svpi = extracted.extracted_svpi_path;
+  }
+};
+
+// RC2 §14.5 depth and mask block streams. A full package always carries
+// them, and the index manifest's block manifest digest derives from them.
+constexpr std::string_view kDepthBlocksEntry = "spatial/depth.blocks.svpdz";
+constexpr std::string_view kMaskBlocksEntry = "spatial/masks.blocks.svpmz";
+
+void write_empty_spatial_streams(const fs::path& staging) {
+  for (const auto entry : {kDepthBlocksEntry, kMaskBlocksEntry}) {
+    write_file(staging / entry, "");
   }
 }
 
-// The shared embedding code the area reports is in the embedding family.
-void test_embedding_codes_are_named() {
-  require(svp::validation::kCodeEmbeddingRecordInvalid.starts_with("ERR_EMBEDDING_"),
-          "the embedding record code is in the embedding family");
+test::PackageSpec complete_spec() {
+  test::PackageSpec spec;
+  spec.rows = test::complete_rows();
+  spec.coverage = test::coverage_record();
+  spec.edit_staging = write_empty_spatial_streams;
+  return spec;
+}
+
+// --- SVPI ------------------------------------------------------------------
+
+void test_core_only_svpi_runs_no_embedding_checks() {
+  const ScratchDirectory scratch("core-only");
+  const fs::path media = scratch.path() / "clip.mp4";
+  write_file(media, "media bytes");
+  svp::builder::InterlaceCreateOptions create;
+  create.source_path = media.string();
+  create.output_path = (scratch.path() / "core-only.svpi").string();
+  create.ffprobe_path = "/usr/bin/true";
+  create.core_only_diagnostic = true;
+  create.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  const auto created = svp::builder::interlace_create(create);
+  require(created.success, "the core-only SVPI is written: " + created.error_message);
+
+  const fs::path svpi{create.output_path};
+  const auto layout = svp::package::read_package_layout(svpi);
+  require(layout.has_value(), "core-only layout");
+  require(!svp::validation::is_semantic_svpi(svpi, layout.value()),
+          "a core-only sidecar is not semantic");
+  require_no_embedding_findings(validate_svpi(svpi), "core-only SVPI");
+}
+
+void test_extracted_svpi_passes_embedding_checks() {
+  const ExtractedSvpi extracted("extracted-valid", complete_spec());
+  const auto layout = svp::package::read_package_layout(extracted.svpi);
+  require(layout.has_value(), "extracted layout");
+  require(svp::validation::is_semantic_svpi(extracted.svpi, layout.value()),
+          "an extracted sidecar is semantic");
+  require_no_embedding_findings(validate_svpi(extracted.svpi), "extracted SVPI");
+}
+
+void test_svpi_reports_missing_coverage() {
+  test::PackageSpec spec = complete_spec();
+  spec.rows = {test::text_observation_row()};
+  const ExtractedSvpi extracted("extracted-missing-shot", spec);
+  const auto findings = test::embedding_findings(validate_svpi(extracted.svpi));
+  require(test::has_code(findings, svp::validation::kCodeEmbeddingRequiredCoverageMissing),
+          "an SVPI without its shot keyframe vector reports missing coverage");
+}
+
+void test_svpi_reports_a_mutated_index_row() {
+  const ExtractedSvpi extracted("svpi-index-mutation", complete_spec());
+  const std::string entry = "index/index.sqlite";
+  const fs::path sqlite = extracted.scratch.path() / "index.sqlite";
+  write_file(sqlite, read_entry(extracted.svpi, entry));
+  sqlite3* database = nullptr;
+  require(sqlite3_open_v2(sqlite.string().c_str(), &database, SQLITE_OPEN_READWRITE, nullptr) ==
+              SQLITE_OK,
+          "open the SVPI index");
+  svp::package::register_vector_index_module(*database);
+  const std::string statement =
+      "DELETE FROM " + std::string{svp::package::kVectorIndexTableName} + " WHERE rowid = 1";
+  require(sqlite3_exec(database, statement.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK,
+          "delete a vector row");
+  sqlite3_close(database);
+  put_entry(extracted.svpi, entry, read_file(sqlite), kStoredEntry);
+
+  const auto findings = test::embedding_findings(validate_svpi(extracted.svpi));
+  require(test::has_code(findings, svp::validation::kCodeEmbeddingIndexMismatch),
+          "an SVPI missing a vector row reports the index mismatch");
+}
+
+void test_svpi_reports_a_mutated_record() {
+  const ExtractedSvpi extracted("svpi-record-mutation", complete_spec());
+  const std::string entry{svp::package::kEmbeddingIndexPath};
+  const fs::path index = extracted.scratch.path() / "embeddings.index.jsonl";
+  write_file(index, read_entry(extracted.svpi, entry));
+  auto records = test::read_jsonl(index);
+  const auto text = std::find_if(records.begin(), records.end(), [](const nlohmann::json& record) {
+    return record.at("input_ref") == test::kTextRegionId;
+  });
+  require(text != records.end(), "the SVPI has the visible-text record");
+  (*text)["input_ref"] = std::string{test::kTextRegionId} + "_absent";
+  test::write_jsonl(index, records);
+  put_entry(extracted.svpi, entry, read_file(index));
+
+  const auto findings = test::embedding_findings(validate_svpi(extracted.svpi));
+  require(test::has_code(findings, svp::validation::kCodeEmbeddingUnresolvedReference),
+          "an SVPI record whose input is gone reports an unresolved reference");
+}
+
+void test_svpi_traverses_the_embedding_block_stream() {
+  const ExtractedSvpi extracted("svpi-block-mutation", complete_spec());
+  const std::string entry{svp::package::kEmbeddingBlocksPath};
+  std::string stream = read_entry(extracted.svpi, entry);
+  require(stream.size() > svp::blocks::kBlockHeaderSize, "the stream has a payload");
+  stream.back() = static_cast<char>(stream.back() ^ 0x5A);
+  put_entry(extracted.svpi, entry, stream, kStoredEntry);
+
+  const auto report = validate_svpi(extracted.svpi);
+  const std::string prefix = "/" + entry;
+  require(std::any_of(report.errors.begin(), report.errors.end(),
+                      [&](const auto& finding) {
+                        return finding.code == svp::validation::kCodeInvalidBlockHash &&
+                               finding.path.starts_with(prefix);
+                      }),
+          "a corrupted embedding block payload fails its block hash in the SVPI");
+  require(svp::validation::exit_code(report) != 0, "the SVPI is not valid");
+}
+
+void write_test_container(const fs::path& path) {
+  const auto u32 = [](std::ostream& output, std::uint32_t value) {
+    const char bytes[] = {static_cast<char>(value >> 24U), static_cast<char>(value >> 16U),
+                          static_cast<char>(value >> 8U), static_cast<char>(value)};
+    output.write(bytes, sizeof(bytes));
+  };
+  std::ofstream output(path, std::ios::binary);
+  constexpr std::uint32_t kFtypSize = 20;
+  constexpr std::uint32_t kEmptyBoxSize = 8;
+  u32(output, kFtypSize);
+  output.write("ftypisom", 8);
+  u32(output, 0);
+  output.write("isom", 4);
+  for (const char* type : {"moov", "mdat"}) {
+    u32(output, kEmptyBoxSize);
+    output.write(type, 4);
+  }
+}
+
+std::vector<svp::validation::ValidationFinding> embedded_embedding_findings(
+    const ExtractedSvpi& extracted, const std::string& name) {
+  const fs::path container = extracted.scratch.path() / (name + ".mp4");
+  const fs::path embedded = extracted.scratch.path() / (name + "-embedded.mp4");
+  write_test_container(container);
+  require(svp::package::embed_svpi_in_iso_bmff(container, extracted.svpi, embedded).success,
+          "embed " + name);
+  svp::validation::EmbeddedSvpiTransportValidatorOptions options;
+  options.validation_codes_path = svpi_validator_options().validation_codes_path;
+  options.registry_root_path = svpi_validator_options().registry_root_path;
+  options.schema_root_path = svpi_validator_options().schema_root_path;
+  const auto report = svp::validation::validate_embedded_svpi_transport(embedded, options);
+  require(report.embedding_transport.status == "valid", "the transport envelope is valid");
+  return test::embedding_findings(report);
+}
+
+void test_embedded_svpi_gets_the_embedding_checks() {
+  const ExtractedSvpi valid("embedded-valid", complete_spec());
+  const auto valid_findings = embedded_embedding_findings(valid, "valid");
+  require(valid_findings.empty(), "an embedded semantic SVPI passes the embedding checks");
+
+  test::PackageSpec spec = complete_spec();
+  spec.rows = {test::text_observation_row()};
+  const ExtractedSvpi missing("embedded-missing-shot", spec);
+  require(test::has_code(embedded_embedding_findings(missing, "missing"),
+                         svp::validation::kCodeEmbeddingRequiredCoverageMissing),
+          "an embedded SVPI without its shot keyframe vector reports missing coverage");
+}
+
+// --- Equivalence -----------------------------------------------------------
+
+std::vector<std::string> json_strings(const nlohmann::json& array) {
+  std::vector<std::string> values;
+  for (const auto& value : array) {
+    values.push_back(value.get<std::string>());
+  }
+  return values;
+}
+
+template <typename Range>
+std::vector<std::string> names_of(const Range& range) {
+  return {range.begin(), range.end()};
+}
+
+// The profile mirrors equivalence-profile.json: pairing keys, derived
+// fields, and each entry's derived JSON fields.
+void test_profile_mirrors_the_registry() {
+  std::ifstream input(kSourceRoot / "spec" / "registries" / "equivalence-profile.json");
+  require(static_cast<bool>(input), "open equivalence-profile.json");
+  const auto rules = nlohmann::json::parse(input).at("rules");
+  const auto& embeddings = rules.at("embeddings");
+  require(json_strings(embeddings.at("pairing_key")) == names_of(Profile::kEmbeddingPairingKey),
+          "embedding pairing key");
+  require(json_strings(embeddings.at("vector_index_pairing_key")) ==
+              names_of(Profile::kVectorIndexPairingKey),
+          "vector_index pairing key");
+  std::vector<std::string> derived;
+  std::vector<std::string> index_record_pointers;
+  for (const auto& field : Profile::kEmbeddingDerivedFields) {
+    derived.emplace_back(field.name);
+    if (field.in_index_record) {
+      index_record_pointers.push_back("/" + std::string{field.name});
+    }
+  }
+  require(json_strings(embeddings.at("derived_fields")) == derived, "embedding derived fields");
+
+  const std::string embedding_index{svp::package::kEmbeddingIndexPath};
+  for (const auto& item : rules.at("canonical_json_jsonl_exceptions").items()) {
+    const std::string& entry = item.key();
+    const auto& exception = item.value();
+    std::set<std::string> expected;
+    for (const auto& field : svp::validation::equivalence::json_derived_digest_fields()) {
+      if (field.entry == entry) {
+        expected.emplace(field.pointer);
+      }
+    }
+    if (entry == embedding_index) {
+      expected.insert(index_record_pointers.begin(), index_record_pointers.end());
+    }
+    const auto listed = json_strings(exception.at("derived_fields"));
+    require(std::set<std::string>(listed.begin(), listed.end()) == expected,
+            "derived JSON fields of " + entry);
+  }
+}
+
+bool has_outcome(const EquivalenceReport& report, EquivalenceOutcome outcome,
+                 const std::string& rule_prefix) {
+  return std::any_of(report.findings.begin(), report.findings.end(), [&](const auto& finding) {
+    return finding.outcome == outcome && finding.rule.starts_with(rule_prefix);
+  });
+}
+
+void expect_class(const EquivalenceReport& report, EquivalenceClass expected,
+                  const std::string& what) {
+  if (report.classification != expected) {
+    std::cerr << nlohmann::json(report).dump(2) << "\n";
+  }
+  require(report.classification == expected,
+          what + ": expected " + std::string{svp::validation::to_string(expected)} + ", got " +
+              std::string{svp::validation::to_string(report.classification)});
+}
+
+EquivalenceReport compare(const test::BuiltPackage& left, const test::BuiltPackage& right) {
+  return svp::validation::compare_packages(left.package(), right.package(), {});
+}
+
+// Moves every embedding block to the reverse of its record order and updates
+// the records' locators: the vectors and their compressed bytes are
+// unchanged, only where they sit differs.
+void reverse_block_order(const fs::path& staging) {
+  const fs::path index_path = staging / svp::package::kEmbeddingIndexPath;
+  const fs::path blocks_path = staging / svp::package::kEmbeddingBlocksPath;
+  auto records = test::read_jsonl(index_path);
+  const std::string stream = read_file(blocks_path);
+  std::string relocated;
+  for (auto record = records.rbegin(); record != records.rend(); ++record) {
+    const auto offset = (*record)["block_offset"].get<std::uint64_t>();
+    const auto length = (*record)["block_length"].get<std::uint64_t>();
+    const auto payload_shift = (*record)["payload_offset"].get<std::uint64_t>() - offset;
+    (*record)["block_offset"] = relocated.size();
+    (*record)["payload_offset"] = relocated.size() + payload_shift;
+    relocated += stream.substr(offset, length);
+  }
+  require(relocated.size() == stream.size(), "every block was moved");
+  require(relocated != stream, "the blocks sit elsewhere");
+  write_file(blocks_path, relocated);
+  test::write_jsonl(index_path, records);
+}
+
+// A unit vector within the cosine tolerance of `vector`, with other bits.
+std::vector<float> nudged(const std::vector<float>& vector) {
+  constexpr double kNudge = 0.01;
+  constexpr std::uint32_t kNudgeSeed = 99;
+  const auto direction = test::unit_vector(static_cast<std::uint32_t>(vector.size()), kNudgeSeed);
+  std::vector<double> sum(vector.size());
+  double norm_squared = 0.0;
+  for (std::size_t index = 0; index < vector.size(); ++index) {
+    sum[index] = vector[index] + kNudge * direction[index];
+    norm_squared += sum[index] * sum[index];
+  }
+  const double inverse = 1.0 / std::sqrt(norm_squared);
+  std::vector<float> result(vector.size());
+  for (std::size_t index = 0; index < vector.size(); ++index) {
+    result[index] = static_cast<float>(sum[index] * inverse);
+  }
+  return result;
+}
+
+double cosine(const std::vector<float>& left, const std::vector<float>& right) {
+  double dot = 0.0;
+  double left_norm = 0.0;
+  double right_norm = 0.0;
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    dot += static_cast<double>(left[index]) * right[index];
+    left_norm += static_cast<double>(left[index]) * left[index];
+    right_norm += static_cast<double>(right[index]) * right[index];
+  }
+  return dot / std::sqrt(left_norm * right_norm);
+}
+
+void test_relocated_identical_vectors_are_structurally_equivalent() {
+  const test::BuiltPackage left("eq-left", complete_spec());
+  const test::BuiltPackage rebuilt("eq-rebuilt", complete_spec());
+  require(compare(left, rebuilt).classification != EquivalenceClass::not_equivalent,
+          "two builds of one spec are equivalent");
+
+  test::PackageSpec spec = complete_spec();
+  spec.edit_staging = [](const fs::path& staging) {
+    write_empty_spatial_streams(staging);
+    reverse_block_order(staging);
+  };
+  const test::BuiltPackage relocated("eq-relocated", spec);
+  const auto report = compare(left, relocated);
+  expect_class(report, EquivalenceClass::structurally_equivalent,
+               "bit-identical vectors at other offsets");
+  require(has_outcome(report,
+                      EquivalenceOutcome::hash_mismatch_allowed_by_source_layer_equivalence,
+                      "derived_locator:/block_offset"),
+          "the index records' block offsets are derived");
+  require(has_outcome(report,
+                      EquivalenceOutcome::hash_mismatch_allowed_by_source_layer_equivalence,
+                      "derived_locator:binary_blocks.block_offset"),
+          "the binary_blocks offsets are derived");
+}
+
+void test_vectors_within_tolerance_are_numerically_equivalent() {
+  const test::BuiltPackage left("eq-base", complete_spec());
+  test::PackageSpec spec = complete_spec();
+  const auto original = spec.rows.front().vector;
+  spec.rows.front().vector = nudged(original);
+  require(cosine(original, spec.rows.front().vector) >= Profile::kEmbeddingCosineMin,
+          "precondition: the nudged vector is within the tolerance");
+  require(spec.rows.front().vector != original, "precondition: the bits differ");
+  const test::BuiltPackage right("eq-nudged", spec);
+  const auto report = compare(left, right);
+  expect_class(report, EquivalenceClass::numerically_equivalent, "vectors within cosine 0.999");
+  require(has_outcome(report, EquivalenceOutcome::within_tolerance,
+                      "embeddings.cosine_similarity"),
+          "the paired blocks are within the cosine tolerance");
+}
+
+void test_vectors_beyond_tolerance_are_not_equivalent() {
+  constexpr std::uint32_t kOtherSeed = 77;
+  const test::BuiltPackage left("eq-near", complete_spec());
+  test::PackageSpec spec = complete_spec();
+  const auto original = spec.rows.front().vector;
+  spec.rows.front().vector =
+      test::unit_vector(static_cast<std::uint32_t>(original.size()), kOtherSeed);
+  require(cosine(original, spec.rows.front().vector) < Profile::kEmbeddingCosineMin,
+          "precondition: the replacement is outside the tolerance");
+  const test::BuiltPackage right("eq-far", spec);
+  const auto report = compare(left, right);
+  expect_class(report, EquivalenceClass::not_equivalent, "vectors outside cosine 0.999");
+  require(has_outcome(report, EquivalenceOutcome::not_equivalent, "embeddings.cosine_similarity"),
+          "the paired blocks fail the cosine rule");
+}
+
+void test_missing_mapping_is_not_equivalent() {
+  const test::BuiltPackage left("eq-complete", complete_spec());
+  test::PackageSpec spec = complete_spec();
+  spec.rows = {test::shot_keyframe_row()};
+  const test::BuiltPackage right("eq-missing", spec);
+  const auto report = compare(left, right);
+  expect_class(report, EquivalenceClass::not_equivalent, "a pairing key in one package only");
+  require(has_outcome(report, EquivalenceOutcome::not_equivalent, "embeddings.missing_mapping"),
+          "the key without a counterpart is a missing mapping");
+}
+
+void test_depth_block_locators_stay_exact() {
+  const auto with_depth_row = [](std::uint64_t block_offset) {
+    test::PackageSpec spec = complete_spec();
+    spec.edit_index = [block_offset](sqlite3& database) {
+      const std::string statement =
+          "INSERT INTO binary_blocks (block_id, block_type, block_file, block_offset, "
+          "block_length, payload_offset, uncompressed_size, compressed_size, extent_0, "
+          "extent_1, extent_2, dtype, start_frame, frame_count, start_us, end_us, "
+          "payload_blake3, header_blake3, block_blake3) VALUES ('depth_000001', 'depth', "
+          "'spatial/depth.blocks.svpdz', " +
+          std::to_string(block_offset) + ", 128, " +
+          std::to_string(block_offset + svp::blocks::kBlockHeaderSize) +
+          ", 16, 16, 1, 4, 2, 2, 0, 1, 0, 1, 'payload', 'header', 'header')";
+      require(sqlite3_exec(&database, statement.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK,
+              "insert a depth block row");
+    };
+    return spec;
+  };
+  const test::BuiltPackage left("eq-depth-left", with_depth_row(0));
+  const test::BuiltPackage right("eq-depth-right", with_depth_row(128));
+  const auto report = compare(left, right);
+  expect_class(report, EquivalenceClass::not_equivalent, "a depth block at another offset");
+  require(std::any_of(report.findings.begin(), report.findings.end(),
+                      [](const auto& finding) {
+                        return finding.outcome == EquivalenceOutcome::not_equivalent &&
+                               finding.rule == "exact" &&
+                               finding.location.ends_with(".block_offset");
+                      }),
+          "a depth block offset is exact");
 }
 
 }  // namespace
 
 int main() {
-  test_embedding_codes_are_named();
+  try {
+    test_core_only_svpi_runs_no_embedding_checks();
+    test_extracted_svpi_passes_embedding_checks();
+    test_svpi_reports_missing_coverage();
+    test_svpi_reports_a_mutated_index_row();
+    test_svpi_reports_a_mutated_record();
+    test_svpi_traverses_the_embedding_block_stream();
+    test_embedded_svpi_gets_the_embedding_checks();
+    test_profile_mirrors_the_registry();
+    test_relocated_identical_vectors_are_structurally_equivalent();
+    test_vectors_within_tolerance_are_numerically_equivalent();
+    test_vectors_beyond_tolerance_are_not_equivalent();
+    test_missing_mapping_is_not_equivalent();
+    test_depth_block_locators_stay_exact();
+  } catch (const std::exception& error) {
+    std::cerr << "FAILED: " << error.what() << '\n';
+    return 1;
+  }
+  std::cout << "svp-svpi-equivalence-embedding-tests passed\n";
   return 0;
 }

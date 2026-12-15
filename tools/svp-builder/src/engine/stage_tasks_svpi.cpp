@@ -65,11 +65,16 @@ StageStates run_svpi_write_task(const StageTaskEnvironment& environment) {
   const nlohmann::json sections = detect_section_states(environment.staging_dir);
   const bool semantic_content = has_semantic_content(sections);
   InterlaceCreateResult published;
-  if (package.publication_refused && semantic_content) {
-    // The package draft failed validation: its sections are never published
-    // in a sidecar either, and the destination keeps whatever it held.
+  if (semantic_content && !package.draft_validator_passes) {
+    // Semantic sections reach a sidecar only from a package draft that passed
+    // strict validation, its embedding checks included. A refused draft, or
+    // one that was never written or validated, is not published in a sidecar
+    // either, and the destination keeps whatever it held.
     published.success = false;
-    published.error_message = "the package failed strict validation before publication";
+    published.error_message =
+        package.publication_refused
+            ? "the package failed strict validation before publication"
+            : "the package draft was never validated, so its sections were not published";
   } else if (package_exit_code(package) != 0 && !semantic_content) {
     std::filesystem::remove_all(environment.staging_dir);
     published = write_core_only_svpi(request, binding, blake3_state, "blocked",
