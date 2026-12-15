@@ -10,12 +10,21 @@
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/entity_primary_crop_embedding_references.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/vision/entity_crop_batch.hpp"
+#include "svp/vision/entity_crop_frame_source.hpp"
+#include "svp/vision/entity_crop_input.hpp"
+#include "svp/vision/entity_crop_lanes.hpp"
 #include "svp/vision/keyframe_embedding_work.hpp"
+#include "svp/vision/visual_entity_window_ownership.hpp"
 
-#include <algorithm>
 #include <array>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace svp::builder {
 namespace {
@@ -28,12 +37,6 @@ using svp::package::EntityPrimaryCrop;
 constexpr std::array kCategories{EmbeddingCoverageCategory::entity_primary_crop};
 constexpr std::array kOwnerEntries{svp::package::kEntitiesEntry};
 
-constexpr const char* kSpatialRegionsPath = "spatial/regions.jsonl";
-constexpr const char* kTextRegionsPath = "text/text_regions.jsonl";
-constexpr const char* kTextObservationsPath = "text/text_observations.jsonl";
-constexpr const char* kFramesPath = "timeline/frames.jsonl";
-constexpr const char* kProcessorsPath = "provenance/processors.jsonl";
-
 // RC2 §16.2.7: crops use their own set, under the crop-fit contract.
 constexpr const char* kCropEmbeddingSetId = "embedset_vision_crop_nomic_v15";
 constexpr const char* kVisionModality = "vision";
@@ -45,9 +48,9 @@ constexpr const char* kExecutionProvider = "cpu";
 // Every record of staging_dir/relative_path, in file order; a missing file
 // has none.
 std::vector<nlohmann::json> read_records(const std::filesystem::path& staging_dir,
-                                         const char* relative_path) {
+                                         std::string_view relative_path) {
   std::vector<nlohmann::json> records;
-  (void)collect_embedding_source_ids(staging_dir, relative_path,
+  (void)collect_embedding_source_ids(staging_dir, relative_path.data(),
                                      [&records](const nlohmann::json& record) {
                                        records.push_back(record);
                                        return std::optional<std::string>();
@@ -65,15 +68,6 @@ std::vector<std::string> required_sources(EmbeddingCoverageCategory category,
     throw std::logic_error("the entity crop unit does not cover this embedding category");
   }
   return collect_embedding_source_ids(staging_dir, svp::package::kEntitiesEntry.data(), entity);
-}
-
-std::int64_t required_integer(const nlohmann::json& object, const char* key) {
-  const auto found = object.find(key);
-  if (found == object.end() || !found->is_number_integer()) {
-    throw EmbeddingSourceRecordError(std::string("tracker window ownership has no integer ") +
-                                     key);
-  }
-  return found->get<std::int64_t>();
 }
 
 // The verified vision model, its session and the set the crops fill.
@@ -119,10 +113,29 @@ std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std:
   }
 }
 
+// The tracker's window ownership, from the first processor record that
+// carries it; nullopt when none does.
+std::optional<svp::vision::VisualEntityWindowOwnership> tracker_window_ownership(
+    std::span<const nlohmann::json> processor_records) {
+  for (const nlohmann::json& record : processor_records) {
+    const auto parameters = record.find("parameters");
+    if (parameters == record.end()) continue;
+    try {
+      if (auto ownership = svp::vision::read_visual_entity_window_ownership(*parameters)) {
+        return ownership;
+      }
+    } catch (const svp::vision::VisualEntityWindowOwnershipError& error) {
+      throw EmbeddingSourceRecordError(error.what());
+    }
+  }
+  return std::nullopt;
+}
+
 // The decode that produced the winner's evidence; nullopt when the tracker
 // recorded no window that emitted it.
 std::optional<svp::vision::EntityCropJob> crop_job(
-    const EntityCropCandidate& winner, const std::optional<EntityCropWindowOwnership>& ownership) {
+    const EntityCropCandidate& winner,
+    const std::optional<svp::vision::VisualEntityWindowOwnership>& ownership) {
   svp::vision::EntityCropJob job{.decode = svp::vision::EntityCropSampleSeek{winner.frame_pts_us},
                                  .raster_width = static_cast<int>(winner.raster_width),
                                  .raster_height = static_cast<int>(winner.raster_height),
@@ -132,9 +145,12 @@ std::optional<svp::vision::EntityCropJob> crop_job(
                                  .y1 = static_cast<int>(winner.box.y1)};
   if (winner.kind == EntityCropEvidenceKind::spatial_region) {
     if (!ownership.has_value()) return std::nullopt;
-    auto window = entity_crop_owning_window(*ownership, winner.frame_pts_us);
-    if (!window.has_value()) return std::nullopt;
-    job.decode = std::move(*window);
+    const auto owner = svp::vision::visual_entity_region_owner(*ownership, winner.frame_pts_us);
+    if (!owner.has_value()) return std::nullopt;
+    job.decode = svp::vision::EntityCropWindowReplay{
+        .window_index = owner->window_index,
+        .timestamps_us = ownership->windows[owner->window_index].timestamps_us,
+        .output_ordinal = owner->output_ordinal};
   }
   return job;
 }
@@ -154,13 +170,13 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   const std::filesystem::path& staging = inputs.context.staging_dir;
   svp::package::remove_entity_primary_crop_embedding_references(staging);
 
-  const auto entities = read_records(staging, svp::package::kEntitiesEntry.data());
+  const auto entities = read_records(staging, svp::package::kEntitiesEntry);
   svp::vision::EmbeddingGenerationResult result;
   if (entities.empty()) return result;
-  const auto spatial = read_records(staging, kSpatialRegionsPath);
-  const auto text_regions = read_records(staging, kTextRegionsPath);
-  const auto observations = read_records(staging, kTextObservationsPath);
-  const auto frames = read_records(staging, kFramesPath);
+  const auto spatial = read_records(staging, svp::package::kSpatialRegionsEntry);
+  const auto text_regions = read_records(staging, svp::package::kTextRegionsEntry);
+  const auto observations = read_records(staging, svp::package::kTextObservationsEntry);
+  const auto frames = read_records(staging, svp::package::kFramesEntry);
   std::vector<EntityPrimaryCrop> crops;
   try {
     crops = svp::package::select_entity_primary_crops({.entities = entities,
@@ -171,9 +187,8 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   } catch (const svp::package::EntityPrimaryCropEvidenceError& error) {
     throw EmbeddingSourceRecordError(error.what());
   }
-  const auto processors = read_records(staging, kProcessorsPath);
-  const std::optional<EntityCropWindowOwnership> ownership =
-      entity_crop_window_ownership(processors);
+  const std::optional<svp::vision::VisualEntityWindowOwnership> ownership =
+      tracker_window_ownership(read_records(staging, svp::package::kProcessorsEntry));
 
   // One job per entity whose winner's decode is known, in entity order.
   std::vector<svp::vision::EntityCropJob> jobs;
@@ -246,64 +261,6 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
 }
 
 }  // namespace
-
-std::optional<EntityCropWindowOwnership> entity_crop_window_ownership(
-    std::span<const nlohmann::json> processor_records) {
-  for (const nlohmann::json& record : processor_records) {
-    const auto parameters = record.find("parameters");
-    if (parameters == record.end() || !parameters->is_object()) continue;
-    const auto ownership = parameters->find("window_ownership");
-    const auto sampling = parameters->find("visual_entity_sampling");
-    if (ownership == parameters->end() || sampling == parameters->end()) continue;
-    if (!ownership->is_object() || !sampling->is_object()) {
-      throw EmbeddingSourceRecordError("tracker window ownership is not an object");
-    }
-    const svp::vision::VisualEntitySamplingOptions options{
-        .sample_interval_us = required_integer(*sampling, "sample_interval_us"),
-        .window_duration_us = required_integer(*sampling, "window_duration_us"),
-        .window_overlap_us = required_integer(*sampling, "window_overlap_us")};
-    EntityCropWindowOwnership result{
-        .windows = svp::vision::make_visual_entity_sampling_plan(
-            required_integer(*ownership, "duration_us"), options),
-        .succeeded_window_indices = {}};
-    const auto indices = ownership->find("succeeded_window_indices");
-    if (indices == ownership->end() || !indices->is_array()) {
-      throw EmbeddingSourceRecordError("tracker window ownership lists no succeeded windows");
-    }
-    for (const auto& index : *indices) {
-      if (!index.is_number_unsigned() || index.get<std::size_t>() >= result.windows.size() ||
-          (!result.succeeded_window_indices.empty() &&
-           index.get<std::size_t>() <= result.succeeded_window_indices.back())) {
-        throw EmbeddingSourceRecordError(
-            "tracker window ownership names a window outside its plan or out of order");
-      }
-      result.succeeded_window_indices.push_back(index.get<std::size_t>());
-    }
-    return result;
-  }
-  return std::nullopt;
-}
-
-std::optional<svp::vision::EntityCropWindowReplay> entity_crop_owning_window(
-    const EntityCropWindowOwnership& ownership, std::int64_t timestamp_us) {
-  // The fold's emit_after_us starts below every sample time.
-  std::int64_t previous_end_us = -1;
-  for (const std::size_t index : ownership.succeeded_window_indices) {
-    const auto& window = ownership.windows[index];
-    if (timestamp_us > previous_end_us) {
-      const auto found =
-          std::find(window.timestamps_us.begin(), window.timestamps_us.end(), timestamp_us);
-      if (found != window.timestamps_us.end()) {
-        return svp::vision::EntityCropWindowReplay{
-            .window_index = index,
-            .timestamps_us = window.timestamps_us,
-            .output_ordinal = static_cast<std::size_t>(found - window.timestamps_us.begin())};
-      }
-    }
-    previous_end_us = window.end_us;
-  }
-  return std::nullopt;
-}
 
 EmbeddingCategoryProducer entity_primary_crop_embedding_producer() {
   return {.categories = kCategories,

@@ -28,9 +28,13 @@
 #include "svp/package/entity_primary_crop_embedding_references.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
+#include "svp/vision/entity_crop_batch.hpp"
+#include "svp/vision/entity_crop_cut.hpp"
+#include "svp/vision/entity_crop_frame_source.hpp"
 #include "svp/vision/entity_crop_input.hpp"
 #include "svp/vision/visual_entity_window_codec.hpp"
 #include "svp/vision/visual_entity_window_fold.hpp"
+#include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <algorithm>
 #include <array>
@@ -185,6 +189,15 @@ void test_policy_selects_reproducible_evidence() {
   require(threw, "a box with a non-integer coordinate is malformed evidence");
 }
 
+// The decode that replays `owner`'s window.
+svp::vision::EntityCropWindowReplay window_replay(
+    const svp::vision::VisualEntityWindowOwnership& ownership,
+    const svp::vision::VisualEntityRegionOwner& owner) {
+  return {.window_index = owner.window_index,
+          .timestamps_us = ownership.windows[owner.window_index].timestamps_us,
+          .output_ordinal = owner.output_ordinal};
+}
+
 // The failed_overlap_window fixture's tracking plan: medium quality over 22 s.
 Json tracker_processor(const std::vector<std::size_t>& succeeded) {
   return {{"id", "proc_visual_entity_tracker_0001"},
@@ -198,34 +211,33 @@ Json tracker_processor(const std::vector<std::size_t>& succeeded) {
 }
 
 void test_window_ownership_recovers_the_owning_window() {
-  using svp::builder::entity_crop_owning_window;
-  using svp::builder::entity_crop_window_ownership;
-  require(!entity_crop_window_ownership(std::vector<Json>{{{"id", "proc_other"}}}).has_value(),
-          "no tracker record, no ownership");
+  using svp::vision::read_visual_entity_window_ownership;
+  using svp::vision::visual_entity_region_owner;
+  require(!read_visual_entity_window_ownership(Json{{"other", 1}}).has_value(),
+          "parameters without window_ownership have no ownership");
 
-  const std::vector<Json> failed_first{tracker_processor({1})};
-  const auto ownership = entity_crop_window_ownership(failed_first);
+  const auto ownership =
+      read_visual_entity_window_ownership(tracker_processor({1}).at("parameters"));
   require(ownership.has_value() && ownership->windows.size() == 2,
           "the plan is rebuilt from the recorded duration and sampling");
-  const auto owner = entity_crop_owning_window(*ownership, 19'000'000);
-  require(owner.has_value() && owner->window_index == 1 && owner->output_ordinal == 0 &&
-              owner->timestamps_us == ownership->windows[1].timestamps_us,
+  const auto owner = visual_entity_region_owner(*ownership, 19'000'000);
+  require(owner == svp::vision::VisualEntityRegionOwner{.window_index = 1, .output_ordinal = 0},
           "after a failed window, the next succeeded window owns the overlap");
-  require(!entity_crop_owning_window(*ownership, 333'333).has_value(),
+  require(!visual_entity_region_owner(*ownership, 333'333).has_value(),
           "a time only the failed window samples has no owner");
 
-  const std::vector<Json> both{tracker_processor({0, 1})};
-  const auto all = entity_crop_window_ownership(both);
-  const auto early = entity_crop_owning_window(*all, 19'333'314);
-  require(early.has_value() && early->window_index == 0 && early->output_ordinal == 58,
+  const auto all =
+      read_visual_entity_window_ownership(tracker_processor({0, 1}).at("parameters"));
+  const auto early = visual_entity_region_owner(*all, 19'333'314);
+  require(early == svp::vision::VisualEntityRegionOwner{.window_index = 0, .output_ordinal = 58},
           "the first succeeded window owns its own samples");
-  require(!entity_crop_owning_window(*all, 19'000'000).has_value(),
+  require(!visual_entity_region_owner(*all, 19'000'000).has_value(),
           "a later window emits nothing up to the previous window's end");
 
   bool threw = false;
   try {
-    (void)entity_crop_window_ownership(std::vector<Json>{tracker_processor({1, 0})});
-  } catch (const svp::builder::EmbeddingSourceRecordError&) {
+    (void)read_visual_entity_window_ownership(tracker_processor({1, 0}).at("parameters"));
+  } catch (const svp::vision::VisualEntityWindowOwnershipError&) {
     threw = true;
   }
   require(threw, "succeeded windows out of order are malformed");
@@ -495,16 +507,15 @@ void check_fixture(const fs::path& directory, const std::string& name,
     }
   }
   const Json& policy = manifest.at("tracking_policy");
-  const std::vector<Json> processors{
-      {{"parameters",
-        {{"visual_entity_sampling",
-          {{"sample_interval_us", policy.at("sample_interval_us")},
-           {"window_duration_us", policy.at("window_duration_us")},
-           {"window_overlap_us", policy.at("window_overlap_us")}}},
-         {"window_ownership",
-          {{"duration_us", manifest.at("timing").at("duration_us")},
-           {"succeeded_window_indices", succeeded}}}}}}};
-  const auto ownership = svp::builder::entity_crop_window_ownership(processors);
+  const Json parameters = {
+      {"visual_entity_sampling",
+       {{"sample_interval_us", policy.at("sample_interval_us")},
+        {"window_duration_us", policy.at("window_duration_us")},
+        {"window_overlap_us", policy.at("window_overlap_us")}}},
+      {"window_ownership",
+       {{"duration_us", manifest.at("timing").at("duration_us")},
+        {"succeeded_window_indices", succeeded}}}};
+  const auto ownership = svp::vision::read_visual_entity_window_ownership(parameters);
   require(ownership.has_value(), name + ": ownership");
 
   // Every owned tracker frame and every OCR sample, cropped whole, and the
@@ -518,12 +529,12 @@ void check_fixture(const fs::path& directory, const std::string& name,
     for (const Json& ordinal : window.at("ordinals")) {
       if (!ordinal.at("owned").get<bool>()) continue;
       const auto owner =
-          svp::builder::entity_crop_owning_window(*ownership, ordinal.at("requested_us"));
+          svp::vision::visual_entity_region_owner(*ownership, ordinal.at("requested_us"));
       require(owner.has_value() && owner->window_index == window.at("window_index") &&
                   owner->output_ordinal == ordinal.at("ordinal"),
               name + ": the recorded ownership finds the window that emitted " +
                   ordinal.at("requested_us").dump());
-      jobs.push_back({.decode = *owner, .raster_width = width, .raster_height = height,
+      jobs.push_back({.decode = window_replay(*ownership, *owner), .raster_width = width, .raster_height = height,
                       .x0 = 0, .y0 = 0, .x1 = width, .y1 = height});
       identities.push_back(ordinal.at("decoded_identity").get<int>());
     }
@@ -549,10 +560,11 @@ void check_fixture(const fs::path& directory, const std::string& name,
     if (!entry.contains("owned_ordinals") || !entry.at("owned_ordinals").is_array()) continue;
     for (const Json& owned : entry.at("owned_ordinals")) {
       if (!owned.contains("panel_box_canonical")) continue;
-      const auto owner = svp::builder::entity_crop_owning_window(*ownership, owned.at("requested_us"));
+      const auto owner =
+          svp::vision::visual_entity_region_owner(*ownership, owned.at("requested_us"));
       require(owner.has_value(), name + ": the case's frame has an owner");
       const Json& box = owned.at("panel_box_canonical");
-      const EntityCropJob job{.decode = *owner, .raster_width = width, .raster_height = height,
+      const EntityCropJob job{.decode = window_replay(*ownership, *owner), .raster_width = width, .raster_height = height,
                               .x0 = box[0], .y0 = box[1], .x1 = box[2], .y1 = box[3]};
       const auto alone = crop_all(std::span(&job, 1), source, 1).at(0);
       std::size_t whole_index = 0;
