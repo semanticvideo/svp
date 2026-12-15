@@ -15,6 +15,7 @@
 #include "face_capture/face_layer_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
+#include "undecodable_audio_validation.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -454,7 +455,8 @@ void add_layout_path_findings(ValidationReport& report,
 }
 
 // The checks a sidecar's observation records get as a full package's do: the
-// embeddings of a semantic sidecar, and the optional face layer of any.
+// embeddings and undecodable audio streams of a semantic sidecar, and the
+// optional face layer of any.
 void add_observation_findings(ValidationReport& report,
                               const ValidationCodeRegistry& registry,
                               const std::filesystem::path& path,
@@ -479,6 +481,7 @@ void add_observation_findings(ValidationReport& report,
   if (semantic) {
     add_svpi_embedding_findings(report, registry, sidecar, layout, layers, registry_root,
                                 schema_root);
+    add_undecodable_audio_findings(report, registry, sidecar, layout, schema_root);
   }
   add_face_layer_findings(report, registry, layout, layers, schema_root);
 }

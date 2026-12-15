@@ -191,7 +191,9 @@ SVPI validation currently enforces:
   records and references, the coverage RC2 requires
   (`provenance/embedding_coverage.json` records any omission), the required
   SQLite index tables, and the embedding rows of the index. The files decide,
-  not the manifest's `sections`. A core-only sidecar needs no embeddings.
+  not the manifest's `sections`. A core-only sidecar needs no embeddings;
+- for a semantic sidecar, the `undecodable_audio_streams` checks of a full
+  package (`undecodable_audio_validation.cpp`, RC2 §23.8).
 
 `embedding_validation.cpp` runs the embedding checks. Each category has its own
 `*_embedding_validation.cpp`, `embedding_coverage_validation.cpp` compares the
