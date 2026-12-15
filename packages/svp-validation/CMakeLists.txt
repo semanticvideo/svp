@@ -12,6 +12,7 @@ add_library(svp-validation
   src/code_registry.cpp
   src/diarization_validation.cpp
   src/entity_record_validation.cpp
+  src/embedded_sidecar_copy.cpp
   src/embedded_svpi_transport_validator.cpp
   src/embedded_media_binding_validation.cpp
   src/embedding_category_validations.cpp
