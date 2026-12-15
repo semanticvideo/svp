@@ -90,7 +90,8 @@ nlohmann::json make_real_manifest(const ColorObservationRecordPlan& records,
       {"provenance_id", provenance_id},
       {"notes",
        {"frames_missed > 0 means some timestamps were skipped; observations use decoded subset.",
-        "valid_svp_package_written is always false until Phase 10 package writing exists."}},
+        "This manifest describes the color stage, which writes no package: "
+        "package_writer_run and valid_svp_package_written are always false here."}},
   };
 }
 
@@ -121,7 +122,8 @@ FoundationColorStagingArtifact build_real_frame_color_staging_artifact(
                                             on_progress);
   if (!sampling_result.real_decoding_succeeded) {
     throw std::runtime_error(
-        "color decoding produced no video frame from " + plan.source_path.string() +
+        "color sampling read no video frame at its sampled times from " +
+        plan.source_path.string() +
         ": " + sampling_result.skipped_reason);
   }
 

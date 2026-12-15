@@ -23,9 +23,10 @@ struct FoundationColorStagingArtifact {
 
 // Build a staging artifact from real decoded frames using ffmpeg.
 //
-// Throws std::runtime_error naming the source and the cause when no frame
-// could be decoded.  The timeline and color sections describe decoded frames
-// and are required (RC2 sections 12 and 16B.1), and a builder that cannot
+// Throws std::runtime_error naming the source and the cause when no sampled
+// frame could be read: the video does not decode, or it has no frame at or
+// after any sampled time (a one-frame clip).  The timeline and color sections
+// describe decoded frames and are required (RC2 sections 12 and 16B.1), and a builder that cannot
 // produce a required section must fail (RC2 section 20).
 [[nodiscard]] FoundationColorStagingArtifact build_real_frame_color_staging_artifact(
     const media::MediaIngestPlan& plan,

@@ -67,8 +67,10 @@ TimelineWriteSummary write_timeline_artifacts(
 
   const auto& sampling = color_artifact.sampling_input;
 
-  // Shots cover the whole video. Color sampling decodes nothing from a source
-  // of unknown duration, so there is always a probed duration here.
+  // Shots run from zero to the probed duration: the video stream's, or the
+  // container's when the stream has none. Color sampling reads no frame, and
+  // so yields no artifact, when neither is known, so a missing duration here
+  // is the caller's error.
   const std::int64_t duration_us = svp::vision::compute_media_duration_us(plan);
   if (duration_us <= 0) {
     throw std::invalid_argument("timeline needs the source's video duration");

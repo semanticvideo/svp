@@ -23,8 +23,8 @@ void write_foundation_color_staging_files(
                                 artifact.records.color_absence);
 }
 
-// The frames, shots, scenes and colors decoded from the source. Without one
-// decoded frame the required timeline and color sections cannot be written
+// The frames, shots, scenes and colors sampled from the source. Without one
+// sampled frame the required timeline and color sections cannot be written
 // (RC2 §20): the color stage fails, and the error stops the build.
 svp::vision::FoundationColorStagingArtifact observe_source_colors(
     svp::builder::BuildPipelineContext& context) {
