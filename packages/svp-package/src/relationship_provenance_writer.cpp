@@ -2,6 +2,7 @@
 #include "package_measure.hpp"
 
 #include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/relationship_type_policy.hpp"
 
 #include "svp/blocks/block_stream.hpp"
 #include "svp/vision/visual_entity_tracker.hpp"
@@ -548,7 +549,7 @@ void build_embedding_source_relationships(
       continue;
     }
     const bool point = embedding_input_kind_is_point(*kind);
-    builder.add("rel_emb_source_", "embedding_source_is",
+    builder.add("rel_emb_source_", std::string(kEmbeddingSourceRelationshipType),
                 emb_id, input_ref,
                 int_value_or_zero(emb, point ? "sample_time_us" : "start_us"),
                 int_value_or_zero(emb, point ? "sample_time_us" : "end_us"),

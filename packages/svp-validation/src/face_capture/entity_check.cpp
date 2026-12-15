@@ -2,7 +2,9 @@
 
 #include "face_capture/face_ids.hpp"
 #include "svp/package/binary_blocks_manifest.hpp"
+#include "svp/package/embedding_record_id.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/package/relationship_type_policy.hpp"
 #include "svp/vision/face_capture/face_record_names.hpp"
 
 #include <array>
@@ -158,9 +160,22 @@ constexpr std::array<NamingLayer, 3> kNamingLayers{{
     {kRelationshipsEntry, {"source_id", "target_id"}},
 }};
 
+// The one relationship a face entity has: its primary crop embedding names it
+// as its source.
+bool is_crop_embedding_link(const nlohmann::json& relationship) {
+  const std::string target = json_string_field(relationship, "target_id").value_or("");
+  return is_face_entity_id(target) &&
+         json_string_field(relationship, "type") ==
+             svp::package::kEmbeddingSourceRelationshipType &&
+         json_string_field(relationship, "source_id") ==
+             svp::package::embedding_record_id(
+                 svp::package::EmbeddingInputKind::entity_primary_crop, target);
+}
+
 void check_not_named_elsewhere(const FaceCheck& check) {
   for (const NamingLayer& layer : kNamingLayers) {
     for (const auto& record : check.layers.layer(layer.entry, "id").records) {
+      if (layer.entry == kRelationshipsEntry && is_crop_embedding_link(record.value)) continue;
       for (const char* field : layer.fields) {
         const auto id = json_string_field(record.value, field).value_or("");
         if (is_face_entity_id(id) || is_face_track_id(id)) {

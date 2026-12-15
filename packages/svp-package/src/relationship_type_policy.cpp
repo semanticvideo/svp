@@ -10,7 +10,7 @@ namespace {
 constexpr std::array<std::string_view, 15> kSupportTypes{{
     "word_spoken_by",
     "word_in_speaker_segment",
-    "embedding_source_is",
+    kEmbeddingSourceRelationshipType,
     "observation_in_region",
     "color_observation_of",
     "depth_for_frame",

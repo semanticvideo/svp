@@ -4,7 +4,9 @@
 
 #include "face_test_layer.hpp"
 #include "svp/package/binary_blocks_manifest.hpp"
+#include "svp/package/embedding_record_id.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/package/relationship_type_policy.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/vision/face_capture/face_capture_policy.hpp"
 #include "svp/vision/face_capture/face_geometry.hpp"
@@ -323,7 +325,8 @@ void test_entities_and_tracks() {
       });
 }
 
-// No other layer may describe a face entity or its track (RC2 §13.5.1 rule 9).
+// No other layer may describe a face entity or its track, except the link from
+// the entity's own primary crop embedding (RC2 §13.5.1 rule 9).
 void test_other_layers() {
   const auto layer = completed_face_layer();
   const json region{{"id", "region_000001"}, {"entity_id", policy::face_entity_id(1)}};
@@ -341,6 +344,30 @@ void test_other_layers() {
     require(has_finding(findings, kCodeFaceAppearanceRecord, "/" + std::string(entry) + ":1"),
             "a record of " + std::string(entry) + " that names a face is reported");
   }
+
+  const auto link_is_reported = [&](const std::string& type, const std::string& source) {
+    const json link{{"id", "rel_000001"},
+                    {"type", type},
+                    {"source_id", source},
+                    {"target_id", policy::face_entity_id(1)}};
+    return has_finding(face_findings_of("embedding-link", layer,
+                                        [&](const fs::path& staging) {
+                                          write_jsonl(staging / "relationships/relationships.jsonl",
+                                                      {link});
+                                        }),
+                       kCodeFaceAppearanceRecord, "/relationships/relationships.jsonl:1");
+  };
+  const auto crop_embedding = [](std::size_t number) {
+    return svp::package::embedding_record_id(svp::package::EmbeddingInputKind::entity_primary_crop,
+                                             policy::face_entity_id(number));
+  };
+  const std::string source_type{svp::package::kEmbeddingSourceRelationshipType};
+  require(!link_is_reported(source_type, crop_embedding(1)),
+          "the link from the entity's crop embedding is allowed");
+  require(link_is_reported(source_type, crop_embedding(2)),
+          "a link from another entity's embedding is reported");
+  require(link_is_reported("appears_in_shot", crop_embedding(1)),
+          "a link of another type is reported");
 }
 
 // Lines that are no JSON, and every field of every record as every wrong
