@@ -24,6 +24,7 @@ add_library(svp-validation
   src/speaker_embedding_validation.cpp
   src/speaker_voice/exclusive_speech.cpp
   src/speaker_voice/observation_check.cpp
+  src/speaker_voice/diarization_status_check.cpp
   src/speaker_voice/omission_check.cpp
   src/speaker_voice/packaged_wav_extent.cpp
   src/speaker_voice/processor_check.cpp

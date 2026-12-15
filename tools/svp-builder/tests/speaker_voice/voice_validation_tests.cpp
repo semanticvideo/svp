@@ -18,6 +18,7 @@
 #include <functional>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -76,6 +77,28 @@ void test_contradicted_speaker_evidence() {
             kVoicePolicy.min_span_samples;
       },
       "count-the-replay-does-not-produce", 2);
+}
+
+// Every row's diarization_status is the transcript's, whatever its voice
+// status: another one would pass a real speaker off as a made-up one.
+void test_diarization_status_is_the_transcripts() {
+  const std::pair<const VoicePackageContents*, std::string> packages[] = {
+      {&diarized_package(), "diarized"},
+      {&microphone_package(), "microphone"},
+      {&omitted_package(), "omitted"}};
+  for (const auto& [contents, name] : packages) {
+    require_rejected(
+        *contents,
+        [](auto& edited) {
+          edited.speakers.front()["diarization_status"] = selection::kDiarizationFallbackStatus;
+        },
+        name + "-with-another-diarization-status", kCodeSpeakerVoiceEvidenceInvalid,
+        line(kSpeakersPath, 1));
+    require_rejected(
+        *contents, [](auto& edited) { edited.speakers.front().erase("diarization_status"); },
+        name + "-without-a-diarization-status", kCodeSpeakerVoiceEvidenceInvalid,
+        line(kSpeakersPath, 1));
+  }
 }
 
 void test_contradicted_observations_and_provenance() {
@@ -196,6 +219,7 @@ int main() {
   try {
     require_accepted(diarized_package(), [](auto&) {}, "diarized");
     test_contradicted_speaker_evidence();
+    test_diarization_status_is_the_transcripts();
     test_contradicted_observations_and_provenance();
     test_missing_coverage();
     test_unassigned_speaker_has_no_voice();

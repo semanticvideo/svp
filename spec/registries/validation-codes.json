@@ -920,7 +920,7 @@
       "affects_core_status": true,
       "status_effect": "invalid",
       "section": "11.4, 16.2.8",
-      "description": "A speaker's voice embedding status, counts, or selected sample ranges contradict the declared selection policy or the replayed selection, or the status is not supported for the diarization mode or coverage record; or a voice observation record's sampled ranges are not canonical, fall outside the analyzed sample extent, disagree with its sample count, envelope, status, or minimum, or disagree with the observation counts in voice provenance, which a validator checks without replaying the selection.",
+      "description": "A speaker's voice embedding status, counts, or selected sample ranges contradict the declared selection policy or the replayed selection, or the status is not supported for the diarization mode or coverage record; or a speaker's diarization_status differs from the transcript's; or a voice observation record's sampled ranges are not canonical, fall outside the analyzed sample extent, disagree with its sample count, envelope, status, or minimum, or disagree with the observation counts in voice provenance, which a validator checks without replaying the selection.",
       "introduced": "1.0-rc.2"
     }
   ]
