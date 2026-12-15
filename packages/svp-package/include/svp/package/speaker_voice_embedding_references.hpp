@@ -5,10 +5,12 @@
 // Applies the owning references of committed speaker_voice and speaker_voice_observation
 // vectors to their source records (RC2 §16.2.3 rule 6), through the shared
 // embedding_reference_writer.hpp. The package embedding join calls it once
-// every vector is committed.
+// every vector is committed: each speaker_voice row sets embedding_ref on its
+// speaker in transcript/speakers.jsonl, and each speaker_voice_observation
+// row on its record in transcript/speaker_voice_observations.jsonl.
 //
-// Today it sets nothing: no voice vectors are produced, and the #223 plan
-// has the audio task write speaker and observation references itself.
+// Both files change or neither does: when the second rewrite fails, the
+// first file's earlier bytes are restored before the error propagates.
 
 #include "svp/vision/embedding_generation.hpp"
 
