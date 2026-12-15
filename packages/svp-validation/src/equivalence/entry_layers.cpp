@@ -1,5 +1,7 @@
 #include "equivalence/entry_layers.hpp"
 
+#include "svp/vision/face_capture/face_record_names.hpp"
+
 namespace svp::validation::equivalence {
 namespace {
 
@@ -45,6 +47,9 @@ EntryLayerInfo classify_entry(std::string_view entry) {
   }
   if (entry.starts_with(kAudioPrefix)) {
     return {.layer = EntryLayer::exact_bytes, .name = "lossless_audio"};
+  }
+  if (entry.starts_with(svp::vision::face_capture::kFaceSnapshotFolder)) {
+    return {.layer = EntryLayer::exact_bytes, .name = "face_snapshot"};
   }
   return {.layer = EntryLayer::exact_bytes, .name = "exact_bytes"};
 }

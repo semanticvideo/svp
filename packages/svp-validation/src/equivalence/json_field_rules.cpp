@@ -16,6 +16,7 @@ constexpr std::string_view kSpectrumSummaryEntry = "media/audio/spectrum_summary
 constexpr std::string_view kColorObservationsEntry = "colors/color_observations.jsonl";
 constexpr std::string_view kTextRegionsEntry = "text/text_regions.jsonl";
 constexpr std::string_view kSpatialRegionsEntry = "spatial/regions.jsonl";
+constexpr std::string_view kProcessorsEntry = "provenance/processors.jsonl";
 
 constexpr JsonFieldRule loudness(std::string_view entry, std::string_view key) {
   return {.rule_id = "loudness_observations",
@@ -50,6 +51,13 @@ constexpr JsonFieldRule box_iou(std::string_view rule_id,
 
 // Section 5.16.2 rows, one entry per governed field.
 constexpr std::array kJsonFieldRules{
+    // A policy's confidence limit is a parameter and no measurement, although
+    // its name ends in "_confidence".
+    JsonFieldRule{.rule_id = "processor_parameter",
+                  .entry = kProcessorsEntry,
+                  .key = "min_confidence",
+                  .tolerance = 0.0},
+
     // "Confidence fields" (also referenced by OCR text regions and text
     // observations). Parameters such as *_confidence_threshold do not end in
     // "_confidence" and stay exact.
@@ -107,7 +115,7 @@ constexpr std::array kJsonFieldRules{
                   .tolerance = Profile::kCentroidDisplacementPxMax},
 };
 
-constexpr std::array<std::string_view, 6> kExactFallbackNotes{
+constexpr std::array<std::string_view, 7> kExactFallbackNotes{
     "Human-readable *_sec strings are compared exactly; Section 5.16.2 would "
     "allow ignoring them for shot boundaries when *_us and frame indices match.",
     "Kalman-smoothed and optical-flow-derived coordinates: no RC2 package field "
@@ -123,6 +131,9 @@ constexpr std::array<std::string_view, 6> kExactFallbackNotes{
     "equivalent.",
     "SQLite REAL columns other than confidence and color coverage (for "
     "example spatial_regions.screen_area_ratio) are compared exactly.",
+    "Face appearance layer: boxes, crop boxes and landmarks have no Section "
+    "5.16.2 row and are compared exactly, and so are the bytes of face "
+    "snapshots; a detection's confidence is a confidence field.",
 };
 
 bool key_matches(const JsonFieldRule& rule, std::string_view key) {
