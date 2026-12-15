@@ -342,7 +342,8 @@ svp-builder interlace extract <package.svp> --out-dir <dir>
 ```
 
 Extracts both the embedded source media and a matching `.svpi` sidecar from a
-full `.svp` package.
+full `.svp` package. A sidecar that fails strict validation is not written: the
+command lists the validation errors and leaves an existing `.svpi` unchanged.
 
 ```
 svp-builder interlace recombine <source-media> <sidecar.svpi> --out <package.svp>
@@ -358,6 +359,10 @@ svp-builder interlace validate-batch <media-dir> [--recursive] [--json]
 svp-builder interlace complete-identity <sidecar.svpi> --media <source-media>
 svp-builder interlace complete-identity-batch <media-dir> [--recursive] [--json]
 ```
+
+`complete-identity` replaces the sidecar only with a rewrite that passes strict
+validation; otherwise it lists the validation errors and leaves the sidecar
+unchanged.
 
 Batch create skips already-valid bound sidecars by default. Use
 `--replace-mismatched` only when intentionally replacing sidecars that fail

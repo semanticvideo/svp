@@ -6,12 +6,15 @@
 #include "embedding_test_package.hpp"
 #include "equivalence/derived_digest_registry.hpp"
 #include "equivalence/equivalence_profile.hpp"
+#include "interlace/interlace_batch_internal.hpp"
+#include "interlace/svpi_draft_publication.hpp"
 #include "interlace/svpi_publication.hpp"
 #include "svpi_embedding_validation.hpp"
 
 #include "svp/blocks/block_stream.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/interlace.hpp"
+#include "svp/builder/interlace_batch.hpp"
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_record_id.hpp"
@@ -688,6 +691,15 @@ void test_depth_block_locators_stay_exact() {
 
 // --- SVPI publication --------------------------------------------------------
 
+// Publishing leaves no draft behind, whatever its outcome.
+void require_no_draft_left(const fs::path& directory, const std::string& what) {
+  for (const auto& entry : fs::directory_iterator(directory)) {
+    require(!entry.path().filename().string().starts_with(
+                svp::builder::kSvpiDraftDirectoryPrefix),
+            what + ": no draft folder is left");
+  }
+}
+
 // What the SVPI publication tests write from: a source media file, its
 // binding, and a staging folder beside a destination folder.
 struct PublicationScene {
@@ -737,13 +749,8 @@ struct PublicationScene {
                                               staging, sink);
   }
 
-  // Only the destination, if published, remains: no draft is left behind.
   void require_no_draft_left(const std::string& what) const {
-    for (const auto& entry : fs::directory_iterator(destination_dir)) {
-      require(entry.path() == destination,
-              what + ": the destination folder holds only the destination, not " +
-                  entry.path().filename().string());
-    }
+    ::require_no_draft_left(destination_dir, what);
   }
 };
 
@@ -751,6 +758,8 @@ void test_invalid_svpi_never_reaches_an_empty_destination() {
   PublicationScene scene("publication-invalid-new");
   const auto published = scene.publish_invalid_semantic_svpi();
   require(!published.validator_passed, "the invalid sidecar fails validation");
+  require(test::has_code(published.validation_errors, svp::validation::kCodeEmbeddingRecordInvalid),
+          "the result carries the errors the sidecar was refused for");
   require(!fs::exists(scene.destination), "a sidecar that fails validation is never published");
   scene.require_no_draft_left("invalid sidecar, no previous file");
 }
@@ -780,6 +789,83 @@ void test_valid_svpi_is_published_with_or_without_a_previous_file() {
   }
 }
 
+void test_refused_extraction_says_why_and_keeps_the_destination() {
+  const ScratchDirectory scratch("extract-refused");
+  test::PackageSpec spec = complete_spec();
+  spec.rows = {test::text_observation_row()};
+  spec.sets = {test::text_set()};
+  const fs::path svp = package_with_media(scratch.path(), "extract-refused", spec);
+  const fs::path out_dir = scratch.path() / "extracted";
+  fs::create_directories(out_dir);
+  const fs::path destination = out_dir / "source.svpi";
+  const std::string previous = "previous sidecar bytes";
+  write_file(destination, previous);
+
+  const auto extracted = extract_svpi(svp, out_dir);
+  require(!extracted.success, "a package without required coverage yields no sidecar");
+  require(extracted.error_message.find(svp::validation::kCodeEmbeddingRequiredCoverageMissing) !=
+              std::string::npos,
+          "the refusal names the missing coverage: " + extracted.error_message);
+  require(read_file(destination) == previous,
+          "a refused extraction leaves the existing sidecar unchanged");
+  require_no_draft_left(out_dir, "refused extraction");
+}
+
+// complete-identity validates the sidecar before it hashes the media. The
+// stand-in ffprobe runs between the two and replaces the sidecar with an
+// invalid one, so only the rewritten sidecar's own validation can catch it.
+void test_refused_identity_rewrite_says_why_and_keeps_the_sidecar() {
+  const ExtractedSvpi invalid("identity-invalid", complete_spec());
+  add_shot_without_vector(invalid.svpi);
+
+  const ScratchDirectory scratch("identity-refused");
+  const fs::path directory = scratch.path() / "videos";
+  fs::create_directories(directory);
+  const fs::path media = directory / "clip.mp4";
+  write_file(media, "media bytes");
+  const fs::path svpi = directory / "clip.svpi";
+  svp::builder::InterlaceCreateOptions create;
+  create.source_path = media.string();
+  create.output_path = svpi.string();
+  create.ffprobe_path = "/usr/bin/true";
+  create.core_only_diagnostic = true;
+  create.compute_full_blake3 = false;
+  create.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  require(svp::builder::interlace_create(create).success, "a sidecar with a pending hash");
+
+  const fs::path ffprobe = scratch.path() / "ffprobe";
+  write_file(ffprobe, "#!/bin/sh\ncp '" + invalid.svpi.string() + "' '" + svpi.string() + "'\n");
+  fs::permissions(ffprobe, fs::perms::owner_all);
+  svp::builder::CompleteIdentityOptions options;
+  options.svpi_path = svpi.string();
+  options.media_path = media.string();
+  options.ffprobe_path = ffprobe.string();
+  options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  const auto completed = svp::builder::interlace_complete_identity(options);
+
+  require(!completed.success && !completed.rebuilt, "an invalid rewrite is not published");
+  require(completed.error_message.find(svp::validation::kCodeEmbeddingRequiredCoverageMissing) !=
+              std::string::npos,
+          "the refusal names the missing coverage: " + completed.error_message);
+  require(read_file(svpi) == read_file(invalid.svpi),
+          "a refused rewrite leaves the sidecar as it was");
+  require_no_draft_left(directory, "refused identity rewrite");
+}
+
+void test_discovery_skips_sidecar_drafts() {
+  const ScratchDirectory scratch("discovery");
+  const fs::path nested = scratch.path() / "nested";
+  const fs::path draft_directory =
+      nested / (std::string{svp::builder::kSvpiDraftDirectoryPrefix} + "a1b2c3");
+  fs::create_directories(draft_directory);
+  write_file(draft_directory / svp::builder::kSvpiDraftFileName, "unfinished");
+  const fs::path published = nested / "clip.svpi";
+  write_file(published, "published");
+  const auto found = svp::builder::discover_svpi_files(scratch.path(), /*recursive=*/true);
+  require(found == std::vector<fs::path>{published},
+          "a recursive search finds the published sidecar and not the draft");
+}
+
 }  // namespace
 
 int main() {
@@ -790,6 +876,9 @@ int main() {
     test_valid_svpi_is_published_with_or_without_a_previous_file();
     test_extracted_svpi_passes_embedding_checks();
     test_svpi_reports_missing_coverage();
+    test_refused_extraction_says_why_and_keeps_the_destination();
+    test_refused_identity_rewrite_says_why_and_keeps_the_sidecar();
+    test_discovery_skips_sidecar_drafts();
     test_manifest_sections_do_not_decide_the_embedding_checks();
     test_svpi_reports_a_missing_index_table();
     test_svpi_reports_a_mutated_index_row();

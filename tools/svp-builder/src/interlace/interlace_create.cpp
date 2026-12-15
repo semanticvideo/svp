@@ -97,6 +97,7 @@ InterlaceCreateResult interlace_create(const InterlaceCreateOptions& options) {
     result.success = pipeline_result.svpi->success;
     result.validator_passed = pipeline_result.svpi->validator_passed;
     result.error_message = pipeline_result.svpi->error_message;
+    result.validation_errors = pipeline_result.svpi->validation_errors;
     result.blake3_state = pipeline_result.svpi->blake3_state;
     result.binding_state = pipeline_result.svpi->binding_state;
     require_strictly_valid_svpi(result);

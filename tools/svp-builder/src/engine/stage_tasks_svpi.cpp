@@ -1,3 +1,4 @@
+#include "engine/build_assembly.hpp"
 #include "engine/package_task_states.hpp"
 #include "engine/stage_tasks.hpp"
 #include "interlace/svpi_publication.hpp"
@@ -5,9 +6,12 @@
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
+#include "svp/validation/report_json.hpp"
 
 #include <filesystem>
+#include <string>
 #include <system_error>
+#include <vector>
 
 namespace svp::builder::engine {
 namespace {
@@ -65,16 +69,12 @@ StageStates run_svpi_write_task(const StageTaskEnvironment& environment) {
   const nlohmann::json sections = detect_section_states(environment.staging_dir);
   const bool semantic_content = has_semantic_content(sections);
   InterlaceCreateResult published;
-  if (semantic_content && !package.draft_validator_passes) {
-    // Semantic sections reach a sidecar only from a package draft that passed
-    // strict validation, its embedding checks included. A refused draft, or
-    // one that was never written or validated, is not published in a sidecar
-    // either, and the destination keeps whatever it held.
+  if (const auto refusal = svpi_refusal_reason(semantic_content, package)) {
     published.success = false;
-    published.error_message =
-        package.publication_refused
-            ? "the package failed strict validation before publication"
-            : "the package draft was never validated, so its sections were not published";
+    published.error_message = *refusal;
+    if (package.publication_refused) {
+      published.validation_errors = package_validation_errors(package);
+    }
   } else if (package_exit_code(package) != 0 && !semantic_content) {
     std::filesystem::remove_all(environment.staging_dir);
     published = write_core_only_svpi(request, binding, blake3_state, "blocked",
@@ -97,7 +97,8 @@ StageStates run_svpi_write_task(const StageTaskEnvironment& environment) {
                                                {"validator_passed", published.validator_passed},
                                                {"error_message", published.error_message},
                                                {"blake3_state", blake3_state},
-                                               {"binding_state", published.binding_state}});
+                                               {"binding_state", published.binding_state},
+                                               {"validation_errors", published.validation_errors}});
   states[package_state::kPublished] = json_state_bytes({{"bytes", svpi_bytes}});
   return states;
 }
@@ -110,7 +111,9 @@ SvpiPublicationResult svpi_publication_result(const CommittedStageResults& resul
       .validator_passed = state.at("validator_passed").get<bool>(),
       .error_message = state.at("error_message").get<std::string>(),
       .blake3_state = state.at("blake3_state").get<std::string>(),
-      .binding_state = state.at("binding_state").get<std::string>()};
+      .binding_state = state.at("binding_state").get<std::string>(),
+      .validation_errors = state.at("validation_errors")
+                               .get<std::vector<svp::validation::ValidationFinding>>()};
 }
 
 }  // namespace svp::builder::engine

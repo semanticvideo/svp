@@ -1,10 +1,10 @@
 #include "svpi_publication.hpp"
 
-#include "svp/exec/exit_cleanup.hpp"
+#include "svpi_draft_publication.hpp"
+
 #include "svp/package/index_writer.hpp"
 #include "svp/package/output_directory.hpp"
 #include "svp/package/svpi_writer.hpp"
-#include "svp/validation/report_json.hpp"
 #include "svp/validation/svpi_validator.hpp"
 
 #include <chrono>
@@ -12,9 +12,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
-#include <system_error>
-
-#include <unistd.h>
+#include <utility>
 
 namespace svp::builder {
 
@@ -87,94 +85,44 @@ void append_jsonl_if_exists(const std::filesystem::path& path,
   }
 }
 
-// A sidecar's private draft: an owner-only directory beside the destination,
-// so the rename that publishes the draft stays on one filesystem and replaces
-// the destination atomically (RC2 §20.5.1). The draft keeps the .svpi suffix
-// the validator reads the format from.
-class SvpiDraft {
- public:
-  SvpiDraft() = default;
-  SvpiDraft(const SvpiDraft&) = delete;
-  SvpiDraft& operator=(const SvpiDraft&) = delete;
-  ~SvpiDraft() { discard(); }
-
-  bool prepare(const std::filesystem::path& output) {
-    std::error_code error;
-    const auto parent = std::filesystem::absolute(output, error).parent_path();
-    if (error) return false;
-    std::filesystem::create_directories(parent, error);
-    if (error) return false;
-    auto pattern = (parent / kSvpiDraftDirectoryPattern).string();
-    if (::mkdtemp(pattern.data()) == nullptr) return false;
-    directory_ = pattern;
-    svp::exec::register_exit_cleanup(directory_);
-    path_ = directory_ / kSvpiDraftFileName;
-    return true;
+// Publishes the sidecar as svpi_draft_publication.hpp describes, reports its
+// progress as the svpi_write and validate stages, and records the outcome. A
+// sidecar that fails validation is `success` with `validator_passed` false;
+// require_strictly_valid_svpi turns that into interlace create's failure.
+void publish_created_svpi(const std::filesystem::path& output,
+                          const std::filesystem::path& staging_dir,
+                          const nlohmann::json& manifest,
+                          const svp::package::MediaBindingDocument& binding_doc,
+                          BuildProgressSink& sink,
+                          InterlaceCreateResult& result) {
+  auto publication = publish_validated_svpi(
+      output, staging_dir, manifest, binding_doc, svp::validation::SvpiValidatorOptions{}, [&] {
+        sink.emit(make_stage_completed(ProgressStageId::svpi_write));
+        sink.emit(make_stage_started(ProgressStageId::validate));
+      });
+  result.binding_state = publication.validation_status;
+  result.validation_errors = std::move(publication.validation_errors);
+  switch (publication.outcome) {
+    case SvpiPublicationOutcome::not_written:
+      result.error_message = publication.error_message;
+      sink.emit(make_stage_failed(ProgressStageId::svpi_write, result.error_message));
+      return;
+    case SvpiPublicationOutcome::invalid:
+      result.success = true;
+      sink.emit(make_stage_failed(ProgressStageId::validate, "SVPI validation reported issues"));
+      return;
+    case SvpiPublicationOutcome::not_moved:
+      result.validator_passed = true;
+      result.error_message = publication.error_message;
+      sink.emit(make_stage_failed(ProgressStageId::validate, result.error_message));
+      return;
+    case SvpiPublicationOutcome::published:
+      result.success = true;
+      result.validator_passed = true;
+      sink.emit(make_stage_completed(ProgressStageId::validate));
+      sink.emit(make_artifact_written(ProgressStageId::svpi_write, output.string()));
+      return;
   }
-
-  const std::filesystem::path& path() const { return path_; }
-
-  // Replaces `output` with the draft in one rename.
-  bool publish(const std::filesystem::path& output) {
-    std::error_code error;
-    std::filesystem::rename(path_, output, error);
-    return !error;
-  }
-
-  void discard() {
-    if (directory_.empty()) return;
-    std::error_code error;
-    std::filesystem::remove_all(directory_, error);
-    if (!error) {
-      svp::exec::unregister_exit_cleanup(directory_);
-      directory_.clear();
-    }
-  }
-
- private:
-  static constexpr const char* kSvpiDraftDirectoryPattern = ".svpi-draft-XXXXXX";
-  static constexpr const char* kSvpiDraftFileName = ".draft.svpi";
-  std::filesystem::path directory_;
-  std::filesystem::path path_;
-};
-
-// Writes the sidecar as a private draft, validates the draft, and renames it
-// over the destination only when it is strictly valid. A draft that fails
-// validation is discarded and the destination keeps whatever it held.
-void publish_validated_svpi(const std::filesystem::path& output,
-                            const std::filesystem::path& staging_dir,
-                            const nlohmann::json& manifest,
-                            const svp::package::MediaBindingDocument& binding_doc,
-                            BuildProgressSink& sink,
-                            InterlaceCreateResult& result) {
-  SvpiDraft draft;
-  result.success = draft.prepare(output) &&
-                   svp::package::write_svpi_package(draft.path(), staging_dir, manifest,
-                                                    binding_doc);
-  if (!result.success) {
-    result.error_message = "failed to write SVPI package";
-    sink.emit(make_stage_failed(ProgressStageId::svpi_write, result.error_message));
-    return;
-  }
-  sink.emit(make_stage_completed(ProgressStageId::svpi_write));
-
-  sink.emit(make_stage_started(ProgressStageId::validate));
-  svp::validation::SvpiValidatorOptions validator_opts;
-  const auto report = svp::validation::validate_svpi_package(draft.path(), validator_opts);
-  result.binding_state = svp::validation::to_string(report.status);
-  result.validator_passed = svp::validation::exit_code(report) == 0;
-  if (!result.validator_passed) {
-    sink.emit(make_stage_failed(ProgressStageId::validate, "SVPI validation reported issues"));
-    return;
-  }
-  if (!draft.publish(output)) {
-    result.success = false;
-    result.error_message = "failed to move the validated SVPI into place";
-    sink.emit(make_stage_failed(ProgressStageId::validate, result.error_message));
-    return;
-  }
-  sink.emit(make_stage_completed(ProgressStageId::validate));
-  sink.emit(make_artifact_written(ProgressStageId::svpi_write, output.string()));
 }
 
 }  // namespace
@@ -246,7 +194,7 @@ InterlaceCreateResult write_svpi_from_staging(
     return result;
   }
 
-  publish_validated_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
+  publish_created_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
   return result;
 }
 
@@ -307,7 +255,7 @@ InterlaceCreateResult write_core_only_svpi(
     return result;
   }
 
-  publish_validated_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
+  publish_created_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
   return result;
 }
 

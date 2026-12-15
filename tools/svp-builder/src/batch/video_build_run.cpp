@@ -1,5 +1,6 @@
 #include "video_build_run.hpp"
 #include "video_build_run_options.hpp"
+#include "validation_error_text.hpp"
 
 #include "svp/builder/embedded_svpi_transport.hpp"
 #include "svp/builder/interlace.hpp"
@@ -15,17 +16,23 @@ VideoBuildRunResult run_svp(const VideoBuildRunOptions& options) {
   const BuildPipelineResult result = BuildPipeline{}.run(pipeline);
   return VideoBuildRunResult{
       .success = result.exit_code == 0,
-      .error_message = result.exit_code == 0
-                           ? std::string()
-                           : (result.error_message.empty()
-                                  ? "the build exited with status " +
-                                        std::to_string(result.exit_code)
-                                  : result.error_message),
+      .error_message = svp_build_error_message(result),
       .cancelled = result.failure == BuildPipelineFailure::cancelled,
       .thread_plan = result.thread_plan};
 }
 
 }  // namespace
+
+std::string svp_build_error_message(const BuildPipelineResult& result) {
+  if (result.exit_code == 0) {
+    return {};
+  }
+  const std::string reason =
+      result.error_message.empty()
+          ? "the build exited with status " + std::to_string(result.exit_code)
+          : result.error_message;
+  return reason + validation_errors_text(result.validation_errors);
+}
 
 VideoBuildRunResult run_video_build(const VideoBuildRunOptions& options) {
   std::error_code error;
@@ -54,9 +61,14 @@ VideoBuildRunResult run_video_build(const VideoBuildRunOptions& options) {
       build.output_path = options.output_path;
       build.overwrite_output = options.overwrite_output;
       const EmbeddedTransportBuildResult result = build_embedded_svpi_transport(build);
+      // A refused SVPI's errors are already in the message; these are the
+      // embedding's own.
       return VideoBuildRunResult{
           .success = result.success,
-          .error_message = result.error_message,
+          .error_message = result.success
+                               ? std::string()
+                               : result.error_message +
+                                     validation_errors_text(result.validation_report.errors),
           .cancelled = result.pipeline_failure == BuildPipelineFailure::cancelled,
           .thread_plan = std::nullopt};
     }

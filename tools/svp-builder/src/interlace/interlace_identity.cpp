@@ -1,6 +1,7 @@
 #include "svp/builder/interlace_batch.hpp"
 #include "svp/builder/build_progress.hpp"
 #include "interlace_batch_internal.hpp"
+#include "svpi_draft_publication.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -294,11 +295,10 @@ CompleteIdentityResult interlace_complete_identity(const CompleteIdentityOptions
     return result;
   }
 
-  bool success = svp::package::write_svpi_package(
-      svpi_path, staging_dir, manifest, binding_doc);
-
-  if (!success) {
-    result.error_message = "failed to rewrite SVPI package";
+  const SvpiPublication publication =
+      publish_validated_svpi(svpi_path, staging_dir, manifest, binding_doc, vopts);
+  if (publication.outcome != SvpiPublicationOutcome::published) {
+    result.error_message = publication.error_message;
     sink->emit(make_stage_failed(ProgressStageId::identity, result.error_message));
     return result;
   }

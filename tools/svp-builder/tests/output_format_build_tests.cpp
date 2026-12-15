@@ -135,6 +135,14 @@ void test_svpi_failing_strict_validation_fails_the_build() {
   require(!written_but_invalid.success, "an SVPI failing strict validation fails the build");
   require(!written_but_invalid.error_message.empty(), "the failure says why");
 
+  svp::builder::InterlaceCreateResult refused;
+  refused.error_message = "refused";
+  refused.validation_errors = {{.code = "ERR_EXAMPLE", .message = "why", .path = "/entry"}};
+  svp::builder::require_strictly_valid_svpi(refused);
+  require(refused.error_message.starts_with("refused") &&
+              refused.error_message.find("ERR_EXAMPLE /entry: why") != std::string::npos,
+          "a refusal names the validation errors it carries");
+
   svp::builder::InterlaceCreateResult valid;
   valid.success = true;
   valid.validator_passed = true;
@@ -385,6 +393,9 @@ void test_cli_svpi_build_refuses_an_invalid_draft(const fs::path& strict_builder
     report_and_fail("a refused draft must fail the SVPI build, keep the destination and "
                     "keep the journal",
                     result);
+  }
+  if (result.err.find("\n  ERR_") == std::string::npos) {
+    report_and_fail("a refused SVPI build must name the validation errors", result);
   }
   std::cout << "  test_cli_svpi_build_refuses_an_invalid_draft passed\n";
 }

@@ -32,6 +32,7 @@
 #include "engine/stage_tasks.hpp"
 #include "engine/staging_capture_check.hpp"
 #include "engine/whole_stage_scheduler_policy.hpp"
+#include "package_final_stages.hpp"
 #include "progress_stage_scope.hpp"
 #include "runtime_tools_json.hpp"
 #include "source_fingerprint_progress.hpp"
@@ -912,6 +913,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       svp::core::check_memory_limit("builder.run.complete.draft_validator_failed");
       finished.exit_code = package_result.validator_exit_code;
       finished.error_message = journal_note;
+      finished.validation_errors = package_validation_errors(package_result);
       return with_plan(std::move(finished));
     }
     if (stage_plan.run_package_skeleton && !package_result.package_written) {
@@ -929,6 +931,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       svp::core::check_memory_limit("builder.run.complete.validator_failed");
       finished.exit_code = package_result.validator_exit_code;
       finished.error_message = journal_note;
+      finished.validation_errors = package_validation_errors(package_result);
       return with_plan(std::move(finished));
     }
     svp::core::check_memory_limit("builder.run.complete");

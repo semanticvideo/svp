@@ -3,6 +3,7 @@
 
 #include "default_staging.hpp"
 #include "staging_cleanup.hpp"
+#include "svpi_draft_publication.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -291,11 +292,15 @@ InterlaceExtractResult interlace_extract(const InterlaceExtractOptions& options)
     return result;
   }
 
-  result.success = svp::package::write_svpi_package(
-      result.extracted_svpi_path, staging_dir, svpi_manifest, binding_doc);
+  svp::validation::SvpiValidatorOptions validator_options;
+  validator_options.validation_codes_path = options.validation_codes_path;
+  const SvpiPublication publication =
+      publish_validated_svpi(result.extracted_svpi_path, staging_dir, svpi_manifest, binding_doc,
+                             validator_options);
+  result.success = publication.outcome == SvpiPublicationOutcome::published;
 
   if (!result.success) {
-    result.error_message = "failed to write extracted SVPI package";
+    result.error_message = publication.error_message;
     sink->emit(make_stage_failed(ProgressStageId::extract, result.error_message));
     return result;
   }

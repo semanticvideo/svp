@@ -386,6 +386,25 @@ void test_journal_deleted_only_after_validated_publication() {
           "the kept-journal note names --resume and --fresh");
 }
 
+// Every outcome of the SVPI write's decision to publish semantic sections.
+void test_svpi_publishes_semantic_sections_only_from_a_valid_draft() {
+  svp::builder::PackageSkeletonStageResult package;
+  package.draft_validator_passes = true;
+  require(!svpi_refusal_reason(/*semantic_content=*/true, package),
+          "sections of a draft that passed strict validation are published");
+
+  package.draft_validator_passes = false;
+  const auto never_validated = svpi_refusal_reason(/*semantic_content=*/true, package);
+  require(never_validated.has_value(), "sections of a draft never validated are refused");
+  package.publication_refused = true;
+  const auto failed_validation = svpi_refusal_reason(/*semantic_content=*/true, package);
+  require(failed_validation.has_value(), "sections of a draft that failed validation are refused");
+  require(never_validated != failed_validation, "the two refusals are told apart");
+
+  require(!svpi_refusal_reason(/*semantic_content=*/false, package),
+          "a sidecar without semantic sections needs no package draft");
+}
+
 }  // namespace
 
 int main() {
@@ -401,6 +420,7 @@ int main() {
   test_frame_catalog_deltas_replay_in_any_order();
   test_canonical_frames_round_trip();
   test_journal_deleted_only_after_validated_publication();
+  test_svpi_publishes_semantic_sections_only_from_a_valid_draft();
   if (g_failures != 0) {
     std::cerr << g_failures << " task engine check(s) failed\n";
     return 1;
