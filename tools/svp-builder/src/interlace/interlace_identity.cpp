@@ -2,6 +2,7 @@
 #include "svp/builder/build_progress.hpp"
 #include "interlace_batch_internal.hpp"
 #include "svpi_draft_publication.hpp"
+#include "validation_error_text.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -68,8 +69,9 @@ CompleteIdentityResult interlace_complete_identity(const CompleteIdentityOptions
   vopts.validation_codes_path = options.validation_codes_path;
   auto report = svp::validation::validate_svpi_package(svpi_path, vopts);
   if (svp::validation::exit_code(report) != 0) {
-    result.error_message = "SVPI structure validation failed";
-    sink->emit(make_stage_failed(ProgressStageId::identity, result.error_message));
+    const std::string refusal = "SVPI structure validation failed";
+    result.error_message = refusal + validation_errors_text(report.errors);
+    sink->emit(make_stage_failed(ProgressStageId::identity, refusal));
     return result;
   }
 

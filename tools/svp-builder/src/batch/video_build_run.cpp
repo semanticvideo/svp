@@ -61,14 +61,9 @@ VideoBuildRunResult run_video_build(const VideoBuildRunOptions& options) {
       build.output_path = options.output_path;
       build.overwrite_output = options.overwrite_output;
       const EmbeddedTransportBuildResult result = build_embedded_svpi_transport(build);
-      // A refused SVPI's errors are already in the message; these are the
-      // embedding's own.
       return VideoBuildRunResult{
           .success = result.success,
-          .error_message = result.success
-                               ? std::string()
-                               : result.error_message +
-                                     validation_errors_text(result.validation_report.errors),
+          .error_message = result.error_message,
           .cancelled = result.pipeline_failure == BuildPipelineFailure::cancelled,
           .thread_plan = std::nullopt};
     }

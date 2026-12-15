@@ -30,7 +30,10 @@ struct EmbeddedTransportBuildOptions {
 struct EmbeddedTransportBuildResult {
   bool success = false;
   std::filesystem::path output_path;
+  // The embedding's own findings.
   svp::validation::ValidationReport validation_report;
+  // Complete: the errors a refused SVPI or a refused embedding failed for are
+  // listed in it, so callers add nothing.
   std::string error_message;
   // Why the SVPI's package build did not complete, when it did not.
   BuildPipelineFailure pipeline_failure = BuildPipelineFailure::none;

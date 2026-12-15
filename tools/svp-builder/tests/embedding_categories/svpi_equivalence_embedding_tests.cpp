@@ -10,9 +10,11 @@
 #include "interlace/svpi_draft_publication.hpp"
 #include "interlace/svpi_publication.hpp"
 #include "svpi_embedding_validation.hpp"
+#include "transport/embed_step_journal.hpp"
 
 #include "svp/blocks/block_stream.hpp"
 #include "svp/builder/build_progress.hpp"
+#include "svp/builder/embedded_svpi_transport.hpp"
 #include "svp/builder/interlace.hpp"
 #include "svp/builder/interlace_batch.hpp"
 #include "svp/package/embedded_svpi.hpp"
@@ -925,6 +927,64 @@ void test_extraction_that_cannot_move_its_media_keeps_the_sidecar() {
   }
 }
 
+// The sidecar is refused before anything is hashed or rewritten.
+void test_identity_of_an_invalid_sidecar_names_its_errors() {
+  const ExtractedSvpi invalid("identity-invalid-input", complete_spec());
+  add_shot_without_vector(invalid.svpi);
+  svp::builder::CompleteIdentityOptions options;
+  options.svpi_path = invalid.svpi.string();
+  options.media_path = (invalid.svpi.parent_path() / kExtractedMediaName).string();
+  options.ffprobe_path = "/usr/bin/true";
+  options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  const auto completed = svp::builder::interlace_complete_identity(options);
+  require(!completed.success, "an invalid sidecar is refused");
+  require(completed.error_message.find(svp::validation::kCodeEmbeddingRequiredCoverageMissing) !=
+              std::string::npos,
+          "the refusal names the missing coverage: " + completed.error_message);
+}
+
+std::size_t occurrences(const std::string& text, std::string_view part) {
+  std::size_t count = 0;
+  for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) {
+    ++count;
+  }
+  return count;
+}
+
+// An embedded build whose SVPI is finished and only the embedding is left, as
+// --resume finds it; the SVPI waiting there cannot pass validation.
+void test_refused_embedded_build_names_each_error_once() {
+  const ExtractedSvpi invalid("embedded-build-invalid", complete_spec());
+  add_shot_without_vector(invalid.svpi);
+  const ScratchDirectory scratch("embedded-build");
+  const fs::path source = scratch.path() / "clip.mp4";
+  const fs::path output = scratch.path() / "clip-embedded.mp4";
+  write_test_container(source);
+  {
+    auto journal = svp::builder::detail::EmbedStepJournal::begin(
+        output, svp::builder::RecoveryJournalMode::require_new);
+    fs::copy_file(invalid.svpi, journal.work_directory() / "semantic-package.svpi");
+    journal.keep_failed();
+  }
+
+  svp::builder::EmbeddedTransportBuildOptions build;
+  build.svpi_options.source_path = source.string();
+  build.svpi_options.ffprobe_path = "/usr/bin/true";
+  build.svpi_options.journal_mode = svp::builder::RecoveryJournalMode::resume;
+  build.svpi_options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  build.output_path = output;
+  const auto built = svp::builder::build_embedded_svpi_transport(build);
+  require(!built.success && !fs::exists(output), "the embedded build is refused");
+  require(test::has_code(built.validation_report.errors,
+                         svp::validation::kCodeEmbeddingRequiredCoverageMissing),
+          "precondition: the embedding was refused for the missing coverage");
+  for (const auto& error : built.validation_report.errors) {
+    require(occurrences(built.error_message, error.code + " " + error.path + ": " +
+                                                 error.message) == 1,
+            "the message lists " + error.code + " once: " + built.error_message);
+  }
+}
+
 // complete-identity validates the sidecar before it hashes the media. The
 // stand-in ffprobe runs between the two and replaces the sidecar with an
 // invalid one, so only the rewritten sidecar's own validation can catch it.
@@ -1000,6 +1060,8 @@ int main() {
     test_extraction_replaces_the_media_and_the_sidecar();
     test_extraction_that_cannot_move_its_media_keeps_the_sidecar();
     test_refused_identity_rewrite_says_why_and_keeps_the_sidecar();
+    test_identity_of_an_invalid_sidecar_names_its_errors();
+    test_refused_embedded_build_names_each_error_once();
     test_discovery_skips_sidecar_drafts();
     test_manifest_sections_do_not_decide_the_embedding_checks();
     test_svpi_reports_a_missing_index_table();
