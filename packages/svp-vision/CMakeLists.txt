@@ -392,6 +392,11 @@ if(BUILD_TESTING)
       svp::vision
   )
 
+  target_compile_definitions(svp-vision-foundation-color-staging-tests
+    PRIVATE
+      SVP_COLOR_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/vfr_irregular_pts.mp4"
+  )
+
   add_test(NAME svp-vision-foundation-color-staging-tests
            COMMAND svp-vision-foundation-color-staging-tests)
 

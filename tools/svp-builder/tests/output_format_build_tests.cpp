@@ -14,8 +14,8 @@
 // 5. An SVPI build whose package draft the strict validator refuses writes
 //    no SVPI, leaves the destination as it was and keeps the journal.
 //
-// Synthetic media never yields a strictly valid package, so the builds that
-// check formats publish every draft (accepting_draft_verdict.hpp); the
+// A build without model bundles never yields a strictly valid package, so the
+// builds that check formats publish every draft (accepting_draft_verdict.hpp); the
 // refusal check keeps the strict validator's verdict.
 //
 // argv[1] is the svp-builder test host that publishes every draft and argv[2]
@@ -38,6 +38,7 @@
 #include "builder_command_test_support.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "pipeline_input_fixture.hpp"
+#include "real_media_fixture.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -47,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -103,6 +105,7 @@ struct PipelineInputs {
   fs::path media;
   fs::path probe;
   fs::path model_cache;
+  std::optional<svp::builder::test::RealMedia> real;
 };
 
 PipelineInputs write_pipeline_inputs(const fs::path& root) {
@@ -110,7 +113,8 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
   fs::create_directories(inputs);
   return {.media = svp::builder::test::write_mock_media_file(inputs),
           .probe = svp::builder::test::write_minimal_probe_json(inputs),
-          .model_cache = svp::builder::test::write_embedding_model_cache(inputs / "model-cache")};
+          .model_cache = svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
+          .real = svp::builder::test::write_real_media(inputs)};
 }
 
 std::vector<std::string> build_args(const PipelineInputs& inputs, const fs::path& source,
@@ -120,6 +124,18 @@ std::vector<std::string> build_args(const PipelineInputs& inputs, const fs::path
           "--probe-json", inputs.probe.string(),
           "--ffprobe", "/usr/bin/true",
           "--ffmpeg", "/usr/bin/true",
+          "--model-cache", inputs.model_cache.string(),
+          "--force-single-speaker",
+          "--out", output.string()};
+}
+
+// An SVPI build of decodable media, run through to the publication gate.
+std::vector<std::string> svpi_build_args(const PipelineInputs& inputs,
+                                         const fs::path& output) {
+  return {"build", inputs.real->clip.string(),
+          "--output-format", "svpi",
+          "--ffprobe", inputs.real->ffprobe.string(),
+          "--ffmpeg", inputs.real->ffmpeg.string(),
           "--model-cache", inputs.model_cache.string(),
           "--force-single-speaker",
           "--out", output.string()};
@@ -345,7 +361,7 @@ void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder
   require(::unsetenv("SVP_MEASURE") == 0, "could not unset timing diagnostics");
   const fs::path dir = root / "cli-quiet";
   fs::create_directories(dir);
-  std::vector<std::string> args = build_args(inputs, inputs.media, dir / "clip.svpi", "svpi");
+  std::vector<std::string> args = svpi_build_args(inputs, dir / "clip.svpi");
   args.insert(args.end(), {"--progress", "json", "--quiet"});
   const CommandResult result = run_builder(builder, args, dir / "capture");
   if (result.exit_code != 0) {
@@ -377,7 +393,7 @@ void test_cli_svpi_build_refuses_an_invalid_draft(const fs::path& strict_builder
   const fs::path output = dir / "clip.svpi";
   const std::string previous = "previous output";
   std::ofstream(output) << previous;
-  std::vector<std::string> args = build_args(inputs, inputs.media, output, "svpi");
+  std::vector<std::string> args = svpi_build_args(inputs, output);
   args.insert(args.end(), {"--progress", "none", "--overwrite"});
   const CommandResult result = run_builder(strict_builder, args, dir / "capture");
   if (result.exit_code == 0 || read_file(output) != previous ||
@@ -412,8 +428,10 @@ int main(int argc, char** argv) {
   test_fresh_replaces_a_kept_journal(root);
   test_resume_refuses_a_journal_of_another_build(root);
   test_cancel_stops_the_build_before_the_embedding(root);
-  test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
-  test_cli_svpi_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+  if (inputs.real) {
+    test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
+    test_cli_svpi_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+  }
   fs::remove_all(root);
   std::cout << "All output format build tests passed!\n";
   return 0;

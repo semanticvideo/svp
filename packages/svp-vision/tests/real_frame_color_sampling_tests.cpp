@@ -1,17 +1,11 @@
-// Tests for the real_frame_color_sampling boundary.
+// Tests for the real_frame_color_sampling boundary: a source no frame could be
+// decoded from has no sampling input, and the result says what happened.
 //
-// Covers:
-// 1. no-ffmpeg path: real_decoding_attempted=false, execution_state=
-//    ffmpeg_unavailable_synthetic_fallback, valid fallback.
-// 2. zero-duration path: same no-attempt contract.
-// 3. Honesty flags through build_real_frame_color_staging_artifact (no-ffmpeg).
-// 4. Manifest canonical raster and source_path fields.
-// 5. Synthetic staging regression guard.
-// 6. Frame count fields (frames_attempted/decoded/missed) when ffmpeg absent.
-// 7. execution_state is never the old ambiguous string.
+// 1. ffmpeg missing: no attempt, no input.
+// 2. unknown duration: no attempt, no input.
+// 3. ffmpeg yields no frame: every targeted frame is a counted miss, no input.
 
 #include "svp/vision/real_frame_color_sampling.hpp"
-#include "svp/vision/foundation_color_staging.hpp"
 #include "svp/vision/color_frame_sampling.hpp"
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/media/media_probe.hpp"
@@ -23,6 +17,9 @@
 #include <string>
 
 namespace {
+
+// Runs, exits 0 and decodes nothing.
+constexpr const char* kFramelessFfmpeg = "/usr/bin/true";
 
 void require(bool condition, const std::string& message) {
   if (!condition) {
@@ -59,6 +56,15 @@ svp::media::MediaIngestPlan make_plan_1080p_30s() {
       make_probe_1080p_30s());
 }
 
+void require_no_input(const svp::vision::RealFrameSamplingResult& result,
+                      const std::string& what) {
+  require(!result.real_decoding_succeeded, what + ": decoding must not succeed");
+  require(!result.skipped_reason.empty(), what + ": skipped_reason must be non-empty");
+  require(result.input.frames.empty() && result.input.scenes.empty() &&
+              result.input.shots.empty(),
+          what + ": nothing decoded, so there is no frame, scene or shot");
+}
+
 }  // namespace
 
 int main() {
@@ -74,22 +80,13 @@ int main() {
 
     require(!result.real_decoding_attempted,
             "no-ffmpeg: real_decoding_attempted must be false");
-    require(!result.real_decoding_succeeded,
-            "no-ffmpeg: real_decoding_succeeded must be false");
     require(result.frames_attempted == 0,
             "no-ffmpeg: frames_attempted must be 0");
     require(result.frames_decoded == 0,
             "no-ffmpeg: frames_decoded must be 0");
     require(result.frames_missed == 0,
             "no-ffmpeg: frames_missed must be 0 (no attempt was made)");
-    require(!result.skipped_reason.empty(),
-            "no-ffmpeg: skipped_reason must be non-empty");
-    require(!result.input.frames.empty(),
-            "no-ffmpeg: fallback input must contain frames");
-    require(!result.input.scenes.empty(),
-            "no-ffmpeg: fallback input must contain scenes");
-    require(!result.input.shots.empty(),
-            "no-ffmpeg: fallback input must contain shots");
+    require_no_input(result, "no-ffmpeg");
   }
 
   // -------------------------------------------------------------------------
@@ -113,153 +110,34 @@ int main() {
             std::filesystem::path("/nonexistent/noduration.mp4"),
             std::move(probe));
 
-    // Use the "ffmpeg" name which may or may not be present, but duration
-    // check happens first so decoding_attempted should still be false.
+    // The duration is checked before any decode.
     const svp::vision::RealFrameSamplingResult result =
         svp::vision::build_real_frame_color_sampling_input(
-            plan, std::filesystem::path("ffmpeg"));
+            plan, std::filesystem::path(kFramelessFfmpeg));
 
     require(!result.real_decoding_attempted,
             "zero-duration: real_decoding_attempted must be false");
-    require(!result.real_decoding_succeeded,
-            "zero-duration: decoding must not succeed");
     require(result.frames_attempted == 0,
             "zero-duration: frames_attempted must be 0");
-    require(!result.input.frames.empty(),
-            "zero-duration: fallback must contain frames");
+    require_no_input(result, "zero-duration");
   }
 
   // -------------------------------------------------------------------------
-  // Test 3: execution_state is correct for no-ffmpeg path
+  // Test 3: every targeted frame missed
   // -------------------------------------------------------------------------
   {
-    const svp::media::MediaIngestPlan plan = make_plan_1080p_30s();
-
-    const svp::vision::FoundationColorStagingArtifact artifact =
-        svp::vision::build_real_frame_color_staging_artifact(
-            plan, std::filesystem::path("/nonexistent-ffmpeg-binary"));
-
-    const nlohmann::json json =
-        svp::vision::foundation_color_staging_artifact_to_json(artifact);
-
-    const std::string state =
-        json.at("manifest").at("execution_state").get<std::string>();
-
-    require(state == "ffmpeg_unavailable_synthetic_fallback",
-            "no-ffmpeg: execution_state must be ffmpeg_unavailable_synthetic_fallback, got: " + state);
-
-    // The old ambiguous string must never appear.
-    require(state != "real_frame_decoding_attempted_fallback_to_synthetic",
-            "no-ffmpeg: old ambiguous execution_state must not appear");
-
-    require(json.at("manifest").at("real_media_frame_decoding_run") == false,
-            "no-ffmpeg artifact: real_media_frame_decoding_run must be false");
-    require(json.at("manifest").at("real_decoding_attempted") == false,
-            "no-ffmpeg artifact: real_decoding_attempted must be false");
-    require(json.at("manifest").at("package_writer_run") == false,
-            "no-ffmpeg artifact: package_writer_run must be false");
-    require(json.at("manifest").at("valid_svp_package_written") == false,
-            "no-ffmpeg artifact: valid_svp_package_written must be false");
-    require(!json.at("colors").at("color_observations").empty(),
-            "no-ffmpeg artifact: must have color observations");
-    require(json.at("colors").at("color_absence").at("color_completed") == true,
-            "no-ffmpeg artifact: color_absence must show completed");
-  }
-
-  // -------------------------------------------------------------------------
-  // Test 4: manifest canonical raster and source_path fields
-  // -------------------------------------------------------------------------
-  {
-    const svp::media::MediaIngestPlan plan = make_plan_1080p_30s();
-
-    const svp::vision::FoundationColorStagingArtifact artifact =
-        svp::vision::build_real_frame_color_staging_artifact(
-            plan, std::filesystem::path("/nonexistent-ffmpeg-binary"));
-
-    const nlohmann::json json =
-        svp::vision::foundation_color_staging_artifact_to_json(artifact);
-
-    require(json.at("manifest").at("canonical_raster_width") == plan.canonical_raster.width,
-            "manifest canonical_raster_width must match plan");
-    require(json.at("manifest").at("canonical_raster_height") == plan.canonical_raster.height,
-            "manifest canonical_raster_height must match plan");
-    require(json.at("manifest").at("source_path") == plan.source_path.string(),
-            "manifest source_path must match plan");
-    require(json.at("manifest").at("frames_attempted") == 0,
-            "no-ffmpeg: frames_attempted in manifest must be 0");
-    require(json.at("manifest").at("frames_decoded") == 0,
-            "no-ffmpeg: frames_decoded in manifest must be 0");
-    require(json.at("manifest").at("frames_missed") == 0,
-            "no-ffmpeg: frames_missed in manifest must be 0");
-  }
-
-  // -------------------------------------------------------------------------
-  // Test 5: existing synthetic staging path is unchanged (regression guard)
-  // -------------------------------------------------------------------------
-  {
-    const svp::vision::FoundationColorStagingArtifact artifact =
-        svp::vision::build_foundation_color_staging_artifact();
-    const nlohmann::json json =
-        svp::vision::foundation_color_staging_artifact_to_json(artifact);
-
-    require(artifact.records.records.size() == 6,
-            "synthetic staging: must have 6 records");
-    require(json.at("manifest").at("real_media_frame_decoding_run") == false,
-            "synthetic staging: real_media_frame_decoding_run must be false");
-    require(json.at("manifest").at("execution_state") ==
-                "foundation_synthetic_sample_only",
-            "synthetic staging: execution_state must be foundation_synthetic_sample_only");
-  }
-
-  // -------------------------------------------------------------------------
-  // Test 6: partial decode result shape (simulated via a plan that has
-  //         duration but no real file — decoding will miss all frames when
-  //         ffmpeg is present but the path doesn't exist, or succeed if real
-  //         media is present).  We test the struct contract, not decode output.
-  // -------------------------------------------------------------------------
-  {
-    // If ffmpeg exists in PATH but the source file doesn't, decoding_attempted
-    // should be true, decoding_succeeded should be false, and
-    // execution_state should be real_frame_decoding_all_missed_synthetic_fallback.
-    const svp::media::MediaIngestPlan plan = make_plan_1080p_30s();
-    const std::filesystem::path ffmpeg_path("ffmpeg");
-
     const svp::vision::RealFrameSamplingResult result =
-        svp::vision::build_real_frame_color_sampling_input(plan, ffmpeg_path);
+        svp::vision::build_real_frame_color_sampling_input(
+            make_plan_1080p_30s(), std::filesystem::path(kFramelessFfmpeg));
 
-    // frames_decoded + frames_missed == frames_attempted when attempt was made.
-    if (result.real_decoding_attempted) {
-      require(result.frames_decoded + result.frames_missed == result.frames_attempted,
-              "partial-decode: frames_decoded + frames_missed must equal frames_attempted");
-    }
-
-    // Regardless of outcome, the input must be valid (non-empty frames).
-    require(!result.input.frames.empty(),
-            "partial-decode: input frames must be non-empty regardless of decode outcome");
-    require(!result.input.scenes.empty(),
-            "partial-decode: input scenes must be non-empty");
-    require(!result.input.shots.empty(),
-            "partial-decode: input shots must be non-empty");
-
-    // execution_state must be one of the four valid values.
-    const svp::vision::FoundationColorStagingArtifact artifact =
-        svp::vision::build_real_frame_color_staging_artifact(plan, ffmpeg_path);
-    const nlohmann::json json =
-        svp::vision::foundation_color_staging_artifact_to_json(artifact);
-    const std::string state =
-        json.at("manifest").at("execution_state").get<std::string>();
-
-    const bool valid_state =
-        state == "ffmpeg_unavailable_synthetic_fallback" ||
-        state == "real_frame_decoding_all_missed_synthetic_fallback" ||
-        state == "real_frame_decoding_partial" ||
-        state == "real_frame_decoding_succeeded";
-    require(valid_state,
-            "partial-decode: execution_state must be one of the four valid values, got: " + state);
-
-    // The old ambiguous value must never appear.
-    require(state != "real_frame_decoding_attempted_fallback_to_synthetic",
-            "partial-decode: old ambiguous execution_state must never appear");
+    require(result.real_decoding_attempted,
+            "all-missed: real_decoding_attempted must be true");
+    require(result.frames_attempted == svp::vision::kColorDecodedFrameCount,
+            "all-missed: every color timestamp must be attempted");
+    require(result.frames_decoded == 0 &&
+                result.frames_missed == result.frames_attempted,
+            "all-missed: every attempted frame must be counted as missed");
+    require_no_input(result, "all-missed");
   }
 
   std::cout << "All real_frame_color_sampling tests passed.\n";

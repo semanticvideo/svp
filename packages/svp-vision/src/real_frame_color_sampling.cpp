@@ -1,7 +1,6 @@
 #include "svp/vision/real_frame_color_sampling.hpp"
 
 #include "svp/vision/canonical_frame_input.hpp"
-#include "svp/vision/foundation_color_staging.hpp"
 #include "svp/vision/scene_segmentation.hpp"
 
 namespace svp::vision {
@@ -31,7 +30,6 @@ RealFrameSamplingResult build_real_frame_color_sampling_input(
   result.skipped_reason = decoded.skipped_reason;
 
   if (!decoded.decoding_succeeded) {
-    result.input = build_foundation_color_staging_sample_input();
     return result;
   }
 
@@ -54,7 +52,6 @@ RealFrameSamplingResult build_real_frame_color_sampling_input(
     });
   }
 
-  result.real_decoding_succeeded = true;
   result.input = ColorFrameSamplingInput{
       std::move(decoded.frames),
       std::move(scene_ranges),

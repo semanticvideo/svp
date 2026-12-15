@@ -8,6 +8,7 @@
 #include <sstream>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -66,17 +67,11 @@ TimelineWriteSummary write_timeline_artifacts(
 
   const auto& sampling = color_artifact.sampling_input;
 
-  // Determine media duration (with fallbacks if invalid or synthetic)
-  std::int64_t duration_us = svp::vision::compute_media_duration_us(plan);
+  // Shots cover the whole video. Color sampling decodes nothing from a source
+  // of unknown duration, so there is always a probed duration here.
+  const std::int64_t duration_us = svp::vision::compute_media_duration_us(plan);
   if (duration_us <= 0) {
-    if (!sampling.frames.empty()) {
-      duration_us = sampling.frames.back().timestamp_us;
-      if (duration_us == 0) {
-        duration_us = 1000000;
-      }
-    } else {
-      duration_us = 1000000;
-    }
+    throw std::invalid_argument("timeline needs the source's video duration");
   }
 
   // 1. Generate non-overlapping, contiguous shot intervals

@@ -4,6 +4,9 @@
 #include "svp/package/timeline_writer.hpp"
 #include "svp/vision/foundation_color_staging.hpp"
 
+#include <cstdint>
+#include <exception>
+
 namespace {
 
 void write_foundation_color_staging_files(
@@ -20,22 +23,36 @@ void write_foundation_color_staging_files(
                                 artifact.records.color_absence);
 }
 
+// The frames, shots, scenes and colors decoded from the source. Without one
+// decoded frame the required timeline and color sections cannot be written
+// (RC2 §20): the color stage fails, and the error stops the build.
+svp::vision::FoundationColorStagingArtifact observe_source_colors(
+    svp::builder::BuildPipelineContext& context) {
+  using svp::builder::ProgressStageId;
+  try {
+    return svp::vision::build_real_frame_color_staging_artifact(
+        context.plan, context.options.ffmpeg_path, &context.frame_catalog,
+        [&context](int current, int total) {
+          if (total > 0) {
+            svp::builder::emit_stage_progress(context, ProgressStageId::color,
+                                              static_cast<std::uint64_t>(current),
+                                              static_cast<std::uint64_t>(total),
+                                              "frames");
+          }
+        });
+  } catch (const std::exception& error) {
+    svp::builder::emit_stage_failed(context, ProgressStageId::color, error.what());
+    throw;
+  }
+}
+
 }  // namespace
 
 namespace svp::builder {
 
 void run_foundation_color_stage(BuildPipelineContext& context) {
   svp::vision::FoundationColorStagingArtifact color_artifact =
-      svp::vision::build_real_frame_color_staging_artifact(
-          context.plan, context.options.ffmpeg_path, &context.frame_catalog,
-          [&context](int current, int total) {
-            if (total > 0) {
-              emit_stage_progress(context, ProgressStageId::color,
-                                  static_cast<std::uint64_t>(current),
-                                  static_cast<std::uint64_t>(total),
-                                  "frames");
-            }
-          });
+      observe_source_colors(context);
   write_foundation_color_staging_files(context.staging_dir, color_artifact);
 
   const svp::package::TimelineWriteSummary timeline_summary =

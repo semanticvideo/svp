@@ -224,7 +224,7 @@ per task type measured), and not every build emits every stage.
 | `asr` | Speech recognition |
 | `diarization` | Speaker diarization |
 | `vision_plan` | Planning the vision stages' work |
-| `color` | Color observations |
+| `color` | Decoding the sampled frames and writing the frames, shots, scenes and color observations they show. When no frame decodes (ffmpeg missing, duration unknown, or every sampled frame missed) the stage fails, with the cause, and so does the build: none of these is ever invented |
 | `ocr` | Text recognition on frames |
 | `ocr_evidence_crops` | Writing the image crops OCR evidence points to. Independent crops at the same timestamp share a decode, and progress counts crops |
 | `depth` | Depth observations |
