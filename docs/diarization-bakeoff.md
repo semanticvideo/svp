@@ -30,7 +30,21 @@ current method ignores the numbers:
 It replaces the label carry, the largest-gap stitch, the fragmented-secondary
 and 95% dominant-speaker collapses, and the spectral fallback. The result does
 not depend on the model's numbering, on which Mac ran a window, or on the order
-windows finish. Word-level refinement after it is unchanged.
+windows finish.
+
+Word-level refinement then checks short phrases, and words near a change of
+speaker, against each speaker's voice. When a phrase's voice cannot separate
+two speakers by the existing phrase margin (`kUtteranceEmbeddingMinMargin`),
+each of its words keeps the speaker of the segment it lies in. A single word is
+less of the same sound, so its own voice no longer overrides that.
+
+Microphone mode keeps every microphone its own speaker, and compares voices
+between microphones only to recognize words that are bleed from another one. It
+takes those voices from the same grouping, so its bleed removal changed
+slightly: on two recordings with three live microphones, 4 of about 700 words
+differ, two repeats newly removed and two newly kept. On three short ones
+nothing changed. `--force-single-speaker` and the one-speaker fallback run no
+diarization and are not affected.
 
 ### Scores
 
@@ -44,7 +58,7 @@ that one is not blind either.
 | Stage panel, 157 s | 4 | 1, 40% | 4, 449/451 (99.6%) |
 | Four people at an inn, 108 s | 4 | 3, 39% | 4, 279/289 (96.5%) |
 | Two people outdoors, 90 s | 2 | 3, 48% | 2, 300/301 (99.7%) |
-| House walk, 90 s | 2 | 5, 56% | 2, 237/244 (97.1%) |
+| House walk, 90 s | 2 | 5, 56% | 2, 240/244 (98.4%) |
 | Video-call interview, 90 s | 2 | 4, 58% | 2, 301/302 (99.7%) |
 | Phone call, 90 s | 2 | 5, 75% | 2, 309/310 (99.7%) |
 | Presenter, 60 s | 1 | 1, 100% | 1, 185/185 (100%) |
@@ -56,16 +70,17 @@ that one is not blind either.
 | Presenter outdoors, 90 s | 1 | 1, 100% | 1, 292/292 (100%) |
 | Interview, 20 min | 2 | 7, 63% | 2, 3704/3731 (99.3%) |
 | Interview, 13 min | 2 | 1, 97% | 2, 2472/2481 (99.6%) |
-| All words | | 73.4% | 14723/14799 (99.5%) |
+| All words | | 73.4% | 14726/14799 (99.5%) |
 
 The house walk has two voices: its narrator is the host.
 The fixtures in `fixtures/audio/sherpa-diarization` keep their expected counts.
-In the similar-timbre one, a single word is now given to the wrong person: the
-half second that ends that turn matches both voices equally (0.170 and 0.167),
-and word-level refinement settles the tie the other way than before.
+In the four with known turns, every word inside a turn goes to the right
+person, the similar-timbre one included.
 
 Three more recordings were run once, with the rule frozen and the expected
-speakers written down first. For the webinars, the real speaker of each word is
+speakers written down first. These are the results of that run, before the rule
+for phrases whose voice cannot separate two speakers was added; adding it
+changed no word of the webinars. For the webinars, the real speaker of each word is
 the call service's own record of who was talking:
 
 | Recording | Real | Current method |
@@ -73,6 +88,19 @@ the call service's own record of who was talking:
 | Webinar questions, 336 s | 6 | 6, 874/916 (95.4%) |
 | Webinar questions, 326 s | 6 | 6, 910/931 (97.7%) |
 | Outdoor interview, 180 s | 2 | 2, words not scored |
+
+### Cost
+
+CPU time of the whole audio stage, measured on a busy machine:
+
+| Recording | Earlier method | Current method |
+| --- | ---: | ---: |
+| Video-call interview, 90 s | 45.3 s | 45.8 s |
+| Interview, 10 min | 328 s | 319 s |
+
+Grouping alone, on made-up voices at 900 observations an hour, takes 0.07 s for
+1 hour, 0.7 s for 3 hours and 9 s for 10 hours, and at most 15 MB on top of the
+observations.
 
 ### Margins
 
@@ -96,8 +124,8 @@ What can still go wrong:
 
 The sections below record the bake-off that came before the current method. Its
 scores and implementation notes describe the code of that time; the targets and
-constraints still hold. Its recordings have not been scored with the current
-method.
+constraints still hold. Of its recordings, only the similar-timbre fixture has
+been scored with the current method.
 
 ## Scoring Targets
 
