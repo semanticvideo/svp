@@ -20,6 +20,7 @@
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_record_id.hpp"
+#include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/package/media_binding_factory.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/vector_index_table.hpp"
@@ -200,6 +201,93 @@ test::PackageSpec complete_spec() {
   spec.rows = test::complete_rows();
   spec.coverage = test::coverage_record();
   spec.edit_staging = write_empty_spatial_streams;
+  return spec;
+}
+
+// An entity primary crop row (RC2 §16.2.7) of the entity's evidence on the
+// fixture frame, as the crop producer writes it.
+test::FixtureRow crop_row(const std::string& entity, svp::package::EntityCropEvidenceKind kind,
+                          const std::string& evidence_ref, const nlohmann::json& box,
+                          std::uint32_t seed) {
+  using svp::package::EmbeddingInputKind;
+  using svp::package::EntityCropEvidenceKind;
+  test::FixtureRow fixture;
+  fixture.row.id =
+      svp::package::embedding_record_id(EmbeddingInputKind::entity_primary_crop, entity);
+  fixture.row.set_id = test::crop_set().id;
+  fixture.row.input_kind = EmbeddingInputKind::entity_primary_crop;
+  fixture.row.input_ref = entity;
+  fixture.row.time = svp::package::EmbeddingSample{
+      .sample_time_us = test::kFramePtsUs, .source_frame_ref = std::string{test::kFrameId}};
+  fixture.row.locators = {
+      {"source_evidence_kind",
+       kind == EntityCropEvidenceKind::spatial_region ? "spatial_region" : "text_region"},
+      {"source_evidence_ref", evidence_ref},
+      {"crop_box_px", box},
+      {"sampling_policy_id", std::string{svp::package::entity_crop_sampling_policy_id(kind)}}};
+  fixture.vector = test::unit_vector(test::crop_set().dimension, seed);
+  return fixture;
+}
+
+const std::string kTrackedEntity = "entity_000001";
+const std::string kTextEntity = "entity_000002";
+const std::string kTextEntityRegion = "text_region_000002";
+const nlohmann::json kTrackedBox = {10, 10, 40, 30};
+const nlohmann::json kTextBox = {5, 5, 25, 15};
+
+// The evidence of a tracked and an OCR-derived entity, each with its crop
+// referenced, on a 100x50 analysis raster.
+void write_entity_layers(const fs::path& staging) {
+  using svp::package::EmbeddingInputKind;
+  const auto crop_ref = [](const std::string& entity) {
+    return svp::package::embedding_record_id(EmbeddingInputKind::entity_primary_crop, entity);
+  };
+  test::write_jsonl(staging / "timeline" / "frames.jsonl",
+                    {{{"id", test::kFrameId},
+                      {"pts_us", test::kFramePtsUs},
+                      {"analysis_width", 100},
+                      {"analysis_height", 50}}});
+  test::write_jsonl(
+      staging / "entities" / "entities.jsonl",
+      {{{"id", kTrackedEntity}, {"primary_embedding_ref", crop_ref(kTrackedEntity)}},
+       {{"id", kTextEntity},
+        {"primary_embedding_ref", crop_ref(kTextEntity)},
+        {"evidence",
+         {{"evidence_type", std::string{svp::package::kOcrTextRegionEvidenceType}},
+          {"region_ids", nlohmann::json::array({kTextEntityRegion})}}}}});
+  test::write_jsonl(staging / "spatial" / "regions.jsonl",
+                    {{{"id", "region_000001"},
+                      {"entity_id", kTrackedEntity},
+                      {"frame_id", test::kFrameId},
+                      {"box_px", kTrackedBox}}});
+  auto text_regions = test::read_jsonl(staging / "text" / "text_regions.jsonl");
+  text_regions.push_back({{"text_region_id", kTextEntityRegion},
+                          {"start_us", test::kFramePtsUs},
+                          {"end_us", test::kFramePtsUs},
+                          {"bbox_px", kTextBox}});
+  test::write_jsonl(staging / "text" / "text_regions.jsonl", text_regions);
+  auto observations = test::read_jsonl(staging / "text" / "text_observations.jsonl");
+  observations.push_back({{"text_observation_id", "text_obs_000002"},
+                          {"text_region_id", kTextEntityRegion},
+                          {"raw_text", ""},
+                          {"normalized_text", ""},
+                          {"source_frame_ids", nlohmann::json::array({test::kFrameId})}});
+  test::write_jsonl(staging / "text" / "text_observations.jsonl", observations);
+}
+
+// complete_spec plus the two entities and their crops, the tracked one last.
+test::PackageSpec spec_with_crops() {
+  using svp::package::EntityCropEvidenceKind;
+  test::PackageSpec spec = complete_spec();
+  spec.sets.push_back(test::crop_set());
+  spec.rows.push_back(crop_row(kTextEntity, EntityCropEvidenceKind::text_region,
+                               kTextEntityRegion, kTextBox, 12));
+  spec.rows.push_back(crop_row(kTrackedEntity, EntityCropEvidenceKind::spatial_region,
+                               "region_000001", kTrackedBox, 11));
+  spec.edit_staging = [](const fs::path& staging) {
+    write_empty_spatial_streams(staging);
+    write_entity_layers(staging);
+  };
   return spec;
 }
 
@@ -398,6 +486,42 @@ void test_embedded_svpi_gets_the_embedding_checks() {
   require(test::has_code(embedded_embedding_findings(missing, "missing"),
                          svp::validation::kCodeEmbeddingRequiredCoverageMissing),
           "an embedded SVPI without its shot keyframe vector reports missing coverage");
+}
+
+void append_record(const fs::path& svpi, const std::string& entry, const nlohmann::json& record) {
+  put_entry(svpi, entry, read_entry(svpi, entry) + record.dump() + "\n");
+}
+
+void test_svpi_checks_entity_crop_rows() {
+  const ExtractedSvpi valid("svpi-crops", spec_with_crops());
+  require_no_embedding_findings(validate_svpi(valid.svpi), "extracted SVPI with entity crops");
+  require(embedded_embedding_findings(valid, "crops").empty(),
+          "an embedded SVPI with entity crops passes the embedding checks");
+
+  const ExtractedSvpi uncovered("svpi-crop-missing", spec_with_crops());
+  append_record(uncovered.svpi, "entities/entities.jsonl", {{"id", "entity_000003"}});
+  require(test::has_code(test::embedding_findings(validate_svpi(uncovered.svpi)),
+                         svp::validation::kCodeEmbeddingRequiredCoverageMissing),
+          "an SVPI entity without its crop vector reports missing coverage");
+
+  const ExtractedSvpi replaced("svpi-crop-winner", spec_with_crops());
+  append_record(replaced.svpi, "spatial/regions.jsonl",
+                {{"id", "region_000002"},
+                 {"entity_id", kTrackedEntity},
+                 {"frame_id", test::kFrameId},
+                 {"box_px", {0, 0, 100, 50}}});
+  require(test::has_code(test::embedding_findings(validate_svpi(replaced.svpi)),
+                         svp::validation::kCodeEmbeddingUnresolvedReference),
+          "an SVPI crop that is not its entity's largest evidence is refused");
+
+  const ExtractedSvpi unindexed("svpi-crop-index", spec_with_crops());
+  edit_svpi_index(unindexed, unindexed.svpi,
+                  "DELETE FROM " + std::string{svp::package::kVectorIndexTableName} +
+                      " WHERE rowid = (SELECT MAX(rowid) FROM " +
+                      std::string{svp::package::kVectorIndexTableName} + ")");
+  require(test::has_code(test::embedding_findings(validate_svpi(unindexed.svpi)),
+                         svp::validation::kCodeEmbeddingIndexMismatch),
+          "an SVPI whose index lost a vector row of its crops is refused");
 }
 
 // --- Equivalence -----------------------------------------------------------
@@ -718,6 +842,52 @@ void test_missing_mapping_is_not_equivalent() {
   expect_class(report, EquivalenceClass::not_equivalent, "a pairing key in one package only");
   require(has_outcome(report, EquivalenceOutcome::not_equivalent, "embeddings.missing_mapping"),
           "the key without a counterpart is a missing mapping");
+}
+
+// The pairing decides entity crop rows as it decides every other kind.
+void test_entity_crop_vectors_are_paired() {
+  const test::BuiltPackage left("eq-crops", spec_with_crops());
+
+  test::PackageSpec relocated_spec = spec_with_crops();
+  relocated_spec.edit_staging = [edit = relocated_spec.edit_staging](const fs::path& staging) {
+    edit(staging);
+    reverse_block_order(staging);
+  };
+  const test::BuiltPackage relocated("eq-crops-relocated", relocated_spec);
+  expect_class(compare(left, relocated), EquivalenceClass::structurally_equivalent,
+               "bit-identical crop vectors at other offsets");
+
+  test::PackageSpec nudged_spec = spec_with_crops();
+  nudged_spec.rows.back().vector = nudged(nudged_spec.rows.back().vector);
+  const test::BuiltPackage within("eq-crops-nudged", nudged_spec);
+  expect_class(compare(left, within), EquivalenceClass::numerically_equivalent,
+               "a crop vector within cosine 0.999");
+
+  constexpr std::uint32_t kOtherSeed = 78;
+  test::PackageSpec far_spec = spec_with_crops();
+  far_spec.rows.back().vector = test::unit_vector(test::crop_set().dimension, kOtherSeed);
+  const test::BuiltPackage beyond("eq-crops-far", far_spec);
+  const auto far_report = compare(left, beyond);
+  expect_class(far_report, EquivalenceClass::not_equivalent, "a crop vector outside cosine 0.999");
+  require(has_outcome(far_report, EquivalenceOutcome::not_equivalent,
+                      "embeddings.cosine_similarity"),
+          "the paired crop blocks fail the cosine rule");
+
+  test::PackageSpec missing_spec = spec_with_crops();
+  missing_spec.rows.pop_back();
+  const test::BuiltPackage missing("eq-crops-missing", missing_spec);
+  require(has_outcome(compare(left, missing), EquivalenceOutcome::not_equivalent,
+                      "embeddings.missing_mapping"),
+          "a crop in one package only is a missing mapping");
+
+  test::PackageSpec nan_spec = spec_with_crops();
+  auto with_nan = nan_spec.rows.back().vector;
+  with_nan[0] = std::numeric_limits<float>::quiet_NaN();
+  nan_spec.vector_overrides[nan_spec.rows.back().row.id] = {with_nan, test::crop_set().dimension};
+  const test::BuiltPackage not_finite("eq-crops-nan", nan_spec);
+  require(has_outcome(compare(left, not_finite), EquivalenceOutcome::not_equivalent,
+                      "embeddings.finite_vectors"),
+          "a crop vector that is not finite has no cosine similarity");
 }
 
 void test_depth_block_locators_stay_exact() {
@@ -1069,6 +1239,7 @@ int main() {
     test_svpi_reports_a_mutated_record();
     test_svpi_traverses_the_embedding_block_stream();
     test_embedded_svpi_gets_the_embedding_checks();
+    test_svpi_checks_entity_crop_rows();
     test_profile_mirrors_the_registry();
     test_relocated_identical_vectors_are_structurally_equivalent();
     test_vectors_within_tolerance_are_numerically_equivalent();
@@ -1076,6 +1247,7 @@ int main() {
     test_non_finite_vectors_are_not_equivalent();
     test_matching_non_finite_index_vectors_are_not_equivalent();
     test_missing_mapping_is_not_equivalent();
+    test_entity_crop_vectors_are_paired();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';
