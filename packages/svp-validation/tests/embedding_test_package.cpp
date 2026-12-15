@@ -91,6 +91,7 @@ void write_source_layers(const fs::path& staging) {
                 {"text_region_id", kTextRegionId},
                 {"raw_text", "Total 42"},
                 {"normalized_text", "total 42"}}});
+  write_text(staging / "entities" / "entities.jsonl", "");
 }
 
 void commit_embeddings(const fs::path& staging,
