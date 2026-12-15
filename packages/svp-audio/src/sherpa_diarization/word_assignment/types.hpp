@@ -64,6 +64,8 @@ std::string speaker_id_for_index(int32_t speaker_index);
 int32_t speaker_index_from_id(const std::string& speaker_id,
                               int32_t speaker_count);
 
+// The voice in [start_us, end_us) of `samples`; empty when that is too little
+// speech to measure. Throws WordVoiceError when the extractor failed.
 std::vector<float> compute_embedding_for_sample_range(
     const SherpaDiarizationApi& api,
     const void* extractor,

@@ -38,9 +38,9 @@ current method ignores the numbers:
 
 Nothing else tells speakers apart, so diarization does not run without a
 working voice extractor. When the extractor is missing, does not load, or gives
-no voice for enough speech, the build stops, or with
-`--allow-fallback-diarization` uses its marked one-speaker fallback. Too little
-speech to measure is not a failure.
+no voice for enough speech, while measuring a piece or later while comparing the
+words, the build stops, or with `--allow-fallback-diarization` uses its marked
+one-speaker fallback. Too little speech to measure is not a failure.
 
 It replaces the label carry, the largest-gap stitch, the fragmented-secondary
 and 95% dominant-speaker collapses, and the spectral fallback. The result does

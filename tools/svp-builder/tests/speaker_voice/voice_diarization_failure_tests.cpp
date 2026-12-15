@@ -1,6 +1,7 @@
 // Diarization at its boundary when a voice cannot be measured: it has not
-// run, whichever way the extractor fails and wherever the windows were
-// mapped. Too little clear speech is not a failure.
+// run, whichever way the extractor fails, wherever the windows were mapped,
+// and whether it fails on a window or on the words after them. Too little
+// clear speech is not a failure.
 
 #include "audio_task_runtime.hpp"
 #include "controlled_sherpa.hpp"
@@ -10,13 +11,18 @@
 #include "speaker_voice/voice_staging.hpp"
 
 #include "svp/audio/diarization_boundary.hpp"
+#include "svp/audio/sherpa_diarization.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
 
 #include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -51,11 +57,25 @@ class Recording {
   }
 
   [[nodiscard]] DiarizationExecutionBoundary diarize(
-      bool allow_fallback, const DiarizationWindowDispatch& dispatch = {}) const {
+      bool allow_fallback, const DiarizationWindowDispatch& dispatch = {},
+      const std::vector<svp::audio::AsrWord>& words = first_word()) const {
     return svp::audio::execute_diarization_boundary(
         svp::audio::build_diarization_boundary(true, true, true, true, sample_time_us(samples_)),
         staging_.dir(), staging_.model_cache(), {.segmentation = 1, .embedding = 1},
-        allow_fallback, false, {word_at(0, kSecond)}, {}, dispatch);
+        allow_fallback, false, words, {}, dispatch);
+  }
+
+  // The words compared again with the voices of a finished diarization.
+  [[nodiscard]] std::vector<std::string> replay(
+      const DiarizationExecutionBoundary& diarized) const {
+    return svp::audio::replay_word_speaker_assignments(
+        wav(), staging_.model_cache() / svp::models::kSherpaOnnxDiarizationModelId,
+        {.segmentation = 1, .embedding = 1}, first_word(), diarized.raw_diar_result);
+  }
+
+  [[nodiscard]] fs::path wav() const { return staging_.dir() / kAnalysisRef; }
+  [[nodiscard]] static std::vector<svp::audio::AsrWord> first_word() {
+    return {word_at(0, kSecond)};
   }
 
  private:
@@ -157,6 +177,99 @@ void test_a_window_one_mac_cannot_measure_is_measured_on_another() {
           "the window measured here gives the local result");
 }
 
+// `inner`'s windows, with `after` happening before they are used.
+DiarizationWindowDispatch then(DiarizationWindowDispatch inner, std::function<void()> after) {
+  return [inner = std::move(inner), after = std::move(after)](const auto& work,
+                                                              const auto& on_progress) {
+    auto maps = inner(work, on_progress);
+    after();
+    return maps;
+  };
+}
+
+// Every window has its voices, and then the words cannot be compared with
+// them on this Mac.
+void test_words_that_cannot_be_compared_are_a_failure() {
+  struct Cause {
+    std::string name;
+    std::function<void(ControlledSherpa&, const Recording&)> apply;
+  };
+  const std::vector<Cause> causes = {
+      {"no vector for the words",
+       [](ControlledSherpa& sherpa, const Recording&) { sherpa.extractor_returns = false; }},
+      {"audio that cannot be read back",
+       [](ControlledSherpa&, const Recording& recording) { fs::remove(recording.wav()); }}};
+  for (const Cause& cause : causes) {
+    for (const bool allow_fallback : {false, true}) {
+      const Recording recording(two_speakers());
+      ControlledSherpa sherpa(kDimension, recording.library());
+      TaskRuntime worker = recording.runtime(true);
+      std::size_t tasks_run = 0;
+      const auto boundary = recording.diarize(
+          allow_fallback, then(dispatch_windows_as_tasks(worker, tasks_run),
+                               [&] { cause.apply(sherpa, recording); }));
+      require(tasks_run == 1, cause.name + ": the window was mapped by a task");
+      require_not_run(boundary, allow_fallback,
+                      cause.name + (allow_fallback ? " with" : " without") + " fallback");
+    }
+  }
+}
+
+// One word the extractor fails on is enough, whatever the others give.
+void test_one_word_that_fails_is_a_failure() {
+  const Recording recording({{2 * kLongSpeech, kLevelOne},
+                             {2 * kLongSpeech, kLevelTwo},
+                             {kLongSpeech, 0},
+                             {kLongSpeech, kLevelThree}});
+  ControlledSherpa sherpa(kDimension, recording.library());
+  TaskRuntime worker = recording.runtime(true);
+  std::size_t tasks_run = 0;
+  constexpr std::int64_t kThirdStart = 5 * kLongSpeech;
+  const auto boundary = recording.diarize(
+      false,
+      then(dispatch_windows_as_tasks(worker, tasks_run),
+           [&] { sherpa.extractor_fails_on = kLevelThree; }),
+      {word_at(0, kSecond), word_at(kThirdStart + kSecond / 2, kThirdStart + kSecond)});
+  require_not_run(boundary, false, "one failing word");
+}
+
+// A word with too little audio to measure is skipped: here one that starts
+// after the recording ends.
+void test_a_word_with_too_little_speech_is_skipped() {
+  const Recording recording(two_speakers());
+  const ControlledSherpa sherpa(kDimension);
+  const std::int64_t end = 4 * kLongSpeech;
+  const auto boundary =
+      recording.diarize(false, {}, {word_at(0, kSecond), word_at(end + kSecond, end + 2 * kSecond)});
+  require(boundary.diarization_status == DiarizationStatus::ran && boundary.blockers.empty() &&
+              boundary.word_speaker_assignments.size() == 2,
+          "the other words are still compared");
+}
+
+void test_replay_says_why_it_cannot_compare_the_words() {
+  const Recording recording(two_speakers());
+  ControlledSherpa sherpa(kDimension);
+  const DiarizationExecutionBoundary diarized = recording.diarize(false);
+  require(recording.replay(diarized) == diarized.word_speaker_assignments,
+          "the replay gives the words the same speakers");
+  const auto require_failure = [&](const std::string& what) {
+    std::string cause;
+    try {
+      (void)recording.replay(diarized);
+    } catch (const std::runtime_error& error) {
+      cause = error.what();
+    }
+    require(!cause.empty(), "a replay over " + what + " fails with its cause");
+  };
+  sherpa.extractor_returns = false;
+  require_failure("an extractor that returns no vector");
+  sherpa.extractor_loads = false;
+  require_failure("an extractor that does not load");
+  sherpa.extractor_loads = sherpa.extractor_returns = true;
+  fs::remove(recording.wav());
+  require_failure("audio that cannot be read");
+}
+
 void test_too_little_clear_speech_is_no_failure() {
   ControlledSherpa sherpa(kDimension);
   const Recording together_throughout({{3 * kLongSpeech, together(kLevelOne, kLevelTwo)}});
@@ -182,6 +295,10 @@ int main() {
     test_without_a_working_extractor_diarization_has_not_run();
     test_one_voice_that_fails_is_a_failure();
     test_a_window_one_mac_cannot_measure_is_measured_on_another();
+    test_words_that_cannot_be_compared_are_a_failure();
+    test_one_word_that_fails_is_a_failure();
+    test_a_word_with_too_little_speech_is_skipped();
+    test_replay_says_why_it_cannot_compare_the_words();
     test_too_little_clear_speech_is_no_failure();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';

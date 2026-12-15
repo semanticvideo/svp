@@ -79,6 +79,9 @@ struct SherpaDiarizationResult {
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result);
 
+// Gives `words` their speakers again from a finished diarization. Empty when
+// there are no words or not more than one speaker. Throws std::runtime_error
+// when the words cannot be compared with the speakers' voices.
 [[nodiscard]] std::vector<std::string> replay_word_speaker_assignments(
     const std::filesystem::path& wav_path,
     const std::filesystem::path& model_dir,

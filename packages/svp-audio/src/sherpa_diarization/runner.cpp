@@ -335,9 +335,16 @@ SherpaDiarizationResult run_sherpa_diarization(
       voice_observations_of(speaker_observations, final_speakers);
 
   if (!words.empty()) {
-    result.word_speaker_assignments =
-        assign_word_speakers_with_extractor(
-            api, extractor, embedding_dim, wav_info, words, result);
+    try {
+      result.word_speaker_assignments =
+          assign_word_speakers_with_extractor(
+              api, extractor, embedding_dim, wav_info, words, result);
+    } catch (const WordVoiceError& error) {
+      destroy_extractor();
+      SherpaDiarizationResult not_run;
+      not_run.blockers.push_back(error.what());
+      return not_run;
+    }
   }
   destroy_extractor();
 

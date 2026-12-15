@@ -118,10 +118,11 @@ class Stage {
         svp::audio::tasks::test::dispatch_windows_as_tasks(runtime, tasks_run);
     if (windows_as_tasks) {
       dispatch.diarization_windows =
-          [&windows](const std::vector<svp::audio::DiarizationWindowWork>& works,
-                     const auto& on_progress) {
+          [this, &windows](const std::vector<svp::audio::DiarizationWindowWork>& works,
+                           const auto& on_progress) {
             std::vector<std::vector<std::optional<svp::audio::DiarizationWindowMap>>> maps;
             for (const auto& work : works) maps.push_back(*windows(work, on_progress));
+            if (after_windows) after_windows();
             return std::optional(std::move(maps));
           };
     }
@@ -145,6 +146,8 @@ class Stage {
   EventSink events;
   Json output;
   std::size_t tasks_run = 0;
+  // Happens once the windows' tasks are done.
+  std::function<void()> after_windows;
 
  private:
   VoiceStaging staging_;
@@ -229,6 +232,35 @@ void test_allowed_fallback_is_staged_as_a_fallback() {
   }
 }
 
+// The windows were measured on another Mac, and this one's extractor then
+// returns nothing for the words.
+void test_words_that_cannot_be_compared_are_never_called_compared() {
+  for (const bool allow_fallback : {false, true}) {
+    for (const bool voice_embeddings : {false, true}) {
+      Stage stage;
+      stage.options.allow_fallback_diarization = allow_fallback;
+      stage.options.capability_switches.voice_embeddings = voice_embeddings;
+      ControlledSherpa sherpa(kDimension, stage.library());
+      stage.after_windows = [&] { sherpa.extractor_returns = false; };
+      const auto exit = stage.run(true);
+      require(stage.tasks_run == 1, "the window was mapped by a task");
+      if (allow_fallback) {
+        require(!exit, "the stage completes" + (exit ? ": " + exit->reason : std::string()));
+        const Json transcript = stage.transcript();
+        require(transcript["diarization"]["status"] == "fallback_one_speaker" &&
+                    !transcript["diarization"]["blockers"].empty() &&
+                    transcript["asr_limitations"]["speaker_mode"] == "one_speaker_fallback",
+                "the speaker is a marked fallback, with the cause");
+      } else {
+        require(exit && exit->exit_code == kBuildFailedExitCode && !stage.has_transcript(),
+                "the build stops and stages no transcript");
+        require(!advises_voice_embeddings_off(*exit),
+                "leaving voice vectors out is not offered as a fix");
+      }
+    }
+  }
+}
+
 // Leaving voice vectors out only helps a build that can do without the
 // extractor, or whose problem is not the extractor.
 void test_voice_failures_advise_only_what_helps() {
@@ -271,6 +303,7 @@ int main() {
     test_working_extractor_names_both_speakers();
     test_without_a_working_extractor_the_stage_stops();
     test_allowed_fallback_is_staged_as_a_fallback();
+    test_words_that_cannot_be_compared_are_never_called_compared();
     test_voice_failures_advise_only_what_helps();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';
