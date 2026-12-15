@@ -2259,7 +2259,7 @@ Policy version 1 values, in samples at 16 kHz:
 
 The bounds MUST satisfy `min_span_samples ≤ max_samples_per_window_visit ≤ max_file_samples`, `max_samples_per_window_visit ≤ window_grid_samples`, and `min_selected_speech_samples ≤ max_file_samples`. Retuned values, including a changed diarization window length, ship as a new policy version.
 
-**Voice observation records.** `transcript/speaker_voice_observations.jsonl`, defined by `speaker-voice-observation.schema.json`, holds one record per diarization voice observation that produced the final assignment: the window-local observation on the windowed path, or the chunk observation when the spectral fallback replaced them. It preserves voices that reconciliation merged into another speaker by policy.
+**Voice observation records.** `transcript/speaker_voice_observations.jsonl`, defined by `speaker-voice-observation.schema.json`, holds one record per diarization voice observation. Diarization reads the audio in short consecutive pieces, and an observation is one speaker of one piece, whom diarization later joins by voice with the same person's other observations. Its voice is measured only on speech that nobody else in the piece overlaps, so a vector never knowingly mixes two people. The records keep the voices of observations that diarization placed with another speaker.
 
 ```json
 {
@@ -2282,9 +2282,9 @@ The bounds MUST satisfy `min_span_samples ≤ max_samples_per_window_visit ≤ m
 
 Rules:
 
-1. The ID is `voiceobs_w<window index>_<observation ordinal>` on the windowed path and `voiceobs_c<chunk ordinal>` on the fallback path. The window index and chunk ordinal are zero-padded to at least six digits, and the observation ordinal to at least four.
-2. `speaker_ids` lists every final speaker the observation's segments resolve to, in ID order. Each MUST exist in `transcript/speakers.jsonl`.
-3. `sampled_sample_ranges` are the exact integer half-open sample ranges the extractor was fed, in source order, and only those. `start_us` and `end_us` are their enclosing envelope. A `below_minimum` observation that the extractor was fed no samples for has empty `sampled_sample_ranges`, a `sampled_sample_count` of 0, and no `start_us` or `end_us`.
+1. The ID is `voiceobs_w<window index>_<observation ordinal>`. The window index is zero-padded to at least six digits, and the observation ordinal to at least four. The ordinal counts the window's observations in source order: by piece, then by when each speaker of the piece talks.
+2. `speaker_ids` lists the final speakers the observation resolves to, in ID order. Each MUST exist in `transcript/speakers.jsonl`.
+3. `sampled_sample_ranges` are the exact integer half-open sample ranges the extractor was fed, in source order, and only those. `start_us` and `end_us` are their enclosing envelope. A `below_minimum` observation that the extractor was fed no samples for, such as a speaker whom somebody always talks over, has empty `sampled_sample_ranges`, a `sampled_sample_count` of 0, and no `start_us` or `end_us`.
 4. `status` is `embedded` or `below_minimum`. An `embedded` record carries `embedding_ref` to a `speaker_voice_observation` row whose `input_ref` is the record ID. A `below_minimum` record carries no `embedding_ref`. Observation vectors use the same set, validity checks, and `min_selected_speech_samples` as speaker rows. An extractor failure on sufficient input is a build failure and never appears as a record status.
 5. Records are written in ID order. Observation records exist only for ordinary diarization. In microphone and user-declared single-speaker modes, observation coverage is `not_applicable`, recorded in voice provenance, and the file has zero records.
 6. `selection_policy_id` is `diarization_observation_samples_v1`, never `bounded_final_speaker_pcm_v1`. The sampled ranges are the samples the diarization pipeline chose for the observation, not the output of the speaker selection policy. The identifier applies the speaker policy's `min_selected_speech_samples` as its minimum and adds no other bounds.
