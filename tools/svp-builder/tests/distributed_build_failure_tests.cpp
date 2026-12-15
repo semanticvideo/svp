@@ -20,6 +20,7 @@
 #include "svp/exec/journal_layout.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/models/runtime.hpp"
+#include "svp/models/thread_plan.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -131,17 +132,20 @@ void refuse_session_updates(const fs::path& output) {
 // prepare workers. The bundles verify but hold no real model, so OCR only
 // reports that it could not start.
 fs::path write_ocr_model_cache(const fs::path& root) {
-  using svp::builder::test::write_valid_model_bundle;
-  const std::string detector = svp::models::kPpOcrV6MediumDetectorModelId;
-  const std::string recognizer = svp::models::kPpOcrV6MediumRecognizerModelId;
-  const svp::vision::EmbeddingGenerationOptions generator;
-  svp::builder::test::write_model_lock(
-      root, {write_valid_model_bundle(root / detector, detector),
-             write_valid_model_bundle(root / recognizer, recognizer),
-             write_valid_model_bundle(root / generator.text_model_id, generator.text_model_id),
-             write_valid_model_bundle(root / generator.vision_model_id,
-                                      generator.vision_model_id)});
-  return root;
+  return svp::builder::test::write_embedding_model_cache(
+      root, {svp::models::kPpOcrV6MediumDetectorModelId,
+             svp::models::kPpOcrV6MediumRecognizerModelId});
+}
+
+// A distributed build's plan fixes OCR's thread counts; the host's own leaves
+// them to the runtime off macOS, and its OCR then stays on this machine.
+svp::models::ThreadPlan one_ocr_thread_plan() {
+  constexpr int kRecognitionWorkers = 1;
+  svp::models::ThreadPlan plan = svp::models::resolve_local_thread_plan(
+      svp::models::detect_host_cpu_topology(), kRecognitionWorkers);
+  plan.ocr_detection = {.intra_op = 1, .inter_op = 1};
+  plan.ocr_recognition = {.intra_op = 1, .inter_op = 1};
+  return plan;
 }
 
 svp::builder::BuildPipelineOptions package_build_options(
@@ -154,6 +158,7 @@ svp::builder::BuildPipelineOptions package_build_options(
   options.draft_verdict = svp::builder::test::accept_every_draft;
   options.stop_after = svp::builder::BuildStage::package_skeleton;
   options.force_single_speaker = true;
+  options.thread_plan = one_ocr_thread_plan();
   options.distributed = std::move(fleet);
   return options;
 }
