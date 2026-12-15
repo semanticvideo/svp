@@ -161,6 +161,7 @@ void VisualEntityWindowFold::append(std::size_t window_index,
                                outcome.cut_timestamps_us);
       previous_window_end_us_ = window.end_us;
       ++result_.windows_succeeded;
+      succeeded_window_indices_.push_back(window_index);
     } catch (const std::exception& error) {
       record_failure("visual_entity_assembly", error.what(), window.start_us, window.end_us);
     }
@@ -184,6 +185,9 @@ VisualEntityPipelineResult VisualEntityWindowFold::finish() {
       {"cap_filtered", detector_diagnostics_.cap_filtered},
       {"detections_emitted", detector_diagnostics_.detections_emitted}};
   tracker.parameters_json["window_failures"] = result_.failures;
+  tracker.parameters_json["window_ownership"] = {
+      {"duration_us", plan_.duration_us},
+      {"succeeded_window_indices", succeeded_window_indices_}};
   if (result_.windows_succeeded == 0) {
     result_.blocker = "visual entity tracking completed no windows";
     tracker.processing_status = "blocked";
