@@ -790,6 +790,62 @@ void require_named_frames_exist(const std::filesystem::path& staging_dir) {
   }
 }
 
+// A probe that claims twice the clip's length: samples past the real end read
+// no frame. The build goes on with the frames it read, and its frames, shots
+// and color records name only those.
+void test_partly_decoded_video_names_only_real_frames(const RealMedia& media) {
+  const std::filesystem::path tmp_dir =
+      std::filesystem::temp_directory_path() / "svp_partly_decoded_video";
+  std::filesystem::remove_all(tmp_dir);
+  std::filesystem::create_directories(tmp_dir);
+
+  nlohmann::json probe = nlohmann::json::parse(read_text(write_minimal_probe_json(tmp_dir)));
+  auto& video = probe.at("video_streams").at(0);
+  video["width"] = svp::builder::test::kRealClipWidth;
+  video["height"] = svp::builder::test::kRealClipHeight;
+  constexpr int kClaimedSeconds = 2 * svp::builder::test::kRealClipSeconds;
+  video["timing"]["timebase"] = "1/1000000";
+  video["timing"]["duration_pts"] = kClaimedSeconds * 1'000'000;
+  const std::filesystem::path probe_path = tmp_dir / "long_probe.json";
+  std::ofstream(probe_path) << probe;
+
+  svp::builder::BuildPipelineOptions options;
+  options.source_path = media.clip.string();
+  options.probe_json_path = probe_path.string();
+  options.ffmpeg_path = media.ffmpeg.string();
+  options.output_path = tmp_dir / "output.svp";
+  options.staging_dir = tmp_dir / "staging";
+  options.model_cache_dir =
+      svp::builder::test::write_embedding_model_cache(tmp_dir / "model-cache");
+  options.embedding_generator = svp::builder::test::generate_fake_embeddings;
+  options.draft_verdict = svp::builder::test::accept_every_draft;
+  options.stop_after = svp::builder::BuildStage::package_skeleton;
+  options.force_single_speaker = true;
+  options.verbose = true;
+
+  const auto result = svp::builder::BuildPipeline{}.run(options);
+
+  // Fake models never yield a strictly valid draft, so the exit code says
+  // nothing here: no stage failed, and the package is published.
+  assert(result.failure == svp::builder::BuildPipelineFailure::none);
+  assert(std::filesystem::exists(options.output_path));
+  const nlohmann::json foundation = nlohmann::json::parse(
+      read_text(std::filesystem::path(options.output_path.string() + ".json")));
+  const nlohmann::json& manifest = foundation.at("foundation_color_staging").at("manifest");
+  assert(manifest.at("frames_decoded") > 0);
+  assert(manifest.at("frames_missed") > 0);
+
+  require_named_frames_exist(options.staging_dir);
+  std::ifstream frames(options.staging_dir / "timeline" / "frames.jsonl");
+  for (std::string line; std::getline(frames, line);) {
+    assert(nlohmann::json::parse(line).at("pts_us") <
+           svp::builder::test::kRealClipSeconds * 1'000'000);
+  }
+
+  std::filesystem::remove_all(tmp_dir);
+  std::cout << "  test_partly_decoded_video_names_only_real_frames passed\n";
+}
+
 void test_package_build_removes_default_foundation_json_sidecar(const RealMedia& media) {
   const std::filesystem::path tmp_dir =
       std::filesystem::temp_directory_path() / "svp_package_no_json_sidecar";
@@ -1464,7 +1520,32 @@ void test_deterministic_processor_merge_orders_by_id() {
 
 }  // namespace
 
-int main() {
+namespace {
+
+int run_real_media_tests() {
+  const std::filesystem::path media_dir =
+      std::filesystem::temp_directory_path() / "svp_build_pipeline_media";
+  std::filesystem::remove_all(media_dir);
+  std::filesystem::create_directories(media_dir);
+  if (const auto media = svp::builder::test::write_real_media(media_dir)) {
+    test_pipeline_package_write_failure_emits_stage_failed_no_validate(*media);
+    test_failed_publication_keeps_recovery_journal(*media);
+    test_refused_draft_leaves_the_json_sidecar_untouched(*media);
+    test_package_build_removes_default_foundation_json_sidecar(*media);
+    test_verbose_package_build_writes_foundation_json_sidecar(*media);
+    test_serial_package_pipeline_runs_audio_before_package_write(*media);
+    test_partly_decoded_video_names_only_real_frames(*media);
+  }
+  std::filesystem::remove_all(media_dir);
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc == 2 && argv[1] == svp::builder::test::kRealMediaFlag) {
+    return run_real_media_tests();
+  }
   test_supported_stage_names_are_stable_and_ordered();
   test_stage_name_round_trip();
   test_package_skeleton_alias_is_temporarily_supported();
@@ -1482,19 +1563,6 @@ int main() {
   test_pipeline_with_default_sink_preserves_behavior();
   test_inventory_writes_capture_provenance();
   test_undecodable_video_fails_the_build();
-  const std::filesystem::path media_dir =
-      std::filesystem::temp_directory_path() / "svp_build_pipeline_media";
-  std::filesystem::remove_all(media_dir);
-  std::filesystem::create_directories(media_dir);
-  if (const auto media = svp::builder::test::write_real_media(media_dir)) {
-    test_pipeline_package_write_failure_emits_stage_failed_no_validate(*media);
-    test_failed_publication_keeps_recovery_journal(*media);
-    test_refused_draft_leaves_the_json_sidecar_untouched(*media);
-    test_package_build_removes_default_foundation_json_sidecar(*media);
-    test_verbose_package_build_writes_foundation_json_sidecar(*media);
-    test_serial_package_pipeline_runs_audio_before_package_write(*media);
-  }
-  std::filesystem::remove_all(media_dir);
   test_warning_event_factory_for_diarization_and_index();
   test_stage_progress_event_has_progress_fields();
   test_stage_progress_zero_total_no_fraction();

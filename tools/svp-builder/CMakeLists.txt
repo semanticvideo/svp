@@ -1006,6 +1006,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-processor-provenance-tests)
   add_test(NAME svp-builder-pipeline-tests COMMAND svp-builder-pipeline-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  # The checks that decode video, as a test of their own: skips without ffmpeg
+  # and ffprobe (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-pipeline-real-media-tests
+           COMMAND svp-builder-pipeline-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-pipeline-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-model-cache-preflight-tests
            COMMAND svp-builder-model-cache-preflight-tests)
   add_test(NAME svp-builder-help-without-model-cache COMMAND svp-builder --help)
@@ -1139,6 +1146,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
                    $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-path-real-media-tests
+           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-path-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
 
@@ -1168,8 +1182,20 @@ if(BUILD_TESTING)
            COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
                    $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-format-real-media-tests
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-format-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-interlace-real-media-tests
+           COMMAND svp-interlace-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-interlace-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-batch-tests COMMAND svp-interlace-batch-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 endif()

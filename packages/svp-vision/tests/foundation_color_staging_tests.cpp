@@ -2,8 +2,10 @@
 //
 // 1. When no frame decodes, whatever the cause, there is no artifact: the
 //    error names the source and the cause, and no frame is registered.
-// 2. With a real ffmpeg ($SVP_FFMPEG or PATH), every frame the artifact's
-//    frames, shots, scenes and color records name is in the frame catalog.
+// 2. Every frame the artifact's frames, shots, scenes and color records name
+//    is in the frame catalog. Needs a real ffmpeg ($SVP_FFMPEG or PATH), so it
+//    runs only with kRealMediaFlag, as a CTest entry of its own that skips on
+//    a first line starting "Skipping:".
 
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/media/media_probe.hpp"
@@ -19,9 +21,12 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
+
+constexpr std::string_view kRealMediaFlag = "--real-media";
 
 namespace fs = std::filesystem;
 
@@ -128,18 +133,25 @@ void test_artifact_names_only_decoded_frames(const fs::path& ffmpeg) {
           "the JSON exposes the processor provenance");
 }
 
-}  // namespace
-
-int main() {
-  test_no_decoded_frame_yields_no_artifact();
-
+int run_real_media_tests() {
   const char* configured = std::getenv("SVP_FFMPEG");
   const fs::path ffmpeg = configured != nullptr ? configured : "ffmpeg";
-  if (svp::vision::ffmpeg_executable_available(ffmpeg)) {
-    test_artifact_names_only_decoded_frames(ffmpeg);
-  } else {
+  if (!svp::vision::ffmpeg_executable_available(ffmpeg)) {
     std::cout << "Skipping: decoding the fixture clip needs ffmpeg ($SVP_FFMPEG or PATH)\n";
+    return 0;
   }
+  test_artifact_names_only_decoded_frames(ffmpeg);
+  std::cout << "Foundation color staging real-media tests passed.\n";
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc == 2 && argv[1] == kRealMediaFlag) {
+    return run_real_media_tests();
+  }
+  test_no_decoded_frame_yields_no_artifact();
   std::cout << "All foundation color staging tests passed.\n";
   return 0;
 }

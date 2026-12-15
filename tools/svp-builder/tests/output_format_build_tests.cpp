@@ -105,6 +105,7 @@ struct PipelineInputs {
   fs::path media;
   fs::path probe;
   fs::path model_cache;
+  // Only in the real-media run.
   std::optional<svp::builder::test::RealMedia> real;
 };
 
@@ -114,7 +115,7 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
   return {.media = svp::builder::test::write_mock_media_file(inputs),
           .probe = svp::builder::test::write_minimal_probe_json(inputs),
           .model_cache = svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
-          .real = svp::builder::test::write_real_media(inputs)};
+          .real = std::nullopt};
 }
 
 std::vector<std::string> build_args(const PipelineInputs& inputs, const fs::path& source,
@@ -408,15 +409,27 @@ void test_cli_svpi_build_refuses_an_invalid_draft(const fs::path& strict_builder
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
+  const bool real_media = argc == 4 && argv[3] == svp::builder::test::kRealMediaFlag;
+  if (argc != 3 && !real_media) {
     std::cerr << "usage: svp-builder-output-format-tests <publishing-builder> "
-                 "<strict-builder>\n";
+                 "<strict-builder> ["
+              << svp::builder::test::kRealMediaFlag << "]\n";
     return 2;
   }
   const fs::path builder = fs::absolute(argv[1]);
   const fs::path strict_builder = fs::absolute(argv[2]);
   const fs::path root = make_root();
-  const PipelineInputs inputs = write_pipeline_inputs(root);
+  PipelineInputs inputs = write_pipeline_inputs(root);
+  if (real_media) {
+    inputs.real = svp::builder::test::write_real_media(root / "inputs");
+    if (inputs.real) {
+      test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
+      test_cli_svpi_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+      std::cout << "All output format real-media tests passed!\n";
+    }
+    fs::remove_all(root);
+    return 0;
+  }
 
   std::cout << "Running output format build tests...\n";
   test_svpi_failing_strict_validation_fails_the_build();
@@ -428,10 +441,6 @@ int main(int argc, char** argv) {
   test_fresh_replaces_a_kept_journal(root);
   test_resume_refuses_a_journal_of_another_build(root);
   test_cancel_stops_the_build_before_the_embedding(root);
-  if (inputs.real) {
-    test_cli_quiet_svpi_build_prints_only_json_progress(builder, root, inputs);
-    test_cli_svpi_build_refuses_an_invalid_draft(strict_builder, root, inputs);
-  }
   fs::remove_all(root);
   std::cout << "All output format build tests passed!\n";
   return 0;

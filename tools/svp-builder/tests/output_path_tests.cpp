@@ -115,6 +115,7 @@ fs::path make_root() {
 struct PipelineInputs {
   fs::path media;
   fs::path model_cache;
+  // Only in the real-media run.
   std::optional<svp::builder::test::RealMedia> real;
 };
 
@@ -125,7 +126,7 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
       .media = svp::builder::test::write_mock_media_file(inputs),
       .model_cache =
           svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
-      .real = svp::builder::test::write_real_media(inputs),
+      .real = std::nullopt,
   };
 }
 
@@ -461,31 +462,37 @@ void test_cli_run_report_write_failure_fails_command(
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
+  const bool real_media = argc == 4 && argv[3] == svp::builder::test::kRealMediaFlag;
+  if (argc != 3 && !real_media) {
     std::cerr << "usage: svp-builder-output-path-tests <publishing-builder> "
-                 "<strict-builder>\n";
+                 "<strict-builder> ["
+              << svp::builder::test::kRealMediaFlag << "]\n";
     return 2;
   }
   const fs::path builder = fs::absolute(argv[1]);
   const fs::path strict_builder = fs::absolute(argv[2]);
   const fs::path root = make_root();
-  const PipelineInputs inputs = write_pipeline_inputs(root);
+  PipelineInputs inputs = write_pipeline_inputs(root);
+  if (real_media) {
+    inputs.real = svp::builder::test::write_real_media(root / "inputs");
+    if (inputs.real) {
+      test_package_build_accepts_every_output_spelling(root, inputs);
+      test_package_write_failure_fails_the_build(root, inputs);
+      test_package_build_refuses_an_invalid_draft(root, inputs);
+      test_cli_build_accepts_every_output_spelling(builder, root, inputs);
+      test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+      test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
+      test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
+      std::cout << "All output path real-media tests passed.\n";
+    }
+    fs::remove_all(root);
+    return 0;
+  }
 
   std::cout << "Running output path tests...\n";
   test_parent_directory_policy_accepts_every_spelling(root);
-  if (inputs.real) {
-    test_package_build_accepts_every_output_spelling(root, inputs);
-    test_package_write_failure_fails_the_build(root, inputs);
-    test_package_build_refuses_an_invalid_draft(root, inputs);
-  }
   test_svpi_create_accepts_every_output_spelling(root, inputs);
   test_svpi_write_failure_fails_create(root, inputs);
-  if (inputs.real) {
-    test_cli_build_accepts_every_output_spelling(builder, root, inputs);
-    test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
-    test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
-    test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
-  }
   test_cli_svpi_accepts_every_output_spelling(builder, root, inputs);
   test_cli_svpi_write_failure_exits_nonzero_silently(builder, root, inputs);
   test_cli_run_report_accepts_bare_filename(builder, root, inputs);
