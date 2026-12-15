@@ -52,6 +52,8 @@ add_library(svp-package
   src/speaker_voice_embedding_references.cpp
   src/entity_primary_crop_policy.cpp
   src/entity_writer.cpp
+  src/face_artifact_writer.cpp
+  src/face_entity_writer.cpp
   src/relationship_provenance_writer.cpp
   src/relationship_type_policy.cpp
   src/spatial_embedding_placeholders.cpp
@@ -254,6 +256,18 @@ if(BUILD_TESTING)
       svp::vision
   )
   add_test(NAME svp-vision-tracking-reduce-tests COMMAND svp-vision-tracking-reduce-tests)
+
+  add_executable(svp-face-writers-tests
+    tests/face_capture/face_writers_tests.cpp
+  )
+  target_compile_features(svp-face-writers-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-face-writers-tests
+    PRIVATE
+      svp::package
+      svp::models
+      svp::vision
+  )
+  add_test(NAME svp-face-writers-tests COMMAND svp-face-writers-tests)
 
   add_test(NAME svp-package-tests COMMAND svp-package-tests)
   add_test(NAME svp-svpi-tests COMMAND svp-svpi-tests)

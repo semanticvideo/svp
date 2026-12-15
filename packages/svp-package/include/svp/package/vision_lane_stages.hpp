@@ -13,7 +13,8 @@
 //     └─ run_vision_ocr_stage              (text/)
 //          └─ run_vision_text_embedding_stage   (produced vectors, no files)
 //   run_vision_tracking_stage               (spatial/masks.*, spatial/regions.*,
-//                                            entities/; vision_tracking_stage.cpp)
+//                                            entities/, provenance/face_capture.json;
+//                                            vision_tracking_stage.cpp)
 //   combine_vision_lane_results             (summary + processor records)
 //
 // No stage writes provenance/processors.jsonl: each returns its processor
@@ -86,6 +87,9 @@ struct VisionLaneSettings {
   svp::models::ThreadPlan thread_plan;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  // Captures the face appearance layer (RC2 §13.5). Works at every tracking
+  // quality, `off` included.
+  bool face_capture = false;
   VisionWorkDispatch dispatch;
   // Empty: svp::vision::generate_embeddings, which needs the model runtime.
   // A substitute replaces inference only and runs without the runtime.
@@ -135,13 +139,16 @@ struct VisionTextEmbeddingStageResult {
   svp::vision::EmbeddingGenerationResult produced;
 };
 
-// Visual entity tracking, masks, and regions, or the empty mask placeholder.
+// Visual entity tracking, masks, and regions, or the empty mask placeholder,
+// and the face appearance layer when it was asked for.
 struct VisionTrackingStageResult {
   bool masks_index_written = false;
   bool masks_blocks_written = false;
   // The visual entity tracker's processor record; null when tracking did not
   // run.
   nlohmann::json processor;
+  // The face capture processor record; null when face capture was off.
+  nlohmann::json face_processor;
 };
 
 // Decodes the canonical frames shared by depth and OCR. Empty (not attempted)
@@ -206,7 +213,9 @@ EmbeddingCommitSummary commit_package_embeddings(
     const svp::vision::EmbeddingGenerationResult& produced);
 
 // Reads timeline/shots.jsonl. Throws std::invalid_argument for an unknown
-// tracking quality when tracking would run.
+// tracking quality when tracking would run, and
+// svp::vision::face_capture::FaceCaptureError when faces were asked for and
+// cannot be captured.
 [[nodiscard]] VisionTrackingStageResult run_vision_tracking_stage(
     const VisionLaneSettings& settings,
     svp::vision::FrameCatalog* frame_catalog,
@@ -218,8 +227,8 @@ EmbeddingCommitSummary commit_package_embeddings(
 [[nodiscard]] bool vision_tracking_would_run(const VisionLaneSettings& settings);
 
 // The tracking stage's options for these settings, exactly as
-// run_vision_tracking_stage uses them, before it adds the artifact sink and
-// progress of one run. Throws std::invalid_argument for an unknown quality.
+// run_vision_tracking_stage uses them, before it adds the shots, artifact sink
+// and progress of one run. Throws std::invalid_argument for an unknown quality.
 // A build that runs tracking windows as tasks plans the windows
 // (svp::vision::plan_visual_entity_pipeline) and their task parameters from
 // these, so each window runs exactly what the stage would.
@@ -237,7 +246,9 @@ using VisualEntityWindowSource =
 // window once, in window order, only after the window before it has been
 // folded, so like the stage this holds one decoded window at a time.
 // `frame_catalog` receives the windows' decoded frames. Throws
-// std::logic_error unless tracking would run and is enabled.
+// std::logic_error unless this run has windows
+// (svp::vision::visual_entity_windows_run), and FaceCaptureError as the stage
+// does.
 [[nodiscard]] VisionTrackingStageResult run_vision_tracking_reduce_stage(
     const VisionLaneSettings& settings,
     const svp::vision::VisualEntityPipelinePlan& plan,
@@ -248,7 +259,7 @@ using VisualEntityWindowSource =
 
 // The lane summary and the processor records the package's final stage
 // merges, in the lane's order (OCR, then depth, then embeddings, then the
-// tracker when tracking ran).
+// tracker when tracking ran, then face capture when it did).
 struct VisionLaneOutcome {
   SpatialEmbeddingPlaceholderSummary summary;
   std::vector<nlohmann::json> processor_records;

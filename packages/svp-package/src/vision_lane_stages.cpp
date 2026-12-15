@@ -369,6 +369,9 @@ VisionLaneOutcome combine_vision_lane_results(
   if (tracking.processor.is_object()) {
     outcome.processor_records.push_back(tracking.processor);
   }
+  if (tracking.face_processor.is_object()) {
+    outcome.processor_records.push_back(tracking.face_processor);
+  }
   return outcome;
 }
 
