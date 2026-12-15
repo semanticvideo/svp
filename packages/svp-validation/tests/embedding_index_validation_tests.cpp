@@ -6,6 +6,7 @@
 #include "sqlite_index_access.hpp"
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/validation/report_json.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
@@ -105,6 +106,22 @@ void test_repeated_index_rows_mismatch() {
                         kCodeEmbeddingIndexMismatch, kSqlitePath + table),
             "a wrong " + table + " row is found when a right one with its ID follows");
   }
+}
+
+// SQLite stores any bytes as text, and a finding names the row they are in.
+void test_row_id_that_is_not_utf8_is_reported() {
+  const auto report = build_and_validate(
+      "objects-not-utf8", {.rows = complete_rows(), .edit_index = [](sqlite3& database) {
+                             execute(database, "UPDATE objects SET object_id = CAST(X'ff66' AS "
+                                               "TEXT) WHERE object_id = '" +
+                                                   text_observation_row().row.id + "'");
+                           }});
+  require(has_finding(embedding_findings(report), kCodeEmbeddingIndexMismatch,
+                      kSqlitePath + "objects"),
+          "a row whose ID is not text in UTF-8 mismatches");
+  const nlohmann::json json = report;
+  require(nlohmann::json::parse(json.dump()).at("errors").size() == report.errors.size(),
+          "its report serializes with every finding");
 }
 
 void test_vector_differing_from_its_block_mismatches() {
@@ -236,6 +253,7 @@ int main() {
     test_written_index_matches_its_records();
     test_index_rows_differing_from_records_mismatch();
     test_repeated_index_rows_mismatch();
+    test_row_id_that_is_not_utf8_is_reported();
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
     test_block_manifest_digest_is_recomputed();

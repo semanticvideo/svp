@@ -74,6 +74,7 @@ add_library(svp-validation
   src/equivalence/sqlite_column_rules.cpp
   src/index_validation.cpp
   src/json_schema_subset.cpp
+  src/json_text_encoding.cpp
   src/loudness_record_validation.cpp
   src/spatial_block_record_validation.cpp
   src/spectrum_record_validation.cpp
@@ -192,6 +193,11 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
   add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
+
+  add_executable(svp-report-json-tests tests/report_json_tests.cpp)
+  target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-report-json-tests PRIVATE svp::validation)
+  add_test(NAME svp-report-json-tests COMMAND svp-report-json-tests)
 
   # The tests of records and blocks, on packages the shared fixture builds.
   foreach(record_test IN ITEMS
