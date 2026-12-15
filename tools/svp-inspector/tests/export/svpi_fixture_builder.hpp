@@ -28,7 +28,9 @@ struct SvpiFixture {
 // An SVPI that passes validate_svpi_package and holds every representation
 // the export handles: JSONL layers with references to resolve, JSON
 // documents, SVPB depth and embedding streams, an empty mask stream, an
-// evidence crop image, the SQLite index, and an unknown extension file.
+// evidence crop image, the SQLite index, and an unknown extension file. Its
+// one shot has the keyframe embedding RC2 requires, written and indexed by
+// the shared package writers.
 [[nodiscard]] SvpiFixture make_svpi_fixture();
 
 [[nodiscard]] const std::string& entry_content(

@@ -496,11 +496,12 @@ void test_malformed_content(const Context& context) {
     int exit_code;
     std::string error_code;
   };
+  // Layers package validation does not read, so the export finds the defect.
   const std::vector<Case> cases{
-      {"text/text_observations.jsonl",
-       "{\"text_observation_id\":\"text_obs_000001\"}\nnot json\n", 6,
+      {"text/evidence_crops.jsonl",
+       "{\"crop_id\":\"crop_000001\"}\nnot json\n", 6,
        "malformed_record"},
-      {"text/text_observations.jsonl", "[1,2]\n", 6, "malformed_record"},
+      {"text/evidence_crops.jsonl", "[1,2]\n", 6, "malformed_record"},
       {"transcript/words.jsonl",
        "{\"id\":\"word_000000\",\"svp_export\":{}}\n", 6,
        "reserved_member_present"},
@@ -516,6 +517,17 @@ void test_malformed_content(const Context& context) {
     EXPORT_CHECK(result.json().at("error").at("details").at("entry") ==
                  test_case.entry);
   }
+
+  // Required embedding coverage comes from the text observations, so package
+  // validation refuses a malformed record there before the export reads it.
+  auto unreadable_source = export_test::make_svpi_fixture();
+  export_test::set_entry(unreadable_source.entries, "text/text_observations.jsonl",
+                         "{\"text_observation_id\":\"text_obs_000001\"}\nnot json\n");
+  const auto invalid_package =
+      write_svpi(temp.path(), unreadable_source.entries, "unreadable-source.svpi");
+  const auto invalid_out = temp.path() / "export";
+  expect_refused(export_test::run_export(context.inspector, invalid_package, invalid_out), 3,
+                 "package_invalid", invalid_out);
 
   // A corrupted depth payload fails block verification.
   auto fixture = export_test::make_svpi_fixture();
