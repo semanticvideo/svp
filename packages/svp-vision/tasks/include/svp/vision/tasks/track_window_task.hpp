@@ -46,14 +46,16 @@ struct TrackWindowWorkerEnvironment {
 // window (svp::vision::run_visual_entity_window) with the parameters' frame
 // IDs, returning one encoded VisualEntityWindowOutcome
 // (kTrackWindowOutcomeRole). Before running it requires the spec's
-// model_refs to name exactly the detector, depth, and embedding models of the
-// parameters, and the loaded detector and depth bundles to match those refs.
+// model_refs to name exactly the models the parameters load, and the loaded
+// detector, depth, and face bundles to match those refs.
 // Runtimes are pooled for the registry's lifetime (TrackWindowRuntimePool).
 // Cancellation is checked between frames.
 //
 // Failures another worker may not share are retryable failed results:
 // tracking_unavailable (a runtime did not load here), model_unavailable (this
-// runtime cannot provide the named bundles), model_mismatch (this worker's
+// runtime cannot provide the named bundles), face_capture_failed (a face
+// model or the picture encoder failed; permanent on the coordinator, where it
+// fails the build), model_mismatch (this worker's
 // bundles differ from the refs), decode_unavailable (no usable ffmpeg here),
 // decoder_mismatch (this runtime's ffmpeg is another build than the spec's).
 // A spec whose model_refs disagree with its parameters is invalid_model_refs,

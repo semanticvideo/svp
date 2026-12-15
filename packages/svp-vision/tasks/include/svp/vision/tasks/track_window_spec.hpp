@@ -47,6 +47,13 @@ inline constexpr std::uint64_t kOutlineScratchBytesPerPixel = 256;
 inline constexpr std::uint64_t kTrackWindowRuntimeResidentMb = 1200;
 inline constexpr std::uint64_t kTrackWindowFrameBytesPerPixel = 3 + 2;
 
+// What a window that captures faces holds on top: its two model sessions
+// and their working memory, two face frames at 3 bytes a pixel (the one
+// being read and the decoder's own), and a batch of pictures.
+inline constexpr std::uint64_t kFaceCaptureRuntimeResidentMb = 300;
+[[nodiscard]] std::uint64_t track_window_faces_estimated_peak_rss_mb(
+    const face_capture::FrameSize& face_frame);
+
 // How long a window is expected to take, for leases and the attempt
 // deadline only (lease_policy.hpp); never for output. The default is the
 // order of the per-frame cost measured for tracking at medium on real
@@ -86,8 +93,9 @@ struct TrackWindowTaskInputs {
   bool calibration_outlines = false;
 };
 
-// TaskModelRefs for the detector, depth, and embedding bundles `options`
-// loads, read from their manifests under `model_cache_root`. Throws
+// TaskModelRefs for the bundles `options` loads: the detector, depth, and
+// embedding bundles when it tracks, the two face bundles when it captures
+// faces, read from their manifests under `model_cache_root`. Throws
 // std::runtime_error when a manifest is missing or malformed.
 [[nodiscard]] std::vector<svp::exec::TaskModelRef> track_window_model_refs(
     const std::filesystem::path& model_cache_root, const VisualEntityPipelineOptions& options);

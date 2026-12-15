@@ -19,6 +19,7 @@ add_library(svp-vision
   src/face_capture/face_sampling.cpp
   src/face_capture/face_selection.cpp
   src/face_capture/face_snapshot_encoder.cpp
+  src/face_capture/face_window_capture.cpp
   src/face_capture/jpeg_stream.cpp
   src/face_capture/sample_coverage.cpp
   src/face_capture/snapshot_cut.cpp
@@ -77,6 +78,7 @@ add_library(svp-vision
   src/bert_text_normalizer.cpp
   src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
+  src/two_output_command.cpp
   src/utf8_code_points.cpp
   src/visual_entity_pipeline.cpp
   src/visual_entity_depth_proposals.cpp
@@ -94,6 +96,7 @@ add_library(svp-vision
   src/visual_entity_window_codec.cpp
   src/visual_entity_window_fold.cpp
   src/visual_entity_window_ownership.cpp
+  src/visual_entity_window_reduction.cpp
   src/vision_embedding_input.cpp
   src/mask_writer.cpp
   src/mask_stream_writer.cpp
@@ -231,6 +234,28 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-vision-piped-process-tests PRIVATE svp::vision)
   add_test(NAME svp-vision-piped-process-tests COMMAND svp-vision-piped-process-tests)
+
+  # One decode for the tracker and the faces; skips without ffmpeg.
+  add_executable(svp-vision-window-face-frames-tests
+    tests/face_capture/window_face_frames_tests.cpp
+  )
+  target_compile_features(svp-vision-window-face-frames-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-window-face-frames-tests PRIVATE svp::vision svp::media)
+  target_compile_definitions(svp-vision-window-face-frames-tests
+    PRIVATE
+      SVP_FACE_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/nonaligned_seek_long_gop.mp4"
+  )
+  add_test(NAME svp-vision-window-face-frames-tests COMMAND svp-vision-window-face-frames-tests)
+  set_tests_properties(svp-vision-window-face-frames-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
+  add_executable(svp-vision-face-window-reduction-tests
+    tests/face_capture/face_window_reduction_tests.cpp
+  )
+  target_compile_features(svp-vision-face-window-reduction-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-face-window-reduction-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-face-window-reduction-tests
+           COMMAND svp-vision-face-window-reduction-tests)
 
   add_executable(svp-vision-visual-entity-frame-decoder-tests
     tests/visual_entity_frame_decoder_tests.cpp

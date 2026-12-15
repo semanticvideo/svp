@@ -19,11 +19,12 @@ using Json = nlohmann::json;
   throw VisualEntityWindowCodecError("visual entity window outcome: " + message);
 }
 
-constexpr std::array<std::pair<VisualEntityWindowStatus, std::string_view>, 4> kStatuses{{
+constexpr std::array<std::pair<VisualEntityWindowStatus, std::string_view>, 5> kStatuses{{
     {VisualEntityWindowStatus::decode_failed, "decode_failed"},
     {VisualEntityWindowStatus::tracker_failed, "tracker_failed"},
     {VisualEntityWindowStatus::tracked, "tracked"},
     {VisualEntityWindowStatus::not_started, "not_started"},
+    {VisualEntityWindowStatus::faces_only, "faces_only"},
 }};
 
 std::string status_name(VisualEntityWindowStatus status) {
@@ -296,6 +297,57 @@ VisualEntityWindowRuntimeStatus decode_runtime_status(const Json& value) {
           .depth_blocker = value.at("depth_blocker").get<std::string>()};
 }
 
+Json encode_faces(const face_capture::FaceWindowOutcome& outcome) {
+  Json samples = Json::array();
+  for (const auto& sample : outcome.samples) {
+    Json faces = Json::array();
+    for (const auto& face : sample.faces) {
+      Json landmarks = Json::array();
+      for (const auto& point : face.landmarks) landmarks.push_back({point.x, point.y});
+      faces.push_back({{"box", {face.box.x0, face.box.y0, face.box.x1, face.box.y1}},
+                       {"confidence", face.confidence},
+                       {"landmarks", std::move(landmarks)},
+                       {"matcher_vector", binary(encode_floats(face.matcher_vector))},
+                       {"snapshot_jpeg", binary(face.snapshot_jpeg)}});
+    }
+    samples.push_back({{"detections_over_cap", sample.detections_over_cap},
+                       {"faces", std::move(faces)},
+                       {"timestamp_us", sample.timestamp_us}});
+  }
+  return samples;
+}
+
+face_capture::FaceObservation decode_face(const Json& value) {
+  const auto box = value.at("box").get<std::array<double, 4>>();
+  face_capture::FaceObservation face{
+      .box = {.x0 = box[0], .y0 = box[1], .x1 = box[2], .y1 = box[3]},
+      .confidence = value.at("confidence").get<double>(),
+      .landmarks = {},
+      .matcher_vector = decode_floats(binary_of(value.at("matcher_vector"), "matcher_vector")),
+      .snapshot_jpeg = binary_of(value.at("snapshot_jpeg"), "snapshot_jpeg")};
+  const auto points =
+      value.at("landmarks")
+          .get<std::array<std::array<double, 2>, face_capture::kFaceLandmarkCount>>();
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    face.landmarks[index] = {points[index][0], points[index][1]};
+  }
+  return face;
+}
+
+face_capture::FaceWindowOutcome decode_faces(const Json& value) {
+  if (!value.is_array()) fail("faces must be an array of samples");
+  face_capture::FaceWindowOutcome outcome;
+  for (const Json& sample : value) {
+    face_capture::FaceSampleOutcome decoded{
+        .timestamp_us = sample.at("timestamp_us").get<std::int64_t>(),
+        .detections_over_cap = sample.at("detections_over_cap").get<std::size_t>(),
+        .faces = {}};
+    for (const Json& face : sample.at("faces")) decoded.faces.push_back(decode_face(face));
+    outcome.samples.push_back(std::move(decoded));
+  }
+  return outcome;
+}
+
 }  // namespace
 
 std::vector<std::uint8_t> encode_visual_entity_window_outcome(
@@ -328,6 +380,7 @@ std::vector<std::uint8_t> encode_visual_entity_window_outcome(
       {"tracker", outcome.status == VisualEntityWindowStatus::tracked
                       ? encode_tracker(outcome.tracker_result)
                       : Json(nullptr)}};
+  if (outcome.faces) value["faces"] = encode_faces(*outcome.faces);
   return Json::to_cbor(value);
 }
 
@@ -386,6 +439,9 @@ VisualEntityWindowOutcome decode_visual_entity_window_outcome(
       fail("tracker output must be present exactly for a tracked window");
     }
     if (!tracker.is_null()) outcome.tracker_result = decode_tracker(tracker);
+    if (const auto faces = value.find("faces"); faces != value.end()) {
+      outcome.faces = decode_faces(*faces);
+    }
     return outcome;
   } catch (const VisualEntityWindowCodecError&) {
     throw;

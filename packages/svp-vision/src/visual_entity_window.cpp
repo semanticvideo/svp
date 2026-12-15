@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -53,7 +54,8 @@ void apply_planned_identity(std::vector<ColorRasterFrame>& frames,
 VisualEntityPipelinePlan plan_visual_entity_pipeline(
     const media::MediaIngestPlan& media_plan,
     const VisualEntityPipelineOptions& options) {
-  const auto quality_policy = visual_tracking_quality_policy(options.quality);
+  const VisualTrackingQuality quality = visual_entity_window_quality(options);
+  const auto quality_policy = visual_tracking_quality_policy(quality);
   VisualEntityPipelinePlan plan;
   plan.sampling = visual_entity_sampling_options(quality_policy);
   plan.depth_schedule = options.depth_schedule;
@@ -65,6 +67,16 @@ VisualEntityPipelinePlan plan_visual_entity_pipeline(
   }
   plan.duration_us = compute_media_duration_us(media_plan);
   plan.windows = make_visual_entity_sampling_plan(plan.duration_us, plan.sampling);
+  if (options.faces) {
+    const auto source_display =
+        face_capture::source_display_size(media_plan.canonical_raster.display);
+    plan.faces = face_capture::FaceCaptureParameters{
+        .tracker_quality = std::string(visual_tracking_quality_name(quality)),
+        .sampling = face_capture::make_face_sampling_plan(plan.duration_us, plan.sampling),
+        .source_display = source_display,
+        .face_frame = face_capture::face_frame_size(source_display)};
+    plan.face_raster = {media_plan.canonical_raster.width, media_plan.canonical_raster.height};
+  }
   return plan;
 }
 
@@ -80,6 +92,11 @@ VisualEntityWindowRuntimes load_visual_entity_window_runtimes(
     const VisualEntityPipelineOptions& options) {
   // Load order is the stage's: embedding, depth, detector.
   VisualEntityWindowRuntimes runtimes;
+  if (options.faces) {
+    runtimes.faces = face_capture::load_face_models(model_cache_root, options.faces->models);
+  }
+  runtimes.track_entities = visual_tracking_enabled(options.quality);
+  if (!runtimes.track_entities) return runtimes;
   runtimes.embedding = load_visual_entity_embedding_runtime(
       model_cache_root, options.embedding_model_id, options.execution_provider,
       options.embedding_threads);
@@ -92,8 +109,9 @@ VisualEntityWindowRuntimes load_visual_entity_window_runtimes(
 }
 
 bool visual_entity_window_runtimes_complete(const VisualEntityWindowRuntimes& runtimes) {
-  return runtimes.detector.session != nullptr && runtimes.depth.session != nullptr &&
-         runtimes.embedding.session != nullptr;
+  return !runtimes.track_entities ||
+         (runtimes.detector.session != nullptr && runtimes.depth.session != nullptr &&
+          runtimes.embedding.session != nullptr);
 }
 
 VisualEntityWindowRuntimeStatus visual_entity_window_runtime_status(
@@ -112,6 +130,15 @@ VisualEntityWindowRequest make_visual_entity_window_request(
     const VisualEntityPipelineOptions& options,
     const VisualEntityPipelinePlan& plan,
     std::size_t window_index) {
+  std::optional<face_capture::FaceWindowRequest> faces;
+  if (plan.faces) {
+    faces = face_capture::FaceWindowRequest{
+        .source_display = plan.faces->source_display,
+        .face_frame = plan.faces->face_frame,
+        .stride = plan.faces->sampling.stride,
+        .sample_count =
+            face_capture::face_samples_of_window(plan.faces->sampling, window_index).size()};
+  }
   return {.source_path = media_plan.source_path,
           .ffmpeg_path = ffmpeg_path,
           .frame_width = media_plan.canonical_raster.width,
@@ -121,7 +148,10 @@ VisualEntityWindowRequest make_visual_entity_window_request(
           .cut_detection = options.cut_detection,
           .embedding_model_id = options.embedding_model_id,
           .execution_provider = options.execution_provider,
-          .embedding_threads = options.embedding_threads};
+          .embedding_threads = options.embedding_threads,
+          .additional_proposals = {},
+          .track_entities = visual_tracking_enabled(options.quality),
+          .faces = std::move(faces)};
 }
 
 VisualEntityWindowOutcome run_visual_entity_window(
@@ -229,15 +259,53 @@ VisualEntityWindowOutcome run_visual_entity_window(
   };
   VisualEntityWindowOutcome outcome;
   outcome.runtime_status = visual_entity_window_runtime_status(runtimes);
+  std::optional<face_capture::FaceWindowCapture> face_window;
+  WindowFaceFrames face_frames;
+  if (request.faces) {
+    if (!runtimes.faces) {
+      throw face_capture::FaceCaptureError("a window that captures faces has no face models");
+    }
+    face_window.emplace(*runtimes.faces, *request.faces, request.window.timestamps_us,
+                        request.ffmpeg_path);
+    face_frames = {.width = request.faces->face_frame.width,
+                   .height = request.faces->face_frame.height,
+                   .stride = request.faces->stride,
+                   .count = request.faces->sample_count,
+                   .on_frame = [&](std::span<const std::uint8_t> rgb) {
+                     check();
+                     face_window->examine(rgb);
+                   }};
+  }
+  if (!request.track_entities) {
+    if (face_window) {
+      decode_window_face_frames(request.source_path, request.ffmpeg_path,
+                                request.window.timestamps_us, face_frames);
+      outcome.faces = face_window->finish();
+    }
+    measure("faces", outcome.faces ? outcome.faces->samples.size() : 0);
+    outcome.status = VisualEntityWindowStatus::faces_only;
+    emit();
+    return outcome;
+  }
   const VisualEntityDetectorDiagnostics diagnostics_before =
       runtimes.detector.diagnostics;
   media::MediaIngestPlan decode_plan;
   decode_plan.source_path = request.source_path;
-  auto decoded = decode_visual_entity_window(
-      decode_plan, request.ffmpeg_path, request.frame_width, request.frame_height,
-      request.window.timestamps_us, identity.frame_catalog,
-      kVisualEntityTrackingFramePurpose);
+  auto decoded =
+      face_window
+          ? decode_visual_entity_window_with_faces(
+                decode_plan, request.ffmpeg_path, request.frame_width, request.frame_height,
+                request.window.timestamps_us, face_frames, identity.frame_catalog,
+                kVisualEntityTrackingFramePurpose)
+          : decode_visual_entity_window(
+                decode_plan, request.ffmpeg_path, request.frame_width, request.frame_height,
+                request.window.timestamps_us, identity.frame_catalog,
+                kVisualEntityTrackingFramePurpose);
   measure("decode", decoded.frames.size());
+  if (face_window) {
+    outcome.faces = face_window->finish();
+    measure("faces", outcome.faces->samples.size());
+  }
   apply_planned_identity(decoded.frames, identity);
   outcome.frames_attempted = static_cast<std::size_t>(decoded.frames_attempted);
   outcome.frames_decoded = static_cast<std::size_t>(decoded.frames_decoded);

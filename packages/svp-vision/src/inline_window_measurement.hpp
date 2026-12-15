@@ -14,6 +14,8 @@ namespace svp::vision::detail {
 // to the diagnostic queue so a slow capture disk cannot hold up the fold.
 class InlineWindowMeasurement {
  public:
+  // `outcome.faces` must be empty: the capture file outlives the build, and
+  // faces carry matcher vectors (RC2 §13.5.2).
   void observe(std::size_t index, std::size_t count, const VisualEntityWindowRequest& request,
                const VisualEntityWindowOutcome& outcome) noexcept {
     if (!progress::MeasurementFile::available()) return;
