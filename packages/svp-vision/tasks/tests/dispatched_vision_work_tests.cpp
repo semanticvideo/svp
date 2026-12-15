@@ -549,7 +549,13 @@ std::vector<vision::KeyframeEmbeddingItem> keyframe_items(const Fixture& fixture
 
 std::vector<exec::TaskNode> text_nodes(Fixture& fixture,
                                        const std::vector<vision::TextEmbeddingItem>& items) {
+  std::vector<std::size_t> tokens;
+  for (const vision::TextEmbeddingItem& item : items) {
+    tokens.push_back(vision::text_embedding_input_token_bound(
+        item.text, vision::TextEmbeddingRole::search_document));
+  }
   const tasks::EmbedTextBatchTaskInputs inputs{
+      .producer = std::string(vision::kTextObservationInputKind),
       .build_session_id = "bs_dispatched_test",
       .depends_on = {},
       .model_ref = tasks::cached_model_ref(fixture.model_cache, svp::models::kNomicEmbedTextV15ModelId),
@@ -557,7 +563,7 @@ std::vector<exec::TaskNode> text_nodes(Fixture& fixture,
       .embedding_dim = kEmbeddingDim,
       .batch_policy = test_policy()};
   return make_nodes(items.size(), [&](const tasks::ItemBatch& batch) {
-    return exec::TaskNode{.spec = tasks::make_embed_text_batch_task_spec(inputs, items, batch),
+    return exec::TaskNode{.spec = tasks::make_embed_text_batch_task_spec(inputs, items, tokens, batch),
                           .order_key = tasks::embed_text_batch_order_key(batch)};
   });
 }
@@ -702,10 +708,14 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
 void test_embedding_stage(Fixture& fixture) {
   const auto local = run_embedding_stage(fixture, {}, {});
   const vision::TextEmbeddingDispatcher text_tasks =
-      [&](const std::vector<vision::TextEmbeddingItem>& items, const vision::DispatchedModel& model,
+      [&](const vision::TextEmbeddingDispatch& dispatch, const vision::DispatchedModel& model,
           std::uint32_t dim, const Progress&) -> std::optional<std::vector<vision::TextEmbeddingOutcome>> {
     require(model == dispatched_model(svp::models::kNomicEmbedTextV15ModelId) && dim == kEmbeddingDim,
             "the stage passes its text model settings");
+    require(dispatch.producer == vision::kTextObservationInputKind &&
+                dispatch.longest_input_tokens.size() == dispatch.items.size(),
+            "the stage names its producer and each item's token count");
+    const std::vector<vision::TextEmbeddingItem>& items = dispatch.items;
     exec::InProcessExecutor executor(coordinator_registry(fixture), *fixture.artifacts,
                                      {.executor_id = "in-process", .threads = 2});
     const auto nodes = text_nodes(fixture, items);
@@ -740,9 +750,9 @@ void test_embedding_stage(Fixture& fixture) {
 
   // Every other item failed: the stage redoes those itself.
   const vision::TextEmbeddingDispatcher text_half_failed =
-      [&](const std::vector<vision::TextEmbeddingItem>& items, const vision::DispatchedModel& model,
+      [&](const vision::TextEmbeddingDispatch& dispatch, const vision::DispatchedModel& model,
           std::uint32_t dim, const Progress& progress) {
-        auto outcomes = text_tasks(items, model, dim, progress);
+        auto outcomes = text_tasks(dispatch, model, dim, progress);
         for (std::size_t index = 0; index < outcomes->size(); index += 2) {
           (*outcomes)[index] = {.vector = {}, .error = "worker failure"};
         }
@@ -772,9 +782,11 @@ void test_embedding_stage(Fixture& fixture) {
   try {
     (void)run_embedding_stage(
         fixture,
-        [](const auto& items, const auto&, std::uint32_t, const Progress&) {
+        [](const vision::TextEmbeddingDispatch& dispatch, const auto&, std::uint32_t,
+           const Progress&) {
           // One outcome short: the stage cannot use it.
-          return std::optional(std::vector<vision::TextEmbeddingOutcome>(items.size() - 1));
+          return std::optional(
+              std::vector<vision::TextEmbeddingOutcome>(dispatch.items.size() - 1));
         },
         {});
   } catch (const vision::DispatchedWorkError&) {

@@ -214,17 +214,21 @@ svp::package::VisionWorkDispatch make_vision_work_dispatch(
   };
 
   dispatch.text_embeddings =
-      [setup, &registry, &artifacts](const std::vector<svp::vision::TextEmbeddingItem>& items,
+      [setup, &registry, &artifacts](const svp::vision::TextEmbeddingDispatch& request,
                                      const svp::vision::DispatchedModel& model,
                                      std::uint32_t embedding_dim, const Progress& on_progress)
       -> std::optional<std::vector<svp::vision::TextEmbeddingOutcome>> {
+    const std::vector<svp::vision::TextEmbeddingItem>& items = request.items;
     const std::string type(tasks::kEmbedTextBatchTaskType);
     const std::optional<tasks::ItemBatchPolicy> policy = batch_policy(*setup, type);
     const auto ref = model_ref(*setup, model.model_id);
     if (!policy || !ref || items.empty()) {
       return std::nullopt;
     }
-    const tasks::EmbedTextBatchTaskInputs inputs{.build_session_id = setup->build_session_id,
+    // The calling producer names the dispatch: text observations, transcript
+    // chunks and scene windows each get their own task IDs.
+    const tasks::EmbedTextBatchTaskInputs inputs{.producer = std::string(request.producer),
+                                                 .build_session_id = setup->build_session_id,
                                                  .depends_on = {},
                                                  .model_ref = *ref,
                                                  .model = onnx_model(model),
@@ -241,7 +245,8 @@ svp::package::VisionWorkDispatch make_vision_work_dispatch(
           });
       for (const tasks::ItemBatch& batch : tasks_of_stage.batches) {
         tasks_of_stage.nodes.push_back(
-            {.spec = tasks::make_embed_text_batch_task_spec(inputs, items, batch),
+            {.spec = tasks::make_embed_text_batch_task_spec(inputs, items,
+                                                            request.longest_input_tokens, batch),
              .order_key = tasks::embed_text_batch_order_key(batch)});
       }
       return tasks_of_stage;
