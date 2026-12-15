@@ -73,6 +73,56 @@ void insert_ranked(std::vector<SampleRange>& spans, const SampleRange& span) {
   spans.insert(std::upper_bound(spans.begin(), spans.end(), span, ranks_before), span);
 }
 
+// Window index -> ranked spans; std::map keeps windows in start order.
+using RankedWindows = std::map<std::int64_t, std::vector<SampleRange>>;
+
+std::int64_t eligible_length(std::int64_t length, const SpeakerVoiceSelectionPolicy& policy) {
+  return length >= policy.min_span_samples ? length : 0;
+}
+
+// The eligible samples of `range` once it is cut on the window grid. Only the
+// pieces at its two ends can be shorter than a window, and a whole window is
+// always eligible (min_span_samples <= window_grid_samples), so this does not
+// visit the windows in between.
+std::int64_t eligible_samples(const SampleRange& range, const SpeakerVoiceSelectionPolicy& policy) {
+  const std::int64_t grid = policy.window_grid_samples;
+  const std::int64_t to_grid = (grid - range.start % grid) % grid;
+  if (range.length() <= to_grid) {
+    return eligible_length(range.length(), policy);
+  }
+  const std::int64_t tail = range.end % grid;
+  return eligible_length(to_grid, policy) + (range.length() - to_grid - tail) +
+         eligible_length(tail, policy);
+}
+
+// Cuts the canonical ranges on the window grid and returns the eligible
+// total. Only the first `contributing_windows` populated windows are kept.
+std::int64_t partition_on_grid(const std::vector<SampleRange>& ranges,
+                               std::size_t contributing_windows,
+                               const SpeakerVoiceSelectionPolicy& policy, RankedWindows& windows) {
+  std::int64_t eligible = 0;
+  for (const auto& range : ranges) {
+    std::int64_t start = range.start;
+    while (start < range.end) {
+      const std::int64_t window = start / policy.window_grid_samples;
+      if (windows.size() == contributing_windows && !windows.contains(window)) {
+        eligible += eligible_samples({.start = start, .end = range.end}, policy);
+        break;
+      }
+      const std::int64_t to_window_end =
+          policy.window_grid_samples - start % policy.window_grid_samples;
+      const SampleRange piece{.start = start,
+                              .end = start + std::min(range.end - start, to_window_end)};
+      if (piece.length() >= policy.min_span_samples) {
+        insert_ranked(windows[window], piece);
+        eligible += piece.length();
+      }
+      start = piece.end;
+    }
+  }
+  return eligible;
+}
+
 }  // namespace
 
 SpeakerVoiceSelection select_speaker_voice_samples(
@@ -84,21 +134,15 @@ SpeakerVoiceSelection select_speaker_voice_samples(
   const auto own = subtract(canonical_union(speaker_ranges, analyzed_sample_count),
                             canonical_union(other_speaker_ranges, analyzed_sample_count));
 
-  // Window index -> ranked spans; std::map keeps windows in start order.
-  std::map<std::int64_t, std::vector<SampleRange>> windows;
-  for (const auto& range : own) {
-    std::int64_t start = range.start;
-    while (start < range.end) {
-      const std::int64_t window = start / policy.window_grid_samples;
-      const std::int64_t window_end = (window + 1) * policy.window_grid_samples;
-      const SampleRange piece{.start = start, .end = std::min(range.end, window_end)};
-      if (piece.length() >= policy.min_span_samples) {
-        insert_ranked(windows[window], piece);
-        selection.eligible_sample_count += piece.length();
-      }
-      start = piece.end;
-    }
-  }
+  // The first pass takes at least min_span_samples from each window it
+  // reaches until the budget has no room for one more such take, after which
+  // nothing is ever taken. Later windows therefore never contribute, and the
+  // cost follows the number of ranges, not the length of the timeline.
+  const auto contributing_windows = static_cast<std::size_t>(
+      (policy.max_file_samples + policy.min_span_samples - 1) / policy.min_span_samples);
+  RankedWindows windows;
+  selection.eligible_sample_count =
+      partition_on_grid(own, contributing_windows, policy, windows);
 
   std::int64_t budget = policy.max_file_samples;
   std::vector<SampleRange> selected;

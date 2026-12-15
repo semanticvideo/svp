@@ -45,6 +45,11 @@ struct SpeakerVoiceSelection {
 // selected or a pass takes nothing. A suffix shorter than min_span_samples
 // can never be taken: it ranks below every longer span of its window and its
 // own take would be too short, so it is dropped as soon as it appears.
+//
+// The cost follows the number of ranges, never analyzed_sample_count or the
+// length of a range, and every 64-bit input is safe: the validator calls this
+// with whatever a package records. `policy` must satisfy
+// check_voice_selection_policy.
 [[nodiscard]] SpeakerVoiceSelection select_speaker_voice_samples(
     std::span<const SampleRange> speaker_ranges,
     std::span<const SampleRange> other_speaker_ranges,
