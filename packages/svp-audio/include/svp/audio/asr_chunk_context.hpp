@@ -22,11 +22,14 @@ struct AsrChunkContextPlan {
 // decoder's own times.
 //
 // A chunk usually ends mid-sentence. The decoder then tends to finish the
-// sentence by itself, and times everything it has no audio left for at the
-// instant its last timed word starts. A word really spoken at the cut can
-// collapse there too, and nothing in this decode tells the two apart, so none
-// of them enters the transcript. Words that collapse anywhere else have later
-// speech behind them and are kept.
+// sentence by itself, and gives the words it has no audio left for no time:
+// they start exactly where its last timed word starts, or follow it with empty
+// intervals. A word really spoken at the cut can collapse there too, and
+// nothing in this decode tells the two apart, so this decode drops them all.
+// The next chunk overlaps this one and can still supply a spoken word dropped
+// here (reconcile_overlapping_chunks). Words that collapse anywhere else have
+// later speech behind them and are kept, and so are words that are only out of
+// order.
 [[nodiscard]] std::size_t drop_words_collapsed_at_chunk_end(
     std::vector<AsrWord>& words);
 

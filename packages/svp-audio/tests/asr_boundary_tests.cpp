@@ -154,6 +154,16 @@ void test_asr_chunk_end_keeps_words_collapsed_before_later_speech() {
                                    {"d", 200, 300, 0.9, 0},
                                    {"e", 300, 400, 0.9, 0}},
                                   0) == Texts{"a", "b", "c", "d", "e"}));
+  // Out of order is not collapsed: "b" has time of its own, whether or not the
+  // last word has any.
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 500, 900, 0.9, 0},
+                                   {"c", 400, 1000, 0.9, 0}},
+                                  0) == Texts{"a", "b", "c"}));
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 500, 900, 0.9, 0},
+                                   {"c", 400, 400, 0.9, 0}},
+                                  1) == Texts{"a", "b"}));
   // It collapsed before the last timed word, not onto it.
   assert((texts_kept_at_chunk_end({{"a", 100, 100, 0.9, 0}, {"b", 200, 300, 0.9, 0}}, 0) ==
           Texts{"a", "b"}));

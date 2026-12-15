@@ -23,7 +23,8 @@ struct WhisperInferenceResult {
   bool ran = false;
   std::vector<WhisperSegment> segments;
   std::vector<AsrWord> all_words;
-  // Decoded words missing from all_words (drop_words_collapsed_at_chunk_end).
+  // Decoded words missing from all_words (drop_words_collapsed_at_chunk_end);
+  // the next chunk may still supply them.
   std::size_t words_dropped_at_chunk_end = 0;
   std::vector<int> decoded_token_ids;
   std::string termination_reason;

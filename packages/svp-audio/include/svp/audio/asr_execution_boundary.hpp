@@ -56,7 +56,9 @@ struct AsrExecutionBoundary {
   bool speakers_written = false;
   bool chunk_provenance_written = false;
   std::size_t raw_word_count = 0;
-  // Over all chunks (drop_words_collapsed_at_chunk_end).
+  // Words dropped from the chunks' decodes, over all chunks
+  // (drop_words_collapsed_at_chunk_end). Not the number missing from the
+  // transcript: the next chunk overlaps and may supply them.
   std::size_t words_dropped_at_chunk_end = 0;
   std::size_t reconciled_word_count = 0;
   std::size_t speaker_count = 0;

@@ -263,10 +263,10 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
   }
 
   if (executed_asr_boundary.words_dropped_at_chunk_end > 0) {
-    std::cerr << "svp-builder: transcript: left out "
+    std::cerr << "svp-builder: transcript: dropped "
               << executed_asr_boundary.words_dropped_at_chunk_end
-              << " decoded word(s) that had no audio of their own at the end "
-                 "of a decode chunk\n";
+              << " word(s) without audio of their own from the ends of decoded "
+                 "chunks; an overlapping next chunk may still supply them\n";
   }
 
   audio_json["microphone_asr"] = std::move(microphone_asr_json);
