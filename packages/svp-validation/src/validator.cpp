@@ -13,6 +13,7 @@
 #include "diarization_validation.hpp"
 #include "embedding_validation.hpp"
 #include "entity_record_validation.hpp"
+#include "face_capture/face_layer_validation.hpp"
 #include "index_validation.hpp"
 #include "capture_validation.hpp"
 #include "loudness_record_validation.hpp"
@@ -251,6 +252,8 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
         embedding_schemas, reference_models);
     add_index_findings(report, registry, probe.path, layout_result.value(), schema_root,
                        {.records = embedding_records, .layers = embedding_layers});
+    add_face_layer_findings(report, registry, layout_result.value(), embedding_layers,
+                            schema_root);
     const auto ocr_color_spec = load_ocr_color_spec(registry_root, schema_root);
     add_text_record_findings(report, registry, probe.path, layout_result.value(),
                              ocr_color_spec);

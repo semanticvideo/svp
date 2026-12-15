@@ -1,0 +1,40 @@
+{
+  "id": "facesnap_000007_1",
+  "appearance_id": "faceapp_000007",
+  "detection_id": "facedet_000007_000003",
+  "rank": 1,
+  "path": "entities/face_snapshots/../faces.jpg",
+  "media_type": "image/jpeg",
+  "width": 256,
+  "height": 256,
+  "bytes": 10412,
+  "blake3": "6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f6f0c1d0f2b1f3a4f",
+  "crop_box_norm": [
+    0.447013,
+    0.173921,
+    0.584006,
+    0.478725
+  ],
+  "landmarks_px": [
+    [
+      92.41,
+      108.77
+    ],
+    [
+      161.08,
+      107.92
+    ],
+    [
+      127.36,
+      148.55
+    ],
+    [
+      99.83,
+      184.02
+    ],
+    [
+      156.27,
+      183.4
+    ]
+  ]
+}

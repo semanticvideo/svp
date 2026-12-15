@@ -4,6 +4,7 @@
 #include "svp/vision/tasks/track_window_calibration_clip.hpp"
 
 #include "svp/models/reference_processor_model_ids.hpp"
+#include "svp/vision/face_capture/face_capture_policy.hpp"
 
 #include <limits>
 #include <set>
@@ -88,6 +89,53 @@ void read_detector(const Reader& read, const Json& value,
       read.integer_at<std::size_t>(value, "maximum_detections", where, 1);
 }
 
+Json size_to_json(const face_capture::FrameSize& size) {
+  return {{"height", size.height}, {"width", size.width}};
+}
+
+face_capture::FrameSize read_size(const Reader& read, const Json& faces, const std::string& key) {
+  const std::string where = "faces." + key;
+  const Json& value = faces.at(key);
+  read.require_fields(value, {"height", "width"}, where);
+  return {.width = read.integer_at<int>(value, "width", where, 1),
+          .height = read.integer_at<int>(value, "height", where, 1)};
+}
+
+TrackWindowFaces read_faces(const Reader& read, const Json& value,
+                            const TrackWindowParameters& parameters) {
+  const std::string where = "faces";
+  read.require_fields(value,
+                      {"detector_model_id", "face_frame", "matcher_model_id", "policy_id",
+                       "sample_count", "source_display", "stride", "threads", "track_entities"},
+                      where);
+  const auto require_value = [&](const char* key, std::string_view expected) {
+    if (read.string_at(value, key, where) != expected) {
+      read.reject(where + "." + key + " must be " + std::string(expected));
+    }
+  };
+  require_value("detector_model_id", svp::models::kYunetFaceDetectorModelId);
+  require_value("matcher_model_id", svp::models::kSfaceFaceMatcherModelId);
+  require_value("policy_id", face_capture::kFaceCapturePolicyId);
+  TrackWindowFaces faces;
+  faces.request.source_display = read_size(read, value, "source_display");
+  faces.request.face_frame = read_size(read, value, "face_frame");
+  if (faces.request.face_frame != face_capture::face_frame_size(faces.request.source_display)) {
+    read.reject("faces.face_frame is not the face frame of faces.source_display");
+  }
+  const std::size_t outputs = parameters.window.timestamps_us.size();
+  faces.request.stride = read.integer_at<std::size_t>(value, "stride", where, 1);
+  faces.request.sample_count =
+      read.integer_at<std::size_t>(value, "sample_count", where, 1, outputs);
+  if (faces.request.sample_count > 1 &&
+      faces.request.stride > (outputs - 1) / (faces.request.sample_count - 1)) {
+    read.reject("faces samples do not fit in the window");
+  }
+  faces.models = {.execution_provider = parameters.execution_provider,
+                  .threads = read.threads_at(value, where)};
+  faces.track_entities = read.bool_at(value, "track_entities", where);
+  return faces;
+}
+
 }  // namespace
 
 std::string track_window_depth_model_id() {
@@ -104,6 +152,11 @@ VisualEntityPipelineOptions track_window_pipeline_options(
   options.execution_provider = parameters.execution_provider;
   options.depth_threads = parameters.depth_threads;
   options.embedding_threads = parameters.embedding_threads;
+  if (parameters.faces) {
+    options.faces = face_capture::FaceCaptureOptions{.models = parameters.faces->models,
+                                                     .shots = {}};
+    if (!parameters.faces->track_entities) options.quality = VisualTrackingQuality::off;
+  }
   return options;
 }
 
@@ -122,7 +175,9 @@ VisualEntityWindowRequest track_window_request(const TrackWindowParameters& para
           .embedding_threads = parameters.embedding_threads,
           .additional_proposals = parameters.calibration_outlines
               ? calibration_outline_proposals(parameters.frame_ids)
-              : std::vector<ExternalEntityProposal>{}};
+              : std::vector<ExternalEntityProposal>{},
+          .track_entities = !parameters.faces || parameters.faces->track_entities,
+          .faces = parameters.faces ? std::optional(parameters.faces->request) : std::nullopt};
 }
 
 Json track_window_parameters_to_json(const TrackWindowParameters& parameters) {
@@ -171,6 +226,18 @@ Json track_window_parameters_to_json(const TrackWindowParameters& parameters) {
                   {"timestamps_us", parameters.window.timestamps_us}}},
   };
   if (parameters.calibration_outlines) value["calibration_outlines"] = true;
+  if (parameters.faces) {
+    const auto& faces = *parameters.faces;
+    value["faces"] = {{"detector_model_id", svp::models::kYunetFaceDetectorModelId},
+                      {"face_frame", size_to_json(faces.request.face_frame)},
+                      {"matcher_model_id", svp::models::kSfaceFaceMatcherModelId},
+                      {"policy_id", std::string(face_capture::kFaceCapturePolicyId)},
+                      {"sample_count", faces.request.sample_count},
+                      {"source_display", size_to_json(faces.request.source_display)},
+                      {"stride", faces.request.stride},
+                      {"threads", threads_to_json(faces.models.threads)},
+                      {"track_entities", faces.track_entities}};
+  }
   // One set of rules for both directions.
   (void)track_window_parameters_from_json(value);
   return value;
@@ -180,7 +247,9 @@ TrackWindowParameters track_window_parameters_from_json(const Json& value) {
   const Reader read(kTrackWindowTaskType);
   std::set<std::string> fields{"cut_detection", "decode", "depth", "depth_schedule", "detector",
                                "embedding", "execution_provider", "window"};
-  if (value.contains("calibration_outlines")) fields.insert("calibration_outlines");
+  for (const char* optional_field : {"calibration_outlines", "faces"}) {
+    if (value.contains(optional_field)) fields.insert(optional_field);
+  }
   read.require_fields(value, fields, "parameters");
   TrackWindowParameters parameters;
   if (fields.contains("calibration_outlines")) {
@@ -206,6 +275,9 @@ TrackWindowParameters track_window_parameters_from_json(const Json& value) {
       read.one_of(value, "execution_provider", "parameters", kExecutionProviders);
   read_detector(read, value.at("detector"), parameters.detector);
   parameters.detector.execution_provider = parameters.execution_provider;
+  if (fields.contains("faces")) {
+    parameters.faces = read_faces(read, value.at("faces"), parameters);
+  }
 
   const Json& depth = value.at("depth");
   read.require_fields(depth, {"model_id", "threads"}, "depth");

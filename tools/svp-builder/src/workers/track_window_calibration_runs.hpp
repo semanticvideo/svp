@@ -19,6 +19,7 @@
 #include "ocr_calibration_runs.hpp"
 #include "worker_supplies.hpp"
 
+#include "svp/builder/distributed_execution.hpp"
 #include "svp/exec/cancellation_token.hpp"
 #include "svp/exec/remote/pairing_key.hpp"
 #include "svp/exec/task_spec.hpp"
@@ -31,7 +32,7 @@
 
 namespace svp::builder::workers {
 
-// The tracking configuration a calibration measures: a build's.
+// The tracking configuration a calibration measures.
 struct TrackWindowCalibrationSetup {
   svp::vision::VisualEntityPipelineOptions options;
   std::vector<svp::exec::TaskModelRef> model_refs;
@@ -39,6 +40,15 @@ struct TrackWindowCalibrationSetup {
   std::filesystem::path ffmpeg_path;
   std::string ffmpeg_build;
 };
+
+// What is measured for a build's windows: its tracking, at the default quality
+// when tracking is off. Windows that also capture faces, or capture only
+// faces, reuse that measurement: the number of slots is bounded by each
+// window's own memory estimate besides, and the seconds per frame only size
+// leases. Throws std::runtime_error when a tracker bundle is missing.
+[[nodiscard]] TrackWindowCalibrationSetup track_window_calibration_setup(
+    const DistributedTrackingWork& tracking, const std::filesystem::path& model_cache_root,
+    const std::filesystem::path& ffmpeg_path, const std::string& ffmpeg_build);
 
 // The calibration clip for `setup`'s cadence, written on first use.
 [[nodiscard]] std::unique_ptr<CalibrationClipFile> track_window_calibration_clip_file(

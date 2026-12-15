@@ -9,6 +9,7 @@
 #include "embedding_model_hashes.hpp"
 #include "embedding_required_sources.hpp"
 #include "engine/stage_task_plan.hpp"
+#include "face_model_hashes.hpp"
 #include "processor_provenance.hpp"
 #include "staging_entry_snapshot.hpp"
 
@@ -200,8 +201,13 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     result.set_count = committed.set_count;
     measure.mark("writer", {}, committed.embedding_count);
 
-    const std::vector<nlohmann::json> model_hashes =
+    std::vector<nlohmann::json> model_hashes =
         embedding_model_hash_records(produced.sets, settings.model_cache_dir);
+    if (context.options.capability_switches.face_capture) {
+      const std::vector<nlohmann::json> face_models =
+          face_model_hash_records(staging_dir, settings.model_cache_dir);
+      model_hashes.insert(model_hashes.end(), face_models.begin(), face_models.end());
+    }
     write_model_hash_records(staging_dir, model_hashes);
     result.model_hash_count = model_hashes.size();
     measure.mark("model_hashes", {}, model_hashes.size());

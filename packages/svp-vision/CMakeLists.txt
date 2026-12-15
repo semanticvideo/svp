@@ -4,6 +4,26 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d)
 add_library(svp-vision
   src/canonical_frame_input.cpp
   src/color_frame_sampling.cpp
+  src/face_capture/best_snapshots.cpp
+  src/face_capture/face_appearance_builder.cpp
+  src/face_capture/face_capture_parameters.cpp
+  src/face_capture/face_capture_policy.cpp
+  src/face_capture/face_finder.cpp
+  src/face_capture/face_frame_analysis.cpp
+  src/face_capture/face_geometry.cpp
+  src/face_capture/face_linking.cpp
+  src/face_capture/face_matcher.cpp
+  src/face_capture/face_models.cpp
+  src/face_capture/face_record_names.cpp
+  src/face_capture/face_sample_check.cpp
+  src/face_capture/face_sampling.cpp
+  src/face_capture/face_selection.cpp
+  src/face_capture/face_snapshot_encoder.cpp
+  src/face_capture/face_window_capture.cpp
+  src/face_capture/jpeg_stream.cpp
+  src/face_capture/sample_coverage.cpp
+  src/face_capture/snapshot_cut.cpp
+  src/face_capture/yunet_decoder.cpp
   src/frame_catalog.cpp
   src/frame_plan.cpp
   src/color_observation_records.cpp
@@ -48,6 +68,7 @@ add_library(svp-vision
   src/ocr_sample_plan.cpp
   src/ocr_temporal_sampling.cpp
   src/parallel_group_memory.cpp
+  src/piped_process.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
   src/pp_ocr/recognition.cpp
@@ -57,6 +78,7 @@ add_library(svp-vision
   src/bert_text_normalizer.cpp
   src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
+  src/two_output_command.cpp
   src/utf8_code_points.cpp
   src/visual_entity_pipeline.cpp
   src/visual_entity_depth_proposals.cpp
@@ -74,6 +96,7 @@ add_library(svp-vision
   src/visual_entity_window_codec.cpp
   src/visual_entity_window_fold.cpp
   src/visual_entity_window_ownership.cpp
+  src/visual_entity_window_reduction.cpp
   src/vision_embedding_input.cpp
   src/mask_writer.cpp
   src/mask_stream_writer.cpp
@@ -168,6 +191,71 @@ if(BUILD_TESTING)
 
   add_test(NAME svp-vision-visual-entity-sampling-tests
            COMMAND svp-vision-visual-entity-sampling-tests)
+
+  # What the builder and the validator share about faces: sampling, boxes,
+  # names and the recorded parameters.
+  add_executable(svp-vision-face-contract-tests
+    tests/face_capture/face_contract_tests.cpp
+  )
+  target_compile_features(svp-vision-face-contract-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-face-contract-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-face-contract-tests COMMAND svp-vision-face-contract-tests)
+
+  # Finding faces: the detector's answer, what the policy keeps, and the
+  # pixels cut out of a frame. Then their pictures: the encoder's output taken
+  # apart, and the encoder itself. Then the appearances they form.
+  foreach(face_test yunet-decoder face-selection face-pixels face-frame-analysis
+                    jpeg-stream face-snapshot-encoder face-appearance-builder)
+    string(REPLACE "-" "_" face_test_source ${face_test})
+    add_executable(svp-vision-${face_test}-tests
+      tests/face_capture/${face_test_source}_tests.cpp
+    )
+    target_compile_features(svp-vision-${face_test}-tests PRIVATE cxx_std_20)
+    target_include_directories(svp-vision-${face_test}-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(svp-vision-${face_test}-tests PRIVATE
+      svp::vision
+      opencv_core
+      opencv_imgproc
+    )
+    add_test(NAME svp-vision-${face_test}-tests COMMAND svp-vision-${face_test}-tests)
+  endforeach()
+  # The first needs the two face models in SVP_MODEL_CACHE_ROOT, the second
+  # an ffmpeg.
+  set_tests_properties(svp-vision-face-frame-analysis-tests
+                       svp-vision-face-snapshot-encoder-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
+  add_executable(svp-vision-piped-process-tests tests/piped_process_tests.cpp)
+  target_compile_features(svp-vision-piped-process-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-vision-piped-process-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-vision-piped-process-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-piped-process-tests COMMAND svp-vision-piped-process-tests)
+
+  # One decode for the tracker and the faces; skips without ffmpeg.
+  add_executable(svp-vision-window-face-frames-tests
+    tests/face_capture/window_face_frames_tests.cpp
+  )
+  target_compile_features(svp-vision-window-face-frames-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-window-face-frames-tests PRIVATE svp::vision svp::media)
+  target_compile_definitions(svp-vision-window-face-frames-tests
+    PRIVATE
+      SVP_FACE_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/nonaligned_seek_long_gop.mp4"
+  )
+  add_test(NAME svp-vision-window-face-frames-tests COMMAND svp-vision-window-face-frames-tests)
+  set_tests_properties(svp-vision-window-face-frames-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
+  add_executable(svp-vision-face-window-reduction-tests
+    tests/face_capture/face_window_reduction_tests.cpp
+  )
+  target_compile_features(svp-vision-face-window-reduction-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-face-window-reduction-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-face-window-reduction-tests
+           COMMAND svp-vision-face-window-reduction-tests)
 
   add_executable(svp-vision-visual-entity-frame-decoder-tests
     tests/visual_entity_frame_decoder_tests.cpp

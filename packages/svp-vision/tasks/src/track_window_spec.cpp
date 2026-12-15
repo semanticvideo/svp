@@ -4,6 +4,8 @@
 #include "svp/exec/cache_key.hpp"
 #include "svp/exec/parameters_digest.hpp"
 #include "svp/models/manifest.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
+#include "svp/vision/face_capture/face_capture_policy.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
 #include "svp/vision/visual_entity_window_codec.hpp"
 
@@ -46,10 +48,15 @@ std::string padded_ordinal(std::uint64_t ordinal) {
 }
 
 std::uint64_t estimated_peak_rss_mb(const TrackWindowParameters& parameters) {
-  return track_window_estimated_peak_rss_mb(parameters.window.timestamps_us.size(),
-                                            parameters.frame_width, parameters.frame_height,
-                                            parameters.detector.maximum_detections,
-                                             parameters.embedding_threads.intra_op);
+  const std::uint64_t faces =
+      parameters.faces
+          ? track_window_faces_estimated_peak_rss_mb(parameters.faces->request.face_frame)
+          : 0;
+  if (parameters.faces && !parameters.faces->track_entities) return faces;
+  return faces + track_window_estimated_peak_rss_mb(
+                     parameters.window.timestamps_us.size(), parameters.frame_width,
+                     parameters.frame_height, parameters.detector.maximum_detections,
+                     parameters.embedding_threads.intra_op);
 }
 
 // The window's phases (detection, depth, embedding) run one after another,
@@ -84,13 +91,38 @@ std::uint64_t track_window_estimated_peak_rss_mb(std::size_t frames, int width, 
          (window_bytes + outline_bytes + kBytesPerMiB - 1) / kBytesPerMiB;
 }
 
+std::uint64_t track_window_faces_estimated_peak_rss_mb(
+    const face_capture::FrameSize& face_frame) {
+  constexpr std::uint64_t kBytesPerRgbPixel = 3;
+  constexpr std::uint64_t kHeldFaceFrames = 2;
+  const auto pixels = [](int width, int height) {
+    return static_cast<std::uint64_t>(std::max(width, 0)) *
+           static_cast<std::uint64_t>(std::max(height, 0));
+  };
+  const std::uint64_t frame_bytes =
+      pixels(face_frame.width, face_frame.height) * kBytesPerRgbPixel;
+  const std::uint64_t picture_bytes =
+      pixels(face_capture::kSnapshotEdgePx, face_capture::kSnapshotEdgePx) * kBytesPerRgbPixel *
+      (face_capture::kPicturesPerBatch + face_capture::kMaxDetectionsPerFrame);
+  return kFaceCaptureRuntimeResidentMb +
+         (kHeldFaceFrames * frame_bytes + picture_bytes + kBytesPerMiB - 1) / kBytesPerMiB;
+}
+
 std::vector<svp::exec::TaskModelRef> track_window_model_refs(
     const std::filesystem::path& model_cache_root, const VisualEntityPipelineOptions& options) {
-  std::vector<svp::exec::TaskModelRef> refs = {
-      model_ref(model_cache_root, options.detector.model_id),
-      model_ref(model_cache_root, track_window_depth_model_id()),
-      model_ref(model_cache_root, options.embedding_model_id),
-  };
+  std::vector<std::string> model_ids;
+  if (visual_tracking_enabled(options.quality)) {
+    model_ids = {options.detector.model_id, track_window_depth_model_id(),
+                 options.embedding_model_id};
+  }
+  if (options.faces) {
+    model_ids.emplace_back(svp::models::kYunetFaceDetectorModelId);
+    model_ids.emplace_back(svp::models::kSfaceFaceMatcherModelId);
+  }
+  std::vector<svp::exec::TaskModelRef> refs;
+  for (const std::string& model_id : model_ids) {
+    refs.push_back(model_ref(model_cache_root, model_id));
+  }
   std::sort(refs.begin(), refs.end(),
             [](const auto& left, const auto& right) { return left.model_id < right.model_id; });
   return refs;
@@ -135,6 +167,20 @@ svp::exec::TaskSpec make_track_window_task_spec(const TrackWindowTaskInputs& inp
   parameters.embedding_threads = inputs.options.embedding_threads;
   parameters.embedding_model_id = inputs.options.embedding_model_id;
   parameters.execution_provider = inputs.options.execution_provider;
+  if (plan.faces) {
+    if (!inputs.options.faces) {
+      throw std::invalid_argument("track.window plan captures faces but its options do not");
+    }
+    parameters.faces = TrackWindowFaces{
+        .request = {.source_display = plan.faces->source_display,
+                    .face_frame = plan.faces->face_frame,
+                    .stride = plan.faces->sampling.stride,
+                    .sample_count =
+                        face_capture::face_samples_of_window(plan.faces->sampling, window_index)
+                            .size()},
+        .models = inputs.options.faces->models,
+        .track_entities = visual_tracking_enabled(inputs.options.quality)};
+  }
 
   svp::exec::TaskSpec spec;
   spec.build_session_id = inputs.build_session_id;
@@ -185,6 +231,10 @@ VisualEntityWindowOutcome read_track_window_output(const svp::exec::TaskSpec& sp
     throw std::invalid_argument(spec.task_id + ": output attempted " +
                                 std::to_string(outcome.frames_attempted) + " of " +
                                 std::to_string(planned.size()) + " frames");
+  }
+  if (outcome.status != VisualEntityWindowStatus::not_started &&
+      outcome.faces.has_value() != parameters.faces.has_value()) {
+    throw std::invalid_argument(spec.task_id + ": output and parameters disagree about faces");
   }
   return outcome;
 }

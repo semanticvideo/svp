@@ -4,6 +4,9 @@
 
 namespace svp::package {
 
+// Links an embedding row to the record it was made from.
+inline constexpr std::string_view kEmbeddingSourceRelationshipType = "embedding_source_is";
+
 enum class RelationshipClass {
   Support,
   Semantic,

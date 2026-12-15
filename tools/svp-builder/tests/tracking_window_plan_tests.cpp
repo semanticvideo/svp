@@ -392,6 +392,11 @@ void test_runtime_probe() {
   options.depth_threads = {.intra_op = 2, .inter_op = 1};
   options.embedding_threads = {.intra_op = 2, .inter_op = 1};
   require(tracking_runtimes_load(models, options), "a build's options load from the models");
+  svp::vision::VisualEntityPipelineOptions faces_only = options;
+  faces_only.quality = svp::vision::VisualTrackingQuality::off;
+  faces_only.faces.emplace();
+  require(!tracking_runtimes_load("/nonexistent/models", faces_only),
+          "faces alone load nothing from a cache that does not exist");
   options.detector.confidence_threshold = 0.0;  // the detector refuses to load
   require(!tracking_runtimes_load(models, options), "a detector that cannot load is caught");
 }

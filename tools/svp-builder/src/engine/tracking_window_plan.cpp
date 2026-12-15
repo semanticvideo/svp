@@ -3,12 +3,13 @@
 #include "engine/vision_lane_settings.hpp"
 
 #include "svp/package/vision_lane_stages.hpp"
+#include "svp/progress/measurement_log.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
+#include "svp/vision/face_capture/face_window_outcome.hpp"
 #include "svp/vision/tasks/ffmpeg_build_identity.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
 #include <algorithm>
-#include "svp/progress/measurement_log.hpp"
 #include <stdexcept>
 
 namespace svp::builder::engine {
@@ -35,7 +36,7 @@ std::optional<TrackingWorkPlan> plan_tracking_work(const TrackingWorkPlanInputs&
     // An unknown quality, or a quality whose cadences do not fit together,
     // is the whole stage's error to report.
     work.options = svp::package::make_vision_tracking_options(settings);
-    if (!svp::vision::visual_tracking_enabled(work.options.quality)) {
+    if (!svp::vision::visual_entity_windows_run(work.options)) {
       return std::nullopt;
     }
     work.plan = svp::vision::plan_visual_entity_pipeline(inputs.media_plan, work.options);
@@ -89,8 +90,13 @@ bool split_tracking_stage(RecoveryJournalMode mode, bool distributed,
 
 bool tracking_runtimes_load(const std::filesystem::path& model_cache_root,
                             const svp::vision::VisualEntityPipelineOptions& options) {
-  return svp::vision::visual_entity_window_runtimes_complete(
-      svp::vision::load_visual_entity_window_runtimes(model_cache_root, options));
+  try {
+    return svp::vision::visual_entity_window_runtimes_complete(
+        svp::vision::load_visual_entity_window_runtimes(model_cache_root, options));
+  } catch (const svp::vision::face_capture::FaceCaptureError&) {
+    // The whole stage loads them again and fails the build with the reason.
+    return false;
+  }
 }
 
 TrackingWindowPlan make_tracking_window_plan(TrackingWorkPlan work,

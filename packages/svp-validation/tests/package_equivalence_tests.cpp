@@ -226,6 +226,43 @@ void test_tolerance_never_applies_to_exact_fields() {
                EquivalenceClass::not_equivalent, "original media bytes");
 }
 
+// The face appearance layer: pictures and geometry are exact, a detection's
+// confidence is a confidence field, and the policy's confidence limit is not.
+void test_face_layer_rules() {
+  constexpr double kConfidence = 0.9;
+  constexpr double kLimit = 0.8;
+  const auto entries = [](double confidence, double box_edge, const std::string& picture,
+                          double limit) {
+    auto all = base_entries();
+    all.push_back({"entities/face_detections.jsonl",
+                   jsonl({{{"id", "facedet_000001_000001"},
+                           {"box_norm", {0.1, 0.1, 0.2, box_edge}},
+                           {"confidence", confidence}}})});
+    all.push_back({"entities/face_snapshots/facesnap_000001_1.jpg", picture, true});
+    all.push_back({"provenance/processors.jsonl",
+                   jsonl({{{"id", "proc_face_capture_0001"},
+                           {"parameters", {{"policy", {{"min_confidence", limit}}}}}}})});
+    return all;
+  };
+  const double step = Profile::kConfidenceAbsMax / 2.0;
+  const auto a = write_zip("face_a.svp", entries(kConfidence, 0.3, "picture", kLimit));
+  expect_class(compare(a, write_zip("face_same.svp",
+                                    entries(kConfidence, 0.3, "picture", kLimit))),
+               EquivalenceClass::byte_identical, "the same face layer");
+  expect_class(compare(a, write_zip("face_confidence.svp",
+                                    entries(kConfidence + step, 0.3, "picture", kLimit))),
+               EquivalenceClass::numerically_equivalent, "a face confidence within tolerance");
+  expect_class(compare(a, write_zip("face_box.svp",
+                                    entries(kConfidence, 0.3 + step, "picture", kLimit))),
+               EquivalenceClass::not_equivalent, "a moved face box");
+  expect_class(compare(a, write_zip("face_picture.svp",
+                                    entries(kConfidence, 0.3, "picturE", kLimit))),
+               EquivalenceClass::not_equivalent, "another face picture");
+  expect_class(compare(a, write_zip("face_limit.svp",
+                                    entries(kConfidence, 0.3, "picture", kLimit + step))),
+               EquivalenceClass::not_equivalent, "another confidence limit");
+}
+
 void test_missing_entry_is_not_equivalent() {
   const auto a = write_zip("missing_a.svp", base_entries());
   auto entries = base_entries();
@@ -706,6 +743,7 @@ int main(int argc, char** argv) {
   test_zip_entry_order_is_structurally_equivalent();
   test_confidence_tolerance_policy();
   test_tolerance_never_applies_to_exact_fields();
+  test_face_layer_rules();
   test_missing_entry_is_not_equivalent();
   test_build_metadata_normalization_is_opt_in();
   test_audio_and_color_rules();

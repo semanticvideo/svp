@@ -90,6 +90,16 @@ def run_tool(tool, *arguments):
         raise RuntimeError(result.stdout.strip())
 
 
+def require_reference_models(catalog_model_ids, reference_set_path):
+    reference_set = json.loads(reference_set_path.read_text(encoding="utf-8"))
+    reference_ids = {model["model_id"] for model in reference_set["models"]}
+    if catalog_model_ids != reference_ids:
+        raise RuntimeError(
+            "catalog and reference model set disagree on: "
+            + ", ".join(sorted(catalog_model_ids ^ reference_ids))
+        )
+
+
 def verify_exact_cache(tool, reference_set_path, cache_dir):
     lock_path = cache_dir / "model-lock.json"
     if not lock_path.is_file():
@@ -178,9 +188,8 @@ def atomic_publish(staging, destination, verify_published, replace_existing=Fals
 
 def run(args, progress):
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
-    if len(catalog.get("models", [])) != 10:
-        raise RuntimeError("catalog must contain the exact ten-model set")
     catalog_model_ids = {model["model_id"] for model in catalog["models"]}
+    require_reference_models(catalog_model_ids, args.reference_set)
     total_models = len(catalog_model_ids)
     existing_model_ids = set()
     reuse_cache = args.cache_dir.exists()

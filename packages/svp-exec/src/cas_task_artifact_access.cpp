@@ -107,6 +107,11 @@ std::vector<FramePayload> CasTaskArtifactAccess::read_outputs(const TaskResult& 
   for (const ArtifactRef& ref : result.outputs) {
     {
       const std::lock_guard lock(mutex_);
+      if (const auto held = held_outputs_.find(ref.blake3); held != held_outputs_.end()) {
+        payloads.push_back(std::move(held->second));
+        held_outputs_.erase(held);
+        continue;
+      }
       if (const auto held = memory_fallback_.find(ref.blake3); held != memory_fallback_.end()) {
         payloads.push_back(held->second);
         continue;
@@ -138,6 +143,15 @@ ArtifactRef CasTaskArtifactAccess::put(std::span<const std::byte> bytes, std::st
       memory_fallback_bytes_ += bytes.size();
     }
   }
+  return ref;
+}
+
+ArtifactRef CasTaskArtifactAccess::hold(std::span<const std::byte> bytes, std::string media_type,
+                                        std::string role) {
+  ArtifactRef ref = make_artifact_ref(bytes, std::move(media_type), std::move(role));
+  validate_artifact_ref(ref);
+  const std::lock_guard lock(mutex_);
+  held_outputs_.emplace(ref.blake3, std::vector<std::byte>(bytes.begin(), bytes.end()));
   return ref;
 }
 

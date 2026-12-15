@@ -36,6 +36,8 @@ namespace svp::exec {
 //   * put() is how task functions (and the planner, for source inputs) store
 //     bytes: pinned first, so eviction cannot race the write, then written
 //     through CasStore's pending -> fsync -> verify -> rename path.
+//   * hold() is put() for an output that must leave no file behind: the bytes
+//     stay in memory until read_outputs() returns them once.
 //   * read_outputs() returns each output's verified bytes.
 //
 // Pinning: every digest this object resolves or stores joins one CasPinSet
@@ -66,6 +68,10 @@ class CasTaskArtifactAccess final : public TaskArtifactAccess {
   // identifier rules; never throws for cache failures.
   ArtifactRef put(std::span<const std::byte> bytes, std::string media_type, std::string role);
 
+  // Keeps `bytes` in memory, never in the cache, for the one read_outputs()
+  // that sends them with their result. Throws as put() does.
+  ArtifactRef hold(std::span<const std::byte> bytes, std::string media_type, std::string role);
+
   [[nodiscard]] const CasStore& store() const noexcept { return store_; }
   // False when the pin set could not be taken (see cache_warnings()).
   [[nodiscard]] bool pinned() const;
@@ -82,6 +88,8 @@ class CasTaskArtifactAccess final : public TaskArtifactAccess {
   std::optional<CasPinSet> pins_;
   std::vector<CacheError> warnings_;
   std::map<Blake3Digest, std::vector<std::byte>> memory_fallback_;
+  // One entry for each hold() whose result was not read yet.
+  std::multimap<Blake3Digest, std::vector<std::byte>> held_outputs_;
   struct FileIdentity {
     std::uint64_t device = 0;
     std::uint64_t inode = 0;

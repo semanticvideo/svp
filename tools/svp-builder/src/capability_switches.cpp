@@ -10,15 +10,20 @@
 namespace svp::builder {
 namespace {
 
-// Each switch's option and settings name are the shared coverage table's
-// (svp/package/embedding_coverage_category.hpp), which the coverage record
-// and its validator name.
+// An embedding switch's option and settings name are the shared coverage
+// table's (svp/package/embedding_coverage_category.hpp), which the coverage
+// record and its validator name.
 constexpr std::array kFields{
     CapabilitySwitchField{
         .flag = svp::package::kEntityCropEmbeddingsSwitch.flag,
         .name = svp::package::kEntityCropEmbeddingsSwitch.name,
         .help = "Entity primary crop embeddings: on or off (default on)",
         .member = &CapabilitySwitches::entity_crop_embeddings},
+    CapabilitySwitchField{
+        .flag = "--face-capture",
+        .name = "face_capture",
+        .help = "Face appearances with pictures of each face: on or off (default off)",
+        .member = &CapabilitySwitches::face_capture},
     CapabilitySwitchField{
         .flag = svp::package::kSceneEmbeddingsSwitch.flag,
         .name = svp::package::kSceneEmbeddingsSwitch.name,

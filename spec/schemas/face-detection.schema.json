@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/face-detection.schema.json",
+  "title": "face-detection",
+  "description": "One record of entities/face_detections.jsonl (SVP RC2 Section 13.5). box_px is integer half-open [x0, y0, x1, y1] on the canonical analysis raster. sample_time_us is the requested sampling time, not a source presentation timestamp.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "appearance_id",
+    "frame_id",
+    "sample_time_us",
+    "box_px",
+    "box_norm",
+    "confidence"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^facedet_[0-9]{6,}_[0-9]{6,}$"
+    },
+    "appearance_id": {
+      "type": "string",
+      "pattern": "^faceapp_[0-9]{6,}$"
+    },
+    "frame_id": {
+      "type": "string",
+      "pattern": "^frame_[0-9a-z]+$"
+    },
+    "sample_time_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "box_px": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "box_norm": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "examples": [
+    {
+      "id": "facedet_000007_000001",
+      "appearance_id": "faceapp_000007",
+      "frame_id": "frame_010234",
+      "sample_time_us": 341133333,
+      "box_px": [
+        302,
+        81,
+        358,
+        154
+      ],
+      "box_norm": [
+        0.471917,
+        0.225102,
+        0.559102,
+        0.427544
+      ],
+      "confidence": 0.934102
+    }
+  ]
+}

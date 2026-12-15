@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,6 +6,7 @@ from unittest.mock import patch
 
 from scripts.model_installer.workflow import (
     atomic_publish,
+    require_reference_models,
     verify_exact_cache,
     verify_existing_cache_subset,
 )
@@ -82,6 +84,29 @@ class AtomicPublishTests(unittest.TestCase):
 
             self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
             self.assertTrue(staging.is_dir())
+
+
+class ReferenceModelTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[3]
+
+    def test_shipped_files_name_the_same_models(self):
+        reference = self.ROOT / "spec/registries/reference-model-set.json"
+        for name in ("catalog.json", "bundle-inputs.json"):
+            shipped = json.loads(
+                (self.ROOT / "distribution/reference-models" / name)
+                .read_text(encoding="utf-8"))
+            require_reference_models(
+                {model["model_id"] for model in shipped["models"]}, reference)
+
+    def test_rejects_a_catalog_that_misses_a_reference_model(self):
+        with tempfile.TemporaryDirectory() as root:
+            reference = Path(root) / "reference.json"
+            reference.write_text(
+                '{"models":[{"model_id":"model_a"},{"model_id":"model_b"}]}',
+                encoding="utf-8")
+
+            with self.assertRaisesRegex(RuntimeError, "model_b"):
+                require_reference_models({"model_a"}, reference)
 
 
 class ExactCacheVerificationTests(unittest.TestCase):

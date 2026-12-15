@@ -1,0 +1,15 @@
+{
+  "id": "faceapp_000007",
+  "shot_id": "shot_000301",
+  "entity_id": "entity_face_000007",
+  "track_id": "track_face_000007",
+  "start_us": 341133333,
+  "end_us": 345133329,
+  "start_frame_id": "frame_010234",
+  "end_frame_id": "frame_010234",
+  "detection_count": 1,
+  "snapshot_ids": [
+    "facesnap_000007_1"
+  ],
+  "processor_id": "proc_face_capture_0001"
+}

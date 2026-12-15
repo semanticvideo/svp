@@ -2,6 +2,8 @@
 
 #include "svp/media/canonical_raster.hpp"
 #include "svp/models/thread_plan.hpp"
+#include "svp/vision/face_capture/face_models.hpp"
+#include "svp/vision/face_capture/face_window_capture.hpp"
 #include "svp/vision/visual_entity_cut_detection.hpp"
 #include "svp/vision/visual_entity_depth_schedule.hpp"
 #include "svp/vision/visual_entity_detector.hpp"
@@ -29,6 +31,15 @@ inline constexpr std::string_view kTrackWindowSourceRole = "source_media";
 inline constexpr std::string_view kTrackWindowOutcomeRole = "visual_entity_window_outcome";
 inline constexpr std::string_view kTrackWindowOutcomeMediaType = "application/cbor";
 
+// How a window captures faces (RC2 §13.5).
+struct TrackWindowFaces {
+  face_capture::FaceWindowRequest request;
+  // execution_provider is the window's.
+  face_capture::FaceModelOptions models;
+  // False when tracking is off and the window looks for faces only.
+  bool track_entities = true;
+};
+
 // Everything a track.window task needs besides its source bytes and the
 // worker's own model cache and ffmpeg: the window (its timestamps and the
 // coordinator's planned frame IDs for them), the decode size, and every value
@@ -54,6 +65,8 @@ struct TrackWindowParameters {
   svp::models::OrtThreadCounts embedding_threads;
   std::string embedding_model_id;
   std::string execution_provider = "cpu";
+  // Set when the window captures faces.
+  std::optional<TrackWindowFaces> faces;
 };
 
 // The model a window's depth runtime loads (load_visual_entity_window_runtimes).
@@ -82,7 +95,13 @@ struct TrackWindowParameters {
 //    "window":{"end_us","frame_ids":[...],"frame_indices":[...],"ordinal",
 //              "start_us","timestamps_us":[...]}}
 // Calibration may add "calibration_outlines":true for synthetic fixtures.
-// Production windows retain their original parameter digest and task version.
+// A window that captures faces adds
+//   "faces":{"detector_model_id","face_frame":{"height","width"},
+//            "matcher_model_id","policy_id","sample_count",
+//            "source_display":{"height","width"},"stride",
+//            "threads":{"inter_op","intra_op"},"track_entities"}
+// Windows without either retain their original parameter digest and task
+// version.
 // Throws std::invalid_argument when the values break the schema (for example
 // a thread count left at kRuntimeChoosesThreadCount, which would let each
 // worker pick its own).
@@ -99,8 +118,9 @@ struct TrackWindowParameters {
 // IDs or indices that do not pair one-to-one with them; a decode size outside
 // 1..svp::media::kCanonicalLongestDisplayDimension (windows
 // decode the canonical analysis raster); a thread count below 1; a depth model
-// other than the one the window loads; and thresholds outside their ranges
-// are all rejected.
+// other than the one the window loads; thresholds outside their ranges; and
+// a "faces" whose policy, models, or frame sizes are not this runtime's, or
+// whose samples do not fit in the window, are all rejected.
 [[nodiscard]] std::optional<std::string> validate_track_window_parameters(
     const nlohmann::json& value);
 

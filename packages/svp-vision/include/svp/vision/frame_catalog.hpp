@@ -16,6 +16,8 @@ inline constexpr const char* kCanonicalFramePurpose = "canonical";
 inline constexpr const char* kOcrFramePurpose = "ocr";
 inline constexpr const char* kVisualEntityTrackingFramePurpose =
     "visual_entity_tracking";
+// Frames decoded for faces alone, which happens only with tracking off.
+inline constexpr const char* kFaceCaptureFramePurpose = "face_capture";
 
 struct FrameCatalogEntry {
   std::string frame_id;

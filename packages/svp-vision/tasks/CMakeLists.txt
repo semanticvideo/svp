@@ -110,6 +110,12 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-vision-track-window-task-tests
            COMMAND svp-vision-track-window-task-tests)
+  add_executable(svp-vision-track-window-faces-tests
+    tests/track_window_faces_tests.cpp
+  )
+  target_link_libraries(svp-vision-track-window-faces-tests PRIVATE svp::vision_tasks)
+  add_test(NAME svp-vision-track-window-faces-tests
+           COMMAND svp-vision-track-window-faces-tests)
 
   # A worker process serving ocr.frame_batch on stdin/stdout for the loopback
   # executor, with inputs and outputs in a content-addressed cache.

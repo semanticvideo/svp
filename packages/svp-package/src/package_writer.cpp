@@ -3,6 +3,7 @@
 
 #include "svp/core/memory_diagnostics.hpp"
 #include "svp/package/output_directory.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
 
 #include <zip.h>
 
@@ -41,6 +42,10 @@ bool should_store_uncompressed(std::string_view name) {
     return true;
   }
   if (starts_with(name, "embeddings/") && ends_with(name, ".svpez")) {
+    return true;
+  }
+  // JPEGs do not compress further.
+  if (starts_with(name, svp::vision::face_capture::kFaceSnapshotFolder)) {
     return true;
   }
   if (starts_with(name, "media/original/")) {

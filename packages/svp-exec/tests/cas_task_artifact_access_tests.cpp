@@ -120,6 +120,28 @@ void test_cache_failures_fall_back_without_failing() {
          "the held output is still served");
 }
 
+// An output that must not outlive its result: served once, and never a file in
+// the cache.
+void test_held_outputs_leave_no_file() {
+  TemporaryDirectory scratch(kSuite);
+  CasTaskArtifactAccess access(open_store(scratch.path / "cache"), "bs_test");
+  const std::string text = "for one result only";
+  const ArtifactRef output =
+      access.hold(as_byte_span(text), "application/octet-stream", "toy_output");
+  expect(!access.store().has(output.blake3) && access.pinned_digests().empty(),
+         "a held output is not in the cache");
+
+  TaskResult result;
+  result.task_id = "task.toy.cas";
+  result.attempt = 1;
+  result.outputs = {output};
+  expect(to_text(access.read_outputs(result).front()) == text, "its result carries the bytes");
+  expect(!access.store().has(output.blake3), "sending it stores nothing");
+  expect_exec_error(ExecErrorCode::unresolved_input,
+                    [&] { static_cast<void>(access.read_outputs(result)); },
+                    "a held output is gone once it was read");
+}
+
 // The attempt runner, a toy task, and the cache together: the task reads its
 // input through the resolved path and its output lands in the cache.
 void test_attempt_through_the_cache() {
@@ -169,6 +191,7 @@ int main() {
                         test_outputs_round_trip_and_stay_pinned},
                        {"cache failures fall back without failing",
                         test_cache_failures_fall_back_without_failing},
+                       {"held outputs leave no file", test_held_outputs_leave_no_file},
                        {"attempt through the cache", test_attempt_through_the_cache},
                    });
 }

@@ -253,6 +253,9 @@ The rules are a fixed registry in
 | `colors/color_observations.jsonl` | `frame_ids` | `frame_list` |
 | `timeline/shots.jsonl` | `start_frame_id`, `end_frame_id` | `frame` |
 | `entities/entity_tracks.jsonl` | `start_frame_id`, `end_frame_id` | `frame` |
+| `entities/face_appearances.jsonl` | `start_frame_id`, `end_frame_id` | `frame` |
+| `entities/face_detections.jsonl` | `frame_id` | `frame` |
+| `entities/face_snapshots.jsonl` | `path` | `entry_path` |
 | `spatial/regions.jsonl` | `frame_id` | `frame` |
 | `spatial/depth.index.jsonl` | `frame_id` | `frame` |
 | `spatial/depth.index.jsonl` | `block_file` | `block` |
@@ -443,6 +446,10 @@ are exported by the same rules.
 | `text/numeric_values.jsonl` | records | Numeric values as declared decimal strings. |
 | `timeline/frames.jsonl` | records | Frame `id`, `frame_index`, `pts_us`. The lookup source for frame references. |
 | `timeline/shots.jsonl`, `timeline/scenes.jsonl` | records (+ `svp_export` for shots) | |
+| `entities/face_appearances.jsonl`, `entities/face_detections.jsonl` | records + `svp_export` | Present only when the package was built with face capture. One appearance is one face followed through one shot; it names its entity, its shot, and its pictures. Frame members resolved to their frames. |
+| `entities/face_snapshots.jsonl` | records + `svp_export` | `path` resolved to `layers/entities/face_snapshots/...`. `landmarks_px` places the eyes, nose, and mouth in the picture, as a face matcher needs them. |
+| `entities/face_snapshots/*.jpg` | files | Pictures of people's faces, byte for byte. An SVPI sidecar, an Embedded SVPI Transport, and every export of them carry these pictures even though they carry no source video. |
+| `provenance/face_capture.json` | document | Whether face capture ran (`disabled`, `completed`, `partial`), which stretches of video it could not read, and its counts. |
 | `provenance/processors.jsonl` | records | Processor provenance as declared, including any sampling schedule a processor declares (for example an OCR detector's `temporal_sampling` with `sampled_timestamps_us`, `max_sample_gap_us`, and coverage notes). The export copies it; it does not summarize or check it. |
 | `provenance/embedding_coverage.json` | document | Each embedding category as `enabled` or `omitted_by_request` with the build switch that requested it. Copied as declared. |
 | `provenance/interlace_events.jsonl`, `provenance/validation.json` | records / document | As declared. `provenance/validation.json` is the report stored by the producer, not the export's own validation run (that is in `export.json` `validation`). |

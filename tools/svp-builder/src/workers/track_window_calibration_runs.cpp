@@ -13,6 +13,7 @@
 #include "svp/exec/worker/worker_error.hpp"
 #include "svp/vision/tasks/track_window_calibration_clip.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
+#include "svp/vision/tasks/track_window_spec.hpp"
 #include "svp/vision/tasks/track_window_task.hpp"
 
 #include <cstdio>
@@ -102,6 +103,20 @@ CapacityOutcome stored_or_measure(const std::string& name, const CalibrationCond
 }
 
 }  // namespace
+
+TrackWindowCalibrationSetup track_window_calibration_setup(
+    const DistributedTrackingWork& tracking, const std::filesystem::path& model_cache_root,
+    const std::filesystem::path& ffmpeg_path, const std::string& ffmpeg_build) {
+  TrackWindowCalibrationSetup setup{.options = tracking.options,
+                                    .model_refs = {},
+                                    .model_cache_root = model_cache_root,
+                                    .ffmpeg_path = ffmpeg_path,
+                                    .ffmpeg_build = ffmpeg_build};
+  setup.options.quality = svp::vision::visual_entity_window_quality(tracking.options);
+  setup.options.faces.reset();
+  setup.model_refs = svp::vision::tasks::track_window_model_refs(model_cache_root, setup.options);
+  return setup;
+}
 
 std::unique_ptr<CalibrationClipFile> track_window_calibration_clip_file(
     const TrackWindowCalibrationSetup& setup) {

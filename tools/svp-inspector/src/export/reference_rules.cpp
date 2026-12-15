@@ -7,7 +7,7 @@ namespace {
 
 // Every record member the export resolves. Members not listed here are never
 // touched. The table is mirrored in Package_Export_v1.md Section 5.
-constexpr std::array<ReferenceRule, 15> kReferenceRules{{
+constexpr std::array<ReferenceRule, 19> kReferenceRules{{
     {"text/text_observations.jsonl", "source_frame_ids",
      ReferenceKind::frame_list},
     {"text/text_observations.jsonl", "evidence_crop_refs",
@@ -20,6 +20,11 @@ constexpr std::array<ReferenceRule, 15> kReferenceRules{{
     {"timeline/shots.jsonl", "end_frame_id", ReferenceKind::frame},
     {"entities/entity_tracks.jsonl", "start_frame_id", ReferenceKind::frame},
     {"entities/entity_tracks.jsonl", "end_frame_id", ReferenceKind::frame},
+    {"entities/face_appearances.jsonl", "start_frame_id",
+     ReferenceKind::frame},
+    {"entities/face_appearances.jsonl", "end_frame_id", ReferenceKind::frame},
+    {"entities/face_detections.jsonl", "frame_id", ReferenceKind::frame},
+    {"entities/face_snapshots.jsonl", "path", ReferenceKind::entry_path},
     {"spatial/regions.jsonl", "frame_id", ReferenceKind::frame},
     {"spatial/depth.index.jsonl", "frame_id", ReferenceKind::frame},
     {"spatial/depth.index.jsonl", "block_file", ReferenceKind::block},

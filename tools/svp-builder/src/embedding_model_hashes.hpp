@@ -16,7 +16,10 @@
 //
 // Digests are lowercase hex, as the embedding sets carry them. The optional
 // alternate_hashes member is left out: no bundle record carries one.
+//
+// The face capture models follow them (face_model_hashes.hpp).
 
+#include "svp/models/model_lock.hpp"
 #include "svp/vision/embedding_generation.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,6 +27,7 @@
 #include <filesystem>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -31,13 +35,26 @@ namespace svp::builder {
 
 inline constexpr std::string_view kModelHashesPath = "provenance/model_hashes.jsonl";
 
-// A set's bundle is missing from the model lock or the cache, its embedding
+// A model's bundle is missing from the model lock or the cache, a set's embedding
 // contract is not in the reference model set, or the lock's digests differ
 // from the set's.
 class EmbeddingModelHashError : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
+
+// The lock's entry for a bundle.
+[[nodiscard]] const svp::models::ModelLockEntry& locked_model_bundle(
+    const svp::models::ModelLock& lock, const std::string& model_bundle_id);
+
+// The lock's digest of the bundle file with `role`.
+[[nodiscard]] std::string locked_model_file_digest(const svp::models::ModelLockEntry& entry,
+                                                   const std::string& role);
+
+// One record of the file, for any model; `file_digest` becomes its blake3.
+[[nodiscard]] nlohmann::json model_hash_record(const svp::models::ModelLockEntry& entry,
+                                               const std::string& file_digest,
+                                               const std::filesystem::path& model_cache_dir);
 
 [[nodiscard]] std::vector<nlohmann::json> embedding_model_hash_records(
     std::span<const svp::vision::ProducedEmbeddingSet> sets,

@@ -39,17 +39,6 @@ const std::string& contract_model_file_role(const svp::models::ReferenceModelSet
                                 " names no embedding contract of the reference model set");
 }
 
-const svp::models::ModelLockEntry& lock_entry(const svp::models::ModelLock& lock,
-                                              const std::string& model_bundle_id) {
-  for (const svp::models::ModelLockEntry& entry : lock.models) {
-    if (entry.model_bundle_id == model_bundle_id) {
-      return entry;
-    }
-  }
-  throw EmbeddingModelHashError("embedding model bundle " + model_bundle_id +
-                                " is not in the model lock");
-}
-
 // The manifest of the cached bundle with `model_bundle_id`.
 svp::models::ModelBundleManifest bundle_manifest(const std::filesystem::path& model_cache_dir,
                                                  const std::string& model_bundle_id) {
@@ -62,18 +51,8 @@ svp::models::ModelBundleManifest bundle_manifest(const std::filesystem::path& mo
       return manifest;
     }
   }
-  throw EmbeddingModelHashError("embedding model bundle " + model_bundle_id +
-                                " has no manifest in " + model_cache_dir.string());
-}
-
-std::string model_file_digest(const svp::models::ModelLockEntry& entry, const std::string& role) {
-  for (const svp::models::ModelBundleFile& file : entry.files) {
-    if (file.role == role) {
-      return file.blake3.hex_value();
-    }
-  }
-  throw EmbeddingModelHashError("embedding model bundle " + entry.model_bundle_id +
-                                " locks no file with the " + role + " role");
+  throw EmbeddingModelHashError("model bundle " + model_bundle_id + " has no manifest in " +
+                                model_cache_dir.string());
 }
 
 void add_optional(nlohmann::json& record, const char* key,
@@ -82,6 +61,44 @@ void add_optional(nlohmann::json& record, const char* key,
 }
 
 }  // namespace
+
+const svp::models::ModelLockEntry& locked_model_bundle(const svp::models::ModelLock& lock,
+                                              const std::string& model_bundle_id) {
+  for (const svp::models::ModelLockEntry& entry : lock.models) {
+    if (entry.model_bundle_id == model_bundle_id) {
+      return entry;
+    }
+  }
+  throw EmbeddingModelHashError("model bundle " + model_bundle_id +
+                                " is not in the model lock");
+}
+
+std::string locked_model_file_digest(const svp::models::ModelLockEntry& entry, const std::string& role) {
+  for (const svp::models::ModelBundleFile& file : entry.files) {
+    if (file.role == role) {
+      return file.blake3.hex_value();
+    }
+  }
+  throw EmbeddingModelHashError("model bundle " + entry.model_bundle_id +
+                                " locks no file with the " + role + " role");
+}
+
+nlohmann::json model_hash_record(const svp::models::ModelLockEntry& entry,
+                                 const std::string& file_digest,
+                                 const std::filesystem::path& model_cache_dir) {
+  const svp::models::ModelBundleManifest manifest =
+      bundle_manifest(model_cache_dir, entry.model_bundle_id);
+  nlohmann::json record = {{"id", manifest.model_id},
+                           {"model_bundle_id", entry.model_bundle_id}};
+  add_optional(record, "name", manifest.display_name);
+  add_optional(record, "source_registry", manifest.source_registry);
+  add_optional(record, "source_slug", manifest.source_slug);
+  add_optional(record, "source_revision", manifest.source_revision);
+  record["license"] = manifest.license;
+  record["blake3"] = file_digest;
+  record["bundle_blake3"] = entry.bundle_blake3.hex_value();
+  return record;
+}
 
 std::vector<nlohmann::json> embedding_model_hash_records(
     std::span<const svp::vision::ProducedEmbeddingSet> sets,
@@ -96,28 +113,17 @@ std::vector<nlohmann::json> embedding_model_hash_records(
   std::set<std::string> written;
   for (const svp::vision::ProducedEmbeddingSet& set : sets) {
     if (!written.insert(set.model_bundle_id).second) continue;
-    const svp::models::ModelLockEntry& entry = lock_entry(lock, set.model_bundle_id);
+    const svp::models::ModelLockEntry& entry = locked_model_bundle(lock, set.model_bundle_id);
     const std::string bundle_digest = entry.bundle_blake3.hex_value();
     const std::string file_digest =
-        model_file_digest(entry, contract_model_file_role(reference, set));
+        locked_model_file_digest(entry, contract_model_file_role(reference, set));
     if (entry.model_id != set.model_id || bundle_digest != set.model_blake3 ||
         file_digest != set.model_file_blake3) {
       throw EmbeddingModelHashError("embedding set " + set.id +
                                     " does not match its locked bundle " +
                                     set.model_bundle_id);
     }
-    const svp::models::ModelBundleManifest manifest =
-        bundle_manifest(model_cache_dir, set.model_bundle_id);
-    nlohmann::json record = {{"id", manifest.model_id},
-                             {"model_bundle_id", entry.model_bundle_id}};
-    add_optional(record, "name", manifest.display_name);
-    add_optional(record, "source_registry", manifest.source_registry);
-    add_optional(record, "source_slug", manifest.source_slug);
-    add_optional(record, "source_revision", manifest.source_revision);
-    record["license"] = manifest.license;
-    record["blake3"] = file_digest;
-    record["bundle_blake3"] = bundle_digest;
-    records.push_back(std::move(record));
+    records.push_back(model_hash_record(entry, file_digest, model_cache_dir));
   }
   return records;
 }

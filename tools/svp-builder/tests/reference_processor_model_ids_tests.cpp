@@ -2,6 +2,7 @@
 #include "svp/audio/asr_execution_boundary.hpp"
 #include "svp/audio/diarization_boundary.hpp"
 #include "svp/models/reference_model_set.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/vision/depth_generation.hpp"
 #include "svp/vision/embedding_generation.hpp"
 #include "svp/vision/pp_ocr.hpp"
@@ -62,6 +63,8 @@ int main(int argc, char** argv) {
       {"vision.tracker_embeddings", entity_tracker.embedding_model_id},
       {"vision.ocr_detector", ocr.detector_model_id},
       {"vision.ocr_recognizer", ocr.recognizer_model_id},
+      {"vision.face_detector", svp::models::kYunetFaceDetectorModelId},
+      {"vision.face_matcher", svp::models::kSfaceFaceMatcherModelId},
   };
 
   std::set<std::string> runtime_ids;

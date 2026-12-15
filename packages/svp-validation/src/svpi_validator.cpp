@@ -1,6 +1,7 @@
 #include "svp/validation/svpi_validator.hpp"
 
 #include "svp/core/version.hpp"
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/package_contract.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
@@ -9,12 +10,17 @@
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/runtime_resources.hpp"
 
+#include "embedded_sidecar_copy.hpp"
+#include "embedding_source_layers.hpp"
+#include "face_capture/face_layer_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <exception>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -447,6 +453,36 @@ void add_layout_path_findings(ValidationReport& report,
   }
 }
 
+// The checks a sidecar's observation records get as a full package's do: the
+// embeddings of a semantic sidecar, and the optional face layer of any.
+void add_observation_findings(ValidationReport& report,
+                              const ValidationCodeRegistry& registry,
+                              const std::filesystem::path& path,
+                              const svp::package::PackageLayout& layout,
+                              bool semantic,
+                              const std::filesystem::path& registry_root,
+                              const std::filesystem::path& schema_root) {
+  // A sidecar with face files has an observation section, so it is semantic
+  // and its snapshots are read from the copy.
+  std::optional<TemporaryFile> embedded_copy;
+  try {
+    if (semantic) embedded_copy = copy_of_embedded_sidecar(path);
+  } catch (const std::exception& error) {
+    add_finding(report, make_finding(registry, kCodeEmbeddingRecordInvalid,
+                                     "/" + std::string{svp::package::kEmbeddingIndexPath},
+                                     std::string{"embedding checks could not finish: "} +
+                                         error.what()));
+    return;
+  }
+  const std::filesystem::path sidecar = embedded_copy ? embedded_copy->path() : path;
+  EmbeddingSourceLayers layers{sidecar, layout};
+  if (semantic) {
+    add_svpi_embedding_findings(report, registry, sidecar, layout, layers, registry_root,
+                                schema_root);
+  }
+  add_face_layer_findings(report, registry, layout, layers, schema_root);
+}
+
 }  // namespace
 
 ValidationReport validate_svpi_package(
@@ -500,13 +536,16 @@ ValidationReport validate_svpi_package(
 
   const auto registry_root = registry_root_for(resolved_options);
   const auto schema_root = schema_root_for(resolved_options, registry_root);
-  // Only a semantic sidecar's checks read the registries and schemas.
-  if (is_semantic_svpi(layout) &&
+  // Only a semantic sidecar's checks read the registries, and only those and
+  // the check of a face capture record read schemas.
+  const bool semantic = is_semantic_svpi(layout);
+  if (semantic &&
       !add_spec_asset_findings(report, registry, registry_root, schema_root)) {
     return report;
   }
   try {
-    add_svpi_embedding_findings(report, registry, probe.path, layout, registry_root, schema_root);
+    add_observation_findings(report, registry, probe.path, layout, semantic, registry_root,
+                             schema_root);
   } catch (const nlohmann::json::exception& error) {
     add_finding(report, make_finding(registry, kTempCodeRegistryInvalid,
                                      registry_root.string(), error.what()));

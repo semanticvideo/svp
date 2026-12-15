@@ -43,6 +43,7 @@ nlohmann::json to_json(const VisionTrackingStageResult& result) {
       {"masks_index_written", result.masks_index_written},
       {"masks_blocks_written", result.masks_blocks_written},
       {"processor", result.processor},
+      {"face_processor", result.face_processor},
   };
 }
 
@@ -90,6 +91,7 @@ VisionTrackingStageResult vision_tracking_stage_result_from_json(
   result.masks_index_written = value.at("masks_index_written").get<bool>();
   result.masks_blocks_written = value.at("masks_blocks_written").get<bool>();
   result.processor = value.at("processor");
+  result.face_processor = value.at("face_processor");
   return result;
 }
 

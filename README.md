@@ -440,7 +440,7 @@ directories too.
 
 After installing the CLI tools and adding their `bin` directory to `PATH`, use
 the installed model command on Apple Silicon macOS to download and verify the
-exact eight-model set used by the SVP pipeline:
+exact twelve-model set used by the SVP pipeline:
 
 ```bash
 svp-models-tool install
@@ -468,10 +468,11 @@ svp-models-tool install --parallel-downloads 2
 
 Every source, generated file, bundle, and the complete root model set is
 verified before the staged cache is published. A failed or interrupted install
-does not publish a partial cache. PP-OCR and RF-DETR are recreated from their
-pinned upstream files with a temporary hash-locked conversion environment,
-which is removed after installation. SVP does not host or substitute model
-weights, and `svp build` never downloads or updates models.
+does not publish a partial cache. PP-OCR, RF-DETR, and the wav2vec2 phoneme
+model are recreated from their pinned upstream files with temporary hash-locked
+conversion environments, which are removed after installation. SVP does not
+host or substitute model weights, and `svp build` never downloads or updates
+models.
 
 ## Build an SVP Package
 
@@ -634,6 +635,26 @@ embedding fails, the build fails.
 `--voice-embeddings=off` builds without them: each speaker, and the package's
 embedding coverage record, then say they were omitted by request. The
 fabricated speaker of `--allow-fallback-diarization` never gets one.
+
+### Face appearances
+
+`--face-capture=on` adds an optional layer that says where and when a face is
+seen, and keeps up to three small pictures of each one, so a search tool can
+later compare faces without the source video. It is off by default, and the
+same four commands accept it.
+
+Each appearance is one face followed through one shot. The package never says
+who someone is, or that two appearances are the same person, and it holds no
+face fingerprints. A face smaller than 40 pixels tall, or seen for less than
+about two thirds of a second, can be missed.
+
+The pictures show people's faces. They travel with the package, with an SVPI
+sidecar or embedded SVPI made from it, and with every copy and export of
+those. Removing them takes a rebuild with `--face-capture=off`.
+
+Whether it ran is recorded in `provenance/face_capture.json`. It works at
+every `--visual-tracking-quality`, `off` included. If a face model is missing
+or fails, the build fails.
 
 ### Interrupted builds: `--resume` and `--fresh`
 
@@ -1020,9 +1041,12 @@ svp-inspector export /path/to/video-with-semantics.mov --out ./export --overwrit
 Full media builds depend on model bundles in the local model cache. Current
 runtime paths include:
 
-- Whisper Small English GGML weights executed by whisper.cpp for ASR.
+- Whisper Small English and Silero VAD GGML weights executed by whisper.cpp for
+  ASR.
+- An int8 wav2vec2 phoneme model and the English MFA dictionary for word times.
 - PP-OCRv6 detector/recognizer ONNX bundles for visible text.
 - RF-DETR Nano FP32 ONNX weights for visual entity proposals.
+- YuNet and SFace ONNX weights for the optional face appearances.
 - Depth and embedding model bundles.
 - sherpa-onnx diarization model files for speaker diarization and speaker voice
   embeddings.

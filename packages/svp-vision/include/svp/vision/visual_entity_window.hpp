@@ -12,6 +12,10 @@
 
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/depth_generation.hpp"
+#include "svp/vision/face_capture/face_capture_parameters.hpp"
+#include "svp/vision/face_capture/face_models.hpp"
+#include "svp/vision/face_capture/face_window_capture.hpp"
+#include "svp/vision/face_capture/face_window_outcome.hpp"
 #include "svp/vision/frame_catalog.hpp"
 #include "svp/vision/visual_entity_cut_detection.hpp"
 #include "svp/vision/visual_entity_depth_schedule.hpp"
@@ -24,6 +28,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,31 +43,45 @@ struct VisualEntityPipelinePlan {
   VisualEntityDepthScheduleOptions depth_schedule;
   std::int64_t duration_us = 0;
   std::vector<VisualEntitySamplingWindow> windows;
+  // Set when the run captures faces: which outputs of `windows` it examines
+  // and the frame sizes it uses.
+  std::optional<face_capture::FaceCaptureParameters> faces;
+  // The canonical analysis raster recorded face boxes are on.
+  face_capture::FrameSize face_raster;
 };
 
 // Throws std::invalid_argument when the quality's depth cadence is not an
-// integer multiple of its RGB cadence. Tracking must be enabled.
+// integer multiple of its RGB cadence. The run must have windows
+// (visual_entity_windows_run).
 [[nodiscard]] VisualEntityPipelinePlan plan_visual_entity_pipeline(
     const media::MediaIngestPlan& media_plan,
     const VisualEntityPipelineOptions& options);
 
-// The three model runtimes a window uses. Loaded once per process (or per
-// pooled slot) and reused for every window it runs.
+// The model runtimes a window uses. Loaded once per process (or per pooled
+// slot) and reused for every window it runs.
 struct VisualEntityWindowRuntimes {
+  // False when tracking is off and the windows look for faces only; the
+  // tracker's three runtimes are then never loaded.
+  bool track_entities = true;
   VisualEntityDetectorRuntime detector;
   DepthInferenceRuntime depth;
   VisualEntityEmbeddingRuntime embedding;
+  // Set when the windows capture faces.
+  std::optional<face_capture::FaceModels> faces;
 };
 
 // options.detector with options.execution_provider, as the stage loads it.
 [[nodiscard]] VisualEntityDetectorOptions visual_entity_window_detector_options(
     const VisualEntityPipelineOptions& options);
 
+// A tracker runtime that does not load records its blocker. Throws
+// face_capture::FaceCaptureError when options.faces is set and its models do
+// not load.
 [[nodiscard]] VisualEntityWindowRuntimes load_visual_entity_window_runtimes(
     const std::filesystem::path& model_cache_root,
     const VisualEntityPipelineOptions& options);
 
-// True when the detector, depth, and embedding sessions all loaded.
+// True when every session these runtimes need loaded.
 [[nodiscard]] bool visual_entity_window_runtimes_complete(
     const VisualEntityWindowRuntimes& runtimes);
 
@@ -104,6 +123,9 @@ enum class VisualEntityWindowStatus {
   // its package and blockers are the ones such a build writes. The fold
   // never accepts it.
   not_started,
+  // Tracking is off and the window looked for faces only. It has no tracker
+  // data; `faces` says what it examined.
+  faces_only,
 };
 
 struct VisualEntityWindowOutcome {
@@ -127,6 +149,8 @@ struct VisualEntityWindowOutcome {
   // Raw tracker output (status tracked): window-local IDs, before the fold
   // adds detector refs, limitations, and stage parameters.
   EntityTrackResult tracker_result;
+  // Set when the window captured faces, whatever became of its tracking.
+  std::optional<face_capture::FaceWindowOutcome> faces;
 };
 
 // How a window's decoded frames get their package frame IDs.
@@ -152,6 +176,9 @@ struct VisualEntityWindowRequest {
   std::string execution_provider;
   svp::models::OrtThreadCounts embedding_threads;
   std::vector<ExternalEntityProposal> additional_proposals;
+  // False when the window looks for faces only (tracking off).
+  bool track_entities = true;
+  std::optional<face_capture::FaceWindowRequest> faces;
 };
 
 // Called between frames; throwing stops the window (cancellation).
@@ -160,6 +187,9 @@ using VisualEntityWindowCheckpoint = std::function<void()>;
 // Decodes the window, runs the detector on every frame, depth on the
 // scheduled frames, cut detection, and the tracker. Exceptions from
 // detection, depth, and tracking are recorded as failures, as in the stage.
+// With request.faces, the same decode also gives the face frames. Throws
+// face_capture::FaceCaptureError when a face model or the picture encoder
+// fails; frames that do not decode are only missing from outcome.faces.
 [[nodiscard]] VisualEntityWindowOutcome run_visual_entity_window(
     const VisualEntityWindowRequest& request,
     VisualEntityWindowRuntimes& runtimes,

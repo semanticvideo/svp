@@ -2,6 +2,7 @@
 
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
+#include "svp/vision/face_capture/face_sampling.hpp"
 #include "svp/vision/ocr_generation.hpp"
 #include "svp/vision/real_frame_color_sampling.hpp"
 #include "svp/vision/visual_entity_sampling.hpp"
@@ -82,6 +83,17 @@ std::vector<PlannedFrameRegistration> plan_frame_registrations(
     for (const auto& window : windows) {
       append_stage(plan, window.timestamps_us,
                    kVisualEntityTrackingFramePurpose);
+    }
+  } else if (inputs.face_capture && canonical_raster_positive(inputs)) {
+    const auto faces = face_capture::make_face_sampling_plan(
+        inputs.duration_us, visual_entity_sampling_options(visual_tracking_quality_policy(
+                                kDefaultVisualTrackingQuality)));
+    for (std::size_t window = 0; window < faces.windows.size(); ++window) {
+      std::vector<std::int64_t> timestamps_us;
+      for (const auto& sample : face_capture::face_samples_of_window(faces, window)) {
+        timestamps_us.push_back(sample.timestamp_us);
+      }
+      append_stage(plan, timestamps_us, kFaceCaptureFramePurpose);
     }
   }
 

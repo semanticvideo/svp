@@ -15,7 +15,14 @@ nlohmann::json threads_key(const svp::models::OrtThreadCounts& threads) {
 std::string runtimes_key(const std::filesystem::path& model_cache_root,
                          const VisualEntityPipelineOptions& options) {
   const VisualEntityDetectorOptions detector = visual_entity_window_detector_options(options);
+  nlohmann::json faces;
+  if (options.faces) {
+    faces = {{"execution_provider", options.faces->models.execution_provider},
+             {"threads", threads_key(options.faces->models.threads)}};
+  }
   const nlohmann::json key{
+      {"track_entities", visual_tracking_enabled(options.quality)},
+      {"faces", std::move(faces)},
       {"model_cache_root", model_cache_root.string()},
       {"execution_provider", options.execution_provider},
       {"embedding_model_id", options.embedding_model_id},

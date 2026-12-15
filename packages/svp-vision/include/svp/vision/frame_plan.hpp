@@ -35,6 +35,8 @@ struct FramePlanInputs {
   bool canonical = false;
   bool ocr = false;
   VisualTrackingQuality visual_tracking = VisualTrackingQuality::off;
+  // With tracking on, every face frame is one of its frames.
+  bool face_capture = false;
 
   OcrSamplingConfig ocr_sampling;
   std::optional<std::vector<std::int64_t>> ocr_diagnostic_override;
@@ -47,9 +49,11 @@ struct FramePlanInputs {
 
 // The registrations the stages make, in today's execution order: color
 // schedule, canonical schedule, OCR samples, then visual tracking windows in
-// window order. Each stage's first frame carries keyframe=true, as the stage
-// decoders flag it. Duplicate timestamps across stages are kept; FrameCatalog
-// folds them onto the first registration exactly as stage registration does.
+// window order, or the face samples of the default quality's windows when
+// tracking is off and faces are captured. Each stage's first frame carries
+// keyframe=true, as the stage decoders flag it. Duplicate timestamps across
+// stages are kept; FrameCatalog folds them onto the first registration exactly
+// as stage registration does.
 //
 // The plan assumes every requested frame decodes. A frame that fails to
 // decode keeps its planned ID and is omitted from FrameCatalog::entries().

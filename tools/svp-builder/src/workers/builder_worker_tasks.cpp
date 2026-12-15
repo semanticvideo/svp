@@ -58,12 +58,18 @@ void register_builder_worker_task_types(svp::exec::TaskTypeRegistry& registry,
                                                         .write_output = write_output,
                                                         .record_start_failures = false});
   // Tracking windows (M4). A window that cannot start here, or that goes
-  // wrong here, fails retryably so another Mac takes it.
+  // wrong here, fails retryably so another Mac takes it. A window's faces
+  // carry matcher vectors, which no file may keep past the build (RC2
+  // §13.5.2), so its outcome travels from memory and never enters the cache.
   svp::vision::tasks::register_track_window_task(
       registry, svp::vision::tasks::TrackWindowWorkerEnvironment{
                     .model_cache_root = {},
                     .ffmpeg_path = environment.ffmpeg_path,
-                    .write_output = write_output,
+                    .write_output =
+                        [&artifacts](std::span<const std::byte> bytes, std::string media_type,
+                                     std::string role) {
+                          return artifacts.hold(bytes, std::move(media_type), std::move(role));
+                        },
                     .model_cache_for = model_cache_for});
   // Whole-video jobs of another Mac's batch (M6).
   svp::builder::batch::register_video_build_task(

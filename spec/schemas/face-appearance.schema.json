@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/face-appearance.schema.json",
+  "title": "face-appearance",
+  "description": "One record of entities/face_appearances.jsonl (SVP RC2 Section 13.5). One face-shaped thing seen without interruption within one shot. Not a person: the record carries no name, label, fingerprint, or link to another appearance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "shot_id",
+    "entity_id",
+    "track_id",
+    "start_us",
+    "end_us",
+    "start_frame_id",
+    "end_frame_id",
+    "detection_count",
+    "snapshot_ids",
+    "processor_id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^faceapp_[0-9]{6,}$"
+    },
+    "shot_id": {
+      "type": "string",
+      "pattern": "^shot_[0-9a-z_]+$"
+    },
+    "entity_id": {
+      "type": "string",
+      "pattern": "^entity_face_[0-9]{6,}$"
+    },
+    "track_id": {
+      "type": "string",
+      "pattern": "^track_face_[0-9]{6,}$"
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "start_frame_id": {
+      "type": "string",
+      "pattern": "^frame_[0-9a-z]+$"
+    },
+    "end_frame_id": {
+      "type": "string",
+      "pattern": "^frame_[0-9a-z]+$"
+    },
+    "detection_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "snapshot_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^facesnap_[0-9]{6,}_[1-9][0-9]*$"
+      }
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    }
+  },
+  "examples": [
+    {
+      "id": "faceapp_000007",
+      "shot_id": "shot_000301",
+      "entity_id": "entity_face_000007",
+      "track_id": "track_face_000007",
+      "start_us": 341133333,
+      "end_us": 345133329,
+      "start_frame_id": "frame_010234",
+      "end_frame_id": "frame_010244",
+      "detection_count": 6,
+      "snapshot_ids": [
+        "facesnap_000007_1",
+        "facesnap_000007_2",
+        "facesnap_000007_3"
+      ],
+      "processor_id": "proc_face_capture_0001"
+    }
+  ]
+}

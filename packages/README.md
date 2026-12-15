@@ -55,6 +55,16 @@ estimates what its decoder adds to the task's memory.
 window produced a region. `parallel_group_memory.cpp` owns the memory
 check that evidence crops and entity crops make before starting another
 parallel group.
+`face_capture/` finds faces and links them into appearances (RC2 §13.5).
+`face_capture_policy.hpp` owns every value that decides which faces a package
+holds, `face_sampling.cpp` picks the tracker samples to look at, and
+`face_geometry.cpp` and `face_record_names.cpp` own the recorded boxes and
+names; the validator uses the same files. `face_window_capture.cpp` takes the
+faces of one tracking window, and `face_appearance_builder.cpp` links them in
+window order. The vectors that tell two faces apart end there and never reach
+the package. `two_output_command.cpp` runs the one ffmpeg process that feeds
+both the tracker and face capture, and `visual_entity_window_reduction.cpp`
+folds both.
 
 ## svp-models
 
@@ -114,6 +124,9 @@ Important responsibilities include:
 validated draft, `package_entries.cpp` keeps the unchanged ZIP prefix and
 replaces the suffix at the report's sorted position. The builder owns the
 draft lifetime in `tools/svp-builder/src/package_draft.cpp`.
+`face_artifact_writer.cpp` writes the face records, pictures, and capture
+record, and `face_entity_writer.cpp` adds each face's entity and track once
+the other entities are final.
 The builder creates the draft under the recovery journal when that directory
 is outside staging and on the destination filesystem. Otherwise it creates
 the draft alongside the destination. Both staging walks exclude the draft

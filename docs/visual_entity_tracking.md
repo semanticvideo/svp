@@ -39,6 +39,14 @@ Production `track.window` specs keep their original version and parameter
 shape. The synthetic capacity workload can request an outline with the
 optional `calibration_outlines` parameter.
 
+With `--face-capture=on` the same windows also look for faces (RC2 §13.5), so
+the video is not read twice. The window's one ffmpeg process gets a second
+output with the frames faces are looked for in, at the source's displayed
+resolution, while the tracker's own frames stay byte for byte what they are
+without it. A window returns its faces next to its tracker outcome, and the
+fold links them in window order. With tracking off, the windows of `medium`
+look for faces only.
+
 Outline refinement within a window uses a bounded queue of independent
 GrabCut jobs. It starts larger work earlier and shares the queue among lanes
 within the window's embedding-thread budget. Each window rechecks its
@@ -60,13 +68,13 @@ Roboflow and exported to ONNX by the ONNX Community:
 
 - Model ID: `model_rfdetr_nano_coco`
 - Bundle ID:
-  `model_rfdetr_nano_coco@eae21ce-fp32-svp-wrapper-1+blake3_d443faa85b43`
+  `model_rfdetr_nano_coco@eae21ce-fp32-svp-wrapper-2+blake3_9796ce749496`
 - Upstream model: `onnx-community/rfdetr_nano-ONNX`
 - Pinned revision: `eae21cee0687a91bcf9fa071605c48d7705d2d91`
 - Upstream FP32 ONNX SHA-256:
   `9cbac6b11ce34a03034e4d5a24cfac5f18632fd6761d1311dd640232088d7fee`
 - SVP wrapped ONNX BLAKE3:
-  `d443faa85b432a9701aabcee7bb45cf8ded08bacfb983cc4a8dae667767a1300`
+  `03d607ab0038a57a48c7c39d3ef9f3bea49da9a5dc82549be7f116c6ee884ed1`
 - License: Apache-2.0
 
 `spec/registries/reference-model-set.json` pins the bundle identity plus the

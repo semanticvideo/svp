@@ -15,9 +15,10 @@
 //   - text_region: each text region the entity's evidence.region_ids names,
 //     on the frame with the earliest canonical PTS among the source_frame_ids
 //     of the text observations of that region (ties: smallest frame ID), with
-//     its bbox_px [left, top, right, bottom].
-// No face detection layer exists in this version, so no face_detection
-// candidate is read.
+//     its bbox_px [left, top, right, bottom];
+//   - face_detection: each entities/face_detections.jsonl record of the face
+//     appearance whose entity_id is the entity, on its frame_id with its
+//     box_px [x0, y0, x1, y1] (RC2 §13.5).
 //
 // Bounds are clamped to the frame's analysis raster (analysis_width,
 // analysis_height). A candidate is eligible when its frame is a record of
@@ -57,7 +58,7 @@ inline constexpr std::string_view kProcessorsEntry = "provenance/processors.json
 inline constexpr std::string_view kEntityPrimaryCropSelectionPolicyId =
     "largest_clamped_area_earliest_frame_smallest_evidence_id";
 
-enum class EntityCropEvidenceKind { spatial_region, text_region };
+enum class EntityCropEvidenceKind { spatial_region, text_region, face_detection };
 
 // The row's source_evidence_kind value.
 [[nodiscard]] std::string_view entity_crop_evidence_kind_name(EntityCropEvidenceKind kind);
@@ -65,7 +66,8 @@ enum class EntityCropEvidenceKind { spatial_region, text_region };
 // The row's sampling_policy_id: names how the evidence frame's sample time
 // was chosen, so sample_time_us is read as a requested sampling time and
 // never as a source PTS. spatial_region frames are the tracker's uniform
-// window cadence; text_region frames are OCR's sample seeks.
+// window cadence; text_region frames are OCR's sample seeks; face_detection
+// frames are the window samples face capture owns.
 [[nodiscard]] std::string_view entity_crop_sampling_policy_id(EntityCropEvidenceKind kind);
 
 // Half-open pixel bounds [x0, x1) x [y0, y1) on the canonical analysis raster.
@@ -109,6 +111,9 @@ struct EntityPrimaryCropEvidence {
   std::span<const nlohmann::json> text_regions;       // kTextRegionsEntry
   std::span<const nlohmann::json> text_observations;  // kTextObservationsEntry
   std::span<const nlohmann::json> frames;             // kFramesEntry
+  // Empty in a package without the face appearance layer.
+  std::span<const nlohmann::json> face_appearances = {};  // kFaceAppearancesEntry
+  std::span<const nlohmann::json> face_detections = {};   // kFaceDetectionsEntry
 };
 
 // Evidence that cannot be read as the policy requires: a record without its

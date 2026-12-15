@@ -10,6 +10,7 @@
 // (add_embedding_index_findings). The SVPI structure checks own the rest of
 // the sidecar.
 
+#include "embedding_source_layers.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
@@ -22,14 +23,15 @@ namespace svp::validation {
 // provenance, which every sidecar fills, holds a file.
 [[nodiscard]] bool is_semantic_svpi(const svp::package::PackageLayout& layout);
 
-// Runs the embedding checks on a semantic sidecar. `package_path` is the
-// sidecar or the ISO BMFF container that embeds it. Throws when the
+// Runs the embedding checks on a semantic sidecar. `sidecar` is its own ZIP
+// file (embedded_sidecar_copy.hpp) and `layers` reads it. Throws when the
 // registries or schemas under `registry_root` and `schema_root` cannot be
 // read; package content never throws.
 void add_svpi_embedding_findings(ValidationReport& report,
                                  const ValidationCodeRegistry& registry,
-                                 const std::filesystem::path& package_path,
+                                 const std::filesystem::path& sidecar,
                                  const svp::package::PackageLayout& layout,
+                                 EmbeddingSourceLayers& layers,
                                  const std::filesystem::path& registry_root,
                                  const std::filesystem::path& schema_root);
 

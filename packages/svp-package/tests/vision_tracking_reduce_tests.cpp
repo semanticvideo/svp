@@ -5,6 +5,8 @@
 
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/package/vision_lane_stages.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
+#include "svp/vision/face_capture/face_window_outcome.hpp"
 #include "svp/vision/visual_entity_sampling.hpp"
 #include "svp/vision/visual_tracking_quality.hpp"
 
@@ -70,10 +72,39 @@ void test_windows_are_folded_one_at_a_time() {
   std::filesystem::remove_all(staging);
 }
 
+// What the stage records when faces are off, and that it refuses to leave
+// them out silently when they were asked for.
+void test_face_capture_is_always_accounted_for() {
+  const std::filesystem::path staging =
+      std::filesystem::temp_directory_path() / "svp-tracking-face-state-test";
+  std::filesystem::remove_all(staging);
+  std::filesystem::create_directories(staging);
+  svp::package::VisionLaneSettings settings;
+  settings.staging_dir = staging;
+  settings.visual_tracking_quality = "medium";
+  const auto off = svp::package::run_vision_tracking_stage(settings, nullptr, {});
+  const auto record = staging / svp::vision::face_capture::kFaceCaptureRecordEntry;
+  check(std::filesystem::exists(record) && off.face_processor.is_null(),
+        "a build without faces records that they are off");
+
+  std::filesystem::remove(record);
+  settings.face_capture = true;
+  bool refused = false;
+  try {
+    (void)svp::package::run_vision_tracking_stage(settings, nullptr, {});
+  } catch (const svp::vision::face_capture::FaceCaptureError&) {
+    refused = true;
+  }
+  check(refused && !std::filesystem::exists(record),
+        "faces that were asked for and cannot be captured fail the build");
+  std::filesystem::remove_all(staging);
+}
+
 }  // namespace
 
 int main() {
   test_windows_are_folded_one_at_a_time();
+  test_face_capture_is_always_accounted_for();
   if (failures != 0) return 1;
   std::cout << "All tracking reduce tests passed.\n";
   return 0;

@@ -3,6 +3,7 @@
 #include "svp/models/reference_processor_model_ids.hpp"
 
 #include "svp/media/media_ingest_plan.hpp"
+#include "svp/vision/face_capture/face_capture_options.hpp"
 #include "svp/vision/frame_catalog.hpp"
 #include "svp/vision/visual_entity_sampling.hpp"
 #include "svp/vision/visual_tracking_quality.hpp"
@@ -14,6 +15,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,7 +38,23 @@ struct VisualEntityPipelineOptions {
   svp::models::OrtThreadCounts depth_threads;
   svp::models::OrtThreadCounts embedding_threads;
   VisualEntityPipelineProgress on_progress;
+  // Set when the build captures faces (RC2 §13.5). It works with tracking
+  // off too: the windows then come from the default quality and look for
+  // faces only.
+  std::optional<face_capture::FaceCaptureOptions> faces;
 };
+
+// Whether a run with `options` has windows at all.
+[[nodiscard]] inline bool visual_entity_windows_run(const VisualEntityPipelineOptions& options) {
+  return visual_tracking_enabled(options.quality) || options.faces.has_value();
+}
+
+// The quality whose windows and cadence a run with `options` uses.
+[[nodiscard]] inline VisualTrackingQuality visual_entity_window_quality(
+    const VisualEntityPipelineOptions& options) {
+  return visual_tracking_enabled(options.quality) ? options.quality
+                                                  : kDefaultVisualTrackingQuality;
+}
 
 struct VisualEntityPipelineResult {
   AssembledVisualEntityResult assembled;
@@ -49,8 +67,12 @@ struct VisualEntityPipelineResult {
   std::vector<VisualEntityCutEvidence> cut_evidence;
   nlohmann::json failures = nlohmann::json::array();
   std::string blocker;
+  // Set exactly when options.faces was.
+  std::optional<face_capture::FaceCaptureResult> faces;
 };
 
+// Throws face_capture::FaceCaptureError when faces were asked for and cannot
+// be captured.
 [[nodiscard]] VisualEntityPipelineResult run_visual_entity_pipeline(
     const media::MediaIngestPlan& media_plan,
     const std::filesystem::path& ffmpeg_path,

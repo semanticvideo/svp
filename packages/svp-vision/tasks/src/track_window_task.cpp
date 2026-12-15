@@ -3,6 +3,8 @@
 #include "svp/progress/measurement_log.hpp"
 
 #include "svp/exec/output_digest.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
+#include "svp/vision/face_capture/face_window_outcome.hpp"
 #include "svp/vision/tasks/ffmpeg_build_identity.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
 #include "svp/vision/visual_entity_window_codec.hpp"
@@ -76,6 +78,19 @@ std::optional<std::string> model_identity_mismatch(const VisualEntityWindowRunti
   return std::nullopt;
 }
 
+// The same for the face models.
+std::optional<std::string> face_model_mismatch(const TaskSpec& spec,
+                                               const face_capture::FaceModels& models) {
+  for (const face_capture::FaceModel* model : {&models.detector, &models.matcher}) {
+    const TaskModelRef* ref = find_ref(spec, model->model_id);
+    if (ref == nullptr || ref->model_bundle_id != model->model_bundle_id ||
+        svp::exec::blake3_hex(ref->bundle_blake3) != model->bundle_blake3) {
+      return "face model bundle " + model->model_bundle_id + " is not the one the build names";
+    }
+  }
+  return std::nullopt;
+}
+
 std::string runtime_blockers(const VisualEntityWindowRuntimes& runtimes) {
   std::string reason;
   const auto add = [&reason](const std::string& part) {
@@ -91,12 +106,18 @@ std::string runtime_blockers(const VisualEntityWindowRuntimes& runtimes) {
 // not decode, a decoder that exited badly, or an error from the detector,
 // depth, or tracker. Those can come from one Mac's conditions (memory,
 // a crashed decoder) rather than from the window.
-std::optional<std::string> trouble(const VisualEntityWindowOutcome& outcome) {
+std::optional<std::string> trouble(const VisualEntityWindowOutcome& outcome,
+                                   const TrackWindowParameters& parameters) {
   if (!outcome.failures.empty()) {
     return outcome.failures.front().component + ": " + outcome.failures.front().message;
   }
-  if (outcome.status != VisualEntityWindowStatus::tracked) {
+  const bool track_entities = !parameters.faces || parameters.faces->track_entities;
+  if (track_entities && outcome.status != VisualEntityWindowStatus::tracked) {
     return "the window was not tracked";
+  }
+  if (parameters.faces && (!outcome.faces || outcome.faces->samples.size() !=
+                                                 parameters.faces->request.sample_count)) {
+    return "the window's face frames did not all decode";
   }
   return std::nullopt;
 }
@@ -116,6 +137,7 @@ TaskResult succeeded(const TaskSpec& spec, const TrackWindowWorkerEnvironment& e
       {"regions", outcome.tracker_result.regions.size()},
       {"failures", outcome.failures.size()},
   };
+  if (outcome.faces) result.diagnostics["face_samples"] = outcome.faces->samples.size();
   return result;
 }
 
@@ -147,14 +169,21 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
   }
   const TaskModelRef* detector = find_ref(spec, parameters.detector.model_id);
   const TaskModelRef* depth = find_ref(spec, track_window_depth_model_id());
-  const TaskModelRef* embedding = find_ref(spec, parameters.embedding_model_id);
-  const std::set<std::string> named{parameters.detector.model_id, track_window_depth_model_id(),
-                                    parameters.embedding_model_id};
-  if (detector == nullptr || depth == nullptr || embedding == nullptr ||
-      spec.model_refs.size() != named.size()) {
+  const bool track_entities = !parameters.faces || parameters.faces->track_entities;
+  std::set<std::string> named;
+  if (track_entities) {
+    named = {parameters.detector.model_id, track_window_depth_model_id(),
+             parameters.embedding_model_id};
+  }
+  if (parameters.faces) {
+    named.insert(svp::models::kYunetFaceDetectorModelId);
+    named.insert(svp::models::kSfaceFaceMatcherModelId);
+  }
+  if (spec.model_refs.size() != named.size() ||
+      !std::all_of(named.begin(), named.end(),
+                   [&](const std::string& id) { return find_ref(spec, id) != nullptr; })) {
     return failed(spec, "invalid_model_refs",
-                  "model_refs must name exactly the detector, depth, and embedding models",
-                  false);
+                  "model_refs must name exactly the models the window loads", false);
   }
 
   std::filesystem::path model_cache_root = environment.model_cache_root;
@@ -202,8 +231,15 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
   if (!visual_entity_window_runtimes_complete(runtimes)) {
     return could_not_start(spec, environment, "tracking_unavailable", runtime_blockers(runtimes));
   }
-  if (const auto mismatch = model_identity_mismatch(runtimes, *detector, *depth)) {
-    return failed(spec, "model_mismatch", *mismatch, true);
+  if (track_entities) {
+    if (const auto mismatch = model_identity_mismatch(runtimes, *detector, *depth)) {
+      return failed(spec, "model_mismatch", *mismatch, true);
+    }
+  }
+  if (runtimes.faces) {
+    if (const auto mismatch = face_model_mismatch(spec, *runtimes.faces)) {
+      return failed(spec, "model_mismatch", *mismatch, true);
+    }
   }
 
   VisualEntityWindowFrameIdentity identity;
@@ -223,7 +259,7 @@ TaskResult execute(const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs
     // is retried on another Mac and, if it goes wrong everywhere, recorded by
     // the coordinator exactly as a local build records it. So a package never
     // depends on which Mac ran a window.
-    if (const std::optional<std::string> problem = trouble(outcome)) {
+    if (const std::optional<std::string> problem = trouble(outcome, parameters)) {
       return failed(spec, "window_failed_here", *problem, true);
     }
   }
@@ -247,7 +283,14 @@ void register_track_window_task(svp::exec::TaskTypeRegistry& registry,
       .execute = [environment = std::move(environment), runtimes](
                      const TaskSpec& spec, const svp::exec::ResolvedInputs& inputs,
                      const svp::exec::CancellationToken& cancellation) {
-        return execute(spec, inputs, cancellation, environment, *runtimes);
+        try {
+          return execute(spec, inputs, cancellation, environment, *runtimes);
+        } catch (const face_capture::FaceCaptureError& error) {
+          // Another Mac may still do it. On the coordinator it is final and
+          // fails the build (RC2 §18.4 rule 3).
+          return failed(spec, "face_capture_failed", error.what(),
+                        !environment.record_start_failures);
+        }
       }});
 }
 

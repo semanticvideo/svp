@@ -166,6 +166,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   };
 
   std::vector<CoordinatorPairingRecord> records;
+  std::optional<TrackingCalibration> tracking;
   auto supplies = std::make_shared<WorkerSupplies>();
   try {
     const PairingDirectory pairings(default_coordinator_pairings_dir());
@@ -183,11 +184,19 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
     for (const svp::exec::TaskModelRef& ref : work.model_refs) {
       model_ids.push_back(ref.model_id);
     }
-    // The tracking windows' detector, depth, and embedding bundles (M4).
+    // The bundles the tracking windows load (M4), and those their calibration
+    // does.
     if (work.tracking) {
-      for (const svp::exec::TaskModelRef& ref : work.tracking->model_refs) {
-        if (std::find(model_ids.begin(), model_ids.end(), ref.model_id) == model_ids.end()) {
-          model_ids.push_back(ref.model_id);
+      tracking.emplace();
+      tracking->setup = track_window_calibration_setup(*work.tracking, work.model_cache_root,
+                                                       work.ffmpeg_path, work.ffmpeg_build);
+      tracking->clip = track_window_calibration_clip_file(tracking->setup);
+      for (const std::vector<svp::exec::TaskModelRef>* refs :
+           {&work.tracking->model_refs, &std::as_const(tracking->setup.model_refs)}) {
+        for (const svp::exec::TaskModelRef& ref : *refs) {
+          if (std::find(model_ids.begin(), model_ids.end(), ref.model_id) == model_ids.end()) {
+            model_ids.push_back(ref.model_id);
+          }
         }
       }
     }
@@ -238,16 +247,6 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   const calibration::DispatchedCalibrationSetup dispatched = dispatched_setup(work);
   auto shared_clip = std::make_shared<CalibrationClipFile>(work.ffmpeg_path);
   auto& clip = *shared_clip;
-  std::optional<TrackingCalibration> tracking;
-  if (work.tracking) {
-    tracking.emplace();
-    tracking->setup = TrackWindowCalibrationSetup{.options = work.tracking->options,
-                                                  .model_refs = work.tracking->model_refs,
-                                                  .model_cache_root = work.model_cache_root,
-                                                  .ffmpeg_path = work.ffmpeg_path,
-                                                  .ffmpeg_build = work.ffmpeg_build};
-    tracking->clip = track_window_calibration_clip_file(tracking->setup);
-  }
   AudioCalibration audio;
   audio.setup = calibration::AudioCalibrationSetup{.audio = work.audio,
                                                    .thread_plan = work.thread_plan,

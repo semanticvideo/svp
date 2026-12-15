@@ -176,6 +176,23 @@ if(BUILD_TESTING)
            COMMAND svp-models-reference-model-set-tests
                    ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
 
+  # Runs a small model the test writes itself; skips without ONNX Runtime.
+  add_executable(svp-models-onnx-outputs-tests
+    tests/onnx_outputs_tests.cpp
+  )
+
+  target_compile_features(svp-models-onnx-outputs-tests PRIVATE cxx_std_20)
+
+  target_link_libraries(svp-models-onnx-outputs-tests
+    PRIVATE
+      svp::models
+  )
+
+  add_test(NAME svp-models-onnx-outputs-tests
+           COMMAND svp-models-onnx-outputs-tests)
+  set_tests_properties(svp-models-onnx-outputs-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
   add_executable(svp-models-thread-plan-tests
     tests/thread_plan_tests.cpp
   )

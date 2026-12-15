@@ -16,6 +16,8 @@ svp::package::VisionLaneSettings make_vision_lane_settings(
       .performance = options.performance,
       .thread_plan = thread_plan,
       .visual_tracking_quality = options.visual_tracking_quality,
+      .face_capture = options.capability_switches.face_capture,
+      .dispatch = {},
       .embedding_generator = options.embedding_generator,
   };
 }
