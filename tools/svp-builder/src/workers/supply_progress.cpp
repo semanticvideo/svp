@@ -1,5 +1,7 @@
 #include "supply_progress.hpp"
 
+#include "build_ended_message.hpp"
+
 #include "svp/exec/message_type.hpp"
 
 #include <algorithm>
@@ -125,7 +127,8 @@ void WorkerSupplyProgress::close_if_done_locked() {
   } catch (...) {
   }
   if (cancelled) {
-    close_locked(make_stage_failed(ProgressStageId::worker_supply, "cancelled; " + summary));
+    close_locked(make_stage_failed(ProgressStageId::worker_supply,
+                                   std::string(kBuildEndedBeforeReady) + "; " + summary));
   } else if (supplied_count_ == 0) {
     close_locked(make_stage_failed(ProgressStageId::worker_supply, summary));
   } else {

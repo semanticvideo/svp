@@ -1,4 +1,6 @@
 #include "worker_preparation.hpp"
+
+#include "build_ended_message.hpp"
 #include "silence_watch.hpp"
 
 #include "calibration_progress.hpp"
@@ -23,9 +25,6 @@ namespace {
 
 using namespace svp::exec::worker;
 namespace remote = svp::exec::remote;
-
-// Ctrl-C and a failure of the build's own both stop preparation.
-constexpr auto kPreparationCancelled = "the build ended before it was ready";
 
 struct WorkerOutcome {
   CoordinatorPairingRecord record;
@@ -131,7 +130,7 @@ WorkerOutcome prepare_worker(const WorkerPreparation& plan, const svp::exec::Can
       // Connecting can take the whole reconnect window; a build cancelled
       // meanwhile sends this worker nothing.
       if (cancellation.requested()) {
-        outcome.problem = kPreparationCancelled;
+        outcome.problem = kBuildEndedBeforeReady;
         return outcome;
       }
       // The supply stall guard handles missing progress. Build cancellation
@@ -213,7 +212,7 @@ WorkerOutcome prepare_worker(const WorkerPreparation& plan, const svp::exec::Can
     plan.live->verified(progress_index);
   } catch (const std::exception& error) {
     outcome.ready = false;
-    outcome.problem = cancellation.requested() ? kPreparationCancelled : error.what();
+    outcome.problem = cancellation.requested() ? kBuildEndedBeforeReady : error.what();
     outcome.cut_off = supply_cut && !cancellation.requested();
   }
   return outcome;
@@ -328,7 +327,7 @@ void prepare_workers(const WorkerPreparation& plan) {
           // Nor does it take part in the source relay: no member waits for it.
           relay.leave(index);
           prepared[index] =
-              WorkerOutcome{.record = records[index], .problem = kPreparationCancelled};
+              WorkerOutcome{.record = records[index], .problem = kBuildEndedBeforeReady};
           return true;
         }
         // A replacement is counted from now; the workers tried first
@@ -390,7 +389,7 @@ void prepare_workers(const WorkerPreparation& plan) {
     }
     // Cancellation also stops the fill before every pairing is tried.
     const MacOutcome skipped = chosen.cancelled ? MacOutcome::not_ready : MacOutcome::over_cap;
-    const std::string detail = chosen.cancelled ? kPreparationCancelled
+    const std::string detail = chosen.cancelled ? kBuildEndedBeforeReady
                                                : chosen.left_out.value_or(std::string());
     for (std::size_t index = 0; index < records.size(); ++index) {
       if (std::find(chosen.prepared.begin(), chosen.prepared.end(), index) ==
