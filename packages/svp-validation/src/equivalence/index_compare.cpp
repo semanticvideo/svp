@@ -2,11 +2,13 @@
 
 #include "equivalence/build_metadata_registry.hpp"
 #include "equivalence/derived_digest_registry.hpp"
+#include "equivalence/equivalence_profile.hpp"
 #include "equivalence/payload_metrics.hpp"
 #include "equivalence/sqlite_column_rules.hpp"
 #include "sqlite_index_access.hpp"
 
 #include "svp/package/index_logical_rows.hpp"
+#include "svp/package/vector_index_table.hpp"
 
 #include <cmath>
 #include <map>
@@ -21,6 +23,13 @@ constexpr std::string_view kLayer = "sqlite_logical";
 // Report readability only: longer rendered row keys are truncated.
 constexpr std::size_t kMaxRenderedKeyChars = 120;
 constexpr int kHexBase = 16;
+
+// RC2 Section 17.3: the lookup table of every block, the columns that name a
+// block and its kind, and the block_type of an embedding block.
+constexpr std::string_view kBinaryBlocksTable = "binary_blocks";
+constexpr std::string_view kBlockIdColumn = "block_id";
+constexpr std::string_view kBlockTypeColumn = "block_type";
+constexpr std::string_view kEmbeddingBlockType = "embedding";
 
 // Canonical scalar kinds of svp-logical-row-stream-v1.
 constexpr std::string_view kTextKind = "text";
@@ -119,10 +128,23 @@ std::optional<std::size_t> column_index(const svp::package::LogicalTableDescript
   return std::nullopt;
 }
 
+// How one row pairs across packages.
+struct RowIdentity {
+  std::string key;
+  // The pair source key of an embedding binary_blocks row: it decides the
+  // row's derived locators and digests.
+  std::optional<std::string> embedding_source;
+  // A row without a counterpart is a missing embedding mapping.
+  bool embedding_mapping = false;
+};
+
 class IndexComparer {
  public:
-  IndexComparer(std::string_view entry, bool normalize, EquivalenceLedger& ledger)
-      : entry_(entry), normalize_(normalize), ledger_(ledger) {}
+  IndexComparer(std::string_view entry,
+                bool normalize,
+                const EmbeddingPairing* pairing,
+                EquivalenceLedger& ledger)
+      : entry_(entry), normalize_(normalize), pairing_(pairing), ledger_(ledger) {}
 
   void compare_table(TableSnapshot left, TableSnapshot right);
   void report(EquivalenceOutcome outcome,
@@ -140,10 +162,12 @@ class IndexComparer {
                         const std::vector<bool>& is_key_column,
                         const nlohmann::json& left,
                         const nlohmann::json& right,
-                        const std::string& location);
+                        const std::string& location,
+                        const std::optional<std::string>& embedding_source);
 
   std::string entry_;
   bool normalize_ = false;
+  const EmbeddingPairing* pairing_ = nullptr;
   EquivalenceLedger& ledger_;
 };
 
@@ -251,34 +275,90 @@ void IndexComparer::compare_table(TableSnapshot left, TableSnapshot right) {
       is_key_column[index] = rules[index].column_class == SqliteColumnClass::exact;
     }
   }
-  const auto row_key = [&](const nlohmann::json& row) {
+
+  // Section 17.5: vector_index rows pair by their pairing key; the other
+  // exact columns (rowid and times) are then compared, not matched.
+  const bool vector_index = name == svp::package::kVectorIndexTableName;
+  if (vector_index) {
+    std::vector<bool> pairing_key(rules.size(), false);
+    bool complete = true;
+    for (const auto column : DefaultEquivalenceProfileV1::kVectorIndexPairingKey) {
+      const auto index = column_index(left.table, column);
+      complete = complete && index.has_value();
+      if (index) {
+        pairing_key[*index] = true;
+      }
+    }
+    if (complete) {
+      is_key_column = std::move(pairing_key);
+    }
+  }
+
+  // With an embedding pairing, an embedding binary_blocks row pairs by its
+  // owning record's pairing key (Section 17.5).
+  const auto block_id = column_index(left.table, kBlockIdColumn);
+  const auto block_type = column_index(left.table, kBlockTypeColumn);
+  const bool pair_embedding_blocks =
+      pairing_ != nullptr && name == kBinaryBlocksTable && block_id && block_type;
+  const nlohmann::json embedding_block_type =
+      nlohmann::json::array({std::string{kTextKind}, hex_encode(kEmbeddingBlockType)});
+
+  const auto identity = [&](const nlohmann::json& row, PairSide side) {
+    if (pair_embedding_blocks && row[*block_type] == embedding_block_type &&
+        kind_of(row[*block_id]) == kTextKind) {
+      if (const auto* key =
+              pairing_->key_of_record(side, hex_decode(row[*block_id][1].get<std::string>()))) {
+        return RowIdentity{.key = "embedding " + render_pair_key(*key),
+                           .embedding_source = pair_source_key(*key),
+                           .embedding_mapping = true};
+      }
+    }
     nlohmann::json key = nlohmann::json::array();
     for (std::size_t index = 0; index < rules.size(); ++index) {
       if (is_key_column[index]) {
         key.push_back(row[index]);
       }
     }
-    return key.dump();
+    return RowIdentity{.key = key.dump(), .embedding_mapping = vector_index};
   };
-  std::map<std::string, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> groups;
+
+  struct Group {
+    RowIdentity identity;
+    std::vector<std::size_t> left_rows;
+    std::vector<std::size_t> right_rows;
+  };
+  std::map<std::string, Group> groups;
   for (std::size_t index = 0; index < left.rows.size(); ++index) {
-    groups[row_key(left.rows[index])].first.push_back(index);
+    auto row_identity = identity(left.rows[index], PairSide::left);
+    auto& group = groups[row_identity.key];
+    group.identity = std::move(row_identity);
+    group.left_rows.push_back(index);
   }
   for (std::size_t index = 0; index < right.rows.size(); ++index) {
-    groups[row_key(right.rows[index])].second.push_back(index);
+    auto row_identity = identity(right.rows[index], PairSide::right);
+    auto& group = groups[row_identity.key];
+    group.identity = std::move(row_identity);
+    group.right_rows.push_back(index);
   }
 
-  for (const auto& [key, members] : groups) {
-    const auto& [left_rows, right_rows] = members;
-    const auto& sample =
-        left_rows.empty() ? right.rows[right_rows.front()] : left.rows[left_rows.front()];
+  const std::vector<bool> no_key_columns(rules.size(), false);
+  for (const auto& [key, group] : groups) {
+    const auto& left_rows = group.left_rows;
+    const auto& right_rows = group.right_rows;
+    const bool paired_block = group.identity.embedding_source.has_value();
     std::string rendered;
-    for (std::size_t index = 0; index < sample.size(); ++index) {
-      if (!is_key_column[index]) {
-        continue;
+    if (paired_block) {
+      rendered = key;
+    } else {
+      const auto& sample =
+          left_rows.empty() ? right.rows[right_rows.front()] : left.rows[left_rows.front()];
+      for (std::size_t index = 0; index < sample.size(); ++index) {
+        if (!is_key_column[index]) {
+          continue;
+        }
+        rendered += (rendered.empty() ? "" : ", ") + left.table.column_names[index] + "=" +
+                    render_scalar(sample[index]);
       }
-      rendered += (rendered.empty() ? "" : ", ") + left.table.column_names[index] + "=" +
-                  render_scalar(sample[index]);
     }
     if (rendered.size() > kMaxRenderedKeyChars) {
       rendered.resize(kMaxRenderedKeyChars);
@@ -286,6 +366,11 @@ void IndexComparer::compare_table(TableSnapshot left, TableSnapshot right) {
     }
     const auto location = table_location + " row {" + rendered + "}";
 
+    if (group.identity.embedding_mapping && (left_rows.empty() || right_rows.empty())) {
+      ledger_.add(missing_mapping_finding(entry_, kLayer, location,
+                                          left_rows.empty() ? PairSide::right : PairSide::left));
+      continue;
+    }
     if (left_rows.size() != right_rows.size()) {
       report(EquivalenceOutcome::not_equivalent, "row_set", location,
              "matching exact-column rows: left " + std::to_string(left_rows.size()) +
@@ -293,8 +378,9 @@ void IndexComparer::compare_table(TableSnapshot left, TableSnapshot right) {
       continue;
     }
     for (std::size_t index = 0; index < left_rows.size(); ++index) {
-      compare_row_pair(left, rules, is_key_column, left.rows[left_rows[index]],
-                       right.rows[right_rows[index]], location);
+      compare_row_pair(left, rules, paired_block ? no_key_columns : is_key_column,
+                       left.rows[left_rows[index]], right.rows[right_rows[index]], location,
+                       group.identity.embedding_source);
     }
   }
 }
@@ -304,7 +390,8 @@ void IndexComparer::compare_row_pair(const TableSnapshot& table,
                                      const std::vector<bool>& is_key_column,
                                      const nlohmann::json& left,
                                      const nlohmann::json& right,
-                                     const std::string& location) {
+                                     const std::string& location,
+                                     const std::optional<std::string>& embedding_source) {
   for (std::size_t index = 0; index < rules.size(); ++index) {
     const auto& rule = rules[index];
     if (is_key_column[index] || left[index] == right[index]) {
@@ -314,6 +401,22 @@ void IndexComparer::compare_row_pair(const TableSnapshot& table,
     const auto column_location = location + " ." + column;
     const auto exact_detail = "left " + render_scalar(left[index]) + ", right " +
                               render_scalar(right[index]);
+
+    // A derived locator or digest of a paired embedding block is decided by
+    // the pair's vectors (Section 17.5).
+    if (embedding_source) {
+      if (const auto* derived = find_embedding_derived_field(column)) {
+        ledger_.defer_digest(DeferredDigestCheck{
+            .entry = entry_,
+            .location = column_location,
+            .rule = std::string{derived->digest ? "derived_digest:" : "derived_locator:"} +
+                    table.table.name + "." + column,
+            .source_keys = {*embedding_source},
+            .subject = derived->digest ? "Digest" : "Derived locator",
+        });
+        continue;
+      }
+    }
 
     switch (rule.column_class) {
       case SqliteColumnClass::numeric_tolerance: {
@@ -388,8 +491,9 @@ void compare_index_entry(std::string_view entry,
                          const std::filesystem::path& left_package,
                          const std::filesystem::path& right_package,
                          bool normalize_build_metadata,
+                         const EmbeddingPairing* pairing,
                          EquivalenceLedger& ledger) {
-  IndexComparer comparer{entry, normalize_build_metadata, ledger};
+  IndexComparer comparer{entry, normalize_build_metadata, pairing, ledger};
   try {
     const auto left_file = extract_package_entry_to_temp_file(left_package, entry);
     const auto right_file = extract_package_entry_to_temp_file(right_package, entry);
