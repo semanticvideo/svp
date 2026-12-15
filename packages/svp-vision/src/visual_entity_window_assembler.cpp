@@ -1,5 +1,6 @@
 #include "svp/vision/visual_entity_window_assembler.hpp"
 #include "svp/vision/visual_entity_identity_reconciliation.hpp"
+#include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -383,7 +384,7 @@ void VisualEntityWindowAssembler::append_window(
     auto& state = entities_.at(global_id);
     std::string output_track_id;
     for (auto& region : regions) {
-      if (region.timestamp_us <= emit_after_us) continue;
+      if (!visual_entity_window_emits(region.timestamp_us, emit_after_us)) continue;
       if (region.screen_area_ratio >= options_.maximum_entity_area_ratio &&
           region.candidate_source != "motion_group") {
         continue;

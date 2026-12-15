@@ -14,6 +14,10 @@ add_library(svp-vision
   src/embedding_generation/scene_text_input.cpp
   src/embedding_generation/scene_visual_embedding.cpp
   src/embedding_generation/entity_crop_input.cpp
+  src/embedding_generation/entity_crop_frame_source.cpp
+  src/embedding_generation/entity_crop_cut.cpp
+  src/embedding_generation/entity_crop_batch.cpp
+  src/embedding_generation/entity_crop_lanes.cpp
   src/evidence_crop.cpp
   src/evidence_crop_batch.cpp
   src/evidence_crop_work.cpp
@@ -66,6 +70,7 @@ add_library(svp-vision
   src/visual_entity_window_assembler.cpp
   src/visual_entity_window_codec.cpp
   src/visual_entity_window_fold.cpp
+  src/visual_entity_window_ownership.cpp
   src/vision_embedding_input.cpp
   src/mask_writer.cpp
   src/mask_stream_writer.cpp
