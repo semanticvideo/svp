@@ -167,8 +167,13 @@ DiarizationWindowOutcome map_diarization_window(
         speaker.window_observation = window_observations++;
         speaker.starts_observation = true;
         if (extractor && embedding_dim > 0) {
-          speaker.embedding = compute_bounded_speaker_embedding(
+          BoundedSpeakerEmbedding measured = measure_bounded_speaker_embedding(
               api, extractor, embedding_dim, window_samples, win.process_start, segments);
+          speaker.embedding = measured.embedding.empty()
+                                  ? std::vector<float>(static_cast<std::size_t>(embedding_dim), 0.0f)
+                                  : std::move(measured.embedding);
+          speaker.embedding_sample_ranges = std::move(measured.fed_ranges);
+          speaker.embedding_status = measured.status;
         }
         window_local[local_speaker] = {speaker.window_observation, last_end_sec};
       }

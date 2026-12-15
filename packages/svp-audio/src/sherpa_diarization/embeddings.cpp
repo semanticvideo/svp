@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace svp::audio::sherpa_diarization_internal {
 
@@ -25,6 +26,101 @@ void normalize_embedding(std::vector<float>& v) {
   }
 }
 
+namespace {
+
+bool usable_embedding(const std::vector<float>& embedding) {
+  float norm = 0.0f;
+  for (const float value : embedding) {
+    if (!std::isfinite(value)) return false;
+    norm += value * value;
+  }
+  return std::isfinite(norm) && norm > 1e-12f;
+}
+
+// Appends [start, end) to `ranges`, merging a range that touches the last.
+void append_fed_range(std::vector<DiarizationSampleRange>& ranges, std::int64_t start,
+                      std::int64_t end) {
+  if (!ranges.empty() && ranges.back().end == start) {
+    ranges.back().end = end;
+  } else {
+    ranges.push_back({start, end});
+  }
+}
+
+}  // namespace
+
+BoundedSpeakerEmbedding measure_bounded_speaker_embedding(
+    const SherpaDiarizationApi& api,
+    const void* extractor,
+    int32_t embedding_dim,
+    const std::vector<float>& all_samples,
+    std::size_t sample_base,
+    const std::vector<SherpaDiarizationSegment>& speaker_segments) {
+  BoundedSpeakerEmbedding result;
+  std::vector<float> concatenated;
+  concatenated.reserve(static_cast<std::size_t>(kMaxSpeakerEmbeddingSamples));
+
+  const auto base = static_cast<std::int64_t>(sample_base);
+  const std::int64_t sample_limit = base + static_cast<std::int64_t>(all_samples.size());
+  // No sample is fed twice: a slice starts no earlier than the previous one
+  // ended.
+  std::int64_t fed_until = base;
+  for (const auto& seg : speaker_segments) {
+    std::int64_t absolute_start =
+        static_cast<std::int64_t>(seg.start_sec * 16000.0f);
+    std::int64_t absolute_end =
+        static_cast<std::int64_t>(seg.end_sec * 16000.0f);
+    absolute_start = std::max(absolute_start, fed_until);
+    if (absolute_end > sample_limit) absolute_end = sample_limit;
+    const std::int64_t num_samples = absolute_end - absolute_start;
+    if (num_samples < kMinSpeakerEmbeddingSamples) continue;
+
+    const auto taken = std::min<std::int64_t>(
+        num_samples,
+        kMaxSpeakerEmbeddingSamples - static_cast<std::int64_t>(concatenated.size()));
+    if (taken <= 0) break;
+    const std::size_t relative_start = static_cast<std::size_t>(absolute_start - base);
+    concatenated.insert(concatenated.end(), all_samples.data() + relative_start,
+                        all_samples.data() + relative_start + static_cast<std::size_t>(taken));
+    append_fed_range(result.fed_ranges, absolute_start, absolute_start + taken);
+    fed_until = absolute_start + taken;
+    if (taken < num_samples) break;
+  }
+
+  if (concatenated.size() < static_cast<std::size_t>(kMinSpeakerEmbeddingSamples)) {
+    result.status = DiarizationEmbeddingStatus::below_minimum;
+    return result;
+  }
+  result.status = DiarizationEmbeddingStatus::extractor_failed;
+
+  const SherpaOnnxOnlineStream* stream = api.emb_create_stream(extractor);
+  if (!stream) {
+    return result;
+  }
+
+  api.stream_accept(stream, 16000, concatenated.data(),
+                    static_cast<int32_t>(concatenated.size()));
+  api.stream_input_finished(stream);
+
+  if (api.emb_is_ready(extractor, stream)) {
+    const float* emb = api.emb_compute(extractor, stream);
+    if (emb) {
+      result.embedding.assign(emb, emb + embedding_dim);
+      api.emb_destroy_vec(emb);
+    }
+  }
+  api.stream_destroy(stream);
+
+  if (result.embedding.empty()) {
+    return result;
+  }
+  if (usable_embedding(result.embedding)) {
+    result.status = DiarizationEmbeddingStatus::embedded;
+  }
+  normalize_embedding(result.embedding);
+  return result;
+}
+
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,
@@ -32,74 +128,12 @@ std::vector<float> compute_bounded_speaker_embedding(
     const std::vector<float>& all_samples,
     std::size_t sample_base,
     const std::vector<SherpaDiarizationSegment>& speaker_segments) {
-
-  std::vector<float> concatenated;
-  concatenated.reserve(static_cast<std::size_t>(kMaxSpeakerEmbeddingSamples));
-
-  for (const auto& seg : speaker_segments) {
-    std::int64_t absolute_start =
-        static_cast<std::int64_t>(seg.start_sec * 16000.0f);
-    std::int64_t absolute_end =
-        static_cast<std::int64_t>(seg.end_sec * 16000.0f);
-    if (absolute_start < static_cast<std::int64_t>(sample_base)) {
-      absolute_start = static_cast<std::int64_t>(sample_base);
-    }
-    const std::int64_t sample_limit =
-        static_cast<std::int64_t>(sample_base + all_samples.size());
-    if (absolute_end > sample_limit) absolute_end = sample_limit;
-    const std::int64_t relative_start =
-        absolute_start - static_cast<std::int64_t>(sample_base);
-    const std::int64_t relative_end =
-        absolute_end - static_cast<std::int64_t>(sample_base);
-    int32_t start_sample = static_cast<int32_t>(relative_start);
-    int32_t end_sample = static_cast<int32_t>(relative_end);
-    int32_t num_samples = end_sample - start_sample;
-    if (num_samples < 1600) continue;
-
-    if (static_cast<int32_t>(concatenated.size()) + num_samples >
-        kMaxSpeakerEmbeddingSamples) {
-      int32_t room = kMaxSpeakerEmbeddingSamples -
-                     static_cast<int32_t>(concatenated.size());
-      if (room > 0) {
-        concatenated.insert(concatenated.end(),
-                            all_samples.data() + start_sample,
-                            all_samples.data() + start_sample + room);
-      }
-      break;
-    }
-    concatenated.insert(concatenated.end(),
-                        all_samples.data() + start_sample,
-                        all_samples.data() + end_sample);
-  }
-
-  if (concatenated.size() < static_cast<std::size_t>(kMinSpeakerEmbeddingSamples)) {
+  BoundedSpeakerEmbedding measured = measure_bounded_speaker_embedding(
+      api, extractor, embedding_dim, all_samples, sample_base, speaker_segments);
+  if (measured.embedding.empty()) {
     return std::vector<float>(embedding_dim, 0.0f);
   }
-
-  const SherpaOnnxOnlineStream* stream = api.emb_create_stream(extractor);
-  if (!stream) {
-    return std::vector<float>(embedding_dim, 0.0f);
-  }
-
-  api.stream_accept(stream, 16000, concatenated.data(),
-                    static_cast<int32_t>(concatenated.size()));
-  api.stream_input_finished(stream);
-
-  std::vector<float> embedding;
-  if (api.emb_is_ready(extractor, stream)) {
-    const float* emb = api.emb_compute(extractor, stream);
-    if (emb) {
-      embedding.assign(emb, emb + embedding_dim);
-      api.emb_destroy_vec(emb);
-    }
-  }
-  api.stream_destroy(stream);
-
-  if (embedding.empty()) {
-    return std::vector<float>(embedding_dim, 0.0f);
-  }
-  normalize_embedding(embedding);
-  return embedding;
+  return std::move(measured.embedding);
 }
 
 

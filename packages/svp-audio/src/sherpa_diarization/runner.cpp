@@ -55,6 +55,43 @@ std::size_t chunk_count_for_sample_count(std::size_t sample_count) {
   return total_chunks;
 }
 
+// The observations that produced the final assignment, each with the final
+// tracks its segments resolve to through the parallel preliminary and final
+// segment arrays.
+std::vector<DiarizationVoiceObservation> voice_observations_of(
+    const std::vector<SpeakerObservation>& observations,
+    const std::vector<SherpaDiarizationSegment>& preliminary_segments,
+    const std::vector<SherpaDiarizationSegment>& final_segments) {
+  std::vector<std::set<int32_t>> tracks(observations.size());
+  for (std::size_t i = 0; i < preliminary_segments.size() && i < final_segments.size(); ++i) {
+    const int32_t observation_id = preliminary_segments[i].speaker_id;
+    if (observation_id >= 0 && static_cast<std::size_t>(observation_id) < observations.size()) {
+      tracks[static_cast<std::size_t>(observation_id)].insert(final_segments[i].speaker_id);
+    }
+  }
+  std::vector<DiarizationVoiceObservation> voice;
+  voice.reserve(observations.size());
+  for (std::size_t index = 0; index < observations.size(); ++index) {
+    const SpeakerObservation& observation = observations[index];
+    DiarizationVoiceObservation record;
+    record.source_unit = observation.source_unit;
+    if (record.source_unit == DiarizationVoiceObservation::SourceUnit::fallback_chunk) {
+      record.chunk_ordinal = observation.observation_ordinal;
+    } else {
+      record.window_index = observation.window_index;
+      record.observation_ordinal = observation.observation_ordinal;
+    }
+    record.sampled_ranges = observation.embedding_sample_ranges;
+    record.status = observation.embedding_status;
+    if (record.status == DiarizationEmbeddingStatus::embedded) {
+      record.embedding = observation.embedding;
+    }
+    record.final_tracks.assign(tracks[index].begin(), tracks[index].end());
+    voice.push_back(std::move(record));
+  }
+  return voice;
+}
+
 }  // namespace
 
 std::size_t diarization_chunk_count(
@@ -270,8 +307,13 @@ SherpaDiarizationResult run_sherpa_diarization(
                                         " starts its observations out of order");
           }
           global_speaker = static_cast<int32_t>(speaker_observations.size());
-          speaker_observations.push_back(
-              {global_speaker, evidence.first_start_sec, speaker.embedding});
+          SpeakerObservation observation{global_speaker, evidence.first_start_sec,
+                                         speaker.embedding};
+          observation.window_index = wi;
+          observation.observation_ordinal = speaker.window_observation;
+          observation.embedding_sample_ranges = speaker.embedding_sample_ranges;
+          observation.embedding_status = speaker.embedding_status;
+          speaker_observations.push_back(std::move(observation));
           window_observation_ids.push_back(global_speaker);
           ++window_speaker_groups;
         } else {
@@ -288,8 +330,11 @@ SherpaDiarizationResult run_sherpa_diarization(
       for (const auto& evidence : chunk_speaker_evidence) {
         const int32_t observation_id =
             static_cast<int32_t>(raw_chunk_speaker_observations.size());
-        raw_chunk_speaker_observations.push_back(
-            {observation_id, evidence.first_start_sec, {}});
+        SpeakerObservation chunk_observation{observation_id, evidence.first_start_sec, {}};
+        chunk_observation.source_unit =
+            DiarizationVoiceObservation::SourceUnit::fallback_chunk;
+        chunk_observation.observation_ordinal = static_cast<std::size_t>(observation_id);
+        raw_chunk_speaker_observations.push_back(std::move(chunk_observation));
         raw_chunk_observation_ids.push_back(observation_id);
       }
       for (std::size_t left = 0;
@@ -541,6 +586,9 @@ SherpaDiarizationResult run_sherpa_diarization(
           cosine_similarity(embedding, prototype);
     }
   }
+
+  result.voice_observations =
+      voice_observations_of(speaker_observations, preliminary_segments, result.segments);
 
   if (extractor && embedding_dim > 0 && !words.empty()) {
     result.word_speaker_assignments =
