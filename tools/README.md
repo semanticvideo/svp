@@ -551,8 +551,11 @@ they fit beside it, so ordinary tasks can wait in that one case. With nothing
 running on its slots this Mac starts any task, whatever it needs, so none
 waits forever. A task this Mac puts off can run on a worker instead; otherwise it
 is offered here again as tasks end, and may run after its stage's other tasks,
-whose slots on this Mac are about one fewer while it waits. Putting a task off
-uses none of its retries and changes no output. Builds without such a task are
+whose slots on this Mac are about one fewer while it waits. When at least as
+many such tasks wait at the front of a stage's queue as it has free slots
+here, the stage's ordinary tasks wait too, until another stage's task ends; a
+stage with one slot then does nothing on this Mac in the meantime. Putting a
+task off uses none of its retries and changes no output. Builds without such a task are
 not affected. The scheduler prefers eligible idle Macs when
 assigning tasks, with the existing executor order resolving ties. The initial
 transcript batches follow this Mac's measured seconds per chunk and the

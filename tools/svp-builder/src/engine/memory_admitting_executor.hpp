@@ -10,7 +10,10 @@
 // ends or its rejection backoff passes, so a declined task is asked about at
 // most once per finished task or backoff. While an oversized task waits, its
 // stage has about one slot fewer here, and with several slots it may run
-// after the stage's other tasks. It still runs: a stage's tasks are fixed
+// after the stage's other tasks. When at least as many oversized tasks wait
+// at the front of the queue as the stage has free slots, its ordinary tasks
+// wait too, until another stage's task ends; a stage with one slot then does
+// nothing here in the meantime. They all still run: a stage's tasks are fixed
 // when it starts, and a task is always admitted once nothing else runs here.
 //
 // A reservation lasts from assign() until the attempt is reported or the
