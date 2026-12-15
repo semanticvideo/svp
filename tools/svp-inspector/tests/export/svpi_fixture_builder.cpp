@@ -102,7 +102,8 @@ std::string manifest_json() {
       {"sections",
        {{"text", {{"state", "generated"}}},
         {"spatial", {{"state", "generated"}}},
-        {"entities", {{"state", "not_generated"}}}}},
+        {"entities", {{"state", "generated"}}},
+        {"relationships", {{"state", "not_generated"}}}}},
   }.dump();
 }
 
@@ -242,6 +243,9 @@ SvpiFixture make_svpi_fixture() {
       {"media_binding.json", media_binding_json()},
       {"timeline/frames.jsonl", frames_jsonl()},
       {"timeline/shots.jsonl", shots_jsonl()},
+      // No retained entities: the required layer holds zero records, so no
+      // entity crop vector is required (RC2 §16.2.3 rule 1).
+      {"entities/entities.jsonl", ""},
       {"text/text_observations.jsonl",
        "{\"evidence_crop_refs\":[\"crop_000001\"],\"raw_text\":\"SUBTO\","
        "\"source_frame_ids\":[\"frame_000002\",\"frame_000001\","

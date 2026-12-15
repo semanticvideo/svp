@@ -153,9 +153,9 @@ void test_svpi_layers(const Context& context) {
                json::parse(export_test::zip_entry_content(package,
                                                           "media_binding.json")));
   EXPORT_CHECK(find_section(summary, "text")->at("declared_state") == "generated");
-  EXPORT_CHECK(find_section(summary, "entities")->at("declared_state") ==
+  EXPORT_CHECK(find_section(summary, "relationships")->at("declared_state") ==
                "not_generated");
-  EXPORT_CHECK(find_section(summary, "entities")->at("layer_count") == 0);
+  EXPORT_CHECK(find_section(summary, "relationships")->at("layer_count") == 0);
   EXPORT_CHECK(find_section(summary, "transcript")->at("declared_state").is_null());
   EXPORT_CHECK(summary.at("resolution_sources").at("frames").at("record_count") == 3);
   expect_every_entry_exported(package, summary);
