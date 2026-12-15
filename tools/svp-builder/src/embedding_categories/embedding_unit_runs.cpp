@@ -1,11 +1,9 @@
 #include "embedding_categories/embedding_unit_runs.hpp"
 
 #include "embedding_categories/embedding_join_shared.hpp"
-#include "embedding_categories/embedding_join_text_request.hpp"
 
 #include <array>
 #include <exception>
-#include <mutex>
 #include <utility>
 
 namespace svp::builder {
@@ -37,13 +35,8 @@ void run_lane(std::vector<PendingUnit>& lane, const EmbeddingJoinInputs& inputs)
   }
 }
 
-// The text units embed their texts in one loop each, so a build that embeds
-// them on this Mac itself takes the inference turn for the whole lane.
+// The text units share one model, which goes once the last of them has run.
 void run_text_lane(std::vector<PendingUnit>& lane, const EmbeddingJoinInputs& inputs) {
-  std::unique_lock turn(inputs.shared.inference(), std::defer_lock);
-  if (!embedding_join_text_request(inputs).dispatcher) {
-    turn.lock();
-  }
   run_lane(lane, inputs);
   inputs.shared.release_text_model();
 }

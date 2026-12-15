@@ -9,8 +9,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <future>
 #include <iostream>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -43,11 +46,24 @@ struct NullSink : BuildProgressSink {
   void emit(const ProgressEvent&) override {}
 };
 
+// Everything a join refers to, for as long as the join lives.
 struct Join {
   BuildPipelineOptions options;
+  BuildStageExecutionPlan stage_plan;
+  svp::media::MediaIngestPlan plan;
+  std::filesystem::path staging_dir;
+  svp::models::ThreadPlan thread_plan;
   nlohmann::json output;
   NullSink sink;
-  BuildPipelineContext context{options, {}, {}, {}, {}, false, output, {}, sink};
+  BuildPipelineContext context{.options = options,
+                               .stage_plan = stage_plan,
+                               .plan = plan,
+                               .staging_dir = staging_dir,
+                               .thread_plan = thread_plan,
+                               .model_runtime_available = false,
+                               .output = output,
+                               .frame_catalog = {},
+                               .progress_sink = sink};
   PackageEmbeddingSettings settings;
   EmbeddingGenerationResult vision_lane;
   EmbeddingJoinShared shared;
@@ -101,14 +117,8 @@ void test_models_run_at_once() {
 }
 
 void test_text_units_take_turns() {
-  const auto alone = [](const EmbeddingJoinInputs& inputs) {
+  const auto alone = [](const EmbeddingJoinInputs&) {
     require(++text_running == 1, "one text unit runs at a time");
-    // A build without workers: no other unit may run a model meanwhile.
-    std::future<bool> free = std::async(std::launch::async, [&inputs] {
-      const std::unique_lock turn(inputs.shared.inference(), std::try_to_lock);
-      return turn.owns_lock();
-    });
-    require(!free.get(), "the text units hold the inference turn");
     --text_running;
     return named("text");
   };
@@ -119,6 +129,59 @@ void test_text_units_take_turns() {
   EmbeddingUnitRuns runs(units, join.inputs);
   (void)runs.take(first);
   (void)runs.take(second);
+}
+
+// Whether another thread could take `turn` now.
+bool is_free(std::mutex& turn) {
+  return std::async(std::launch::async, [&turn] {
+           return std::unique_lock(turn, std::try_to_lock).owns_lock();
+         }).get();
+}
+
+// Text embedded on this Mac waits for the join's inference turn, whether
+// there is no dispatcher, it declined, or it failed the item; the dispatch
+// itself does not hold it. (The model here is not loaded: an inference ends
+// at once with an error, which only its turn can delay.)
+void test_local_text_inference_takes_the_turn() {
+  const svp::vision::LoadedTextEmbeddingModel unloaded{};
+  const std::vector<svp::vision::TextEmbeddingItem> items{{.id = "a", .text = "alpha"}};
+  Join join;
+  std::mutex& turn = join.shared.inference();
+  svp::vision::SearchDocumentEmbeddingRequest request = embedding_join_text_request(join.inputs);
+  request.producer = "transcript_chunk";
+  using Outcomes = std::vector<svp::vision::TextEmbeddingOutcome>;
+  std::atomic<bool> dispatched{false};
+  const auto answering = [&](std::optional<Outcomes> answer) {
+    return [&, answer](const auto&, const auto&, std::uint32_t, const auto&) {
+      dispatched = true;
+      return answer;
+    };
+  };
+  const Outcomes failed{{.vector = {}, .error = "failed on a worker"}};
+  for (const svp::vision::TextEmbeddingDispatcher& dispatcher :
+       {svp::vision::TextEmbeddingDispatcher{},
+        svp::vision::TextEmbeddingDispatcher(answering(std::nullopt)),
+        svp::vision::TextEmbeddingDispatcher(answering(failed))}) {
+    request.dispatcher = dispatcher;
+    dispatched = false;
+    std::unique_lock held(turn);
+    std::future<Outcomes> embedding = std::async(std::launch::async, [&] {
+      return svp::vision::embed_search_documents(unloaded, request, items);
+    });
+    require(embedding.wait_for(100ms) == std::future_status::timeout,
+            "local text inference waits for its turn");
+    require(dispatched == static_cast<bool>(dispatcher), "a dispatch does not wait for the turn");
+    held.unlock();
+    require(embedding.wait_for(kPatience) == std::future_status::ready &&
+                embedding.get().size() == items.size() && is_free(turn),
+            "it runs once the turn is free, and gives it back");
+  }
+  request.dispatcher = [&](const auto&, const auto&, std::uint32_t dimension, const auto&) {
+    require(is_free(turn), "a dispatch leaves the turn to the other units");
+    return std::optional(Outcomes{{.vector = std::vector<float>(dimension), .error = {}}});
+  };
+  require(svp::vision::embed_search_documents(unloaded, request, items).front().error.empty(),
+          "delivered texts are not embedded again");
 }
 
 void test_failures_belong_to_their_unit() {
@@ -171,6 +234,7 @@ void test_text_model_is_loaded_once() {
 int main() {
   test_models_run_at_once();
   test_text_units_take_turns();
+  test_local_text_inference_takes_the_turn();
   test_failures_belong_to_their_unit();
   test_text_model_is_loaded_once();
   std::cout << "embedding unit runs tests passed\n";

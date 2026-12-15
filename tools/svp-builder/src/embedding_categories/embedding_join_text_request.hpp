@@ -1,9 +1,10 @@
 #pragma once
 
 // How the embedding join's units embed text: the build's cached text model and
-// thread counts, loaded once for all of them (embedding_join_shared.hpp), and
-// the workers of a --distributed build when the join runs as its task. A unit
-// adds its own producer name before it sends texts.
+// thread counts, loaded once for all of them, the join's turn to run a model
+// (embedding_join_shared.hpp), and the workers of a --distributed build when
+// the join runs as its task. A unit adds its own producer name before it
+// sends texts.
 
 #include "embedding_categories/embedding_category_producer.hpp"
 #include "embedding_categories/embedding_join_shared.hpp"
@@ -21,6 +22,7 @@ namespace svp::builder {
   if (inputs.environment != nullptr && inputs.environment->vision_dispatch != nullptr) {
     request.dispatcher = inputs.environment->vision_dispatch->text_embeddings;
   }
+  request.inference = &inputs.shared.inference();
   request.shared_model = [&shared = inputs.shared,
                           load = request]() -> const svp::vision::TextEmbeddingModelLoad& {
     return shared.text_model(load);

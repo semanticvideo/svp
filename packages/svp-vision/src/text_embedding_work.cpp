@@ -362,6 +362,8 @@ std::vector<TextEmbeddingOutcome> embed_search_documents(
     } else {
       // No dispatcher, or the dispatched item failed: embed it here, so a
       // failure is this Mac's (dispatched_work.hpp).
+      std::unique_lock<std::mutex> turn;
+      if (request.inference != nullptr) turn = std::unique_lock(*request.inference);
       outcomes.push_back(
           embed_text_item(model.session, model.tokenizer, item, request.embedding_dim));
       if (!outcomes.back().error.empty()) {

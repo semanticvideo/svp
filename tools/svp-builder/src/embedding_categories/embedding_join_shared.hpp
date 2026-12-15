@@ -12,9 +12,11 @@ namespace svp::builder {
 
 class EmbeddingJoinShared {
  public:
-  // Held for each inference a unit runs on this Mac itself, so units running
-  // at once never run two models at once, and the join uses the CPUs one
-  // model's thread counts allow. Work given to a dispatcher is not held: its
+  // Held for each inference a unit runs on this Mac itself, where that
+  // inference happens (embed_search_documents, embed_entity_crop_batch), so
+  // units running at once never run two models at once, and the join uses the
+  // CPUs one model's thread counts allow. That includes the items a
+  // dispatcher declined or failed. Work a dispatcher does is not held: its
   // slots are sized from this Mac's measured capacity.
   [[nodiscard]] std::mutex& inference() { return inference_; }
 
