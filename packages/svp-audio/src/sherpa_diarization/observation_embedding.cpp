@@ -21,37 +21,24 @@ std::vector<DiarizationSampleRange> canonical_ranges(
 
 }  // namespace
 
-ObservationEmbedding embed_observation(
+DiarizationObservationVoice embed_observation(
     const SherpaDiarizationApi& api,
     const void* extractor,
     int32_t embedding_dim,
     const std::vector<float>& all_samples,
     std::size_t sample_base,
-    const std::vector<SherpaDiarizationSegment>& speaker_segments) {
-  const std::vector<DiarizationSampleRange> diarization_slices =
-      bounded_embedding_slices(sample_base, all_samples.size(), speaker_segments,
-                               SharedSamples::repeated);
-  const std::vector<DiarizationSampleRange> voice_slices =
-      bounded_embedding_slices(sample_base, all_samples.size(), speaker_segments,
-                               SharedSamples::once);
-
-  ObservationEmbedding observation;
+    const std::vector<SherpaDiarizationSegment>& speech) {
+  const std::vector<DiarizationSampleRange> slices = bounded_embedding_slices(
+      sample_base, all_samples.size(), speech, SharedSamples::once);
   ExtractedSpeakerEmbedding extracted = extract_slices_embedding(
-      api, extractor, embedding_dim, all_samples, sample_base, diarization_slices);
-  observation.diarization =
-      extracted.vector.empty()
-          ? std::vector<float>(static_cast<std::size_t>(embedding_dim), 0.0f)
-          : extracted.vector;
-  if (voice_slices != diarization_slices) {
-    extracted = extract_slices_embedding(api, extractor, embedding_dim, all_samples, sample_base,
-                                         voice_slices);
-  }
-  observation.voice.status = extracted.status;
-  observation.voice.sample_ranges = canonical_ranges(voice_slices);
+      api, extractor, embedding_dim, all_samples, sample_base, slices);
+  DiarizationObservationVoice voice;
+  voice.status = extracted.status;
+  voice.sample_ranges = canonical_ranges(slices);
   if (extracted.status == DiarizationEmbeddingStatus::embedded) {
-    observation.voice.embedding = std::move(extracted.vector);
+    voice.embedding = std::move(extracted.vector);
   }
-  return observation;
+  return voice;
 }
 
 }  // namespace svp::audio::sherpa_diarization_internal

@@ -1,7 +1,7 @@
-// What diarization and voice evidence feed the speaker extractor: diarization
-// repeats the samples overlapping segments share, as every diarization
-// decision is tuned on that input; a voice observation never takes a sample
-// twice (RC2 Section 16.2.8, voice observation rule 3).
+// What the speaker extractor is fed: word assignment repeats the samples
+// overlapping segments share, as it is tuned on that input; an observation's
+// voice never takes a sample twice (RC2 Section 16.2.8, voice observation
+// rule 3).
 
 #include "controlled_sherpa.hpp"
 #include "sherpa_diarization/observation_embedding.hpp"
@@ -56,61 +56,59 @@ void test_overlapping_segments() {
                                                  {base + 32'000, base + 64'000}};
 
   ControlledSherpa sherpa(kDimension);
-  const std::vector<float> diarization =
-      compute_bounded_speaker_embedding(get_api(), &sherpa, kDimension, samples, base, segments);
+  (void)compute_bounded_speaker_embedding(get_api(), &sherpa, kDimension, samples, base, segments);
   assert(sherpa.extractor_inputs.size() == 1);
   assert(sherpa.extractor_inputs.front() == samples_of(samples, repeated));
 
   sherpa.extractor_inputs.clear();
-  const ObservationEmbedding observation =
+  const DiarizationObservationVoice voice =
       embed_observation(get_api(), &sherpa, kDimension, samples, base, segments);
-  assert(observation.diarization == diarization);
-  assert(sherpa.extractor_inputs.size() == 2);
-  assert(sherpa.extractor_inputs[0] == samples_of(samples, repeated));
-  assert(sherpa.extractor_inputs[1] == samples_of(samples, once));
-  assert(observation.voice.sample_ranges == once);
-  assert(observation.voice.status == DiarizationEmbeddingStatus::embedded);
+  assert(sherpa.extractor_inputs.size() == 1);
+  assert(sherpa.extractor_inputs.front() == samples_of(samples, once));
+  assert(voice.sample_ranges == once);
+  assert(voice.status == DiarizationEmbeddingStatus::embedded);
+  assert(voice.embedding.size() == static_cast<std::size_t>(kDimension));
 }
 
-// Repeats count toward diarization's budget, never toward the voice one.
+// Samples an earlier segment already gave do not count toward the budget.
 void test_budget_with_overlap() {
   constexpr std::int64_t base = kSampleBase;
   constexpr std::int64_t budget = kMaxSpeakerEmbeddingSamples;
   const std::vector<float> samples = numbered_samples(2 * budget);
   const std::vector<SherpaDiarizationSegment> segments{segment(base, base + budget / 2),
-                                                       segment(base, base + budget)};
+                                                       segment(base, base + 2 * budget)};
   ControlledSherpa sherpa(kDimension);
-  const ObservationEmbedding observation =
+  const DiarizationObservationVoice voice =
       embed_observation(get_api(), &sherpa, kDimension, samples, base, segments);
-  assert(sherpa.extractor_inputs[0] ==
-         samples_of(samples, {{base, base + budget / 2}, {base, base + budget / 2}}));
   const std::vector<DiarizationSampleRange> once{{base, base + budget}};
-  assert(observation.voice.sample_ranges == once);
+  assert(voice.sample_ranges == once);
+  assert(sherpa.extractor_inputs.front() == samples_of(samples, once));
 }
 
-void test_distinct_segments_run_once() {
-  constexpr std::int64_t base = kSampleBase;
-  const std::vector<float> samples = numbered_samples(kDiarizationSampleRate * 2);
-  ControlledSherpa sherpa(kDimension);
-  const ObservationEmbedding observation = embed_observation(
-      get_api(), &sherpa, kDimension, samples, base,
-      {segment(base, base + 8'000), segment(base + 16'000, base + 24'000)});
-  assert(sherpa.extractor_inputs.size() == 1);
-  assert(observation.voice.embedding == observation.diarization);
-}
-
-void test_too_little_speech() {
+void test_no_usable_voice() {
   constexpr std::int64_t base = kSampleBase;
   const std::vector<float> samples = numbered_samples(kDiarizationSampleRate);
   ControlledSherpa sherpa(kDimension);
-  const ObservationEmbedding observation =
+  for (const std::vector<SherpaDiarizationSegment>& speech :
+       {std::vector<SherpaDiarizationSegment>{},
+        std::vector<SherpaDiarizationSegment>{
+            segment(base, base + kMinSpeakerEmbeddingSamples / 2)}}) {
+    const DiarizationObservationVoice voice =
+        embed_observation(get_api(), &sherpa, kDimension, samples, base, speech);
+    assert(sherpa.extractor_inputs.empty());
+    assert(voice.status == DiarizationEmbeddingStatus::below_minimum);
+    assert(voice.sample_ranges.empty());
+    assert(voice.embedding.empty());
+  }
+
+  sherpa.extractor_returns = false;
+  const std::vector<DiarizationSampleRange> fed{{base, base + kDiarizationSampleRate}};
+  const DiarizationObservationVoice voice =
       embed_observation(get_api(), &sherpa, kDimension, samples, base,
-                        {segment(base, base + kMinSpeakerEmbeddingSamples / 2)});
-  assert(sherpa.extractor_inputs.empty());
-  assert(observation.diarization == std::vector<float>(kDimension, 0.0f));
-  assert(observation.voice.status == DiarizationEmbeddingStatus::below_minimum);
-  assert(observation.voice.sample_ranges.empty());
-  assert(observation.voice.embedding.empty());
+                        {segment(base, base + kDiarizationSampleRate)});
+  assert(voice.status == DiarizationEmbeddingStatus::extractor_failed);
+  assert(voice.sample_ranges == fed);
+  assert(voice.embedding.empty());
 }
 
 }  // namespace
@@ -118,7 +116,6 @@ void test_too_little_speech() {
 int main() {
   test_overlapping_segments();
   test_budget_with_overlap();
-  test_distinct_segments_run_once();
-  test_too_little_speech();
+  test_no_usable_voice();
   return 0;
 }

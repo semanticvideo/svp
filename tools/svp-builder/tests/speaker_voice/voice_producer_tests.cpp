@@ -34,6 +34,7 @@ namespace selection = svp::audio::voice_selection;
 using namespace svp::builder::test;
 using svp::audio::test::ControlledSherpa;
 using svp::audio::test::NoSherpa;
+using svp::audio::test::together;
 using svp::validation::test::read_jsonl;
 using svp::validation::test::require;
 
@@ -321,10 +322,19 @@ void test_output_does_not_depend_on_where_windows_ran() {
   constexpr std::int64_t kWindow = kVoicePolicy.window_grid_samples;
   constexpr std::int64_t kTurn = 20 * kSecond;
   constexpr std::int64_t kPause = 2 * kSecond;
+  // Speaker two briefly talks under speaker one, who talks before and after
+  // it for longer than a feed piece.
+  constexpr std::int64_t kUnder = kSecond;
+  constexpr std::int64_t kBeforeUnder = 12 * kSecond;
   std::vector<LevelRun> audio;
   for (std::int64_t length = 0; length <= 2 * kWindow + kTurn; length += 2 * (kTurn + kPause)) {
     audio.insert(audio.end(),
-                 {{kTurn, kLevelOne}, {kPause, 0}, {kTurn, kLevelTwo}, {kPause, 0}});
+                 {{kBeforeUnder, kLevelOne},
+                  {kUnder, together(kLevelOne, kLevelTwo)},
+                  {kTurn - kBeforeUnder - kUnder, kLevelOne},
+                  {kPause, 0},
+                  {kTurn, kLevelTwo},
+                  {kPause, 0}});
   }
   VoiceStaging staging("windows");
   staging.write_audio(kAnalysisRef, audio);
@@ -358,16 +368,20 @@ void test_output_does_not_depend_on_where_windows_ran() {
   require_same_output(local, mixed, "some windows as tasks");
 
   const auto contents = voice_package(staging, staging.embed());
-  // How diarization groups this made-up audio is its own business; every
-  // window has to contribute observations that name their speaker.
+  // Every window contributes observations that name their speaker.
   std::set<std::size_t> windows;
+  std::set<std::string> statuses;
   for (const auto& record : *contents.observations) {
-    require(record["status"] == "embedded" && !record["speaker_ids"].empty(),
-            "each observation has its voice and its speaker");
+    require(record["speaker_ids"].size() == 1, "each observation has its speaker");
+    require((record["status"] == "embedded") == !record["sampled_sample_ranges"].empty(),
+            "only speech nobody else overlaps is a voice");
+    statuses.insert(record["status"].get<std::string>());
     windows.insert(record["window_index"].get<std::size_t>());
   }
-  require(windows == std::set<std::size_t>{0, 1, 2} && contents.speakers.size() > 1,
-          "several speakers, with observations in every window");
+  require(statuses == std::set<std::string>{"embedded", "below_minimum"},
+          "somebody is heard alone and somebody only under somebody else");
+  require(windows == std::set<std::size_t>{0, 1, 2} && contents.speakers.size() == 2,
+          "both speakers, with observations in every window");
   require_clean(contents, "producer-windows");
 }
 

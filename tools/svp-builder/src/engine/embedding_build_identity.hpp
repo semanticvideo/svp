@@ -8,6 +8,8 @@
 //
 //   {"models": [{"model_id", "model_bundle_id", "bundle_blake3"} | null ...],
 //    "policies": {"coverage_record": "svp-embedding-coverage-1",
+//                 "speaker_grouping":
+//                     "per_piece_clean_voice_relative_match_v1",
 //                 "speaker_voice_selection": "bounded_final_speaker_pcm_v1",
 //                 "voice_observation_selection":
 //                     "diarization_observation_samples_v1"}}

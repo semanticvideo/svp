@@ -852,7 +852,7 @@ if(BUILD_TESTING)
   # Decodes a generated clip; skips without ffmpeg (tests/real_media_fixture.hpp).
   set_tests_properties(svp-complete-package-embedding-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
-  foreach(voice_test producer replay source spectral_fallback validation)
+  foreach(voice_test producer replay source validation)
     string(REPLACE "_" "-" voice_test_name ${voice_test})
     set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
     add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)

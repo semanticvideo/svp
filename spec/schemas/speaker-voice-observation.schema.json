@@ -2,12 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://svp.dev/schemas/speaker-voice-observation.schema.json",
   "title": "speaker-voice-observation",
-  "description": "One record of transcript/speaker_voice_observations.jsonl (SVP RC2 Section 16.2.8). Windowed records carry window_index and observation_ordinal; fallback records carry chunk_ordinal. An embedded record carries embedding_ref, start_us and end_us; a below_minimum record carries no embedding_ref, and no start_us or end_us when the extractor was fed no samples.",
+  "description": "One record of transcript/speaker_voice_observations.jsonl (SVP RC2 Section 16.2.8). Each record is one speaker of one diarization feed piece. An embedded record carries embedding_ref, start_us and end_us; a below_minimum record carries no embedding_ref, and no start_us or end_us when the extractor was fed no samples.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "id",
     "source_unit",
+    "window_index",
+    "observation_ordinal",
     "speaker_ids",
     "status",
     "source_audio_ref",
@@ -19,13 +21,12 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^voiceobs_(w[0-9]{6,}_[0-9]{4,}|c[0-9]{6,})$"
+      "pattern": "^voiceobs_w[0-9]{6,}_[0-9]{4,}$"
     },
     "source_unit": {
       "type": "string",
       "enum": [
-        "diarization_window_observation",
-        "fallback_chunk_observation"
+        "diarization_window_observation"
       ]
     },
     "window_index": {
@@ -33,10 +34,6 @@
       "minimum": 0
     },
     "observation_ordinal": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "chunk_ordinal": {
       "type": "integer",
       "minimum": 0
     },
@@ -92,7 +89,7 @@
     },
     "embedding_ref": {
       "type": "string",
-      "pattern": "^embed_voice_voiceobs_(w[0-9]{6,}_[0-9]{4,}|c[0-9]{6,})$"
+      "pattern": "^embed_voice_voiceobs_w[0-9]{6,}_[0-9]{4,}$"
     },
     "processor_id": {
       "type": "string",

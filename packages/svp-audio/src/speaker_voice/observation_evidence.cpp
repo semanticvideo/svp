@@ -52,10 +52,8 @@ SpeakerVoiceObservationRecord observation_record(
     const DiarizationVoiceObservation& observation,
     const std::map<int32_t, std::string>& track_speaker_ids, const VoiceSource& analysis) {
   SpeakerVoiceObservationRecord record;
-  record.source_unit = observation.source_unit;
   record.window_index = observation.window_index;
   record.observation_ordinal = observation.observation_ordinal;
-  record.chunk_ordinal = observation.chunk_ordinal;
   const std::string id = speaker_voice_observation_id(record);
   record.speaker_ids = speakers_of(observation, track_speaker_ids, id);
   record.source_audio_ref = std::string(selection::kAnalysisAudioRef);

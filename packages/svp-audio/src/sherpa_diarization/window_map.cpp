@@ -1,10 +1,10 @@
 #include "window_map.hpp"
 
 #include "observation_embedding.hpp"
+#include "piece_speakers.hpp"
 
 #include <algorithm>
 #include <cstring>
-#include <map>
 #include <stdexcept>
 
 namespace svp::audio {
@@ -14,12 +14,6 @@ using namespace sherpa_diarization_internal;
 namespace sherpa_diarization_internal {
 
 namespace {
-
-// A window-local speaker's observation and the end of its latest speech.
-struct WindowLocalSpeaker {
-  std::size_t window_observation = 0;
-  float last_end_sec = 0.0f;
-};
 
 std::size_t pieces_in(const DiarizationWindowRange& window) {
   const std::size_t samples = window.process_end - window.process_start;
@@ -115,8 +109,6 @@ DiarizationWindowOutcome map_diarization_window(
     return outcome;
   }
 
-  std::size_t window_observations = 0;
-  std::map<int32_t, WindowLocalSpeaker> window_local;
   for (std::size_t sample_offset = 0; sample_offset < window_samples.size();
        sample_offset += static_cast<std::size_t>(kMaxDiarizationChunkSamples)) {
     const std::size_t remaining = window_samples.size() - sample_offset;
@@ -130,7 +122,7 @@ DiarizationWindowOutcome map_diarization_window(
       return outcome;
     }
 
-    std::map<int32_t, std::vector<SherpaDiarizationSegment>> chunk_speakers;
+    SpeakerSegments chunk_segments;
     const int32_t num_segments = api.get_num_segments(diar_result);
     const float chunk_start_sec = static_cast<float>(win.process_start + sample_offset) /
                                   static_cast<float>(kDiarizationSampleRate);
@@ -146,7 +138,7 @@ DiarizationWindowOutcome map_diarization_window(
       seg.speaker_id = seg_array[i].speaker;
 
       if (clip_segment_to_range(seg, accepted_start_sec, accepted_end_sec)) {
-        chunk_speakers[seg.speaker_id].push_back(seg);
+        chunk_segments.push_back(seg);
       }
     }
 
@@ -154,29 +146,21 @@ DiarizationWindowOutcome map_diarization_window(
     api.destroy_result(diar_result);
 
     DiarizationWindowPiece piece;
-    piece.speakers.reserve(chunk_speakers.size());
-    for (auto& [local_speaker, segments] : chunk_speakers) {
-      const float first_start_sec = segments.front().start_sec;
-      const float last_end_sec = segments.back().end_sec;
+    const std::vector<SpeakerSegments> speakers = piece_speakers(chunk_segments);
+    piece.speakers.reserve(speakers.size());
+    for (std::size_t index = 0; index < speakers.size(); ++index) {
       DiarizationPieceSpeaker speaker;
-      speaker.local_speaker = local_speaker;
-      auto known = window_local.find(local_speaker);
-      if (known != window_local.end() &&
-          first_start_sec - known->second.last_end_sec <= kLocalSpeakerAssignmentMaxGapSec) {
-        speaker.window_observation = known->second.window_observation;
-        known->second.last_end_sec = std::max(known->second.last_end_sec, last_end_sec);
-      } else {
-        speaker.window_observation = window_observations++;
-        speaker.starts_observation = true;
-        if (extractor && embedding_dim > 0) {
-          ObservationEmbedding embedded = embed_observation(
-              api, extractor, embedding_dim, window_samples, win.process_start, segments);
-          speaker.embedding = std::move(embedded.diarization);
-          speaker.voice = std::move(embedded.voice);
+      speaker.segments = speakers[index];
+      if (extractor && embedding_dim > 0) {
+        speaker.voice = embed_observation(api, extractor, embedding_dim, window_samples,
+                                          win.process_start, clean_speech(speakers, index));
+        if (speaker.voice.sample_ranges.empty()) {
+          speaker.overlapped_voice =
+              embed_observation(api, extractor, embedding_dim, window_samples, win.process_start,
+                                speakers[index])
+                  .embedding;
         }
-        window_local[local_speaker] = {speaker.window_observation, last_end_sec};
       }
-      speaker.segments = std::move(segments);
       piece.speakers.push_back(std::move(speaker));
     }
     map.pieces.push_back(std::move(piece));

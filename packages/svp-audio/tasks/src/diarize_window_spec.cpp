@@ -244,11 +244,9 @@ std::optional<svp::audio::DiarizationWindowMap> read_diarize_window_output(
       const std::string where =
           spec.task_id + " piece " + std::to_string(piece_index) + " speaker";
       svp::audio::DiarizationPieceSpeaker speaker;
-      speaker.local_speaker = record.at("local_speaker").get<int32_t>();
-      speaker.window_observation = record.at("observation").get<std::size_t>();
-      speaker.starts_observation = record.at("starts").get<bool>();
-      speaker.embedding = floats_from_json(record.at("embedding"), where + " embedding");
       speaker.voice = observation_voice_from_json(record.at("voice"), where);
+      speaker.overlapped_voice =
+          floats_from_json(record.at("overlapped_voice"), where + " overlapped voice");
       const std::vector<float> bounds = floats_from_json(record.at("segments"), where);
       if (bounds.empty() || bounds.size() % 2 != 0) {
         throw std::invalid_argument(where + " has malformed segments");
@@ -256,7 +254,7 @@ std::optional<svp::audio::DiarizationWindowMap> read_diarize_window_output(
       for (std::size_t index = 0; index < bounds.size(); index += 2) {
         speaker.segments.push_back({.start_sec = bounds[index],
                                     .end_sec = bounds[index + 1],
-                                    .speaker_id = speaker.local_speaker});
+                                    .speaker_id = static_cast<int32_t>(piece.speakers.size())});
       }
       piece.speakers.push_back(std::move(speaker));
     }
@@ -275,12 +273,9 @@ nlohmann::json diarize_window_map_json(const svp::audio::DiarizationWindowMap& m
         bounds.push_back(segment.start_sec);
         bounds.push_back(segment.end_sec);
       }
-      speakers.push_back({{"embedding", floats_json(speaker.embedding)},
-                          {"local_speaker", speaker.local_speaker},
-                          {"observation", speaker.window_observation},
+      speakers.push_back({{"overlapped_voice", floats_json(speaker.overlapped_voice)},
                           {"segments", floats_json(bounds)},
-                          {"voice", observation_voice_json(speaker.voice)},
-                          {"starts", speaker.starts_observation}});
+                          {"voice", observation_voice_json(speaker.voice)}});
     }
     pieces.push_back(std::move(speakers));
   }

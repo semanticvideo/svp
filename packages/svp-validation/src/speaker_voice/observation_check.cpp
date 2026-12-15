@@ -14,10 +14,6 @@ constexpr std::string_view kVoiceObservationSchemaFile = "speaker-voice-observat
 
 // The ID the record's own ordinals give it.
 std::string observation_id(const nlohmann::json& record) {
-  if (json_string_field(record, "source_unit") == selection::kFallbackChunkUnit) {
-    return selection::chunk_voice_observation_id(
-        json_integer_field(record, "chunk_ordinal").value_or(-1));
-  }
   return selection::window_voice_observation_id(
       json_integer_field(record, "window_index").value_or(-1),
       json_integer_field(record, "observation_ordinal").value_or(-1));
@@ -50,14 +46,7 @@ void check_observation(const VoiceCheck& check, const JsonLineRecord& record) {
   const auto& value = record.value;
   const auto id = json_string_field(value, "id").value_or("");
   const auto unit = json_string_field(value, "source_unit");
-  const bool windowed = unit == selection::kWindowObservationUnit;
-  const bool fields_match_unit =
-      windowed ? json_has_field(value, "window_index") &&
-                     json_has_field(value, "observation_ordinal") &&
-                     !json_has_field(value, "chunk_ordinal")
-               : json_has_field(value, "chunk_ordinal") && !json_has_field(value, "window_index") &&
-                     !json_has_field(value, "observation_ordinal");
-  if (!fields_match_unit || observation_id(value) != id) {
+  if (unit != selection::kWindowObservationUnit || observation_id(value) != id) {
     check.observation_finding(record.line,
                               "voice observation record's ID or ordinals disagree with its "
                               "source unit",

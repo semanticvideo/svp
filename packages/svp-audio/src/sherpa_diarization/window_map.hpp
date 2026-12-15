@@ -32,9 +32,9 @@ struct DiarizationModelFiles {
 [[nodiscard]] bool embedding_api_available(const SherpaDiarizationApi& api);
 
 // Maps window `window_index` (`window`) of the WAV: a fresh pipeline from
-// `config`, the window's samples, its feed pieces, clipping, window-local
-// observations, and (when `extractor` is set) their embeddings. `on_piece`
-// runs after each piece.
+// `config`, the window's samples, its feed pieces, clipping, each piece's
+// speakers, and (when `extractor` is set) their voices. `on_piece` runs after
+// each piece.
 [[nodiscard]] DiarizationWindowOutcome map_diarization_window(
     const SherpaDiarizationApi& api, const SherpaOnnxOfflineSpeakerDiarizationConfig& config,
     const void* extractor, int32_t embedding_dim, const PcmS16MonoWavInfo& wav_info,
