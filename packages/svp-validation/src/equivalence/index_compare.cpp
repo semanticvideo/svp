@@ -3,6 +3,7 @@
 #include "equivalence/build_metadata_registry.hpp"
 #include "equivalence/derived_digest_registry.hpp"
 #include "equivalence/equivalence_profile.hpp"
+#include "equivalence/finite_vector_rule.hpp"
 #include "equivalence/payload_metrics.hpp"
 #include "equivalence/sqlite_column_rules.hpp"
 #include "sqlite_index_access.hpp"
@@ -164,6 +165,12 @@ class IndexComparer {
                         const nlohmann::json& right,
                         const std::string& location,
                         const std::optional<std::string>& embedding_source);
+  // Both values are blobs. Called for equal ones too: a vector that is not
+  // finite is not equivalent to its own copy.
+  void compare_vectors(const SqliteColumnRule& rule,
+                       const nlohmann::json& left,
+                       const nlohmann::json& right,
+                       const std::string& location);
 
   std::string entry_;
   bool normalize_ = false;
@@ -394,11 +401,19 @@ void IndexComparer::compare_row_pair(const TableSnapshot& table,
                                      const std::optional<std::string>& embedding_source) {
   for (std::size_t index = 0; index < rules.size(); ++index) {
     const auto& rule = rules[index];
-    if (is_key_column[index] || left[index] == right[index]) {
+    if (is_key_column[index]) {
       continue;
     }
     const auto& column = table.table.column_names[index];
     const auto column_location = location + " ." + column;
+    if (rule.column_class == SqliteColumnClass::embedding_vector &&
+        kind_of(left[index]) == kBlobKind && kind_of(right[index]) == kBlobKind) {
+      compare_vectors(rule, left[index], right[index], column_location);
+      continue;
+    }
+    if (left[index] == right[index]) {
+      continue;
+    }
     const auto exact_detail = "left " + render_scalar(left[index]) + ", right " +
                               render_scalar(right[index]);
 
@@ -434,23 +449,10 @@ void IndexComparer::compare_row_pair(const TableSnapshot& table,
                rule.tolerance);
         break;
       }
-      case SqliteColumnClass::embedding_vector: {
-        if (kind_of(left[index]) != kBlobKind || kind_of(right[index]) != kBlobKind) {
-          report(EquivalenceOutcome::not_equivalent, std::string{rule.rule_id},
-                 column_location, exact_detail + " (null-ness or type differs)");
-          break;
-        }
-        const auto left_vector = decode_float32_le(blob_bytes(left[index]));
-        const auto right_vector = decode_float32_le(blob_bytes(right[index]));
-        const double cosine = left_vector.size() == right_vector.size()
-                                  ? cosine_similarity(left_vector, right_vector)
-                                  : 0.0;
-        report(cosine >= rule.tolerance ? EquivalenceOutcome::within_tolerance
-                                        : EquivalenceOutcome::not_equivalent,
-               std::string{rule.rule_id}, column_location, "float32 vector cosine similarity",
-               cosine, rule.tolerance, MetricDirection::higher_is_better);
+      case SqliteColumnClass::embedding_vector:
+        report(EquivalenceOutcome::not_equivalent, std::string{rule.rule_id}, column_location,
+               exact_detail + " (null-ness or type differs)");
         break;
-      }
       case SqliteColumnClass::derived_block_digest: {
         std::optional<std::string> source;
         for (const auto& digest : sqlite_derived_digest_columns()) {
@@ -483,6 +485,29 @@ void IndexComparer::compare_row_pair(const TableSnapshot& table,
         break;
     }
   }
+}
+
+void IndexComparer::compare_vectors(const SqliteColumnRule& rule,
+                                    const nlohmann::json& left,
+                                    const nlohmann::json& right,
+                                    const std::string& location) {
+  const bool same_bits = left == right;
+  const auto left_vector = decode_float32_le(blob_bytes(left));
+  const auto right_vector = same_bits ? left_vector : decode_float32_le(blob_bytes(right));
+  if (auto finding = non_finite_vector_finding(left_vector, right_vector)) {
+    report(finding->outcome, std::move(finding->rule), location, std::move(finding->detail));
+    return;
+  }
+  if (same_bits) {
+    return;
+  }
+  const double cosine = left_vector.size() == right_vector.size()
+                            ? cosine_similarity(left_vector, right_vector)
+                            : 0.0;
+  report(cosine >= rule.tolerance ? EquivalenceOutcome::within_tolerance
+                                  : EquivalenceOutcome::not_equivalent,
+         std::string{rule.rule_id}, location, "float32 vector cosine similarity", cosine,
+         rule.tolerance, MetricDirection::higher_is_better);
 }
 
 }  // namespace
@@ -519,6 +544,25 @@ void compare_index_entry(std::string_view entry,
     }
   } catch (const std::exception& error) {
     comparer.report(EquivalenceOutcome::not_equivalent, "sqlite_readable", "", error.what());
+  }
+}
+
+void compare_identical_index_entry(std::string_view entry,
+                                   const std::filesystem::path& package,
+                                   EquivalenceLedger& ledger) {
+  const std::string vector_table{svp::package::kVectorIndexTableName};
+  IndexComparer comparer{entry, /*normalize=*/false, /*pairing=*/nullptr, ledger};
+  try {
+    const auto file = extract_package_entry_to_temp_file(package, entry);
+    const auto database = open_read_only_database(file.path());
+    if (!read_user_table_names(*database).contains(vector_table)) {
+      return;
+    }
+    const auto vectors = read_table(*database, vector_table);
+    comparer.compare_table(vectors, vectors);
+  } catch (const std::exception&) {
+    // The bytes match, so an index that cannot be read makes no difference
+    // between the packages; validation reports it.
   }
 }
 

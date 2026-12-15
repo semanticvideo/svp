@@ -1,6 +1,7 @@
 #include "equivalence/block_payload_rules.hpp"
 
 #include "equivalence/equivalence_profile.hpp"
+#include "equivalence/finite_vector_rule.hpp"
 #include "equivalence/mask_metrics.hpp"
 #include "equivalence/payload_metrics.hpp"
 
@@ -163,21 +164,12 @@ bool add_non_finite_embedding_finding(const BlockPairContext& context,
       header.dtype != static_cast<std::uint32_t>(DType::float32)) {
     return false;
   }
-  const bool left_finite = all_finite(decode_float32_le(left));
-  const bool right_finite = all_finite(decode_float32_le(right));
-  if (left_finite && right_finite) {
+  auto finding = non_finite_vector_finding(decode_float32_le(left), decode_float32_le(right));
+  if (!finding) {
     return false;
   }
-  const std::string sides = left_finite    ? "the right vector"
-                            : right_finite ? "the left vector"
-                                           : "each vector";
-  add_block_finding(context, ledger,
-                    EquivalenceFinding{
-                        .outcome = EquivalenceOutcome::not_equivalent,
-                        .layer = "embedding_block",
-                        .rule = "embeddings.finite_vectors",
-                        .detail = sides + " holds a non-finite value, so it has no cosine similarity",
-                    });
+  finding->layer = "embedding_block";
+  add_block_finding(context, ledger, std::move(*finding));
   return true;
 }
 

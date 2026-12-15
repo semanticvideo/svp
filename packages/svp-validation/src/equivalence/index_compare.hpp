@@ -25,4 +25,11 @@ void compare_index_entry(std::string_view entry,
                          const EmbeddingPairing* pairing,
                          EquivalenceLedger& ledger);
 
+// The one difference two byte-identical index entries can have: a vector
+// that is not finite is never equivalent, not even to its own copy. Reads
+// the vector table of either package.
+void compare_identical_index_entry(std::string_view entry,
+                                   const std::filesystem::path& package,
+                                   EquivalenceLedger& ledger);
+
 }  // namespace svp::validation::equivalence

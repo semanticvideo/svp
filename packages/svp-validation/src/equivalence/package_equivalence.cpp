@@ -246,6 +246,8 @@ void compare_package_contents(const std::filesystem::path& left_path,
       if (difference.has_value() || compared_through_pairing(entry, pairing)) {
         compare_differing_entry(entry, difference.value_or(0), left_path, right_path, left,
                                 right, settings, pairing, ledger);
+      } else if (classify_entry(entry).layer == EntryLayer::sqlite_index) {
+        compare_identical_index_entry(entry, left_path, ledger);
       }
     } catch (const std::exception& error) {
       ledger.add(EquivalenceFinding{

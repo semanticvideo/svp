@@ -647,6 +647,63 @@ void test_non_finite_vectors_are_not_equivalent() {
                "finite voice vectors within the tolerance");
 }
 
+// Writes one NaN vector over the last vector_index row, leaving its block
+// finite.
+void put_nan_in_last_index_row(sqlite3& database) {
+  auto with_nan = test::unit_vector(svp::package::kVectorIndexDimension, 5);
+  with_nan[0] = std::numeric_limits<float>::quiet_NaN();
+  const std::string table{svp::package::kVectorIndexTableName};
+  const std::string statement = "UPDATE " + table +
+                                " SET embedding = ? WHERE rowid = (SELECT MAX(rowid) FROM " +
+                                table + ")";
+  sqlite3_stmt* raw = nullptr;
+  require(sqlite3_prepare_v2(&database, statement.c_str(), -1, &raw, nullptr) == SQLITE_OK,
+          "prepare the NaN vector row");
+  sqlite3_bind_blob(raw, 1, with_nan.data(), static_cast<int>(with_nan.size() * sizeof(float)),
+                    SQLITE_TRANSIENT);
+  const int status = sqlite3_step(raw);
+  sqlite3_finalize(raw);
+  require(status == SQLITE_DONE && sqlite3_changes(&database) == 1, "write the NaN vector row");
+}
+
+// Both packages index the same NaN vector. Their text vectors differ within
+// the tolerance, in the index as well as the block or in the block alone, so
+// the index files are compared once as differing and once as identical.
+void test_matching_non_finite_index_vectors_are_not_equivalent() {
+  const std::string index_entry = "index/index.sqlite";
+  for (const bool index_differs : {true, false}) {
+    for (const bool with_nan : {true, false}) {
+      const std::string what = std::string{index_differs ? "differing" : "identical"} +
+                               " index files, " + (with_nan ? "NaN" : "finite") + " vectors";
+      test::PackageSpec left_spec = complete_spec();
+      if (with_nan) left_spec.edit_index = put_nan_in_last_index_row;
+      test::PackageSpec right_spec = left_spec;
+      auto& text_row = right_spec.rows.front();
+      if (index_differs) {
+        text_row.vector = nudged(text_row.vector);
+      } else {
+        right_spec.vector_overrides[text_row.row.id] = {
+            nudged(text_row.vector), static_cast<std::uint32_t>(text_row.vector.size())};
+      }
+      const test::BuiltPackage left("eq-index-nan-l", left_spec);
+      const test::BuiltPackage right("eq-index-nan-r", right_spec);
+      require((read_entry(left.package(), index_entry) !=
+               read_entry(right.package(), index_entry)) == index_differs,
+              "precondition: " + what);
+      const auto report = compare(left, right);
+      expect_class(report,
+                   with_nan ? EquivalenceClass::not_equivalent
+                            : EquivalenceClass::numerically_equivalent,
+                   what);
+      const bool reported_in_index =
+          std::any_of(report.findings.begin(), report.findings.end(), [&](const auto& finding) {
+            return finding.entry == index_entry && finding.rule == "embeddings.finite_vectors";
+          });
+      require(reported_in_index == with_nan, what + ": the index reports only a NaN vector");
+    }
+  }
+}
+
 void test_missing_mapping_is_not_equivalent() {
   const test::BuiltPackage left("eq-complete", complete_spec());
   test::PackageSpec spec = complete_spec();
@@ -890,6 +947,7 @@ int main() {
     test_vectors_within_tolerance_are_numerically_equivalent();
     test_vectors_beyond_tolerance_are_not_equivalent();
     test_non_finite_vectors_are_not_equivalent();
+    test_matching_non_finite_index_vectors_are_not_equivalent();
     test_missing_mapping_is_not_equivalent();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {
