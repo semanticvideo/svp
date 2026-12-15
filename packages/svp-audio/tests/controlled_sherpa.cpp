@@ -113,6 +113,12 @@ const float* compute_embedding(const void*, const SherpaOnnxOnlineStream* stream
   const std::vector<float>& samples = stream_of(stream)->samples;
   active->extractor_inputs.push_back(samples);
   if (!active->extractor_returns) return nullptr;
+  if (active->extractor_fails_on &&
+      std::any_of(samples.begin(), samples.end(), [](float sample) {
+        return level_of(sample) == *active->extractor_fails_on;
+      })) {
+    return nullptr;
+  }
   auto* vector = new float[static_cast<std::size_t>(active->embedding_dimension())]();
   for (const float sample : samples) {
     for (const long person : people_at(level_of(sample))) {

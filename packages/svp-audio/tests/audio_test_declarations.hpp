@@ -111,6 +111,7 @@ void test_set_sherpa_lib_path_with_invalid_path_leaves_unavailable();
 void test_multi_candidate_search_does_not_crash_when_no_candidate_exists();
 void test_sequence_decoder_preserves_supported_group_decision();
 void test_strong_segment_lock_preserves_supported_group_decision();
+void test_speaker_note_follows_the_strong_segment_lock();
 void test_punctuated_segment_repair_preserves_supported_group_decision();
 void test_real_sherpa_diarization_speaker_count_fixtures_when_enabled();
 void test_real_asr_diarization_word_attribution_fixtures_when_enabled();

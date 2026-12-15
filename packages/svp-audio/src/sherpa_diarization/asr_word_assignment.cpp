@@ -11,24 +11,30 @@ std::vector<std::string> assign_word_speakers_with_extractor(
     const PcmS16MonoWavInfo& wav_info,
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result) {
-  if (!extractor || embedding_dim <= 0 || words.empty() ||
-      diar_result.final_speaker_count <= 1 || diar_result.segments.empty()) {
+  if (words.empty() || diar_result.final_speaker_count <= 1 ||
+      diar_result.segments.empty()) {
     return {};
   }
 
   std::vector<float> samples;
   try {
     samples = read_pcm_s16le_mono_wav_samples(wav_info.path);
-  } catch (...) {
-    return {};
+  } catch (const std::exception& error) {
+    throw WordVoiceError(
+        std::string("failed to read WAV to compare the words with the speakers' voices: ") +
+        error.what());
   }
-  if (samples.empty()) return {};
+  if (samples.empty()) {
+    throw WordVoiceError("the WAV has no audio to compare the words with the speakers' voices");
+  }
 
   AssignmentState state;
   state.fingerprints =
       build_speaker_fingerprints(api, extractor, embedding_dim, samples, diar_result);
   for (const auto& fingerprint : state.fingerprints) {
-    if (!has_embedding_signal(fingerprint.prototype)) return {};
+    if (!has_embedding_signal(fingerprint.prototype)) {
+      throw WordVoiceError("a speaker has too little speech to compare the words with");
+    }
   }
   if (state.fingerprints.size() == 2) {
     const float fingerprint_similarity = cosine_similarity(

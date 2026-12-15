@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace svp::audio::sherpa_diarization_internal {
 
@@ -121,6 +122,15 @@ ExtractedSpeakerEmbedding extract_slices_embedding(
   return extracted;
 }
 
+std::vector<float> word_assignment_vector(ExtractedSpeakerEmbedding extracted) {
+  if (extracted.status == DiarizationEmbeddingStatus::extractor_failed) {
+    throw WordVoiceError(
+        "sherpa-onnx speaker embedding extractor returned no usable voice for enough speech when "
+        "the words were compared with the speakers' voices; speakers cannot be told apart");
+  }
+  return std::move(extracted.vector);
+}
+
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,
@@ -128,14 +138,12 @@ std::vector<float> compute_bounded_speaker_embedding(
     const std::vector<float>& all_samples,
     std::size_t sample_base,
     const std::vector<SherpaDiarizationSegment>& speaker_segments) {
-  ExtractedSpeakerEmbedding extracted = extract_slices_embedding(
+  std::vector<float> vector = word_assignment_vector(extract_slices_embedding(
       api, extractor, embedding_dim, all_samples, sample_base,
       bounded_embedding_slices(sample_base, all_samples.size(), speaker_segments,
-                               SharedSamples::repeated));
-  if (extracted.vector.empty()) {
-    return std::vector<float>(static_cast<std::size_t>(embedding_dim), 0.0f);
-  }
-  return std::move(extracted.vector);
+                               SharedSamples::repeated)));
+  if (vector.empty()) vector.assign(static_cast<std::size_t>(embedding_dim), 0.0f);
+  return vector;
 }
 
 bool has_embedding_signal(const std::vector<float>& embedding) {

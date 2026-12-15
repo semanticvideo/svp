@@ -68,26 +68,26 @@ VoiceExtractor::~VoiceExtractor() {
 void VoiceExtractor::load() {
   if (extractor_) return;
   if (threads_.embedding <= 0) {
-    throw SpeakerVoiceEmbeddingError("the voice extractor needs a positive thread count");
+    throw VoiceExtractorError("the voice extractor needs a positive thread count");
   }
   if (!is_sherpa_diarization_available()) {
-    throw SpeakerVoiceEmbeddingError("the sherpa-onnx C API library is not available");
+    throw VoiceExtractorError("the sherpa-onnx C API library is not available");
   }
   const SherpaDiarizationApi& api = get_api();
   if (!embedding_api_available(api)) {
-    throw SpeakerVoiceEmbeddingError("the sherpa-onnx embedding extractor API is not available");
+    throw VoiceExtractorError("the sherpa-onnx embedding extractor API is not available");
   }
   const DiarizationModelFiles files{.segmentation = {}, .embedding = embedding_file_};
   const SherpaOnnxSpeakerEmbeddingExtractorConfig config =
       diarization_extractor_config(files, threads_);
   extractor_ = api.emb_create(&config);
   if (!extractor_) {
-    throw SpeakerVoiceEmbeddingError("sherpa-onnx could not create the voice extractor");
+    throw VoiceExtractorError("sherpa-onnx could not create the voice extractor");
   }
   const int32_t dimension = api.emb_dim(extractor_);
   if (dimension != static_cast<int32_t>(kVoiceEmbeddingDimension)) {
-    throw SpeakerVoiceEmbeddingError("the voice extractor returns " + std::to_string(dimension) +
-                                     " values, not " + std::to_string(kVoiceEmbeddingDimension));
+    throw VoiceExtractorError("the voice extractor returns " + std::to_string(dimension) +
+                              " values, not " + std::to_string(kVoiceEmbeddingDimension));
   }
 }
 
@@ -96,7 +96,7 @@ std::vector<float> VoiceExtractor::embed(const std::vector<float>& samples) {
   const SherpaDiarizationApi& api = get_api();
   const SherpaOnnxOnlineStream* stream = api.emb_create_stream(extractor_);
   if (!stream) {
-    throw SpeakerVoiceEmbeddingError("sherpa-onnx could not create a voice stream");
+    throw VoiceExtractorError("sherpa-onnx could not create a voice stream");
   }
   api.stream_accept(stream, selection::kVoiceContractSampleRateHz, samples.data(),
                     static_cast<int32_t>(samples.size()));
@@ -114,18 +114,18 @@ std::vector<float> VoiceExtractor::embed(const std::vector<float>& samples) {
 
 std::vector<float> VoiceExtractor::checked_unit_vector(std::vector<float> vector) {
   if (vector.size() != kVoiceEmbeddingDimension) {
-    throw SpeakerVoiceEmbeddingError("the voice extractor returned no vector on sufficient input");
+    throw VoiceExtractorError("the voice extractor returned no vector on sufficient input");
   }
   float sum = 0.0f;
   for (const float value : vector) {
     if (!std::isfinite(value)) {
-      throw SpeakerVoiceEmbeddingError("the voice extractor returned a non-finite value");
+      throw VoiceExtractorError("the voice extractor returned a non-finite value");
     }
     sum += value * value;
   }
   const float norm = std::sqrt(sum);
   if (!std::isfinite(norm) || norm <= kZeroEmbeddingNorm) {
-    throw SpeakerVoiceEmbeddingError("the voice extractor returned a zero vector");
+    throw VoiceExtractorError("the voice extractor returned a zero vector");
   }
   for (float& value : vector) value /= norm;
   return vector;

@@ -20,25 +20,8 @@ std::vector<float> compute_embedding_for_sample_range(
   const std::int64_t num_samples = end_sample - start_sample;
   if (num_samples < kMinSpeakerEmbeddingSamples) return {};
 
-  const SherpaOnnxOnlineStream* stream = api.emb_create_stream(extractor);
-  if (!stream) return {};
-  api.stream_accept(stream,
-                    kDiarizationSampleRate,
-                    samples.data() + start_sample,
-                    static_cast<int32_t>(num_samples));
-  api.stream_input_finished(stream);
-
-  std::vector<float> embedding;
-  if (api.emb_is_ready(extractor, stream)) {
-    const float* result = api.emb_compute(extractor, stream);
-    if (result) {
-      embedding.assign(result, result + embedding_dim);
-      api.emb_destroy_vec(result);
-    }
-  }
-  api.stream_destroy(stream);
-  if (!embedding.empty()) normalize_embedding(embedding);
-  return embedding;
+  return word_assignment_vector(extract_slices_embedding(
+      api, extractor, embedding_dim, samples, 0, {{start_sample, end_sample}}));
 }
 
 }  // namespace svp::audio::sherpa_diarization_internal::word_assignment

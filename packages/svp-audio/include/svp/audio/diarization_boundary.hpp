@@ -39,8 +39,6 @@ struct DiarizationExecutionBoundary {
   std::vector<SpeakerSegment> speaker_segments;
   std::string reconciliation_method;
   int32_t preliminary_cluster_count = 0;
-  nlohmann::json pairwise_similarity_matrix_json = nullptr;
-  nlohmann::json merge_decisions_json = nullptr;
   SherpaDiarizationResult raw_diar_result;
   std::vector<std::string> word_speaker_assignments;
 };

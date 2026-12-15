@@ -34,7 +34,9 @@ inline constexpr std::string_view kDiarizeWindowTaskType = "diarize.window";
 // 2: the payload records each observation's voice evidence (RC2 §16.2.8).
 // 3: every speaker of every piece is its own observation, its voice measured
 // on speech nobody else overlaps, and the payload has no sherpa-onnx label.
-inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 3;
+// 4: a window whose voice extractor fails is not mapped, instead of its
+// payload recording the failure.
+inline constexpr std::uint64_t kDiarizeWindowTaskTypeVersion = 4;
 inline constexpr std::string_view kDiarizeWindowLane = "diarize.window";
 inline constexpr std::string_view kDiarizeWindowMapRole = "diarization_window_map";
 inline constexpr std::string_view kDiarizeWindowMapMediaType = "application/cbor";
