@@ -137,6 +137,8 @@ PackageSpec transcript_package(const std::vector<nlohmann::json>& words,
     write_transcript(staging, package::kTranscriptCompletedAsrStatus, words);
     if (chunks.has_value()) {
       package::write_transcript_chunk_records(staging, *chunks);
+    } else {
+      fs::remove(staging / package::kTranscriptChunksPath);
     }
   };
   return spec;
@@ -241,6 +243,11 @@ void test_empty_transcript_passes() {
   const auto findings = embedding_findings(
       build_and_validate("chunk-empty", transcript_package({}, std::vector<package::TranscriptChunk>{}, {})));
   require(findings.empty(), "a completed transcript without words needs no chunk vectors");
+  const auto absent_layer =
+      embedding_findings(build_and_validate("chunk-layer-absent", transcript_package({}, std::nullopt, {})));
+  require(has_finding(absent_layer, kCodeEmbeddingRequiredCoverageMissing,
+                      kIndexPath + "#" + std::string(kChunkCategory)),
+          "an enabled category without its chunk layer is missing coverage");
   std::cout << "empty transcript: PASS\n";
 }
 
