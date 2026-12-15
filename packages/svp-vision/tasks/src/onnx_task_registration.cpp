@@ -1,11 +1,13 @@
 #include "svp/vision/tasks/onnx_task_registration.hpp"
 
 #include "depth_frame_batch_execution.hpp"
+#include "embed_entity_crop_batch_execution.hpp"
 #include "embed_keyframe_batch_execution.hpp"
 #include "embed_text_batch_execution.hpp"
 #include "onnx_model_pool.hpp"
 
 #include "svp/vision/tasks/depth_frame_batch_parameters.hpp"
+#include "svp/vision/tasks/embed_entity_crop_batch_parameters.hpp"
 #include "svp/vision/tasks/embed_keyframe_batch_parameters.hpp"
 #include "svp/vision/tasks/embed_text_batch_parameters.hpp"
 
@@ -36,6 +38,16 @@ std::function<void()> register_onnx_vision_tasks(svp::exec::TaskTypeRegistry& re
                                               const svp::exec::CancellationToken& cancellation) {
         return detail::execute_embed_keyframe_batch(spec, inputs, cancellation,
                                                     *shared_environment, *models);
+      }});
+  registry.register_type(svp::exec::TaskTypeDefinition{
+      .name = std::string(kEmbedEntityCropBatchTaskType),
+      .version = kEmbedEntityCropBatchTaskTypeVersion,
+      .validate_parameters = validate_embed_entity_crop_batch_parameters,
+      .execute = [shared_environment, models](const svp::exec::TaskSpec& spec,
+                                              const svp::exec::ResolvedInputs& inputs,
+                                              const svp::exec::CancellationToken& cancellation) {
+        return detail::execute_embed_entity_crop_batch(spec, inputs, cancellation,
+                                                       *shared_environment, *models);
       }});
   registry.register_type(svp::exec::TaskTypeDefinition{
       .name = std::string(kDepthFrameBatchTaskType),

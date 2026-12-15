@@ -2,8 +2,8 @@
 
 // Every dispatched vision task type a runtime serves (svp/vision/
 // dispatched_work.hpp): ocr.crop_batch (ocr_crop_batch_task.hpp) and
-// embed.text_batch, embed.keyframe_batch, depth.frame_batch
-// (onnx_task_registration.hpp).
+// embed.text_batch, embed.keyframe_batch, embed.entity_crop_batch,
+// depth.frame_batch (onnx_task_registration.hpp).
 
 #include "svp/exec/task_registry.hpp"
 #include "svp/vision/tasks/dispatched_task_environment.hpp"

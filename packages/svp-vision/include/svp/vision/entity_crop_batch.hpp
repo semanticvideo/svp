@@ -24,6 +24,10 @@ struct EntityCropBatchExecution {
   std::size_t parallel_groups = 1;
   // Checked before an extra lane takes another group; false holds it back.
   std::function<bool()> can_start_parallel_group;
+  // Checked before every decode, a retry's included, from any lane. False
+  // ends the batch: what is not decoded yet yields no crop. A throw ends it
+  // too and leaves run_entity_crop_batch. May be empty.
+  std::function<bool()> can_start_decode;
 };
 
 // Crops every job. `on_crop(job_index, pixels)` is called once per job that

@@ -42,11 +42,17 @@ local parallelism or the ordered path required by a finite crop budget.
 `embedding_generation/` prepare each kind's input: `scene_text_input.cpp` and
 `scene_visual_embedding.cpp` for scenes, `shot_keyframe_embedding.cpp` for
 keyframes, and `entity_crop_*.cpp` for entity crops. There
-`entity_crop_batch.cpp` crops a batch with shared decodes,
-`entity_crop_frame_source.cpp` decodes the frames, `entity_crop_lanes.cpp`
-chooses how many groups run at once, and `entity_crop_input.cpp` builds the
-model input. `visual_entity_window_ownership.cpp` records and recovers which
-tracking window produced a region. `parallel_group_memory.cpp` owns the memory
+`entity_crop_embedding_work.cpp` embeds the crops, here or through a
+dispatcher, `entity_crop_batch.cpp` crops a batch with shared decodes,
+`entity_crop_decode_groups.cpp` finds the crops that share one,
+`entity_crop_frame_source.cpp` decodes the frames, stopping a window's replay
+after the last one needed, `entity_crop_lanes.cpp`
+chooses how many groups run at once where the embedding join decodes them
+itself, and `entity_crop_input.cpp` builds the model input. A dispatched task
+decodes one group at a time, and `tasks/src/source_decoder_memory.cpp`
+estimates what its decoder adds to the task's memory.
+`visual_entity_window_ownership.cpp` records and recovers which tracking
+window produced a region. `parallel_group_memory.cpp` owns the memory
 check that evidence crops and entity crops make before starting another
 parallel group.
 

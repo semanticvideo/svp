@@ -8,7 +8,8 @@
 // runtime and conditions finds every record current and measures nothing.
 // The kinds are:
 //   * ocr: ocr.frame_batch (ocr_capacity_calibration.hpp);
-//   * dispatched: each dispatched vision type (dispatched_task_types);
+//   * dispatched: each dispatched vision type (dispatched_task_types) but
+//     those that take another type's measurement (shared_capacity.hpp);
 //   * tracking: track.window at the default tracking quality (each quality
 //     keeps its own record, track_window_calibration_runs.hpp; a build at
 //     another quality measures its own once);

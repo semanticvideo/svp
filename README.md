@@ -717,8 +717,8 @@ svp-builder build "$SVP_VIDEO_PATH" \
   that cannot take part, is sent its own copy. The default, 0, uses every
   paired worker; without `--distributed` it changes nothing. See
   [Worker Fleet Setup](docs/macos/Worker_Fleet_Setup.md#one-link-many-workers).
-- Spread work: OCR frame batches, OCR evidence crops, text and keyframe
-  embeddings, depth, visual tracking windows, ASR chunks, diarization
+- Spread work: OCR frame batches, OCR evidence crops, text, keyframe and
+  entity crop embeddings, depth, visual tracking windows, ASR chunks, diarization
   windows, and the pieces of a `--max-resolution` resize. Workers receive the
   source media (for a resize, only the pieces they encode) and models they
   need and verify them by BLAKE3 before use. Workers join as their required

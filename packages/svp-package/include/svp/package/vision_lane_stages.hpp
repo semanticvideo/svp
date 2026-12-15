@@ -34,6 +34,7 @@
 #include "svp/vision/depth_frame_work.hpp"
 #include "svp/vision/embedding_generation.hpp"
 #include "svp/vision/evidence_crop_work.hpp"
+#include "svp/vision/entity_crop_embedding_work.hpp"
 #include "svp/vision/inference_performance.hpp"
 #include "svp/vision/keyframe_embedding_work.hpp"
 #include "svp/vision/ocr_frame_detections.hpp"
@@ -62,6 +63,8 @@ struct VisionWorkDispatch {
   svp::vision::EvidenceCropDispatcher evidence_crops;
   svp::vision::TextEmbeddingDispatcher text_embeddings;
   svp::vision::KeyframeEmbeddingDispatcher keyframe_embeddings;
+  // The embedding join's entity primary crops.
+  svp::vision::EntityCropEmbeddingDispatcher entity_crop_embeddings;
   svp::vision::DepthFrameDispatcher depth_frames;
 };
 

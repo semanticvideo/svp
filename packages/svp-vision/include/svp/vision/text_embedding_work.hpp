@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -213,8 +214,19 @@ struct SearchDocumentEmbeddingRequest {
   std::string producer;
   // Empty: every item is embedded here.
   TextEmbeddingDispatcher dispatcher;
+  // The model already loaded, or why it could not be, for a caller that
+  // shares one load between producers (called only when there are items).
+  // Empty: the request loads its own.
+  std::function<const TextEmbeddingModelLoad&()> shared_model;
+  // Held while each item is embedded here, for a caller that runs other
+  // models at the same time; never during a dispatch. Null: nothing is held.
+  std::mutex* inference = nullptr;
   std::function<void(std::size_t done, std::size_t total)> on_progress;
 };
+
+// The model `request` names, loaded as embed_search_documents loads it.
+[[nodiscard]] TextEmbeddingModelLoad load_text_embedding_model(
+    const SearchDocumentEmbeddingRequest& request);
 
 struct SearchDocumentEmbeddings {
   // The model that embedded the items; nullopt for no items or a blocker.

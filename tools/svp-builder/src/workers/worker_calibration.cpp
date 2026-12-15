@@ -1,5 +1,6 @@
 #include "worker_preparation.hpp"
 
+#include "calibration/shared_capacity.hpp"
 #include "supply_measure.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_parameters.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
@@ -48,6 +49,7 @@ WorkerCalibration calibrate_worker(const WorkerPreparation& plan, std::size_t in
       detail << "; " << type << " not used: " << error.what();
     }
   }
+  calibration::add_shared_capacities(outcome.capacities);
   // The audio types (M5), on the speech clip.
   for (const std::string& type : calibration::audio_task_types(audio.setup.audio)) {
     try {

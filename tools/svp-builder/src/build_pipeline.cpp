@@ -595,6 +595,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
           .pp_ocr_sessions = pp_ocr_sessions,
           .setup = {.build_session_id = build_session_id,
                     .source = ocr_batches->work.source,
+                    .source_width = plan.primary_video_stream.width,
+                    .source_height = plan.primary_video_stream.height,
                     .ffmpeg_build = ocr_batches->work.ffmpeg_build,
                     .model_refs = ocr_execution.dispatched_model_refs,
                     .capacity = ocr_execution.dispatched_capacity,

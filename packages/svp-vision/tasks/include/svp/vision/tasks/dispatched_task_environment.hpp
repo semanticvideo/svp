@@ -12,9 +12,9 @@ namespace svp::vision::tasks {
 
 // What a runtime provides to the dispatched vision task types
 // (ocr.crop_batch, embed.text_batch, embed.keyframe_batch,
-// depth.frame_batch) beyond the TaskSpec: its own model cache, ffmpeg, and
-// scratch space (never sent by the coordinator, plan §4.3: no message carries
-// a path), and the store its outputs go to.
+// embed.entity_crop_batch, depth.frame_batch) beyond the TaskSpec: its own
+// model cache, ffmpeg, and scratch space (never sent by the coordinator, plan
+// §4.3: no message carries a path), and the store its outputs go to.
 struct DispatchedTaskEnvironment {
   // The model cache models load from, unless model_cache_for is set.
   std::filesystem::path model_cache_root;

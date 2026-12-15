@@ -11,6 +11,7 @@
 
 #include "calibration/audio_capacity_workloads.hpp"
 #include "calibration/ocr_capacity_calibration.hpp"
+#include "calibration/shared_capacity.hpp"
 #include "progress_stage_scope.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
 #include "svp/builder/build_participation.hpp"
@@ -371,6 +372,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
           error.what());
     }
   }
+
+  calibration::add_shared_capacities(fleet.dispatched_capacity);
 
   // The audio types on this Mac (M5). asr.chunk_batch is measured now;
   // diarize.window loads sherpa-onnx, which must not load in this process

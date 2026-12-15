@@ -19,6 +19,8 @@
 //     times (about 0.2 s each);
 //   * depth.frame_batch: the same frames, each kDepthCalibrationRepeats times
 //     (about 0.5 s each).
+// embed.entity_crop_batch has none: it takes embed.keyframe_batch's
+// measurement (shared_capacity.hpp).
 
 #include "calibration/capacity_sweep.hpp"
 

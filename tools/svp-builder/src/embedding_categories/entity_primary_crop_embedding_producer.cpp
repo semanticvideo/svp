@@ -1,7 +1,9 @@
 // Owned by Wave 2 area C (entity primary crops).
 #include "embedding_categories/entity_primary_crop_embedding_producer.hpp"
 
+#include "embedding_categories/embedding_join_shared.hpp"
 #include "embedding_required_sources.hpp"
+#include "engine/stage_task_environment.hpp"
 
 #include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
@@ -12,16 +14,17 @@
 #include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/entity_primary_crop_embedding_references.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
-#include "svp/vision/entity_crop_batch.hpp"
+#include "svp/vision/entity_crop_embedding_work.hpp"
 #include "svp/vision/entity_crop_frame_source.hpp"
 #include "svp/vision/entity_crop_input.hpp"
 #include "svp/vision/entity_crop_lanes.hpp"
-#include "svp/vision/keyframe_embedding_work.hpp"
 #include "svp/vision/parallel_group_memory.hpp"
 #include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <array>
-#include <mutex>
+#include <chrono>
+#include <cstdint>
+#include <future>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -42,6 +45,8 @@ constexpr std::array kOwnerEntries{svp::package::kEntitiesEntry};
 
 // RC2 §16.2.7: crops use their own set, under the crop-fit contract.
 constexpr const char* kCropEmbeddingSetId = "embedset_vision_crop_nomic_v15";
+constexpr const char* kCropModelId = svp::models::kNomicEmbedVisionV15ModelId;
+const std::uint32_t kCropEmbeddingDim = svp::vision::EmbeddingGenerationOptions{}.embedding_dim;
 constexpr const char* kVisionModality = "vision";
 // Manifest role of the vision bundle file that computes the embedding.
 constexpr const char* kVisionModelFileRole = "model";
@@ -75,28 +80,32 @@ struct CropModel {
   svp::vision::ProducedEmbeddingSet set;
 };
 
-std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std::string& blocker) {
+struct CropModelLoad {
+  // Empty when the model could not be loaded; `blocker` says why.
+  std::optional<CropModel> model;
+  std::string blocker;
+};
+
+CropModelLoad load_crop_model(const EmbeddingJoinInputs& inputs) {
   try {
-    const std::string model_id = svp::models::kNomicEmbedVisionV15ModelId;
+    const std::string model_id = kCropModelId;
     const std::optional<std::filesystem::path> bundle =
         svp::models::find_model_bundle_dir(inputs.settings.model_cache_dir, model_id);
     if (!bundle.has_value()) {
-      blocker = "vision model bundle not found in cache: " + model_id;
-      return std::nullopt;
+      return {.model = {}, .blocker = "vision model bundle not found in cache: " + model_id};
     }
     const svp::models::ModelBundleManifest manifest =
         svp::models::load_model_bundle_manifest(*bundle / kModelManifestName);
     if (!svp::models::verify_manifest_files(manifest, *bundle).ok()) {
-      blocker = "vision model bundle failed BLAKE3 verification";
-      return std::nullopt;
+      return {.model = {}, .blocker = "vision model bundle failed BLAKE3 verification"};
     }
     CropModel model{.session = {}, .set = {}};
     for (const auto& file : manifest.files) {
       if (file.role == kVisionModelFileRole) model.set.model_file_blake3 = file.blake3.hex_value();
     }
     if (model.set.model_file_blake3.empty()) {
-      blocker = "vision model bundle manifest names no file with the model role";
-      return std::nullopt;
+      return {.model = {},
+              .blocker = "vision model bundle manifest names no file with the model role"};
     }
     svp::models::OnnxSessionOptions options;
     options.execution_provider = kExecutionProvider;
@@ -109,11 +118,11 @@ std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std:
     model.set.model_blake3 = manifest.bundle_blake3.hex_value();
     model.set.preprocessing_id = std::string(svp::vision::kEntityCropPreprocessingId);
     model.set.source_slug = manifest.source_slug.value_or("");
-    model.set.dimension = svp::vision::EmbeddingGenerationOptions{}.embedding_dim;
-    return model;
+    model.set.dimension = kCropEmbeddingDim;
+    return {.model = std::move(model), .blocker = {}};
   } catch (const std::exception& error) {
-    blocker = std::string("vision model could not be loaded: ") + error.what();
-    return std::nullopt;
+    return {.model = {},
+            .blocker = std::string("vision model could not be loaded: ") + error.what()};
   }
 }
 
@@ -215,28 +224,48 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   }
   if (jobs.empty()) return result;
 
-  std::string model_blocker;
-  std::optional<CropModel> model = load_crop_model(inputs, model_blocker);
-  if (!model.has_value()) {
-    result.blocker = model_blocker;
+  // The model loads while the first crops decode and, in a --distributed
+  // build, while the other Macs start.
+  const std::shared_future<CropModelLoad> loading =
+      std::async(std::launch::async, [&inputs] { return load_crop_model(inputs); });
+  const svp::models::OrtThreadCounts& threads =
+      inputs.context.thread_plan.visual_entity_embedding;
+  svp::vision::EntityCropEmbeddingRequest request{
+      .frames = svp::vision::ffmpeg_entity_crop_frame_source(
+          inputs.context.plan.source_path, inputs.context.options.ffmpeg_path),
+      .embedding_dim = kCropEmbeddingDim,
+      .execution = {.decode = {.parallel_groups =
+                                   svp::vision::local_entity_crop_lanes(threads.intra_op),
+                               .can_start_parallel_group =
+                                   svp::vision::memory_allows_parallel_group,
+                               .can_start_decode = {}},
+                    .inference = inputs.shared.inference(),
+                    .check_continue = {},
+                    .model_unavailable =
+                        [loading] {
+                          return loading.wait_for(std::chrono::seconds(0)) ==
+                                     std::future_status::ready &&
+                                 !loading.get().model;
+                        }},
+      .dispatcher = {},
+      .model = {.model_id = kCropModelId,
+                .execution_provider = kExecutionProvider,
+                .threads = threads}};
+  // A --distributed build spreads the crops over its Macs.
+  if (inputs.environment != nullptr && inputs.environment->vision_dispatch != nullptr) {
+    request.dispatcher = inputs.environment->vision_dispatch->entity_crop_embeddings;
+  }
+  svp::vision::EntityCropVectors vectors = svp::vision::embed_entity_crops(
+      [loading]() -> const svp::models::OnnxSession* {
+        const CropModelLoad& load = loading.get();
+        return load.model ? &load.model->session : nullptr;
+      },
+      jobs, request);
+  if (!loading.get().model) {
+    result.blocker = loading.get().blocker;
     return result;
   }
-
-  std::vector<std::optional<std::vector<float>>> vectors(jobs.size());
-  std::mutex inference;
-  const svp::vision::EntityCropFrameSource source = svp::vision::ffmpeg_entity_crop_frame_source(
-      inputs.context.plan, inputs.context.options.ffmpeg_path);
-  (void)svp::vision::run_entity_crop_batch(
-      jobs, source,
-      {.parallel_groups = svp::vision::local_entity_crop_lanes(
-           inputs.context.thread_plan.visual_entity_embedding.intra_op),
-       .can_start_parallel_group = svp::vision::memory_allows_parallel_group},
-      [&](std::size_t job_index, svp::vision::EntityCropPixels&& pixels) {
-        const std::vector<float> input = svp::vision::entity_crop_fit_model_input(pixels);
-        std::scoped_lock lock(inference);
-        vectors[job_index] =
-            svp::vision::embed_keyframe_input(model->session, input, model->set.dimension);
-      });
+  const svp::vision::ProducedEmbeddingSet& set = loading.get().model->set;
 
   std::vector<std::string> failed;
   for (std::size_t job = 0; job < jobs.size(); ++job) {
@@ -247,7 +276,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
     }
     result.embeddings.push_back(
         {.source_id = crop.entity_id,
-         .set_id = model->set.id,
+         .set_id = set.id,
          .input_kind = std::string(svp::package::embedding_input_kind_name(
              svp::package::EmbeddingInputKind::entity_primary_crop)),
          .input_ref = crop.entity_id,
@@ -260,7 +289,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   if (!failed.empty() && result.blocker.empty()) {
     result.blocker = missing_crops_blocker(failed, "could not be decoded or embedded");
   }
-  if (!result.embeddings.empty()) result.sets.push_back(model->set);
+  if (!result.embeddings.empty()) result.sets.push_back(set);
   return result;
 }
 
@@ -295,7 +324,8 @@ EmbeddingCategoryProducer entity_primary_crop_embedding_producer() {
           .produce = produce,
           .apply_references = svp::package::apply_entity_primary_crop_embedding_references,
           .owner_entries = kOwnerEntries,
-          .processor = processor};
+          .processor = processor,
+          .inference = EmbeddingUnitInference::vision};
 }
 
 }  // namespace svp::builder

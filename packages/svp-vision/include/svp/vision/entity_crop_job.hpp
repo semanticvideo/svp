@@ -5,8 +5,9 @@
 // One entity primary crop to prepare (RC2 §16.2.7 item 5): the decode that
 // produced its evidence and the box to cut from it, and the cut pixels.
 //   - a spatial region replays its owning tracking window
-//     (decode_visual_entity_window over the window's timestamps) and takes
-//     the window's output at the region's ordinal;
+//     (decode_visual_entity_window_outputs over the window's timestamps,
+//     stopped after the last output needed) and takes the window's output at
+//     the region's ordinal;
 //   - a text region replays OCR's single-frame seek (decode_rgb_frame_at at
 //     the requested sample time), at the canonical analysis raster its
 //     bbox_px is in.

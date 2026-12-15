@@ -177,8 +177,11 @@ by its raw output payloads in the listed order and lengths. The terminal
 record includes commit counts. Inline windows use the distributed window
 codec and emit an `inline_window` receipt with the requested and decoded
 timestamps. The `embeddings` stage emits `embedding_join` lines with the
-seconds each phase took: `producer` per category checked (with `category` and
-its vector count in `rows`), `writer` for committing every vector,
+seconds each phase took: `unit` per group of categories embedded together
+(with its first `category`, its vector count in `rows`, and the seconds its
+own work took, which can overlap another unit's), `producer` per category
+checked (with `category` and its vector count in `rows`; the seconds the join
+waited for and checked it), `writer` for committing every vector,
 `model_hashes` for the model hash records, and `coverage_record` for the
 coverage record. Discard a capture if any receipt, ordinal, byte or digest is
 missing. A `capture-*` file becomes visible only once its data is complete.
@@ -504,10 +507,11 @@ a worker paired through its fleet; `--forget` removes this Mac's record.
 
 `pair`, `sync`, and `fleet pair` also measure capacity on this Mac and on the
 worker, for every kind of work a default distributed build sends: OCR, each
-kind of vision work (evidence crops, text and keyframe embeddings, depth),
-tracking windows at the default tracking quality, and ASR chunks and
-diarization windows (on a half-minute speech recording that ships with SVP in
-`share/svp/calibration`): a short synthetic slice runs at
+kind of vision work (evidence crops, text and keyframe embeddings, depth;
+entity crop embeddings run the keyframes' model the same way and use their
+measurement), tracking windows at the default tracking quality, and ASR
+chunks and diarization windows (on a half-minute speech recording that ships
+with SVP in `share/svp/calibration`): a short synthetic slice runs at
 1, 2, ... concurrent tasks until another slot adds less than 10% throughput
 (or memory and CPUs admit no more). The results are kept beside the pairings
 (`.../SVP/Calibration/`) and measured again whenever the runtime, macOS,
@@ -528,9 +532,9 @@ svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>]
 `--distributed` runs the OCR stage's frame batches and the visual tracking
 stage's windows (one task per tracking window) on this Mac and on every
 ready paired worker. It also spreads evidence crops, text embeddings,
-shot-keyframe embeddings, depth, ASR chunks, and diarization windows within
-their respective stages. This Mac folds tracking windows in order and writes
-the cross-window identities, IDs, masks, and entity files. Ready workers
+shot-keyframe embeddings, entity crop embeddings, depth, ASR chunks, and
+diarization windows within their respective stages. This Mac folds tracking
+windows in order and writes the cross-window identities, IDs, masks, and entity files. Ready workers
 can start tracking windows while the coordinator reads text. Local tracking
 windows follow the coordinator's vision-stage order, and serial builds or
 resumes with stage-ordered journals retain their earlier dependency order.
@@ -548,9 +552,11 @@ tasks of each kind at once as its calibration found worthwhile (tracking is
 measured on a short synthetic window with the build's tracking options, once
 per tracking quality). A text-embedding task can need more memory than
 calibration allowed for, when one of its texts is far longer than an ordinary
-transcript chunk. This Mac starts such a task only when it fits beside the
-tasks its slots are running, and while one runs, starts other tasks only when
-they fit beside it, so ordinary tasks can wait in that one case. With nothing
+transcript chunk. An entity crop task always does: besides the model the
+calibration ran, it decodes the source's frames, one window at a time, and its
+estimate grows with the frame size. This Mac starts such a task only when it
+fits beside the tasks its slots are running, and while one runs, starts other
+tasks only when they fit beside it, so ordinary tasks can wait in those cases. With nothing
 running on its slots this Mac starts any task, whatever it needs, so none
 waits forever. A task this Mac puts off can run on a worker instead; otherwise it
 is offered here again as tasks end, and may run after its stage's other tasks,

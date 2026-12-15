@@ -26,6 +26,18 @@ namespace engine {
 struct StageTaskEnvironment;
 }  // namespace engine
 
+class EmbeddingJoinShared;
+
+// The model a unit infers with in the join. Units with different ones run at
+// once; units with the same one run one after another (embedding_unit_runs
+// .hpp).
+enum class EmbeddingUnitInference {
+  // Commits vectors an earlier task inferred.
+  none,
+  text,
+  vision,
+};
+
 // What a producer reads in the join.
 struct EmbeddingJoinInputs {
   BuildPipelineContext& context;
@@ -33,6 +45,8 @@ struct EmbeddingJoinInputs {
   // The vectors the vision lane inferred upstream (visible text and shot
   // keyframes).
   const svp::vision::EmbeddingGenerationResult& vision_lane;
+  // What the units running at once share (embedding_join_shared.hpp).
+  EmbeddingJoinShared& shared;
   // The join task's environment: its dependencies' committed results, the
   // thread plan and the distributed work dispatch. Null when the join runs
   // outside the task engine.
@@ -49,7 +63,9 @@ struct EmbeddingCategoryProducer {
   std::vector<std::string> (*required_sources)(svp::package::EmbeddingCoverageCategory category,
                                                const std::filesystem::path& staging_dir);
   // The unit's vectors. The join calls it only when the unit's categories are
-  // active and their switch is on.
+  // active and their switch is on. A unit that infers runs beside other
+  // units: it may write only its own `owner_entries` under staging and reads
+  // none that another unit owns.
   svp::vision::EmbeddingGenerationResult (*produce)(const EmbeddingJoinInputs& inputs);
   // Sets the owning references of the committed vectors on their source
   // records; called after every vector is committed.
@@ -64,6 +80,7 @@ struct EmbeddingCategoryProducer {
   EmbeddingUnitProcessor (*processor)(
       const EmbeddingJoinInputs& inputs,
       const svp::vision::EmbeddingGenerationResult& produced) = nullptr;
+  EmbeddingUnitInference inference = EmbeddingUnitInference::none;
 };
 
 }  // namespace svp::builder

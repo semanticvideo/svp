@@ -28,6 +28,7 @@ add_library(svp-builder-lib
   src/embedding_coverage_record.cpp
   src/embedding_coverage_switches.cpp
   src/embedding_categories/embedding_category_producers.cpp
+  src/embedding_categories/embedding_unit_runs.cpp
   # One embedding join producer unit each.
   src/embedding_categories/transcript_chunk_embedding_producer.cpp
   src/embedding_categories/vision_lane_embedding_producer.cpp
@@ -677,6 +678,18 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
 
+  foreach(embedding_join_test IN ITEMS entity_crop_dispatch embedding_unit_runs)
+    string(REPLACE "_" "-" embedding_join_test_name ${embedding_join_test})
+    set(embedding_join_target svp-builder-${embedding_join_test_name}-tests)
+    add_executable(${embedding_join_target} tests/${embedding_join_test}_tests.cpp)
+    target_include_directories(${embedding_join_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(${embedding_join_target} PRIVATE cxx_std_20)
+    target_link_libraries(${embedding_join_target} PRIVATE
+      svp::builder svp::exec svp::models svp::package svp::vision svp::vision_tasks
+      nlohmann_json::nlohmann_json)
+    add_test(NAME ${embedding_join_target} COMMAND ${embedding_join_target})
+  endforeach()
+
   add_executable(svp-builder-asr-batch-plan-tests tests/asr_batch_plan_tests.cpp)
   target_include_directories(svp-builder-asr-batch-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_compile_features(svp-builder-asr-batch-plan-tests PRIVATE cxx_std_20)
@@ -869,6 +882,14 @@ if(BUILD_TESTING)
     ${CMAKE_CURRENT_SOURCE_DIR}/src
   )
   target_link_libraries(svp-speaker-voice-transcribe-stage-tests PRIVATE svp::builder)
+
+  add_executable(svp-builder-staging-scope-tests tests/staging_scope_tests.cpp)
+  target_include_directories(svp-builder-staging-scope-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-staging-scope-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-staging-scope-tests PRIVATE svp::builder)
+  add_test(NAME svp-builder-staging-scope-tests COMMAND svp-builder-staging-scope-tests)
 
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp

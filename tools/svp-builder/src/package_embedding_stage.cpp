@@ -1,6 +1,8 @@
 #include "package_embedding_stage.hpp"
 
 #include "embedding_categories/embedding_category_producers.hpp"
+#include "embedding_categories/embedding_join_shared.hpp"
+#include "embedding_categories/embedding_unit_runs.hpp"
 #include "embedding_coverage_check.hpp"
 #include "embedding_coverage_record.hpp"
 #include "embedding_join_measure.hpp"
@@ -153,16 +155,28 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     add_shared_entries(shared_entries);
     const std::vector<EmbeddingCoverageCategory> built = built_categories();
 
+    EmbeddingJoinShared shared;
     const EmbeddingJoinInputs inputs{.context = context,
                                      .settings = settings,
                                      .vision_lane = vision_lane,
+                                     .shared = shared,
                                      .environment = environment};
-    svp::vision::EmbeddingGenerationResult produced;
-    std::vector<const EmbeddingCategoryProducer*> ran;
-    std::vector<nlohmann::json> processor_records;
+    std::vector<const EmbeddingCategoryProducer*> units;
     for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
-      if (!unit_runs(producer, settings.capability_switches)) continue;
-      svp::vision::EmbeddingGenerationResult unit = producer.produce(inputs);
+      if (unit_runs(producer, settings.capability_switches)) units.push_back(&producer);
+    }
+    // Units that infer run at once; everything else here happens in list
+    // order, as their results are taken.
+    EmbeddingUnitRuns unit_results(units, inputs);
+    svp::vision::EmbeddingGenerationResult produced;
+    std::vector<nlohmann::json> processor_records;
+    for (const EmbeddingCategoryProducer* const listed : units) {
+      const EmbeddingCategoryProducer& producer = *listed;
+      EmbeddingUnitRun run = unit_results.take(producer);
+      svp::vision::EmbeddingGenerationResult& unit = run.result;
+      measure.unit(
+          svp::package::embedding_coverage_category_info(producer.categories.front()).key,
+          unit.embeddings.size(), run.elapsed.count());
       require_covered_kinds(unit, producer.categories);
       for (const EmbeddingCoverageCategory category : producer.categories) {
         const std::vector<std::string> required = required_embedding_sources(category, staging_dir);
@@ -178,7 +192,6 @@ PackageEmbeddingStageResult run_package_embedding_stage(
         processor_records.push_back(unit_processor_record(producer, inputs, unit));
       }
       merge_produced(produced, std::move(unit));
-      ran.push_back(&producer);
     }
 
     const svp::package::EmbeddingCommitSummary committed =
@@ -198,7 +211,7 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     write_embedding_coverage_record(staging_dir, result.coverage_record);
     measure.mark("coverage_record", {}, 0);
 
-    for (const EmbeddingCategoryProducer* producer : ran) {
+    for (const EmbeddingCategoryProducer* producer : units) {
       producer->apply_references(staging_dir, produced.embeddings);
     }
     add_processor_records(staging_dir, processor_records);

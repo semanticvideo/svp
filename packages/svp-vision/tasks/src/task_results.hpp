@@ -2,7 +2,7 @@
 
 // TaskResult construction shared by the dispatched vision task types
 // (ocr.crop_batch, embed.text_batch, embed.keyframe_batch,
-// depth.frame_batch). Each returns two outputs: a JSONL of one record per
+// embed.entity_crop_batch, depth.frame_batch). Each returns two outputs: a JSONL of one record per
 // item, in parameter order, and the items' binary data (crop images,
 // vectors, depth fields) concatenated, each record naming its byte range.
 

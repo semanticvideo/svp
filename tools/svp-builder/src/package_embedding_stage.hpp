@@ -30,7 +30,13 @@
 //
 // A unit either commits vectors that an earlier task inferred (the vision
 // lane's, from the embedding.text task) or infers its own here, from sources
-// that are final only once both lanes have joined.
+// that are final only once both lanes have joined. The units that infer run
+// at once where their models differ (embedding_categories/
+// embedding_unit_runs.hpp): the transcript chunks, then the scenes, with one
+// load of the text model, beside the entity crops. A --distributed build
+// shares their texts and crops with its workers
+// (engine/vision_work_dispatch.hpp). The steps above keep their order and
+// their result either way.
 //
 // A failed attempt removes everything it may have staged under embeddings/,
 // the model hash records and the coverage record before it rethrows, so no
