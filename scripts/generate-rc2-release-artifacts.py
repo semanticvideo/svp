@@ -73,7 +73,8 @@ def normalize_text(value: str) -> str:
 
 def render_html(markdown_text: str) -> str:
     # CommonMark, as the repository host reads the specification, so content
-    # nested in a list stays in its item.
+    # nested in a list stays in its item. Each font is a single family:
+    # LibreOffice stores a list of families as a single unknown name.
     body = MarkdownIt("commonmark").enable("table").render(markdown_text)
     return f"""<!doctype html>
 <html lang="en">
@@ -82,15 +83,15 @@ def render_html(markdown_text: str) -> str:
 <title>SVP Specification v1.0 RC2</title>
 <style>
 @page {{ size: letter; margin: 0.8in; }}
-body {{ font-family: Arial, sans-serif; font-size: 10.5pt; line-height: 1.35; color: #111827; }}
+body {{ font-family: Arial; font-size: 10.5pt; line-height: 1.35; color: #111827; }}
 h1 {{ font-size: 24pt; color: #123b5d; margin: 0 0 18pt; page-break-before: always; }}
 h1:first-of-type {{ page-break-before: avoid; }}
 h2 {{ font-size: 18pt; color: #174f78; margin: 18pt 0 8pt; page-break-after: avoid; }}
 h3 {{ font-size: 14pt; color: #24658f; margin: 14pt 0 6pt; page-break-after: avoid; }}
 h4, h5, h6 {{ font-size: 11.5pt; color: #24658f; margin: 12pt 0 5pt; page-break-after: avoid; }}
 p {{ margin: 0 0 7pt; }}
-pre {{ font-family: Menlo, Consolas, monospace; font-size: 8.5pt; background: #f3f4f6; border: 1px solid #d1d5db; padding: 7pt; white-space: pre-wrap; }}
-code {{ font-family: Menlo, Consolas, monospace; font-size: 9pt; }}
+pre {{ font-family: "Courier New"; font-size: 8.5pt; background: #f3f4f6; border: 1px solid #d1d5db; padding: 7pt; white-space: pre-wrap; }}
+code {{ font-family: "Courier New"; font-size: 9pt; }}
 table {{ border-collapse: collapse; width: 100%; margin: 8pt 0; }}
 th {{ background: #dbeaf4; font-weight: bold; }}
 th, td {{ border: 1px solid #9ca3af; padding: 4pt; vertical-align: top; }}
@@ -153,30 +154,63 @@ def fit_table_to_width(table, text_width_twips: int) -> None:
     """Narrow a table that LibreOffice laid out wider than the page's text.
 
     Its HTML import gives tables fixed widths that can run past the page edge.
-    The widest column holds prose that wraps, so it gives up all the excess and
-    the columns of names keep their width.
+    Every column wider than one common limit is cut to it, so the widest give
+    up the excess and narrow columns keep their width. A name longer than its
+    column continues on the next line.
     """
     width_attribute = qn("w:w")
     table_xml = table._tbl
     grid = table_xml.tblGrid.findall(qn("w:gridCol"))
     widths = [int(column.get(width_attribute)) for column in grid]
-    excess = sum(widths) - text_width_twips
-    if excess <= 0:
+    if sum(widths) <= text_width_twips:
         return
-    widest = widths.index(max(widths))
-    if widths[widest] <= excess:
-        raise SystemExit("a specification table cannot be narrowed to the page width")
-    widths[widest] -= excess
-    grid[widest].set(width_attribute, str(widths[widest]))
+    remaining = text_width_twips
+    for position, column in enumerate(sorted(range(len(widths)), key=widths.__getitem__)):
+        widths[column] = min(widths[column], remaining // (len(widths) - position))
+        remaining -= widths[column]
+    for column, width in zip(grid, widths):
+        column.set(width_attribute, str(width))
     table_xml.tblPr.find(qn("w:tblW")).set(width_attribute, str(sum(widths)))
     for row in table_xml.tr_lst:
         if len(row.tc_lst) != len(widths):
             raise SystemExit("a specification table has merged cells")
-        row.tc_lst[widest].tcPr.find(qn("w:tcW")).set(
-            width_attribute, str(widths[widest]))
+        for cell, width in zip(row.tc_lst, widths):
+            cell.tcPr.find(qn("w:tcW")).set(width_attribute, str(width))
 
 
-def enforce_letter_page_geometry(path: Path) -> None:
+def indent_list_continuations(document) -> None:
+    """Align a list item's later paragraphs with the item's own text.
+
+    LibreOffice's HTML import takes them out of the numbering and leaves them
+    at the page margin, marked with numbering ID 0.
+    """
+    styles = {
+        style.get(qn("w:numId")): style.find(qn("w:abstractNumId")).get(qn("w:val"))
+        for style in document.part.numbering_part.element.findall(qn("w:num"))
+    }
+    item_indents = {
+        (numbering.get(qn("w:abstractNumId")), level.get(qn("w:ilvl"))):
+            level.find(qn("w:pPr")).find(qn("w:ind")).get(qn("w:start"))
+        for numbering in document.part.numbering_part.element.findall(
+            qn("w:abstractNum"))
+        for level in numbering.findall(qn("w:lvl"))
+    }
+    indents_by_level = {}
+    for paragraph in document.paragraphs:
+        properties = paragraph._p.pPr
+        numbering = None if properties is None else properties.find(qn("w:numPr"))
+        if numbering is None:
+            continue
+        level = numbering.find(qn("w:ilvl")).get(qn("w:val"))
+        number_id = numbering.find(qn("w:numId")).get(qn("w:val"))
+        if number_id != "0":
+            indents_by_level[level] = item_indents[(styles[number_id], level)]
+        else:
+            properties.find(qn("w:ind")).set(
+                qn("w:start"), indents_by_level[level])
+
+
+def finish_layout(path: Path) -> None:
     document = Document(path)
     for section in document.sections:
         section.page_width = Inches(8.5)
@@ -189,6 +223,7 @@ def enforce_letter_page_geometry(path: Path) -> None:
             section.page_width - section.left_margin - section.right_margin)
     for table in document.tables:
         fit_table_to_width(table, text_width.twips)
+    indent_list_continuations(document)
     document.save(path)
 
 
@@ -342,7 +377,7 @@ def main() -> None:
             "docx:Office Open XML Text",
             temporary_root / "lo-html-profile",
         )
-        enforce_letter_page_geometry(docx)
+        finish_layout(docx)
         normalize_docx(docx)
         pdf = run_soffice(
             soffice,
