@@ -14,6 +14,7 @@
 #include "svp/builder/interlace.hpp"
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/embedding_record_id.hpp"
 #include "svp/package/media_binding_factory.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/vector_index_table.hpp"
@@ -34,6 +35,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -144,21 +146,31 @@ void require_no_embedding_findings(const ValidationReport& report, const std::st
 
 // A full package built by the shared writers, with source media added so
 // the builder's extraction route can turn it into a sidecar.
+fs::path package_with_media(const fs::path& directory, const std::string& name,
+                            const test::PackageSpec& spec) {
+  const test::BuiltPackage package(name, spec);
+  const fs::path svp = directory / "source.svp";
+  fs::copy_file(package.package(), svp);
+  put_entry(svp, "media/original/source_000.mp4", "media bytes", kStoredEntry);
+  return svp;
+}
+
+svp::builder::InterlaceExtractResult extract_svpi(const fs::path& svp, const fs::path& out_dir) {
+  svp::builder::InterlaceExtractOptions options;
+  options.svp_path = svp.string();
+  options.out_dir = out_dir.string();
+  options.ffprobe_path = "/usr/bin/true";
+  options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
+  return svp::builder::interlace_extract(options);
+}
+
 struct ExtractedSvpi {
   ScratchDirectory scratch;
   fs::path svpi;
 
   ExtractedSvpi(const std::string& name, const test::PackageSpec& spec) : scratch(name) {
-    const test::BuiltPackage package(name, spec);
-    const fs::path svp = scratch.path() / "source.svp";
-    fs::copy_file(package.package(), svp);
-    put_entry(svp, "media/original/source_000.mp4", "media bytes", kStoredEntry);
-    svp::builder::InterlaceExtractOptions options;
-    options.svp_path = svp.string();
-    options.out_dir = (scratch.path() / "extracted").string();
-    options.ffprobe_path = "/usr/bin/true";
-    options.progress_sink = std::make_shared<svp::builder::NullBuildProgressSink>();
-    const auto extracted = svp::builder::interlace_extract(options);
+    const auto extracted =
+        extract_svpi(package_with_media(scratch.path(), name, spec), scratch.path() / "extracted");
     require(extracted.success, "extract " + name + ": " + extracted.error_message);
     svpi = extracted.extracted_svpi_path;
   }
@@ -183,6 +195,32 @@ test::PackageSpec complete_spec() {
   return spec;
 }
 
+// Adds a shot no embedding row covers, so the sidecar misses required shot
+// keyframe coverage.
+void add_shot_without_vector(const fs::path& svpi) {
+  const std::string entry = "timeline/shots.jsonl";
+  const std::string shots = read_entry(svpi, entry);
+  auto added = nlohmann::json::parse(shots.substr(0, shots.find('\n')));
+  added["id"] = "shot_000002";
+  put_entry(svpi, entry, shots + added.dump() + "\n");
+}
+
+void edit_svpi_index(const ExtractedSvpi& extracted, const fs::path& svpi,
+                     const std::string& statement) {
+  const std::string entry = "index/index.sqlite";
+  const fs::path sqlite = extracted.scratch.path() / "index.sqlite";
+  write_file(sqlite, read_entry(svpi, entry));
+  sqlite3* database = nullptr;
+  require(sqlite3_open_v2(sqlite.string().c_str(), &database, SQLITE_OPEN_READWRITE, nullptr) ==
+              SQLITE_OK,
+          "open the SVPI index");
+  svp::package::register_vector_index_module(*database);
+  require(sqlite3_exec(database, statement.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK,
+          statement);
+  sqlite3_close(database);
+  put_entry(svpi, entry, read_file(sqlite), kStoredEntry);
+}
+
 // --- SVPI ------------------------------------------------------------------
 
 void test_core_only_svpi_runs_no_embedding_checks() {
@@ -201,7 +239,7 @@ void test_core_only_svpi_runs_no_embedding_checks() {
   const fs::path svpi{create.output_path};
   const auto layout = svp::package::read_package_layout(svpi);
   require(layout.has_value(), "core-only layout");
-  require(!svp::validation::is_semantic_svpi(svpi, layout.value()),
+  require(!svp::validation::is_semantic_svpi(layout.value()),
           "a core-only sidecar is not semantic");
   require_no_embedding_findings(validate_svpi(svpi), "core-only SVPI");
 }
@@ -210,36 +248,59 @@ void test_extracted_svpi_passes_embedding_checks() {
   const ExtractedSvpi extracted("extracted-valid", complete_spec());
   const auto layout = svp::package::read_package_layout(extracted.svpi);
   require(layout.has_value(), "extracted layout");
-  require(svp::validation::is_semantic_svpi(extracted.svpi, layout.value()),
+  require(svp::validation::is_semantic_svpi(layout.value()),
           "an extracted sidecar is semantic");
   require_no_embedding_findings(validate_svpi(extracted.svpi), "extracted SVPI");
 }
 
 void test_svpi_reports_missing_coverage() {
-  test::PackageSpec spec = complete_spec();
-  spec.rows = {test::text_observation_row()};
-  const ExtractedSvpi extracted("extracted-missing-shot", spec);
+  const ExtractedSvpi extracted("extracted-missing-shot", complete_spec());
+  add_shot_without_vector(extracted.svpi);
   const auto findings = test::embedding_findings(validate_svpi(extracted.svpi));
   require(test::has_code(findings, svp::validation::kCodeEmbeddingRequiredCoverageMissing),
           "an SVPI without its shot keyframe vector reports missing coverage");
 }
 
+// The manifest describes the sidecar; it cannot turn the checks of the
+// sections it holds off.
+void test_manifest_sections_do_not_decide_the_embedding_checks() {
+  const ExtractedSvpi extracted("svpi-manifest-sections", complete_spec());
+  add_shot_without_vector(extracted.svpi);
+  const auto manifest = nlohmann::json::parse(read_entry(extracted.svpi, "manifest.json"));
+  auto without_sections = manifest;
+  without_sections.erase("sections");
+  auto not_an_object = manifest;
+  not_an_object["sections"] = nlohmann::json::array();
+  auto unlisted_sections = manifest;
+  unlisted_sections["sections"] = nlohmann::json::object();
+  for (const auto& [what, edited] : {std::pair{"missing sections", &without_sections},
+                                     std::pair{"sections that are not an object", &not_an_object},
+                                     std::pair{"unlisted sections", &unlisted_sections}}) {
+    put_entry(extracted.svpi, "manifest.json", edited->dump(2));
+    require(test::has_code(test::embedding_findings(validate_svpi(extracted.svpi)),
+                           svp::validation::kCodeEmbeddingRequiredCoverageMissing),
+            std::string{"missing coverage is reported with "} + what);
+  }
+}
+
+void test_svpi_reports_a_missing_index_table() {
+  const ExtractedSvpi extracted("svpi-index-tables", complete_spec());
+  for (const std::string table : {"vector_index", "binary_blocks", "objects", "temporal_spans"}) {
+    const fs::path svpi = extracted.scratch.path() / (table + ".svpi");
+    fs::copy_file(extracted.svpi, svpi);
+    edit_svpi_index(extracted, svpi, "DROP TABLE " + table);
+    const auto report = validate_svpi(svpi);
+    require(test::has_code(report.errors, svp::validation::kCodeIndexSchemaInvalid),
+            "an SVPI index without " + table + " reports the missing table");
+    require(svp::validation::exit_code(report) != 0, "an SVPI without " + table + " is not valid");
+  }
+}
+
 void test_svpi_reports_a_mutated_index_row() {
   const ExtractedSvpi extracted("svpi-index-mutation", complete_spec());
-  const std::string entry = "index/index.sqlite";
-  const fs::path sqlite = extracted.scratch.path() / "index.sqlite";
-  write_file(sqlite, read_entry(extracted.svpi, entry));
-  sqlite3* database = nullptr;
-  require(sqlite3_open_v2(sqlite.string().c_str(), &database, SQLITE_OPEN_READWRITE, nullptr) ==
-              SQLITE_OK,
-          "open the SVPI index");
-  svp::package::register_vector_index_module(*database);
-  const std::string statement =
-      "DELETE FROM " + std::string{svp::package::kVectorIndexTableName} + " WHERE rowid = 1";
-  require(sqlite3_exec(database, statement.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK,
-          "delete a vector row");
-  sqlite3_close(database);
-  put_entry(extracted.svpi, entry, read_file(sqlite), kStoredEntry);
+  edit_svpi_index(extracted, extracted.svpi,
+                  "DELETE FROM " + std::string{svp::package::kVectorIndexTableName} +
+                      " WHERE rowid = 1");
 
   const auto findings = test::embedding_findings(validate_svpi(extracted.svpi));
   require(test::has_code(findings, svp::validation::kCodeEmbeddingIndexMismatch),
@@ -324,9 +385,8 @@ void test_embedded_svpi_gets_the_embedding_checks() {
   const auto valid_findings = embedded_embedding_findings(valid, "valid");
   require(valid_findings.empty(), "an embedded semantic SVPI passes the embedding checks");
 
-  test::PackageSpec spec = complete_spec();
-  spec.rows = {test::text_observation_row()};
-  const ExtractedSvpi missing("embedded-missing-shot", spec);
+  const ExtractedSvpi missing("embedded-missing-shot", complete_spec());
+  add_shot_without_vector(missing.svpi);
   require(test::has_code(embedded_embedding_findings(missing, "missing"),
                          svp::validation::kCodeEmbeddingRequiredCoverageMissing),
           "an embedded SVPI without its shot keyframe vector reports missing coverage");
@@ -520,6 +580,70 @@ void test_vectors_beyond_tolerance_are_not_equivalent() {
           "the paired blocks fail the cosine rule");
 }
 
+// A speaker voice vector of the RC2 §5.10 voice contract. Its dimension is
+// not the vector_index table's, so only its block holds it.
+constexpr std::uint32_t kVoiceDimension = 512;
+
+test::PackageSpec spec_with_voice_vector(const std::vector<float>& voice) {
+  using svp::package::EmbeddingInputKind;
+  svp::package::EmbeddingSetDescriptor set = test::text_set();
+  set.id = "embedset_voice";
+  set.modality = "voice";
+  set.dimension = kVoiceDimension;
+
+  test::FixtureRow row;
+  row.row.input_kind = EmbeddingInputKind::speaker_voice;
+  row.row.input_ref = "speaker_000001";
+  row.row.id = svp::package::embedding_record_id(row.row.input_kind, row.row.input_ref);
+  row.row.set_id = set.id;
+  row.row.time = svp::package::EmbeddingInterval{.start_us = 0,
+                                                 .end_us = test::kTextRegionEndUs};
+  row.vector = test::unit_vector(kVoiceDimension, 3);
+
+  test::PackageSpec spec = complete_spec();
+  spec.sets.push_back(set);
+  spec.rows.push_back(row);
+  // The shared writer refuses a vector that is not finite, so the block is
+  // replaced after it.
+  spec.vector_overrides[row.row.id] = {voice, kVoiceDimension};
+  return spec;
+}
+
+void test_non_finite_vectors_are_not_equivalent() {
+  const std::vector<float> valid = test::unit_vector(kVoiceDimension, 3);
+  auto with_nan = valid;
+  with_nan[0] = std::numeric_limits<float>::quiet_NaN();
+  auto with_infinity = valid;
+  with_infinity[0] = std::numeric_limits<float>::infinity();
+  struct Case {
+    std::string name;
+    const std::vector<float>& left;
+    const std::vector<float>& right;
+  };
+  for (const Case& pair : {Case{"nan-right", valid, with_nan}, Case{"nan-left", with_nan, valid},
+                           Case{"infinity-right", valid, with_infinity},
+                           Case{"nan-both", with_nan, with_nan}}) {
+    const test::BuiltPackage left("eq-" + pair.name + "-l", spec_with_voice_vector(pair.left));
+    // The text vector differs within the tolerance, so packages with the same
+    // voice vector are still compared rather than byte-identical.
+    auto right_spec = spec_with_voice_vector(pair.right);
+    auto& text_row = right_spec.rows.front();
+    right_spec.vector_overrides[text_row.row.id] = {
+        nudged(text_row.vector), static_cast<std::uint32_t>(text_row.vector.size())};
+    const test::BuiltPackage right("eq-" + pair.name + "-r", right_spec);
+    const auto report = compare(left, right);
+    expect_class(report, EquivalenceClass::not_equivalent, pair.name);
+    require(has_outcome(report, EquivalenceOutcome::not_equivalent, "embeddings.finite_vectors"),
+            pair.name + ": the vector pair has no cosine similarity");
+  }
+
+  // The same packages with finite voice vectors are equivalent.
+  const test::BuiltPackage left("eq-finite-l", spec_with_voice_vector(valid));
+  const test::BuiltPackage right("eq-finite-r", spec_with_voice_vector(nudged(valid)));
+  expect_class(compare(left, right), EquivalenceClass::numerically_equivalent,
+               "finite voice vectors within the tolerance");
+}
+
 void test_missing_mapping_is_not_equivalent() {
   const test::BuiltPackage left("eq-complete", complete_spec());
   test::PackageSpec spec = complete_spec();
@@ -666,6 +790,8 @@ int main() {
     test_valid_svpi_is_published_with_or_without_a_previous_file();
     test_extracted_svpi_passes_embedding_checks();
     test_svpi_reports_missing_coverage();
+    test_manifest_sections_do_not_decide_the_embedding_checks();
+    test_svpi_reports_a_missing_index_table();
     test_svpi_reports_a_mutated_index_row();
     test_svpi_reports_a_mutated_record();
     test_svpi_traverses_the_embedding_block_stream();
@@ -674,6 +800,7 @@ int main() {
     test_relocated_identical_vectors_are_structurally_equivalent();
     test_vectors_within_tolerance_are_numerically_equivalent();
     test_vectors_beyond_tolerance_are_not_equivalent();
+    test_non_finite_vectors_are_not_equivalent();
     test_missing_mapping_is_not_equivalent();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {

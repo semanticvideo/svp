@@ -3,21 +3,19 @@
 #include "block_stream_validation.hpp"
 #include "embedding_index_validation.hpp"
 #include "embedding_validation.hpp"
+#include "index_validation.hpp"
 #include "spec_assets.hpp"
 #include "sqlite_index_access.hpp"
 #include "svp/models/reference_model_set.hpp"
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/package_contract.hpp"
 #include "svp/package/package_probe.hpp"
 
-#include <nlohmann/json.hpp>
-
-#include <chrono>
+#include <algorithm>
+#include <array>
 #include <exception>
-#include <fstream>
 #include <optional>
-#include <random>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,25 +23,7 @@
 namespace svp::validation {
 namespace {
 
-constexpr std::string_view kManifestEntry = "manifest.json";
 constexpr std::string_view kIndexSqliteEntry = "index/index.sqlite";
-// Unique names for the copy of an embedded sidecar; a clash is retried.
-constexpr int kTemporaryNameAttempts = 32;
-
-std::filesystem::path unique_temporary_sidecar_path() {
-  const auto base = std::filesystem::temp_directory_path();
-  std::random_device random;
-  const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-  for (int attempt = 0; attempt < kTemporaryNameAttempts; ++attempt) {
-    std::ostringstream name;
-    name << "svp-validator-sidecar-" << ticks << "-" << random() << "-" << attempt << ".svpi";
-    auto path = base / name.str();
-    if (!std::filesystem::exists(path)) {
-      return path;
-    }
-  }
-  throw std::runtime_error("could not allocate a temporary SVPI path");
-}
 
 // The block stream traversal and the SQLite copy open the ZIP by path, so a
 // sidecar embedded in an ISO BMFF container is copied out first. Empty for a
@@ -53,7 +33,7 @@ std::optional<TemporaryFile> copy_of_embedded_sidecar(const std::filesystem::pat
   if (probe.has_svpi_extension || !probe.iso_bmff.signature_present) {
     return std::nullopt;
   }
-  TemporaryFile copy{unique_temporary_sidecar_path()};
+  TemporaryFile copy{unique_temporary_path("svp-validator-sidecar-", ".svpi")};
   const auto extracted =
       svp::package::extract_embedded_svpi(package_path, copy.path(), /*overwrite_output=*/true);
   if (!extracted.success) {
@@ -76,6 +56,7 @@ void add_embedding_index_row_findings(ValidationReport& report,
     const auto sqlite = extract_package_entry_to_temp_file(sidecar, kIndexSqliteEntry);
     const auto database = open_read_only_database(sqlite.path());
     const auto table_names = read_user_table_names(*database);
+    add_required_index_table_findings(report, registry, table_names);
     add_embedding_index_findings(report, registry, *database, table_names, records, layers);
   } catch (const std::exception& error) {
     add_finding(report, make_finding(registry, kCodeEmbeddingIndexMismatch,
@@ -85,10 +66,14 @@ void add_embedding_index_row_findings(ValidationReport& report,
   }
 }
 
-// A core-only sidecar keeps a directory marker for every declared section, so
-// only a file under the section counts as content.
-bool section_has_files(const svp::package::PackageLayout& layout, const std::string& section) {
-  const std::string prefix = section + "/";
+// Every sidecar fills these sections, core-only ones included: media/ holds
+// the audio measurements, and index/ and provenance/ the required spine.
+constexpr std::array<std::string_view, 3> kSpineSections{"media", "index", "provenance"};
+
+// A core-only sidecar keeps an empty directory for every section, so only a
+// file under the section counts as content.
+bool section_has_files(const svp::package::PackageLayout& layout, std::string_view section) {
+  const std::string prefix = std::string{section} + "/";
   for (auto entry = layout.entries.lower_bound(prefix);
        entry != layout.entries.end() && entry->starts_with(prefix); ++entry) {
     if (!entry->ends_with('/')) {
@@ -100,27 +85,14 @@ bool section_has_files(const svp::package::PackageLayout& layout, const std::str
 
 }  // namespace
 
-bool is_semantic_svpi(const std::filesystem::path& package_path,
-                      const svp::package::PackageLayout& layout) {
-  const auto manifest_bytes = svp::package::read_package_entry(package_path,
-                                                               std::string{kManifestEntry});
-  if (!manifest_bytes.has_value()) {
-    return false;
-  }
-  const auto manifest = nlohmann::json::parse(manifest_bytes.value(), nullptr, false);
-  if (!manifest.is_object()) {
-    return false;
-  }
-  const auto sections = manifest.find("sections");
-  if (sections == manifest.end() || !sections->is_object()) {
-    return false;
-  }
-  for (const auto& section : sections->items()) {
-    if (section_has_files(layout, section.key())) {
-      return true;
-    }
-  }
-  return false;
+bool is_semantic_svpi(const svp::package::PackageLayout& layout) {
+  return std::ranges::any_of(
+      svp::package::required_package_layout(), [&](const auto& requirement) {
+        return requirement.kind ==
+                   svp::package::PackageLayoutRequirementKind::required_top_level_section &&
+               std::ranges::find(kSpineSections, requirement.path) == kSpineSections.end() &&
+               section_has_files(layout, requirement.path);
+      });
 }
 
 void add_svpi_embedding_findings(ValidationReport& report,
@@ -129,7 +101,7 @@ void add_svpi_embedding_findings(ValidationReport& report,
                                  const svp::package::PackageLayout& layout,
                                  const std::filesystem::path& registry_root,
                                  const std::filesystem::path& schema_root) {
-  if (!is_semantic_svpi(package_path, layout)) {
+  if (!is_semantic_svpi(layout)) {
     return;
   }
   const EmbeddingSchemas schemas = load_embedding_schemas(schema_root);

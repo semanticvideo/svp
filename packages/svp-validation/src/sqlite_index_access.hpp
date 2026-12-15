@@ -77,6 +77,12 @@ class TemporaryFile {
   std::filesystem::path path_;
 };
 
+// A path in the system temporary directory that no file has yet: the prefix,
+// a random part, and the extension (with its dot). Throws when no free name
+// is found.
+[[nodiscard]] std::filesystem::path unique_temporary_path(std::string_view name_prefix,
+                                                          std::string_view extension);
+
 // Copies one package entry (for example index/index.sqlite) to a unique
 // temporary file so SQLite can open it.
 [[nodiscard]] TemporaryFile extract_package_entry_to_temp_file(

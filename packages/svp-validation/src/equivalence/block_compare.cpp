@@ -119,16 +119,20 @@ std::map<std::uint64_t, const svp::blocks::BlockHeaderV1*> blocks_by_offset(
   return blocks;
 }
 
-// Two blocks whose headers matched: identical payload bytes need nothing,
-// identical decoded payloads are canonicalization only, and anything else is
-// decided by the block type's decoded payload rule.
+// Two blocks whose headers matched: a non-finite embedding vector is never
+// equivalent. Otherwise identical payload bytes need nothing, identical
+// decoded payloads are canonicalization only, and anything else is decided
+// by the block type's decoded payload rule.
 void compare_block_payloads(const BlockPairContext& context,
                             const std::string& left_bytes,
                             const svp::blocks::BlockHeaderV1& left_header,
                             const std::string& right_bytes,
                             const svp::blocks::BlockHeaderV1& right_header,
                             EquivalenceLedger& ledger) {
-  if (left_header.payload_blake3 == right_header.payload_blake3) {
+  const bool identical_payloads = left_header.payload_blake3 == right_header.payload_blake3;
+  if (identical_payloads &&
+      static_cast<svp::blocks::BlockType>(left_header.block_type) !=
+          svp::blocks::BlockType::embedding) {
     return;
   }
   try {
@@ -138,6 +142,11 @@ void compare_block_payloads(const BlockPairContext& context,
         left_payload.data(), left_payload.size(), left_header.uncompressed_size);
     const auto right_decoded = svp::blocks::decompress_block_payload(
         right_payload.data(), right_payload.size(), right_header.uncompressed_size);
+    if (add_non_finite_embedding_finding(context, left_header, left_decoded, right_decoded,
+                                         ledger) ||
+        identical_payloads) {
+      return;
+    }
     if (left_decoded == right_decoded) {
       ledger.add(EquivalenceFinding{
           .outcome = EquivalenceOutcome::canonicalization_only,

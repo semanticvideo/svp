@@ -154,6 +154,33 @@ void compare_masks(const BlockPairContext& context,
 
 }  // namespace
 
+bool add_non_finite_embedding_finding(const BlockPairContext& context,
+                                      const svp::blocks::BlockHeaderV1& header,
+                                      std::span<const std::byte> left,
+                                      std::span<const std::byte> right,
+                                      EquivalenceLedger& ledger) {
+  if (static_cast<BlockType>(header.block_type) != BlockType::embedding ||
+      header.dtype != static_cast<std::uint32_t>(DType::float32)) {
+    return false;
+  }
+  const bool left_finite = all_finite(decode_float32_le(left));
+  const bool right_finite = all_finite(decode_float32_le(right));
+  if (left_finite && right_finite) {
+    return false;
+  }
+  const std::string sides = left_finite    ? "the right vector"
+                            : right_finite ? "the left vector"
+                                           : "each vector";
+  add_block_finding(context, ledger,
+                    EquivalenceFinding{
+                        .outcome = EquivalenceOutcome::not_equivalent,
+                        .layer = "embedding_block",
+                        .rule = "embeddings.finite_vectors",
+                        .detail = sides + " holds a non-finite value, so it has no cosine similarity",
+                    });
+  return true;
+}
+
 void compare_decoded_block_payloads(const BlockPairContext& context,
                                     const svp::blocks::BlockHeaderV1& header,
                                     std::span<const std::byte> left,
