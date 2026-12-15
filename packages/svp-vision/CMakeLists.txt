@@ -709,7 +709,8 @@ if(BUILD_TESTING)
   add_test(NAME svp-vision-text-embedding-parity-tests
            COMMAND svp-vision-text-embedding-parity-tests
                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/text_embedding_parity
-                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json
+                   ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
 
   set_tests_properties(svp-vision-text-embedding-parity-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
