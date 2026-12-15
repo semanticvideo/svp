@@ -4,6 +4,7 @@
 #include "embedding_processor_records.hpp"
 #include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
 
 #include <map>
 #include <optional>
@@ -23,6 +24,8 @@ using svp::package::kFramesEntry;
 using svp::package::kSpatialRegionsEntry;
 using svp::package::kTextObservationsEntry;
 using svp::package::kTextRegionsEntry;
+using svp::vision::face_capture::kFaceAppearancesEntry;
+using svp::vision::face_capture::kFaceDetectionsEntry;
 
 // The record values of an optional evidence layer; nullopt with `cause` set
 // when it exists but cannot be read. An absent layer holds no evidence.
@@ -51,6 +54,8 @@ std::optional<std::map<std::string, std::optional<EntityCropCandidate>>> replay_
   auto observations =
       evidence_records(layers, kTextObservationsEntry, "text_observation_id", cause);
   auto frames = evidence_records(layers, kFramesEntry, "id", cause);
+  auto face_appearances = evidence_records(layers, kFaceAppearancesEntry, "id", cause);
+  auto face_detections = evidence_records(layers, kFaceDetectionsEntry, "id", cause);
   if (cause.has_value()) return std::nullopt;
   try {
     std::map<std::string, std::optional<EntityCropCandidate>> winners;
@@ -58,7 +63,11 @@ std::optional<std::map<std::string, std::optional<EntityCropCandidate>>> replay_
                                                                  .spatial_regions = *regions,
                                                                  .text_regions = *text_regions,
                                                                  .text_observations = *observations,
-                                                                 .frames = *frames})) {
+                                                                 .frames = *frames,
+                                                                 .face_appearances =
+                                                                     *face_appearances,
+                                                                 .face_detections =
+                                                                     *face_detections})) {
       winners.emplace(std::move(crop.entity_id), std::move(crop.winner));
     }
     return winners;
@@ -102,6 +111,19 @@ void check_row(const EmbeddingRowCheck& check) {
   } else if (evidence_kind == "text_region") {
     if (check.layers.layer(kTextRegionsEntry, "text_region_id").find(*evidence_ref) == nullptr) {
       check.reference.unresolved("entity_primary_crop text evidence names no text region");
+    }
+  } else if (evidence_kind == "face_detection") {
+    const auto* detection = check.layers.layer(kFaceDetectionsEntry, "id").find(*evidence_ref);
+    const auto* appearance =
+        detection == nullptr
+            ? nullptr
+            : check.layers.layer(kFaceAppearancesEntry, "id")
+                  .find(json_string_field(detection->value, "appearance_id").value_or(""));
+    if (appearance == nullptr ||
+        json_string_field(appearance->value, "entity_id") != row.input_ref ||
+        json_string_field(detection->value, "frame_id") != frame_ref) {
+      check.reference.unresolved(
+          "entity_primary_crop face evidence names no face detection of the entity on its frame");
     }
   }
 }
