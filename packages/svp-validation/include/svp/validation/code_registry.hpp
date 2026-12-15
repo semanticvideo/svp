@@ -96,6 +96,9 @@ inline constexpr std::string_view kCodeEmbeddingOmittedByRequest =
     "INFO_EMBEDDING_OMITTED_BY_REQUEST";
 inline constexpr std::string_view kCodeSpeakerVoiceEvidenceInvalid =
     "ERR_SPEAKER_VOICE_EVIDENCE_INVALID";
+inline constexpr std::string_view kCodeFaceCaptureState = "ERR_FACE_CAPTURE_STATE";
+inline constexpr std::string_view kCodeFaceAppearanceRecord = "ERR_FACE_APPEARANCE_RECORD";
+inline constexpr std::string_view kCodeFaceSnapshotPayload = "ERR_FACE_SNAPSHOT_PAYLOAD";
 
 inline constexpr std::string_view kTempCodeInputMissing = "X_VALIDATOR_INPUT_MISSING";
 inline constexpr std::string_view kTempCodeInputNotRegularFile = "X_VALIDATOR_INPUT_NOT_REGULAR_FILE";

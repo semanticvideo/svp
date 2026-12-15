@@ -36,6 +36,24 @@ add_library(svp-validation
   src/speaker_voice/voice_package.cpp
   src/speaker_voice/voice_source_timelines.cpp
   src/speaker_voice/waveform_evidence.cpp
+  # The optional face appearance layer.
+  src/face_capture/absent_layer_check.cpp
+  src/face_capture/appearance_check.cpp
+  src/face_capture/capture_counts_check.cpp
+  src/face_capture/capture_parameters.cpp
+  src/face_capture/capture_record.cpp
+  src/face_capture/detection_check.cpp
+  src/face_capture/entity_check.cpp
+  src/face_capture/face_ids.cpp
+  src/face_capture/face_layer_validation.cpp
+  src/face_capture/face_records.cpp
+  src/face_capture/face_schema.cpp
+  src/face_capture/processor_check.cpp
+  src/face_capture/recorded_box.cpp
+  src/face_capture/sample_coverage.cpp
+  src/face_capture/snapshot_check.cpp
+  src/face_capture/snapshot_file_check.cpp
+  src/face_capture/snapshot_jpeg.cpp
   src/embedding_coverage_enumerators.cpp
   src/embedding_coverage_record.cpp
   src/embedding_coverage_validation.cpp
@@ -123,6 +141,7 @@ target_link_libraries(svp-validation
     svp::exec
     svp::models
     svp::package
+    svp::vision
 )
 
 add_dependencies(svp-validation svp-runtime-resources)
@@ -227,6 +246,47 @@ if(BUILD_TESTING)
     )
     add_test(NAME ${embedding_test_target} COMMAND ${embedding_test_target})
   endforeach()
+
+  # The optional face appearance layer.
+  foreach(face_test IN ITEMS face_capture_state face_record face_snapshot)
+    string(REPLACE "_" "-" face_test_target svp-${face_test}-validation-tests)
+    add_executable(${face_test_target}
+      tests/${face_test}_validation_tests.cpp
+      tests/embedding_test_package.cpp
+      tests/face_test_layer.cpp
+      tests/face_test_picture.cpp
+    )
+    target_compile_features(${face_test_target} PRIVATE cxx_std_20)
+    target_include_directories(${face_test_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    )
+    target_compile_definitions(${face_test_target} PRIVATE
+      SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(${face_test_target} PRIVATE
+      svp::validation
+      svp::blocks
+      svp::models
+      svp::package
+      svp::vision
+      libzip::zip
+      SQLite::SQLite3
+    )
+    add_test(NAME ${face_test_target} COMMAND ${face_test_target})
+  endforeach()
+
+  add_executable(svp-face-snapshot-jpeg-tests
+    tests/face_snapshot_jpeg_tests.cpp
+    tests/face_test_picture.cpp
+  )
+  target_compile_features(svp-face-snapshot-jpeg-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-face-snapshot-jpeg-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_link_libraries(svp-face-snapshot-jpeg-tests PRIVATE svp::validation svp::vision)
+  add_test(NAME svp-face-snapshot-jpeg-tests COMMAND svp-face-snapshot-jpeg-tests)
 
   target_compile_features(svp-diarization-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-embedded-svpi-validation-tests PRIVATE cxx_std_20)

@@ -12,6 +12,7 @@
 
 #include "embedded_sidecar_copy.hpp"
 #include "embedding_source_layers.hpp"
+#include "face_capture/face_layer_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
 
@@ -453,7 +454,7 @@ void add_layout_path_findings(ValidationReport& report,
 }
 
 // The checks a sidecar's observation records get as a full package's do: the
-// embeddings of a semantic sidecar.
+// embeddings of a semantic sidecar, and the optional face layer of any.
 void add_observation_findings(ValidationReport& report,
                               const ValidationCodeRegistry& registry,
                               const std::filesystem::path& path,
@@ -461,6 +462,8 @@ void add_observation_findings(ValidationReport& report,
                               bool semantic,
                               const std::filesystem::path& registry_root,
                               const std::filesystem::path& schema_root) {
+  // A sidecar with face files has an observation section, so it is semantic
+  // and its snapshots are read from the copy.
   std::optional<TemporaryFile> embedded_copy;
   try {
     if (semantic) embedded_copy = copy_of_embedded_sidecar(path);
@@ -477,6 +480,7 @@ void add_observation_findings(ValidationReport& report,
     add_svpi_embedding_findings(report, registry, sidecar, layout, layers, registry_root,
                                 schema_root);
   }
+  add_face_layer_findings(report, registry, layout, layers, schema_root);
 }
 
 }  // namespace
@@ -532,7 +536,8 @@ ValidationReport validate_svpi_package(
 
   const auto registry_root = registry_root_for(resolved_options);
   const auto schema_root = schema_root_for(resolved_options, registry_root);
-  // Only a semantic sidecar's checks read the registries and schemas.
+  // Only a semantic sidecar's checks read the registries, and only those and
+  // the check of a face capture record read schemas.
   const bool semantic = is_semantic_svpi(layout);
   if (semantic &&
       !add_spec_asset_findings(report, registry, registry_root, schema_root)) {
