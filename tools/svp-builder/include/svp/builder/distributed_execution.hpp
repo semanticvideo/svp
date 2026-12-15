@@ -112,7 +112,8 @@ struct DistributedOcrWork {
   // The build's thread plan; sent in HELLO, refused by workers when it is
   // not host-independent.
   svp::models::ThreadPlan thread_plan;
-  // The build's Ctrl-C / SIGTERM token; null when the caller has none.
+  // Requested by Ctrl-C / SIGTERM, and by a build that fails while `supply`
+  // is still running; null when the caller has none.
   const svp::exec::CancellationToken* cancellation = nullptr;
   // The vision stage work the build may also dispatch.
   DistributedVisionWork vision;

@@ -20,7 +20,7 @@ inline constexpr int kColorDecodedFrameCount = 15;
 //
 // real_decoding_attempted - true when ffmpeg was found and pre-conditions were
 //   met (duration known, canonical raster positive).  False means no decode
-//   was tried at all and the synthetic fallback was used directly.
+//   was tried at all.
 //
 // real_decoding_succeeded - true when at least one frame was successfully
 //   decoded from the source.  Always false when real_decoding_attempted is
@@ -30,9 +30,12 @@ inline constexpr int kColorDecodedFrameCount = 15;
 // frames_decoded    - how many of those produced a full pixel buffer
 // frames_missed     - frames_attempted - frames_decoded
 //
-// input contains whatever frame/scene/shot data should be fed to the color
-// pipeline.  When real_decoding_succeeded is true this is real canonical
-// raster data.  Otherwise it is the synthetic 2x2 fallback.
+// skipped_reason    - why no decode was tried, or why the first missed frame
+//   was missed
+//
+// input holds the decoded canonical raster frames and the scenes and shots
+// segmented from them.  It is empty when real_decoding_succeeded is false:
+// nothing was observed, so there is nothing to describe.
 struct RealFrameSamplingResult {
   ColorFrameSamplingInput input;
   bool real_decoding_attempted = false;
@@ -53,9 +56,8 @@ struct RealFrameSamplingResult {
 // counters in the result reflect the actual outcome.
 //
 // If ffmpeg is not available, if the duration is unknown, or if every targeted
-// frame fails, the function falls back to the synthetic sample input from
-// build_foundation_color_staging_sample_input() and sets
-// real_decoding_attempted and real_decoding_succeeded accordingly.
+// frame fails, the result has no input and real_decoding_attempted,
+// real_decoding_succeeded and skipped_reason say what happened.
 [[nodiscard]] RealFrameSamplingResult build_real_frame_color_sampling_input(
     const media::MediaIngestPlan& plan,
     const std::filesystem::path& ffmpeg_path,

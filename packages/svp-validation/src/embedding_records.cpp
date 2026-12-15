@@ -5,6 +5,8 @@
 #include "json_schema_subset.hpp"
 #include "record_file_reader.hpp"
 
+#include <fstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -102,7 +104,29 @@ void read_rows(EmbeddingRecordSet& records,
   }
 }
 
+nlohmann::json load_schema_document(const std::filesystem::path& path) {
+  std::ifstream input{path};
+  if (!input) {
+    throw std::runtime_error("could not open JSON asset: " + path.string());
+  }
+  nlohmann::json document;
+  input >> document;
+  return document;
+}
+
 }  // namespace
+
+EmbeddingSchemas load_embedding_schemas(const std::filesystem::path& schema_root) {
+  return EmbeddingSchemas{
+      .embedding_set = load_schema_document(schema_root / "embedding-set.schema.json"),
+      .embedding_index_record =
+          load_schema_document(schema_root / "embedding-index-record.schema.json"),
+      .embedding_coverage = load_schema_document(schema_root / "embedding-coverage.schema.json"),
+      .transcript_chunk_record =
+          load_schema_document(schema_root / "transcript-chunk-record.schema.json"),
+      .schema_root = schema_root,
+  };
+}
 
 const EmbeddingSetRecord* EmbeddingRecordSet::find_set(std::string_view id) const {
   const auto found = sets.find(id);

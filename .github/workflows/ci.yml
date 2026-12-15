@@ -122,6 +122,18 @@ jobs:
           cmake --build --preset "${{ matrix.preset }}"
           --parallel "${{ env.SVP_CI_BUILD_PARALLELISM }}"
 
+      # Tests that decode real video skip themselves without ffmpeg, and the
+      # hosted images do not include it.
+      - name: Install ffmpeg on ubuntu
+        if: matrix.full && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+
+      - name: Install ffmpeg on macOS
+        if: matrix.full && runner.os == 'macOS'
+        run: brew install ffmpeg
+
       - name: Run CTest
         env:
           SVP_MODEL_CACHE_DIR: ""

@@ -28,6 +28,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -127,6 +128,20 @@ std::filesystem::path long_speech_wav(const std::filesystem::path& directory, in
   return path;
 }
 
+void require_same_words(const std::vector<svp::audio::AsrWord>& expected,
+                        const std::vector<svp::audio::AsrWord>& actual, const std::string& what) {
+  require(expected.size() == actual.size(), what + ": word counts differ");
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    const auto& left = expected[index];
+    const auto& right = actual[index];
+    require(left.text == right.text && left.start_us == right.start_us &&
+                left.end_us == right.end_us && left.confidence == right.confidence &&
+                left.chunk_ordinal == right.chunk_ordinal &&
+                left.timing_source == right.timing_source,
+            what + ": word " + std::to_string(index) + " differs");
+  }
+}
+
 // --- Schema and partition tests -------------------------------------------------
 
 tasks::AsrChunkBatchTaskInputs asr_inputs(std::int64_t duration_us, double seconds_per_chunk) {
@@ -209,6 +224,45 @@ void test_asr_chunk_batches_cover_every_chunk_and_scale_with_duration() {
   require(previous_tasks > 1, "four hours of audio must be more than one task");
 }
 
+void test_asr_chunk_outcomes_survive_the_task_output() {
+  const tasks::AsrChunkBatchTaskInputs inputs = asr_inputs(60'000'000, 1.0);
+  const svp::exec::TaskSpec spec =
+      tasks::make_asr_chunk_batch_task_spec(inputs, {.first = 1, .count = 2});
+  // Every field differs from its default and between the two chunks.
+  std::vector<svp::audio::AsrChunkOutcome> outcomes;
+  nlohmann::json records = nlohmann::json::array();
+  for (std::int64_t ordinal = 1; ordinal <= 2; ++ordinal) {
+    svp::audio::AsrChunkOutcome outcome;
+    outcome.ran = true;
+    outcome.words = {{"word", ordinal * 1000, ordinal * 2000, 0.5, ordinal, "source"}};
+    outcome.alignment_status = "status " + std::to_string(ordinal);
+    outcome.decoded_word_count = static_cast<std::size_t>(10 + ordinal);
+    outcome.words_dropped_at_chunk_end = static_cast<std::size_t>(20 + ordinal);
+    records.push_back(
+        tasks::asr_chunk_outcome_record(static_cast<std::uint64_t>(ordinal), outcome));
+    outcomes.push_back(std::move(outcome));
+  }
+  const std::vector<std::uint8_t> cbor =
+      nlohmann::json::to_cbor(nlohmann::json{{"chunks", std::move(records)}});
+  const std::span<const std::byte> bytes = std::as_bytes(std::span(cbor));
+  const svp::exec::ArtifactRef output{.blake3 = svp::exec::blake3_digest(bytes),
+                                      .bytes = bytes.size(),
+                                      .media_type = std::string(tasks::kAsrChunkOutcomesMediaType),
+                                      .role = std::string(tasks::kAsrChunkOutcomesRole)};
+  const auto read = tasks::read_asr_chunk_batch_output(
+      spec, {output}, {std::vector<std::byte>(bytes.begin(), bytes.end())});
+  require(read.size() == outcomes.size(), "one outcome per chunk is read back");
+  for (std::size_t index = 0; index < outcomes.size(); ++index) {
+    require(read[index] && read[index]->ran, "a chunk that ran is read back as run");
+    require_same_words(outcomes[index].words, read[index]->words, "task output");
+    require(read[index]->alignment_status == outcomes[index].alignment_status &&
+                read[index]->decoded_word_count == outcomes[index].decoded_word_count &&
+                read[index]->words_dropped_at_chunk_end ==
+                    outcomes[index].words_dropped_at_chunk_end,
+            "a chunk's status and word counts survive the task output");
+  }
+}
+
 void test_diarize_window_parameters_round_trip_and_refuse_bad_values() {
   tasks::DiarizeWindowTaskInputs inputs;
   inputs.build_session_id = "bs_test";
@@ -243,20 +297,6 @@ void test_diarize_window_parameters_round_trip_and_refuse_bad_values() {
 }
 
 // --- Model tests ---------------------------------------------------------------
-
-void require_same_words(const std::vector<svp::audio::AsrWord>& expected,
-                        const std::vector<svp::audio::AsrWord>& actual, const std::string& what) {
-  require(expected.size() == actual.size(), what + ": word counts differ");
-  for (std::size_t index = 0; index < expected.size(); ++index) {
-    const auto& left = expected[index];
-    const auto& right = actual[index];
-    require(left.text == right.text && left.start_us == right.start_us &&
-                left.end_us == right.end_us && left.confidence == right.confidence &&
-                left.chunk_ordinal == right.chunk_ordinal &&
-                left.timing_source == right.timing_source,
-            what + ": word " + std::to_string(index) + " differs");
-  }
-}
 
 // The chunks of a long WAV run as asr.chunk_batch tasks in reverse order,
 // in batches of every size from one chunk up, after other audio has warmed
@@ -331,11 +371,14 @@ void test_dispatched_asr_chunks_fold_to_the_local_result() {
   require(dispatched.asr_status == local.asr_status, "ASR status differs");
   require(dispatched.alignment_status == local.alignment_status, "alignment status differs");
   require(dispatched.raw_word_count == local.raw_word_count, "raw word counts differ");
+  require(dispatched.words_dropped_at_chunk_end == local.words_dropped_at_chunk_end,
+          "dropped word counts differ");
   require(dispatched.blockers == local.blockers, "blockers differ");
   require_same_words(local.reconciled_words, dispatched.reconciled_words, "dispatched ASR");
   std::filesystem::remove_all(root);
   std::cout << "asr: " << plan.chunks.size() << " chunks, " << tasks_run << " tasks, "
-            << local.reconciled_words.size() << " words identical\n";
+            << local.reconciled_words.size() << " words and "
+            << local.words_dropped_at_chunk_end << " dropped identical\n";
 }
 
 void require_same_segments(const std::vector<svp::audio::SherpaDiarizationSegment>& left,
@@ -420,6 +463,7 @@ int main() {
   try {
     test_asr_chunk_batch_parameters_round_trip_and_refuse_bad_values();
     test_asr_chunk_batches_cover_every_chunk_and_scale_with_duration();
+    test_asr_chunk_outcomes_survive_the_task_output();
     test_diarize_window_parameters_round_trip_and_refuse_bad_values();
     test_dispatched_asr_chunks_fold_to_the_local_result();
     test_dispatched_diarization_windows_fold_to_the_local_result();

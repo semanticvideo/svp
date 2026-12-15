@@ -97,8 +97,13 @@ void test_inactive_category_is_not_enforced_yet() {
 void test_recorded_omission_is_info_until_the_record_is_removed() {
   const std::map<std::string, std::string> omitted{
       {"transcript_chunk", "--transcript-chunk-embeddings"}};
+  const auto remove_chunk_layer = [](const fs::path& staging) {
+    fs::remove(staging / svp::package::kTranscriptChunksPath);
+  };
   BuiltPackage recorded{"omitted-recorded",
-                        {.rows = complete_rows(), .coverage = coverage_record(omitted)}};
+                        {.rows = complete_rows(),
+                         .coverage = coverage_record(omitted),
+                         .edit_staging = remove_chunk_layer}};
   const auto findings = embedding_findings(recorded.validate());
   require(has_finding(findings, kCodeEmbeddingOmittedByRequest,
                       kCoverageCategoryPath + "transcript_chunk"),
@@ -108,7 +113,12 @@ void test_recorded_omission_is_info_until_the_record_is_removed() {
                        kCodeEmbeddingRequiredCoverageMissing, kIndexPath + "#transcript_chunk"),
           "a recorded omission expects no vectors once every category is enforced");
 
-  BuiltPackage removed{"omitted-removed", {.rows = complete_rows()}};
+  // A transcript with a word, so the legacy package has a chunk to cover.
+  const auto write_word = [](const fs::path& staging) {
+    write_jsonl(staging / "transcript" / "words.jsonl",
+                {{{"id", "word_000001"}, {"text", "total"}, {"start_us", 0}, {"end_us", 400'000}}});
+  };
+  BuiltPackage removed{"omitted-removed", {.rows = complete_rows(), .edit_staging = write_word}};
   require(has_finding(coverage_findings_with_every_category(removed.package()),
                       kCodeEmbeddingRequiredCoverageMissing, kIndexPath + "#transcript_chunk"),
           "without the record the transcript chunks are missing coverage");

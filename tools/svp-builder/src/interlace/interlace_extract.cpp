@@ -3,6 +3,8 @@
 
 #include "default_staging.hpp"
 #include "staging_cleanup.hpp"
+#include "svpi_draft_directory.hpp"
+#include "svpi_draft_publication.hpp"
 
 #include "svp/package/media_binding.hpp"
 #include "svp/package/media_binding_factory.hpp"
@@ -140,14 +142,22 @@ InterlaceExtractResult interlace_extract(const InterlaceExtractOptions& options)
   result.media_filename = media_filename;
   result.extracted_media_path = out_dir / media_filename;
 
-  if (!extract_zip_entry(archive.get(), media_entry, result.extracted_media_path)) {
-    result.error_message = "failed to extract media: " + media_entry;
-    return result;
-  }
-
   std::string svpi_filename =
       std::filesystem::path(svp_path).stem().string() + ".svpi";
   result.extracted_svpi_path = out_dir / svpi_filename;
+
+  // The media waits beside its destination until the sidecar has validated,
+  // so a refused extraction leaves whatever the destination held.
+  SvpiDraftDirectory media_draft;
+  if (!media_draft.create_beside(result.extracted_media_path)) {
+    result.error_message = "could not create a private folder in " + out_dir.string();
+    return result;
+  }
+  const auto staged_media = media_draft.path() / media_filename;
+  if (!extract_zip_entry(archive.get(), media_entry, staged_media)) {
+    result.error_message = "failed to extract media: " + media_entry;
+    return result;
+  }
 
   auto manifest_entry = svp::package::read_package_entry(svp_path, "manifest.json");
   if (!manifest_entry.has_value()) {
@@ -169,8 +179,12 @@ InterlaceExtractResult interlace_extract(const InterlaceExtractOptions& options)
   binding_opts.media_id =
       svp_manifest.value("primary_media_id", "media_000001");
 
-  auto binding_doc = svp::package::create_media_binding(
-      result.extracted_media_path, binding_opts);
+  auto binding_doc = svp::package::create_media_binding(staged_media, binding_opts);
+  // The binding names the media where it is published, not where it waits.
+  for (auto& binding : binding_doc.bindings) {
+    binding.location_hints.original_absolute_path =
+        std::filesystem::absolute(result.extracted_media_path).string();
+  }
 
   nlohmann::json svpi_manifest = {
     {"format", "svpi"},
@@ -291,11 +305,17 @@ InterlaceExtractResult interlace_extract(const InterlaceExtractOptions& options)
     return result;
   }
 
-  result.success = svp::package::write_svpi_package(
-      result.extracted_svpi_path, staging_dir, svpi_manifest, binding_doc);
+  svp::validation::SvpiValidatorOptions validator_options;
+  validator_options.validation_codes_path = options.validation_codes_path;
+  const SvpiPublication publication =
+      publish_validated_svpi(result.extracted_svpi_path, staging_dir, svpi_manifest, binding_doc,
+                             validator_options, /*on_draft_written=*/{},
+                             SvpiCompanionMedia{.staged = staged_media,
+                                                .destination = result.extracted_media_path});
+  result.success = publication.outcome == SvpiPublicationOutcome::published;
 
   if (!result.success) {
-    result.error_message = "failed to write extracted SVPI package";
+    result.error_message = publication.error_message;
     sink->emit(make_stage_failed(ProgressStageId::extract, result.error_message));
     return result;
   }

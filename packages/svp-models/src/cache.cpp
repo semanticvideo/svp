@@ -1,10 +1,15 @@
 #include "svp/models/cache.hpp"
 
+#include "svp/models/manifest.hpp"
+
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 namespace svp::models {
 namespace {
+
+constexpr std::string_view kManifestFileName = "model.svpmodel.json";
 
 std::filesystem::path home_directory() {
   if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
@@ -62,6 +67,30 @@ std::filesystem::path model_cache_root() {
 #else
   return default_cache_root() / "models";
 #endif
+}
+
+std::optional<std::filesystem::path> find_model_bundle_dir(
+    const std::filesystem::path& cache_root, const std::string& model_id) {
+  if (cache_root.empty() || !std::filesystem::exists(cache_root)) {
+    return std::nullopt;
+  }
+  const std::filesystem::path model_dir = cache_root / model_id;
+  if (std::filesystem::exists(model_dir / kManifestFileName)) {
+    return model_dir;
+  }
+  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
+    if (!entry.is_directory()) continue;
+    const std::filesystem::path manifest_path = entry.path() / kManifestFileName;
+    if (!std::filesystem::exists(manifest_path)) continue;
+    try {
+      if (load_model_bundle_manifest(manifest_path).model_id == model_id) {
+        return entry.path();
+      }
+    } catch (...) {
+      // A directory whose manifest does not load is not this model's bundle.
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace svp::models

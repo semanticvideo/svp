@@ -9,23 +9,6 @@
 namespace svp::validation {
 namespace {
 
-FindingSeverity parse_severity(const std::string& severity) {
-  if (severity == "info") {
-    return FindingSeverity::info;
-  }
-  if (severity == "warning") {
-    return FindingSeverity::warning;
-  }
-  if (severity == "error") {
-    return FindingSeverity::error;
-  }
-  if (severity == "fatal") {
-    return FindingSeverity::fatal;
-  }
-
-  throw std::runtime_error("unknown validation-code severity: " + severity);
-}
-
 ValidationCode make_temp_code(std::string_view code,
                               FindingSeverity severity,
                               std::string description) {
@@ -102,7 +85,7 @@ ValidationCodeRegistry load_validation_code_registry(const std::filesystem::path
   for (const auto& code_json : codes) {
     ValidationCode code;
     code.code = code_json.at("code").get<std::string>();
-    code.severity = parse_severity(code_json.at("severity").get<std::string>());
+    code.severity = finding_severity_from_string(code_json.at("severity").get<std::string>());
     code.report_bucket = code_json.at("report_bucket").get<std::string>();
     code.affects_core_status = code_json.at("affects_core_status").get<bool>();
     code.status_effect = code_json.at("status_effect").get<std::string>();

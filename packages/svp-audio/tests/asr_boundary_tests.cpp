@@ -112,6 +112,63 @@ void test_asr_chunk_context_discards_preroll_words_and_restores_local_time() {
   assert(retained[1].end_us == 1500000);
 }
 
+namespace {
+
+std::vector<std::string> texts_kept_at_chunk_end(
+    std::vector<svp::audio::AsrWord> words, std::size_t expected_dropped) {
+  const std::size_t dropped =
+      svp::audio::drop_words_collapsed_at_chunk_end(words);
+  assert(dropped == expected_dropped);
+  std::vector<std::string> texts;
+  for (const svp::audio::AsrWord& word : words) texts.push_back(word.text);
+  return texts;
+}
+
+}  // namespace
+
+void test_asr_chunk_end_drops_words_collapsed_onto_the_last_timed_word() {
+  using Texts = std::vector<std::string>;
+  // Collapsed onto the last timed word, and after it.
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 200, 200, 0.9, 0},
+                                   {"c", 200, 200, 0.9, 0},
+                                   {"d", 200, 300, 0.9, 0},
+                                   {"e", 300, 300, 0.9, 0}},
+                                  3) == Texts{"a", "d"}));
+  // A word also collapses when its successor starts at its own start.
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 200, 300, 0.9, 0},
+                                   {"c", 200, 300, 0.9, 0}},
+                                  1) == Texts{"a", "c"}));
+  // Nothing was timed at all.
+  assert(texts_kept_at_chunk_end({{"a", 100, 100, 0.9, 0}, {"b", 100, 100, 0.9, 0}}, 2)
+             .empty());
+  assert(texts_kept_at_chunk_end({}, 0).empty());
+}
+
+void test_asr_chunk_end_keeps_words_collapsed_before_later_speech() {
+  using Texts = std::vector<std::string>;
+  assert((texts_kept_at_chunk_end({{"a", 0, 0, 0.9, 0},
+                                   {"b", 0, 100, 0.9, 0},
+                                   {"c", 200, 200, 0.9, 0},
+                                   {"d", 200, 300, 0.9, 0},
+                                   {"e", 300, 400, 0.9, 0}},
+                                  0) == Texts{"a", "b", "c", "d", "e"}));
+  // Out of order is not collapsed: "b" has time of its own, whether or not the
+  // last word has any.
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 500, 900, 0.9, 0},
+                                   {"c", 400, 1000, 0.9, 0}},
+                                  0) == Texts{"a", "b", "c"}));
+  assert((texts_kept_at_chunk_end({{"a", 0, 100, 0.9, 0},
+                                   {"b", 500, 900, 0.9, 0},
+                                   {"c", 400, 400, 0.9, 0}},
+                                  1) == Texts{"a", "b"}));
+  // It collapsed before the last timed word, not onto it.
+  assert((texts_kept_at_chunk_end({{"a", 100, 100, 0.9, 0}, {"b", 200, 300, 0.9, 0}}, 0) ==
+          Texts{"a", "b"}));
+}
+
 void test_overlap_reconciliation_deduplicates_boundary_words() {
   svp::audio::AsrChunkPlanResult plan =
       svp::audio::build_asr_chunk_plan(30000000, 20000000, 5000000);

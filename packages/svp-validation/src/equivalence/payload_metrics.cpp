@@ -130,6 +130,10 @@ DepthMetrics depth_metrics(std::span<const std::uint16_t> left,
   return metrics;
 }
 
+bool all_finite(std::span<const float> values) {
+  return std::ranges::all_of(values, [](float value) { return std::isfinite(value); });
+}
+
 double cosine_similarity(std::span<const float> left, std::span<const float> right) {
   double dot = 0.0;
   double left_norm = 0.0;
@@ -142,7 +146,8 @@ double cosine_similarity(std::span<const float> left, std::span<const float> rig
   if (left_norm == 0.0 || right_norm == 0.0) {
     return 0.0;
   }
-  return dot / std::sqrt(left_norm * right_norm);
+  const double similarity = dot / std::sqrt(left_norm * right_norm);
+  return std::isfinite(similarity) ? similarity : 0.0;
 }
 
 }  // namespace svp::validation::equivalence

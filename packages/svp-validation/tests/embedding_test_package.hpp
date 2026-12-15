@@ -86,6 +86,11 @@ struct PackageSpec {
 [[nodiscard]] std::vector<nlohmann::json> read_jsonl(const std::filesystem::path& path);
 void write_jsonl(const std::filesystem::path& path, const std::vector<nlohmann::json>& records);
 
+// Stages a completed transcript without words (RC2 §16.2.5 item 7), as every
+// real build has one by the time its embeddings are joined: zero transcript
+// chunks are required.
+void write_completed_empty_transcript(const std::filesystem::path& staging);
+
 // A package built from `spec`, kept until the returned object goes away.
 class BuiltPackage {
  public:

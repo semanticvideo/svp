@@ -13,7 +13,9 @@ namespace svp::builder {
 
 // Given a result whose `success` says the SVPI was written and whose
 // `validator_passed` says it passed strict validation: an SVPI that was
-// written but failed validation turns the result into a failure.
+// written but failed validation turns the result into a failure. A failure
+// that carries validation errors, the SVPI's own or those of the package
+// draft its sections come from, names them in its message.
 void require_strictly_valid_svpi(InterlaceCreateResult& result);
 
 }  // namespace svp::builder
