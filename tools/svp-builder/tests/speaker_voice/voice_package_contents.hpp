@@ -8,6 +8,7 @@
 
 #include "svp/audio/speaker_voice_embedding.hpp"
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/validation/report.hpp"
 #include "svp/vision/embedding_generation.hpp"
 
@@ -25,6 +26,7 @@ inline const std::string kSpeakersPath = "/transcript/speakers.jsonl";
 inline const std::string kObservationsPath = "/transcript/speaker_voice_observations.jsonl";
 inline const std::string kProcessorsPath = "/provenance/processors.jsonl";
 inline const std::string kVoiceCoveragePath = "/embeddings/embeddings.index.jsonl#speaker_voice";
+inline const std::string kChunkCoveragePath = "/embeddings/embeddings.index.jsonl#transcript_chunk";
 
 struct VoicePackageContents {
   nlohmann::json transcript;
@@ -39,6 +41,9 @@ struct VoicePackageContents {
   std::map<std::string, std::string> audio;
   std::optional<nlohmann::json> audio_absence;
   std::vector<nlohmann::json> waveform;
+
+  // The transcript's chunks, each of which gets its record and vector.
+  std::vector<svp::package::TranscriptChunk> chunks;
 
   svp::package::EmbeddingSetDescriptor voice_set;
   std::vector<svp::validation::test::FixtureRow> voice_rows;
@@ -63,7 +68,7 @@ struct VoicePackageContents {
 [[nodiscard]] svp::validation::test::PackageSpec voice_package_spec(
     const VoicePackageContents& contents);
 
-// The findings about speaker voice in a report.
+// The embedding and speaker voice findings of a report.
 [[nodiscard]] std::vector<svp::validation::ValidationFinding> voice_findings_of(
     const svp::validation::ValidationReport& report);
 // The built package's findings about speaker voice.

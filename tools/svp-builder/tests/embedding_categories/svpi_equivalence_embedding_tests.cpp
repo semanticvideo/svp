@@ -9,6 +9,7 @@
 #include "interlace/interlace_batch_internal.hpp"
 #include "interlace/svpi_draft_publication.hpp"
 #include "interlace/svpi_publication.hpp"
+#include "speaker_voice/voice_package_checks.hpp"
 #include "svpi_embedding_validation.hpp"
 #include "transport/embed_step_journal.hpp"
 
@@ -50,6 +51,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -348,6 +351,29 @@ test::PackageSpec spec_with_chunks() {
   return spec;
 }
 
+// The voice producer's own output in a complete package, by the input kind of
+// its last vector. Each has at least two voice vectors.
+std::map<std::string, test::PackageSpec> voice_specs() {
+  namespace voice = svp::builder::test;
+  using svp::package::EmbeddingInputKind;
+  std::map<std::string, test::PackageSpec> specs;
+  for (const auto& [name, contents, kind] :
+       {std::tuple{"speaker-voice", &voice::microphone_package(),
+                   EmbeddingInputKind::speaker_voice},
+        std::tuple{"voice-observation", &voice::diarized_package(),
+                   EmbeddingInputKind::speaker_voice_observation}}) {
+    test::PackageSpec spec = voice::voice_package_spec(*contents);
+    spec.edit_staging = [edit = spec.edit_staging](const fs::path& staging) {
+      write_empty_spatial_streams(staging);
+      edit(staging);
+    };
+    require(contents->voice_rows.size() >= 2 && spec.rows.back().row.input_kind == kind,
+            std::string{"precondition: the last vector is a "} + name);
+    specs.emplace(name, std::move(spec));
+  }
+  return specs;
+}
+
 // Adds a shot no embedding row covers, so the sidecar misses required shot
 // keyframe coverage.
 void add_shot_without_vector(const fs::path& svpi) {
@@ -590,6 +616,25 @@ void require_code_in_both_transports(const ExtractedSvpi& sidecar, std::string_v
           name + ": the embedded SVPI reports " + std::string{code});
 }
 
+// Edits the sidecar's embedding index records.
+void edit_embedding_records(const ExtractedSvpi& sidecar,
+                            const std::function<void(std::vector<nlohmann::json>&)>& edit) {
+  const std::string entry{svp::package::kEmbeddingIndexPath};
+  const fs::path index = sidecar.scratch.path() / "embeddings.index.jsonl";
+  write_file(index, read_entry(sidecar.svpi, entry));
+  auto records = test::read_jsonl(index);
+  edit(records);
+  test::write_jsonl(index, records);
+  put_entry(sidecar.svpi, entry, read_file(index));
+}
+
+void remove_vector_record(const ExtractedSvpi& sidecar, const std::string& id) {
+  edit_embedding_records(sidecar, [&](std::vector<nlohmann::json>& records) {
+    require(std::erase_if(records, [&](const auto& record) { return record.at("id") == id; }) == 1,
+            "the sidecar had the vector record " + id);
+  });
+}
+
 void test_svpi_checks_transcript_chunk_rows() {
   const test::PackageSpec spec = spec_with_chunks();
   const std::string chunk_vector = spec.rows.back().row.id;
@@ -600,16 +645,7 @@ void test_svpi_checks_transcript_chunk_rows() {
           "an embedded SVPI with chunks passes the embedding checks");
 
   const ExtractedSvpi missing("svpi-chunk-missing", spec);
-  const std::string index_entry{svp::package::kEmbeddingIndexPath};
-  const fs::path index = missing.scratch.path() / "embeddings.index.jsonl";
-  write_file(index, read_entry(missing.svpi, index_entry));
-  auto records = test::read_jsonl(index);
-  require(std::erase_if(records, [&](const auto& record) {
-            return record.at("id") == chunk_vector;
-          }) == 1,
-          "the sidecar had the chunk's vector record");
-  test::write_jsonl(index, records);
-  put_entry(missing.svpi, index_entry, read_file(index));
+  remove_vector_record(missing, chunk_vector);
   require_code_in_both_transports(
       missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing, "chunk-missing");
 
@@ -626,6 +662,50 @@ void test_svpi_checks_transcript_chunk_rows() {
   put_entry(unlisted.svpi, std::string{svp::package::kTranscriptChunksPath}, "");
   require_code_in_both_transports(unlisted, svp::validation::kCodeEmbeddingRecordInvalid,
                                   "chunk-layer");
+}
+
+// Exchanges the vectors of two records: each keeps its source and takes the
+// other's block.
+void exchange_vectors(const ExtractedSvpi& sidecar, const std::string& left,
+                      const std::string& right) {
+  edit_embedding_records(sidecar, [&](std::vector<nlohmann::json>& records) {
+    const auto record = [&](const std::string& id) -> nlohmann::json& {
+      const auto found = std::find_if(records.begin(), records.end(),
+                                      [&](const auto& value) { return value.at("id") == id; });
+      require(found != records.end(), "the sidecar has the vector record " + id);
+      return *found;
+    };
+    for (const char* field : {"block_offset", "block_length", "payload_offset", "compressed_size",
+                              "payload_blake3", "block_blake3"}) {
+      std::swap(record(left).at(field), record(right).at(field));
+    }
+  });
+}
+
+// Voice vectors have no vector_index row (RC2 §17.2), so a changed one is
+// told by the block its record and its binary_blocks row name.
+void test_svpi_checks_voice_rows() {
+  for (const auto& [name, spec] : voice_specs()) {
+    const std::string last = spec.rows.back().row.id;
+    const std::string other = spec.rows[spec.rows.size() - 2].row.id;
+
+    const ExtractedSvpi valid("svpi-" + name, spec);
+    require_no_embedding_findings(validate_svpi(valid.svpi), "extracted SVPI with " + name);
+    require(svp::validation::exit_code(validate_svpi(valid.svpi)) == 0,
+            "the extracted SVPI with " + name + " is valid");
+    require(embedded_embedding_findings(valid, name).empty(),
+            "an embedded SVPI with " + name + " passes the embedding checks");
+
+    const ExtractedSvpi missing("svpi-" + name + "-missing", spec);
+    remove_vector_record(missing, last);
+    require_code_in_both_transports(
+        missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing, name + "-missing");
+
+    const ExtractedSvpi changed("svpi-" + name + "-changed", spec);
+    exchange_vectors(changed, last, other);
+    require_code_in_both_transports(changed, svp::validation::kCodeEmbeddingIndexMismatch,
+                                    name + "-changed");
+  }
 }
 
 // --- Equivalence -----------------------------------------------------------
@@ -1005,6 +1085,12 @@ void test_transcript_chunk_vectors_are_paired() {
   require_last_vector_is_paired("chunks", spec_with_chunks());
 }
 
+void test_voice_vectors_are_paired() {
+  for (const auto& [name, spec] : voice_specs()) {
+    require_last_vector_is_paired(name, spec);
+  }
+}
+
 void test_depth_block_locators_stay_exact() {
   const auto with_depth_row = [](std::uint64_t block_offset) {
     test::PackageSpec spec = complete_spec();
@@ -1356,6 +1442,7 @@ int main() {
     test_embedded_svpi_gets_the_embedding_checks();
     test_svpi_checks_entity_crop_rows();
     test_svpi_checks_transcript_chunk_rows();
+    test_svpi_checks_voice_rows();
     test_profile_mirrors_the_registry();
     test_relocated_identical_vectors_are_structurally_equivalent();
     test_vectors_within_tolerance_are_numerically_equivalent();
@@ -1365,6 +1452,7 @@ int main() {
     test_missing_mapping_is_not_equivalent();
     test_entity_crop_vectors_are_paired();
     test_transcript_chunk_vectors_are_paired();
+    test_voice_vectors_are_paired();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';

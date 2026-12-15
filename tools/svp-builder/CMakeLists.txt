@@ -842,8 +842,10 @@ if(BUILD_TESTING)
     SQLite::SQLite3
     nlohmann_json::nlohmann_json
   )
-  target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE
-    svp-speaker-voice-test-support)
+  foreach(voice_sample_target svp-speaker-voice-embedding-tests
+                              svp-svpi-equivalence-embedding-tests)
+    target_link_libraries(${voice_sample_target} PRIVATE svp-speaker-voice-test-support)
+  endforeach()
   foreach(voice_test producer replay source spectral_fallback validation)
     string(REPLACE "_" "-" voice_test_name ${voice_test})
     set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
