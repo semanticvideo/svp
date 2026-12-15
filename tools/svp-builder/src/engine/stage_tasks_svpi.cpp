@@ -88,7 +88,7 @@ StageStates run_svpi_write_task(const StageTaskEnvironment& environment) {
   }
 
   std::uint64_t svpi_bytes = 0;
-  if (published.success) {
+  if (published.success && published.validator_passed) {
     const auto size = std::filesystem::file_size(svpi.svpi_path, ignored);
     svpi_bytes = ignored ? 0 : static_cast<std::uint64_t>(size);
   }

@@ -6,6 +6,7 @@
 #include "embedding_test_package.hpp"
 #include "equivalence/derived_digest_registry.hpp"
 #include "equivalence/equivalence_profile.hpp"
+#include "interlace/svpi_publication.hpp"
 #include "svpi_embedding_validation.hpp"
 
 #include "svp/blocks/block_stream.hpp"
@@ -13,6 +14,7 @@
 #include "svp/builder/interlace.hpp"
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/media_binding_factory.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
@@ -560,11 +562,108 @@ void test_depth_block_locators_stay_exact() {
           "a depth block offset is exact");
 }
 
+// --- SVPI publication --------------------------------------------------------
+
+// What the SVPI publication tests write from: a source media file, its
+// binding, and a staging folder beside a destination folder.
+struct PublicationScene {
+  ScratchDirectory scratch;
+  fs::path media;
+  fs::path staging;
+  fs::path destination_dir;
+  fs::path destination;
+  svp::package::MediaBindingDocument binding;
+  std::string blake3_state;
+  svp::builder::NullBuildProgressSink sink;
+
+  explicit PublicationScene(const std::string& name)
+      : scratch(name),
+        media(scratch.path() / "clip.mp4"),
+        staging(scratch.path() / "staging"),
+        destination_dir(scratch.path() / "out"),
+        destination(destination_dir / "clip.svpi") {
+    write_file(media, "media bytes");
+    fs::create_directories(destination_dir);
+    svp::package::MediaBindingFactoryOptions options;
+    options.ffprobe_path = "/usr/bin/true";
+    binding = svp::package::create_media_binding(media, options);
+    blake3_state = svp::package::to_string(binding.bindings[0].identity.blake3_state);
+  }
+
+  svp::builder::SvpiWriteRequest request() const {
+    return {.source_path = media.string(), .output_path = destination.string()};
+  }
+
+  // A semantic staging whose embeddings section cannot pass the SVPI
+  // embedding checks: an unparseable sets file and no index or block stream.
+  svp::builder::InterlaceCreateResult publish_invalid_semantic_svpi() {
+    fs::create_directories(staging / "embeddings");
+    fs::create_directories(staging / "provenance");
+    write_file(staging / "embeddings" / "embedding_sets.json", "{");
+    const nlohmann::json sections = svp::builder::detect_section_states(staging);
+    require(svp::builder::has_semantic_content(sections), "the staging is semantic");
+    return svp::builder::write_svpi_from_staging(request(), binding, blake3_state, staging,
+                                                 sections,
+                                                 svp::builder::svpi_provenance_notes(true), sink);
+  }
+
+  svp::builder::InterlaceCreateResult publish_valid_core_only_svpi() {
+    return svp::builder::write_core_only_svpi(request(), binding, blake3_state, "not_generated",
+                                              svp::builder::svpi_provenance_notes(false),
+                                              staging, sink);
+  }
+
+  // Only the destination, if published, remains: no draft is left behind.
+  void require_no_draft_left(const std::string& what) const {
+    for (const auto& entry : fs::directory_iterator(destination_dir)) {
+      require(entry.path() == destination,
+              what + ": the destination folder holds only the destination, not " +
+                  entry.path().filename().string());
+    }
+  }
+};
+
+void test_invalid_svpi_never_reaches_an_empty_destination() {
+  PublicationScene scene("publication-invalid-new");
+  const auto published = scene.publish_invalid_semantic_svpi();
+  require(!published.validator_passed, "the invalid sidecar fails validation");
+  require(!fs::exists(scene.destination), "a sidecar that fails validation is never published");
+  scene.require_no_draft_left("invalid sidecar, no previous file");
+}
+
+void test_invalid_svpi_keeps_the_existing_destination() {
+  PublicationScene scene("publication-invalid-existing");
+  const std::string previous = "previous sidecar bytes";
+  write_file(scene.destination, previous);
+  const auto published = scene.publish_invalid_semantic_svpi();
+  require(!published.validator_passed, "the invalid sidecar fails validation");
+  require(read_file(scene.destination) == previous,
+          "a sidecar that fails validation leaves the existing destination unchanged");
+  scene.require_no_draft_left("invalid sidecar over a previous file");
+}
+
+void test_valid_svpi_is_published_with_or_without_a_previous_file() {
+  for (const bool previous_file : {false, true}) {
+    PublicationScene scene(previous_file ? "publication-valid-existing" : "publication-valid-new");
+    if (previous_file) write_file(scene.destination, "previous sidecar bytes");
+    const auto published = scene.publish_valid_core_only_svpi();
+    require(published.success && published.validator_passed,
+            "a valid sidecar is published: " + published.error_message);
+    const ValidationReport report = validate_svpi(scene.destination);
+    require(svp::validation::exit_code(report) == 0,
+            "the published destination is the validated sidecar");
+    scene.require_no_draft_left("valid sidecar");
+  }
+}
+
 }  // namespace
 
 int main() {
   try {
     test_core_only_svpi_runs_no_embedding_checks();
+    test_invalid_svpi_never_reaches_an_empty_destination();
+    test_invalid_svpi_keeps_the_existing_destination();
+    test_valid_svpi_is_published_with_or_without_a_previous_file();
     test_extracted_svpi_passes_embedding_checks();
     test_svpi_reports_missing_coverage();
     test_svpi_reports_a_mutated_index_row();
