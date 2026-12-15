@@ -103,6 +103,11 @@ struct AsrChunkBatchTaskInputs {
 [[nodiscard]] svp::exec::TaskOrderKey asr_chunk_batch_order_key(
     std::uint64_t boundary_ordinal, const svp::vision::tasks::ItemBatch& batch);
 
+// The output record of chunk `ordinal`'s outcome, read back by
+// read_asr_chunk_batch_output.
+[[nodiscard]] nlohmann::json asr_chunk_outcome_record(
+    std::uint64_t ordinal, const svp::audio::AsrChunkOutcome& outcome);
+
 // One entry per spec chunk, in order: the outcome whisper ran, or nullopt for
 // a chunk the task records as not run there. Throws std::invalid_argument
 // for outputs that do not match the spec.

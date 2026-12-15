@@ -12,11 +12,6 @@
 namespace svp::audio::tasks::detail {
 namespace {
 
-nlohmann::json word_json(const svp::audio::AsrWord& word) {
-  return nlohmann::json::array({word.text, word.start_us, word.end_us, word.confidence,
-                                word.chunk_ordinal, word.timing_source});
-}
-
 svp::exec::TaskResult outcomes_result(const svp::exec::TaskSpec& spec,
                                       const AudioTaskEnvironment& environment,
                                       nlohmann::json records, std::size_t ran) {
@@ -128,15 +123,7 @@ svp::exec::TaskResult execute_asr_chunk_batch(const svp::exec::TaskSpec& spec,
       records.push_back({{"not_run", problem}, {"ordinal", item.ordinal}});
       continue;
     }
-    nlohmann::json words = nlohmann::json::array();
-    for (const svp::audio::AsrWord& word : outcome->words) {
-      words.push_back(word_json(word));
-    }
-    records.push_back({{"alignment_status", outcome->alignment_status},
-                       {"decoded_word_count", outcome->decoded_word_count},
-                       {"ordinal", item.ordinal},
-                       {"words", std::move(words)},
-                       {"words_dropped_at_chunk_end", outcome->words_dropped_at_chunk_end}});
+    records.push_back(asr_chunk_outcome_record(item.ordinal, *outcome));
     ++ran;
   }
   svp::exec::throw_if_cancelled(cancellation, "asr.chunk_batch before output");
