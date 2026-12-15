@@ -2,7 +2,9 @@
 
 #include "embedding_coverage_record.hpp"
 
+#include "svp/audio/voice_selection/voice_selection_policy.hpp"
 #include "svp/models/model_lock.hpp"
+#include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/vision/embedding_generation.hpp"
 
 #include <optional>
@@ -47,12 +49,19 @@ nlohmann::json model_identity(const std::optional<svp::models::ModelLock>& lock,
 
 nlohmann::json describe_embedding_build_identity(const std::filesystem::path& model_cache_dir) {
   const std::optional<svp::models::ModelLock> lock = root_model_lock(model_cache_dir);
-  // The models the embedding generator resolves by default.
+  // The text and vision models the embedding generator resolves by default,
+  // and the voice model.
   const svp::vision::EmbeddingGenerationOptions generator;
   return {{"models",
-           nlohmann::json::array({model_identity(lock, generator.text_model_id),
-                                  model_identity(lock, generator.vision_model_id)})},
-          {"policies", {{"coverage_record", kEmbeddingCoverageSchemaVersion}}}};
+           nlohmann::json::array(
+               {model_identity(lock, generator.text_model_id),
+                model_identity(lock, generator.vision_model_id),
+                model_identity(lock, svp::models::kSherpaOnnxDiarizationModelId)})},
+          {"policies",
+           {{"coverage_record", kEmbeddingCoverageSchemaVersion},
+            {"speaker_voice_selection", svp::audio::voice_selection::kBoundedFinalSpeakerPcmV1.id},
+            {"voice_observation_selection",
+             svp::audio::voice_selection::kDiarizationObservationSamplesV1}}}};
 }
 
 }  // namespace svp::builder::engine
