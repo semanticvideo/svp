@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble and verify the ten approved reference-model bundles.
+"""Assemble and verify the twelve approved reference-model bundles.
 
 This is release tooling, not an SVP runtime dependency. It never downloads or
 uploads weights. The caller supplies only proven upstream-derived artifacts,
@@ -28,6 +28,8 @@ EXPECTED_MODEL_IDS = {
     "model_rfdetr_nano_coco",
     "model_pp_ocrv6_medium_det",
     "model_pp_ocrv6_medium_rec",
+    "model_yunet_face_det",
+    "model_sface_face_rec",
 }
 
 
@@ -89,7 +91,7 @@ def load_bundle_inputs(path: Path) -> dict[str, dict]:
         inputs[model_id] = model
 
     if set(inputs) != EXPECTED_MODEL_IDS:
-        raise SystemExit("bundle inputs must contain exactly the ten approved models")
+        raise SystemExit("bundle inputs must contain exactly the approved models")
     return inputs
 
 
@@ -310,7 +312,7 @@ def main() -> None:
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
     catalog_models = {model["model_id"]: model for model in catalog["models"]}
     if set(catalog_models) != EXPECTED_MODEL_IDS:
-        raise SystemExit("catalog must contain exactly the ten approved models")
+        raise SystemExit("catalog must contain exactly the approved models")
     bundle_inputs = load_bundle_inputs(args.bundle_inputs)
     reuse_locked_ids = set()
     if args.reuse_cache is not None:

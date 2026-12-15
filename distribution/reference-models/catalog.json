@@ -477,6 +477,74 @@
           "blake3": "blake3:b3d95381969b6e0115dcb9eb980955edd027bcf1bd817bbcb42667af05ffb53c"
         }
       ]
+    },
+    {
+      "model_id": "model_yunet_face_det",
+      "model_version": "eb9f4f2-2026may-fp32",
+      "source_slug": "opencv/opencv_zoo",
+      "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+      "model_bundle_id": "model_yunet_face_det@eb9f4f2-2026may-fp32+blake3_c9d7e17396cf",
+      "bundle_blake3": "blake3:c9d7e17396cfef550b00bc4358294a8477e0eb750401264babdeed871ef056e8",
+      "license": "MIT AND BSD-3-Clause",
+      "license_sources": [
+        {
+          "path": "LICENSE.opencv-zoo-yunet",
+          "license": "MIT",
+          "source_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet/LICENSE",
+          "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+          "expected_bytes": 1085,
+          "sha256": "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958",
+          "blake3": "blake3:e1431b76cedce4bb69cc96004e8b620b3e336ebcb1586e2570711e76723db980"
+        },
+        {
+          "path": "LICENSE.libfacedetection-train",
+          "license": "BSD-3-Clause",
+          "source_url": "https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/dca340aa082c71081a68d17db8e58b33a58a914b/LICENSE",
+          "source_revision": "dca340aa082c71081a68d17db8e58b33a58a914b",
+          "expected_bytes": 1542,
+          "sha256": "e8afd9575f1cebfd20752e1f0c0981042a5526a99a5df3b926c5e05035ec4136",
+          "blake3": "blake3:7df42b67a98fc04ab0b3e4c1e07410ec5ef624bd40ea11ff4de1cbf3e8a7f417"
+        }
+      ],
+      "artifacts": [
+        {
+          "path": "face_detection_yunet_2026may.onnx",
+          "source_url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+          "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+          "expected_bytes": 229738,
+          "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
+          "blake3": "blake3:226e749f6dba5390a1b1415d8177c54d2d74328824b111cdc4a136416c6de365"
+        }
+      ]
+    },
+    {
+      "model_id": "model_sface_face_rec",
+      "model_version": "eb9f4f2-2021dec-fp32",
+      "source_slug": "opencv/opencv_zoo",
+      "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+      "model_bundle_id": "model_sface_face_rec@eb9f4f2-2021dec-fp32+blake3_54b6ed2bbf9f",
+      "bundle_blake3": "blake3:54b6ed2bbf9fd67123582501512bc0bd7e88f489cf77870d730b712a3c31c7a9",
+      "license": "Apache-2.0",
+      "license_sources": [
+        {
+          "path": "LICENSE",
+          "source_url": "https://raw.githubusercontent.com/opencv/opencv_zoo/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface/LICENSE",
+          "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+          "expected_bytes": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "blake3:83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6"
+        }
+      ],
+      "artifacts": [
+        {
+          "path": "face_recognition_sface_2021dec.onnx",
+          "source_url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+          "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+          "expected_bytes": 38696353,
+          "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+          "blake3": "blake3:584d0f5792e9e776ab5e5bf3f559f2310ff8fdd3b39f94dd364751046592b512"
+        }
+      ]
     }
   ]
 }

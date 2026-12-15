@@ -196,6 +196,95 @@
         "preprocessor_contract": {},
         "postprocessor_contract": {}
       }
+    },
+    {
+      "model_id": "model_yunet_face_det",
+      "files": [
+        {
+          "path": "face_detection_yunet_2026may.onnx",
+          "role": "model"
+        }
+      ],
+      "notice": "SVP Model Bundle: model_yunet_face_det\n\nWeights: YuNet face detector, the May 2026 export with a dynamic input size.\nSource: https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_detection_yunet\nPinned revision: opencv/opencv_zoo@eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4\nArtifact: face_detection_yunet_2026may.onnx\nLicense: MIT, Copyright (c) 2020 Shiqi Yu.\n\nTraining code: https://github.com/ShiqiYu/libfacedetection.train\nPinned license revision: ShiqiYu/libfacedetection.train@dca340aa082c71081a68d17db8e58b33a58a914b\nLicense: BSD-3-Clause, Copyright (c) 2022-2026, Shiqi Yu.\n",
+      "manifest": {
+        "schema_version": "svp-model-bundle-1",
+        "model_id": "model_yunet_face_det",
+        "display_name": "YuNet Face Detector (2026 May)",
+        "source_registry": "github",
+        "runtime": "onnxruntime",
+        "format": "onnx",
+        "supported_execution_providers": ["cpu"],
+        "input_contract": {
+          "name": "input",
+          "dtype": "float32",
+          "layout": "NCHW",
+          "channels": 3,
+          "color_order": "BGR",
+          "value_range": [0, 255],
+          "shape": [1, 3, "height", "width"]
+        },
+        "output_contract": {
+          "dtype": "float32",
+          "strides": [8, 16, 32],
+          "names": ["cls", "obj", "bbox", "kps"],
+          "values_per_anchor": [1, 1, 4, 10],
+          "description": "One anchor per stride cell: class and object scores, a box, and five face points"
+        },
+        "preprocessor_contract": {
+          "resize": "aspect_preserving_shrink",
+          "pad_multiple": 32,
+          "pad_side": "right_bottom",
+          "pad_value": 0,
+          "normalize": false
+        },
+        "postprocessor_contract": {
+          "decode": "yunet_anchor_free",
+          "score": "sqrt(cls * obj)",
+          "duplicate_removal": "greedy_iou"
+        }
+      }
+    },
+    {
+      "model_id": "model_sface_face_rec",
+      "files": [
+        {
+          "path": "face_recognition_sface_2021dec.onnx",
+          "role": "model"
+        }
+      ],
+      "notice": "SVP Model Bundle: model_sface_face_rec\n\nWeights: SFace, a MobileFaceNet trained with the sigmoid-constrained hypersphere loss, contributed by Yaoyao Zhong and converted to ONNX by Chengrui Wang.\nSource: https://github.com/opencv/opencv_zoo/tree/eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4/models/face_recognition_sface\nOriginal project: https://github.com/zhongyy/SFace\nPinned revision: opencv/opencv_zoo@eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4\nArtifact: face_recognition_sface_2021dec.onnx\nLicense: Apache-2.0\n",
+      "manifest": {
+        "schema_version": "svp-model-bundle-1",
+        "model_id": "model_sface_face_rec",
+        "display_name": "SFace Face Matcher (2021 December)",
+        "source_registry": "github",
+        "runtime": "onnxruntime",
+        "format": "onnx",
+        "supported_execution_providers": ["cpu"],
+        "input_contract": {
+          "name": "data",
+          "dtype": "float32",
+          "layout": "NCHW",
+          "channels": 3,
+          "color_order": "RGB",
+          "value_range": [0, 255],
+          "shape": [1, 3, 112, 112]
+        },
+        "output_contract": {
+          "name": "fc1",
+          "dtype": "float32",
+          "shape": [1, 128],
+          "description": "Face vector, compared by cosine similarity while a package is built and never stored"
+        },
+        "preprocessor_contract": {
+          "alignment": "five_point_similarity_transform",
+          "target_size": [112, 112],
+          "normalize": false
+        },
+        "postprocessor_contract": {
+          "normalize": "l2"
+        }
+      }
     }
   ]
 }

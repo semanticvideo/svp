@@ -440,7 +440,7 @@ directories too.
 
 After installing the CLI tools and adding their `bin` directory to `PATH`, use
 the installed model command on Apple Silicon macOS to download and verify the
-exact eight-model set used by the SVP pipeline:
+exact twelve-model set used by the SVP pipeline:
 
 ```bash
 svp-models-tool install
@@ -468,10 +468,11 @@ svp-models-tool install --parallel-downloads 2
 
 Every source, generated file, bundle, and the complete root model set is
 verified before the staged cache is published. A failed or interrupted install
-does not publish a partial cache. PP-OCR and RF-DETR are recreated from their
-pinned upstream files with a temporary hash-locked conversion environment,
-which is removed after installation. SVP does not host or substitute model
-weights, and `svp build` never downloads or updates models.
+does not publish a partial cache. PP-OCR, RF-DETR, and the wav2vec2 phoneme
+model are recreated from their pinned upstream files with temporary hash-locked
+conversion environments, which are removed after installation. SVP does not
+host or substitute model weights, and `svp build` never downloads or updates
+models.
 
 ## Build an SVP Package
 
@@ -1020,9 +1021,12 @@ svp-inspector export /path/to/video-with-semantics.mov --out ./export --overwrit
 Full media builds depend on model bundles in the local model cache. Current
 runtime paths include:
 
-- Whisper Small English GGML weights executed by whisper.cpp for ASR.
+- Whisper Small English and Silero VAD GGML weights executed by whisper.cpp for
+  ASR.
+- An int8 wav2vec2 phoneme model and the English MFA dictionary for word times.
 - PP-OCRv6 detector/recognizer ONNX bundles for visible text.
 - RF-DETR Nano FP32 ONNX weights for visual entity proposals.
+- YuNet and SFace ONNX weights for the optional face appearances.
 - Depth and embedding model bundles.
 - sherpa-onnx diarization model files for speaker diarization and speaker voice
   embeddings.

@@ -60,13 +60,13 @@ Roboflow and exported to ONNX by the ONNX Community:
 
 - Model ID: `model_rfdetr_nano_coco`
 - Bundle ID:
-  `model_rfdetr_nano_coco@eae21ce-fp32-svp-wrapper-1+blake3_d443faa85b43`
+  `model_rfdetr_nano_coco@eae21ce-fp32-svp-wrapper-2+blake3_9796ce749496`
 - Upstream model: `onnx-community/rfdetr_nano-ONNX`
 - Pinned revision: `eae21cee0687a91bcf9fa071605c48d7705d2d91`
 - Upstream FP32 ONNX SHA-256:
   `9cbac6b11ce34a03034e4d5a24cfac5f18632fd6761d1311dd640232088d7fee`
 - SVP wrapped ONNX BLAKE3:
-  `d443faa85b432a9701aabcee7bb45cf8ded08bacfb983cc4a8dae667767a1300`
+  `03d607ab0038a57a48c7c39d3ef9f3bea49da9a5dc82549be7f116c6ee884ed1`
 - License: Apache-2.0
 
 `spec/registries/reference-model-set.json` pins the bundle identity plus the

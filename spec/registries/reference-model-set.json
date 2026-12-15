@@ -481,6 +481,64 @@
         "transcript",
         "words"
       ]
+    },
+    {
+      "model_id": "model_yunet_face_det",
+      "display_name": "YuNet Face Detector (2026 May)",
+      "source_slug": "opencv/opencv_zoo",
+      "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+      "license": "MIT AND BSD-3-Clause",
+      "model_bundle_id": "model_yunet_face_det@eb9f4f2-2026may-fp32+blake3_c9d7e17396cf",
+      "bundle_blake3": "blake3:c9d7e17396cfef550b00bc4358294a8477e0eb750401264babdeed871ef056e8",
+      "required_files": [
+        {
+          "path": "face_detection_yunet_2026may.onnx",
+          "role": "model",
+          "blake3": "blake3:226e749f6dba5390a1b1415d8177c54d2d74328824b111cdc4a136416c6de365"
+        },
+        {
+          "path": "LICENSE",
+          "role": "license",
+          "blake3": "blake3:ddba6f45ced5bc7ea7a8f66b9e91dfe3dc96f6c7a917f87a740ce02a7d7c1ec1"
+        },
+        {
+          "path": "NOTICE",
+          "role": "notice",
+          "blake3": "blake3:2817f35794aa3bed270202a296bcab1a136dc98956d27bba7edef7fc803f5b7b"
+        }
+      ],
+      "required_for": [
+        "face_appearances"
+      ]
+    },
+    {
+      "model_id": "model_sface_face_rec",
+      "display_name": "SFace Face Matcher (2021 December)",
+      "source_slug": "opencv/opencv_zoo",
+      "source_revision": "eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4",
+      "license": "Apache-2.0",
+      "model_bundle_id": "model_sface_face_rec@eb9f4f2-2021dec-fp32+blake3_54b6ed2bbf9f",
+      "bundle_blake3": "blake3:54b6ed2bbf9fd67123582501512bc0bd7e88f489cf77870d730b712a3c31c7a9",
+      "required_files": [
+        {
+          "path": "face_recognition_sface_2021dec.onnx",
+          "role": "model",
+          "blake3": "blake3:584d0f5792e9e776ab5e5bf3f559f2310ff8fdd3b39f94dd364751046592b512"
+        },
+        {
+          "path": "LICENSE",
+          "role": "license",
+          "blake3": "blake3:83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6"
+        },
+        {
+          "path": "NOTICE",
+          "role": "notice",
+          "blake3": "blake3:62411fc14e1ead8551044bf1678c2a8fa7b8cc425e3fc0a0892f4e8fc6c85e30"
+        }
+      ],
+      "required_for": [
+        "face_appearances"
+      ]
     }
   ]
 }

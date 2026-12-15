@@ -1,9 +1,9 @@
 # Reference-model installer bootstrap licenses
 
-`svp-models-tool install` uses a temporary conversion environment only while
-reproducing the approved PP-OCR and RF-DETR files. The environment is deleted
-before a successful install returns. It is never used by `svp build` and is not
-copied into the model cache.
+`svp-models-tool install` uses temporary conversion environments only while
+reproducing the approved PP-OCR, RF-DETR, and wav2vec2 files. They are deleted
+before a successful install returns. They are never used by `svp build` and are
+not copied into the model cache.
 
 The pinned Python archive is the Apple Silicon `install_only` artifact from
 `astral-sh/python-build-standalone` release `20250612`, containing CPython
@@ -27,5 +27,5 @@ metadata and license files. Their declared licenses are:
 | `Pillow` | HPND |
 
 The installer invokes pip with dependency resolution disabled and requires the
-exact SHA-256 hashes in the two committed lock files. A changed, substituted,
+exact SHA-256 hashes in the three committed lock files. A changed, substituted,
 or incompatible wheel is rejected rather than used.
