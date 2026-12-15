@@ -626,6 +626,59 @@ OnnxSession::run_raw_with_shape(
           output_shape};
 }
 
+std::vector<OnnxTensor> OnnxSession::run_all_outputs(
+    const std::string& input_name,
+    const float* input_data,
+    std::size_t input_count,
+    const std::vector<std::int64_t>& input_shape) const {
+  if (!impl_ || impl_->session == nullptr) {
+    throw ModelError(ModelErrorCode::runtime_unavailable,
+                     "ONNX session is not loaded");
+  }
+
+  Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(
+      OrtArenaAllocator, OrtMemTypeDefault);
+
+  Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
+      memory_info, const_cast<float*>(input_data), input_count,
+      input_shape.data(), input_shape.size());
+
+  const char* input_names_cstr = input_name.c_str();
+  std::vector<const char*> output_names_cstr;
+  for (const std::string& name : impl_->output_names) {
+    output_names_cstr.push_back(name.c_str());
+  }
+
+  auto output_tensors = impl_->session.Run(
+      Ort::RunOptions{nullptr},
+      &input_names_cstr, &input_tensor, 1,
+      output_names_cstr.data(), output_names_cstr.size());
+
+  std::vector<OnnxTensor> outputs;
+  std::size_t total_elements = 0;
+  for (std::size_t i = 0; i < output_tensors.size(); ++i) {
+    const auto type_info = output_tensors[i].GetTensorTypeAndShapeInfo();
+    if (type_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+      throw ModelError(ModelErrorCode::runtime_unavailable,
+                       "output " + impl_->output_names[i] + " of " +
+                           impl_->model_id_value + " is not float32");
+    }
+    const std::size_t element_count = type_info.GetElementCount();
+    const float* output_data = output_tensors[i].GetTensorData<float>();
+    outputs.push_back({.name = impl_->output_names[i],
+                       .shape = type_info.GetShape(),
+                       .data = {output_data, output_data + element_count}});
+    total_elements += element_count;
+  }
+  svp::core::check_memory_limit("onnx.run_all_outputs.end", {
+      {"model_id", impl_->model_id_value},
+      {"input_name", input_name},
+      {"input_count", std::to_string(input_count)},
+      {"output_elements", std::to_string(total_elements)}
+  });
+  return outputs;
+}
+
 #else
 
 void set_onnx_verbose(bool) {}
@@ -668,6 +721,13 @@ std::vector<float> OnnxSession::run_raw(
 
 std::pair<std::vector<float>, std::vector<std::int64_t>>
 OnnxSession::run_raw_with_shape(
+    const std::string&, const float*, std::size_t,
+    const std::vector<std::int64_t>&) const {
+  throw ModelError(ModelErrorCode::runtime_unavailable,
+                   "ONNX Runtime is not available");
+}
+
+std::vector<OnnxTensor> OnnxSession::run_all_outputs(
     const std::string&, const float*, std::size_t,
     const std::vector<std::int64_t>&) const {
   throw ModelError(ModelErrorCode::runtime_unavailable,

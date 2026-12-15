@@ -39,6 +39,13 @@ struct TextEmbeddingOutput {
   std::vector<std::int64_t> shape;
 };
 
+// One output of a model run.
+struct OnnxTensor {
+  std::string name;
+  std::vector<std::int64_t> shape;
+  std::vector<float> data;
+};
+
 class OnnxSession {
  public:
   OnnxSession();
@@ -87,6 +94,14 @@ class OnnxSession {
 
   [[nodiscard]] std::pair<std::vector<float>, std::vector<std::int64_t>>
   run_raw_with_shape(
+      const std::string& input_name,
+      const float* input_data,
+      std::size_t input_count,
+      const std::vector<std::int64_t>& input_shape) const;
+
+  // Runs the model once and returns all of its outputs, in the model's order.
+  // Throws ModelError when an output does not hold 32-bit floats.
+  [[nodiscard]] std::vector<OnnxTensor> run_all_outputs(
       const std::string& input_name,
       const float* input_data,
       std::size_t input_count,
