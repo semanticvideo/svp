@@ -24,7 +24,8 @@ namespace {
 using namespace svp::exec::worker;
 namespace remote = svp::exec::remote;
 
-constexpr auto kPreparationCancelled = "the build was cancelled";
+// Ctrl-C and a failure of the build's own both stop preparation.
+constexpr auto kPreparationCancelled = "the build ended before it was ready";
 
 struct WorkerOutcome {
   CoordinatorPairingRecord record;
@@ -327,7 +328,7 @@ void prepare_workers(const WorkerPreparation& plan) {
           // Nor does it take part in the source relay: no member waits for it.
           relay.leave(index);
           prepared[index] =
-              WorkerOutcome{.record = records[index], .problem = "the build was cancelled"};
+              WorkerOutcome{.record = records[index], .problem = kPreparationCancelled};
           return true;
         }
         // A replacement is counted from now; the workers tried first

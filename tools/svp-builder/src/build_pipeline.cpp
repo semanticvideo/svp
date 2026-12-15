@@ -85,9 +85,11 @@ constexpr const char* kPrimarySourceId = "source_000";
 
 // The journal's source fingerprint, hashed as the source_fingerprint stage
 // (source_fingerprint_progress.hpp). A build may run from a probe JSON whose
-// source file is absent (stages that read the source then degrade as they
-// always have); such a source is fingerprinted as zero bytes, with no stage,
-// so a resume still refuses a journal once the file appears or changes.
+// source file is absent. The color stage, and so a package build, fails
+// without the file; a build stopped after any other stage completes with what
+// the probe alone gives it. Such a source is fingerprinted as zero bytes, with
+// no stage, so a resume still refuses a journal once the file appears or
+// changes.
 svp::exec::SourceFingerprintRecord fingerprint_build_source(
     const std::filesystem::path& source_path, BuildProgressSink& sink,
     const svp::exec::CancellationToken& cancellation) {
@@ -773,8 +775,27 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const svp::exec::BuildOutcome outcome =
         svp::exec::Scheduler(scheduler_policy, clock)
             .run(graph, executors, commit_sink, cancellation, observer, started.committed);
-    // Also covers stop-after and resumed builds without a publication lease.
-    if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+    bool cancelled =
+        outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested();
+    if (ocr_execution.supply.valid()) {
+      if (outcome.status == svp::exec::BuildStatus::succeeded && !cancelled) {
+        // Also covers stop-after and resumed builds without a publication lease.
+        try {
+          ocr_execution.supply.get();
+        } catch (...) {
+          started.journal.set_build_session_status(build_session_id,
+                                                   svp::exec::BuildSessionStatus::failed);
+          started.journal.close();
+          throw;
+        }
+        cancelled = cancellation.requested();
+      } else {
+        // The build is already over: stop its pending copies the way Ctrl-C
+        // does, and report why it ended, not what stopping them did.
+        cancellation.request();
+        ocr_execution.supply.wait();
+      }
+    }
     if (ocr_observer && effective_options.distributed && !effective_options.quiet) {
       std::cerr << ocr_observer->summary();
     }
@@ -782,7 +803,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       std::cerr << tracking_progress->summary();
     }
 
-    if (outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested()) {
+    if (cancelled) {
       started.journal.set_build_session_status(build_session_id,
                                                svp::exec::BuildSessionStatus::interrupted);
       started.journal.close();

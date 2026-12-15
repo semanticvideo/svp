@@ -27,7 +27,7 @@ namespace svp::builder::workers {
 //   - no_more_workers(): no worker will begin any more (the build's worker
 //     fill has returned). The stage then closes once every worker begun has
 //     ended: stage_completed with how many are ready, or stage_failed when
-//     none is or the build was cancelled.
+//     none is or the build was cancelled or failed.
 //   - abandon(why) fails a stage that is still open.
 // Nothing is emitted unless a worker begins. A worker that begins after the
 // stage has closed, or is reported twice, is ignored. Events carry counts
@@ -37,7 +37,7 @@ namespace svp::builder::workers {
 class WorkerCalibrationProgress {
  public:
   struct Hooks {
-    // Whether the build was cancelled; when it was, the stage fails.
+    // Whether the build was cancelled or failed; when it was, the stage fails.
     std::function<bool()> cancelled;
   };
 

@@ -305,6 +305,31 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-package-publication-tests COMMAND svp-builder-package-publication-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 
+  # A build's own failure while its workers are still being supplied. Skips in
+  # a build without the model runtime, which never prepares workers.
+  add_executable(svp-builder-distributed-build-failure-tests
+    tests/distributed_build_failure_tests.cpp
+    tests/fake_embedding_generator.cpp
+  )
+  target_include_directories(svp-builder-distributed-build-failure-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
+  )
+  target_compile_features(svp-builder-distributed-build-failure-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-distributed-build-failure-tests PRIVATE
+    svp::builder
+    svp::exec
+    svp::models
+    svp::validation
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-builder-distributed-build-failure-tests
+           COMMAND svp-builder-distributed-build-failure-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
     tests/fake_embedding_generator.cpp
