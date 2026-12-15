@@ -1,6 +1,7 @@
 #include "svp/validation/report.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 namespace svp::validation {
@@ -18,6 +19,23 @@ const char* to_string(FindingSeverity severity) noexcept {
   }
 
   return "error";
+}
+
+FindingSeverity finding_severity_from_string(std::string_view severity) {
+  if (severity == "info") {
+    return FindingSeverity::info;
+  }
+  if (severity == "warning") {
+    return FindingSeverity::warning;
+  }
+  if (severity == "error") {
+    return FindingSeverity::error;
+  }
+  if (severity == "fatal") {
+    return FindingSeverity::fatal;
+  }
+
+  throw std::runtime_error("unknown validation-code severity: " + std::string{severity});
 }
 
 const char* to_string(ValidationStatus status) noexcept {

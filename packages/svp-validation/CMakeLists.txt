@@ -45,6 +45,7 @@ add_library(svp-validation
   src/equivalence/embedding_block_pairing.cpp
   src/equivalence/entry_layers.cpp
   src/equivalence/equivalence_ledger.cpp
+  src/equivalence/finite_vector_rule.cpp
   src/equivalence/geometry_metrics.cpp
   src/equivalence/index_compare.cpp
   src/equivalence/json_entry_preparation.cpp
@@ -69,6 +70,7 @@ add_library(svp-validation
   src/runtime_resources.cpp
   src/spec_assets.cpp
   src/sqlite_index_access.cpp
+  src/temporary_path.cpp
   src/text_record_validation.cpp
   src/validator.cpp
   src/vec0_storage_tables.cpp

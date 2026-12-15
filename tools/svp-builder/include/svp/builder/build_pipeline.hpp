@@ -6,6 +6,7 @@
 #include "svp/models/thread_plan.hpp"
 #include "svp/builder/runtime_tools.hpp"
 #include "svp/media/capture_metadata.hpp"
+#include "svp/validation/report.hpp"
 #include "svp/vision/embedding_generation.hpp"
 #include "svp/vision/inference_performance.hpp"
 #include "svp/vision/visual_tracking_quality.hpp"
@@ -78,6 +79,8 @@ struct SvpiPublicationResult {
   std::string error_message;
   std::string blake3_state;
   std::string binding_state;
+  // InterlaceCreateResult::validation_errors.
+  std::vector<svp::validation::ValidationFinding> validation_errors;
 };
 
 // Embedding inference over a build's staging, with the signature of
@@ -177,6 +180,9 @@ struct BuildPipelineResult {
   int exit_code = 0;
   BuildPipelineFailure failure = BuildPipelineFailure::none;
   std::string error_message;
+  // The errors the package, or its refused draft, failed strict validation
+  // with.
+  std::vector<svp::validation::ValidationFinding> validation_errors;
   // The plan every stage ran with; empty if the build failed before
   // resolving it.
   std::optional<svp::models::ThreadPlanResolution> thread_plan;

@@ -23,6 +23,11 @@ namespace {
 // so the reference names no particular one.
 constexpr const char* kSourceMediaType = "application/octet-stream";
 
+bool names_every_count(const svp::models::OrtThreadCounts& threads) {
+  return threads.intra_op != svp::models::kRuntimeChoosesThreadCount &&
+         threads.inter_op != svp::models::kRuntimeChoosesThreadCount;
+}
+
 }  // namespace
 
 std::optional<OcrWorkPlan> plan_ocr_work(const OcrWorkPlanInputs& inputs) {
@@ -50,6 +55,10 @@ std::optional<OcrWorkPlan> plan_ocr_work(const OcrWorkPlanInputs& inputs) {
   OcrWorkPlan work;
   work.samples = std::move(*samples);
   work.pp_ocr = svp::vision::make_ocr_pp_ocr_options(ocr);
+  if (!names_every_count(work.pp_ocr.det_threads) ||
+      !names_every_count(work.pp_ocr.rec_threads)) {
+    return std::nullopt;
+  }
   try {
     work.model_refs = svp::vision::tasks::ocr_frame_batch_model_refs(work.pp_ocr);
   } catch (const std::exception&) {

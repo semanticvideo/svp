@@ -27,4 +27,15 @@ void defer_derived_digests(std::string_view entry,
                            const std::string& location_prefix,
                            EquivalenceLedger& ledger);
 
+// For one pair of embedding index records (Section 5.16.2 "Embeddings"):
+// defers each derived locator and digest whose values differ to the pair's
+// source key and replaces both values with a shared placeholder. Fields
+// present on one side only stay for the structural diff.
+void defer_embedding_derived_fields(std::string_view entry,
+                                    nlohmann::json& left,
+                                    nlohmann::json& right,
+                                    const std::string& location_prefix,
+                                    const std::string& pair_source_key,
+                                    EquivalenceLedger& ledger);
+
 }  // namespace svp::validation::equivalence

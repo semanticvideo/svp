@@ -2,11 +2,12 @@
 // begins, reports in "workers" how many of the workers begun have ended,
 // and closes only once no worker will begin and every worker begun has
 // ended: completed with how many are ready, failed when none is or the
-// build was cancelled. Nothing at all without a worker begun; a report
+// build was cancelled or failed. Nothing at all without a worker begun; a report
 // after the stage closed, out of range, or repeated is ignored; abandon()
 // fails an open stage; a worker's preparation that ends without a report
 // ends it as not ready; workers on their own threads close it once.
 
+#include "workers/build_ended_message.hpp"
 #include "workers/calibration_progress.hpp"
 
 #include "svp/builder/build_progress.hpp"
@@ -150,8 +151,10 @@ void test_fails_when_none_is_ready_or_cancelled() {
   cancelled = true;
   cancelled_progress.no_more_workers();
   require(cancelled_sink.events.back().kind == ProgressEventKind::stage_failed &&
-              cancelled_sink.events.back().message == "cancelled; 1 of 1 worker(s) ready",
-          "a cancelled build fails the stage");
+              cancelled_sink.events.back().message ==
+                  std::string(builder::workers::kBuildEndedBeforeReady) +
+                      "; 1 of 1 worker(s) ready",
+          "a build that ended first fails the stage");
 }
 
 void test_ignores_repeats_and_out_of_range() {

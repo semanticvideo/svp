@@ -1364,6 +1364,21 @@ void test_package_skeleton_includes_placeholders_and_validation_report() {
   std::filesystem::remove_all(root);
 }
 
+// Two shots of one scene over a one-second source, sharing their middle frame.
+svp::vision::ColorFrameSamplingInput two_shot_sampling_input() {
+  const auto frame = [](std::string id, std::int64_t timestamp_us, bool keyframe) {
+    return svp::vision::ColorRasterFrame{
+        std::move(id), timestamp_us, 1, 1, keyframe, {{255, 128, 0}}};
+  };
+  return svp::vision::ColorFrameSamplingInput{
+      {frame("frame_000001", 0, true), frame("frame_000002", 500000, false),
+       frame("frame_000003", 1000000, true)},
+      {{"scene_000001", 0, 1000000, {"frame_000001", "frame_000002", "frame_000003"}}},
+      {{"shot_000001", 0, 500000, {"frame_000001", "frame_000002"}},
+       {"shot_000002", 500000, 1000000, {"frame_000002", "frame_000003"}}},
+  };
+}
+
 void test_timeline_writer() {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() / "svp-timeline-writer-test";
@@ -1380,13 +1395,15 @@ void test_timeline_writer() {
   plan.primary_video_stream.height = 1080;
   plan.primary_video_stream.rotation_degrees = 90;
   plan.primary_video_stream.pixel_aspect_ratio = {1, 1};
+  plan.primary_video_stream.timing.timebase = {1, 1000000};
+  plan.primary_video_stream.timing.duration_pts = 1000000;
   plan.canonical_raster.width = 360;
   plan.canonical_raster.height = 640;
   plan.canonical_raster.display.oriented_width = 1080;
   plan.canonical_raster.display.oriented_height = 1920;
 
-  svp::vision::FoundationColorStagingArtifact color_artifact =
-      svp::vision::build_foundation_color_staging_artifact();
+  svp::vision::FoundationColorStagingArtifact color_artifact;
+  color_artifact.sampling_input = two_shot_sampling_input();
 
   // Write timeline
   svp::package::TimelineWriteSummary summary =

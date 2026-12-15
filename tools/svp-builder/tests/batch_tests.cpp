@@ -6,6 +6,7 @@
 
 #include "batch/batch_dispatch.hpp"
 #include "batch/build_batch.hpp"
+#include "batch/video_build_run.hpp"
 #include "engine/local_load_executor.hpp"
 
 #include "svp/builder/video_build_parameters.hpp"
@@ -418,6 +419,20 @@ void test_local_tasks_are_reported_while_they_run() {
           "a late report of a cancelled lease is not counted twice");
 }
 
+// A refused package is never published, so the job's message is the only
+// place its validation errors reach the batch.
+void test_a_refused_build_names_its_validation_errors() {
+  svp::builder::BuildPipelineResult refused;
+  refused.exit_code = 1;
+  refused.error_message = "refused";
+  refused.validation_errors = {{.code = "ERR_EXAMPLE", .message = "why", .path = "/entry"}};
+  const std::string message = batch::svp_build_error_message(refused);
+  require(message.starts_with("refused") &&
+              message.find("ERR_EXAMPLE /entry: why") != std::string::npos,
+          "the message keeps the reason and names the validation errors");
+  require(batch::svp_build_error_message({}).empty(), "a finished build has no error message");
+}
+
 }  // namespace
 
 int main() {
@@ -428,6 +443,7 @@ int main() {
   test_dispatch_requeues_what_other_macs_give_back();
   test_dispatch_alone_runs_every_item_here_in_order();
   test_build_batch_outputs();
+  test_a_refused_build_names_its_validation_errors();
   test_local_tasks_are_reported_while_they_run();
   std::cout << "batch tests passed\n";
   return 0;

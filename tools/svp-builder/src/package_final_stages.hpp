@@ -12,6 +12,8 @@
 #include "build_pipeline_internal.hpp"
 #include "package_draft.hpp"
 
+#include "svp/validation/report.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -53,6 +55,11 @@ void run_package_index_stage(BuildPipelineContext& context,
 [[nodiscard]] PackageSkeletonStageResult run_package_write_stage(
     BuildPipelineContext& context, const nlohmann::json& manifest,
     const PackageSkeletonStageResult& validation, PackageDraft& draft);
+
+// The error findings of the validation report `result` carries: the refused
+// draft's, or the published package's. Empty when nothing was validated.
+[[nodiscard]] std::vector<svp::validation::ValidationFinding> package_validation_errors(
+    const PackageSkeletonStageResult& result);
 
 // Package stage results cross task boundaries as JSON. Paths are not stored:
 // they follow from the build options.

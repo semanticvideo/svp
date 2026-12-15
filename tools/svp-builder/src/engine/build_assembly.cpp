@@ -103,4 +103,14 @@ std::string kept_journal_note(const std::string& reason,
          "and rebuilds)";
 }
 
+std::optional<std::string> svpi_refusal_reason(bool semantic_content,
+                                               const PackageSkeletonStageResult& package) {
+  if (!semantic_content || package.draft_validator_passes) {
+    return std::nullopt;
+  }
+  return package.publication_refused
+             ? "the package failed strict validation before publication"
+             : "the package draft was never validated, so its sections were not published";
+}
+
 }  // namespace svp::builder::engine
