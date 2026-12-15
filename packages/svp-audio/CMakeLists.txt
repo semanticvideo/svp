@@ -84,6 +84,7 @@ add_library(svp-audio
   src/sherpa_diarization/word_assignment/speaker_fingerprints.cpp
   src/sherpa_diarization/word_assignment/speaker_ids.cpp
   src/sherpa_diarization/word_assignment/strong_segment_lock.cpp
+  src/sherpa_diarization/word_assignment/undecided_voice.cpp
   src/speaker_voice/observation_evidence.cpp
   src/speaker_voice/speaker_evidence.cpp
   src/speaker_voice/staged_records.cpp
@@ -221,6 +222,18 @@ if(BUILD_TESTING)
   target_link_libraries(svp-audio-diarization-speakers-tests PRIVATE svp::audio)
   add_test(NAME svp-audio-diarization-speakers-tests
     COMMAND svp-audio-diarization-speakers-tests)
+
+  add_executable(svp-audio-undecided-voice-tests
+    tests/undecided_voice_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-undecided-voice-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-undecided-voice-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-undecided-voice-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-undecided-voice-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-undecided-voice-tests COMMAND svp-audio-undecided-voice-tests)
 
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).

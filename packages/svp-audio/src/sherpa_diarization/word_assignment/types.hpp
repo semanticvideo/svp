@@ -53,6 +53,8 @@ struct AssignmentState {
   std::vector<std::vector<float>> word_embedding_similarities;
   std::vector<bool> word_local_required;
   std::vector<bool> group_decision_supported;
+  // Words that keep their segment's speaker (keep_segment_speakers).
+  std::vector<bool> segment_speaker_kept;
   bool similar_voice_fingerprints = false;
   int32_t dominant_speaker = -1;
 };
@@ -101,6 +103,17 @@ void assign_group_by_embedding(
     const void* extractor,
     int32_t embedding_dim,
     const std::vector<float>& samples,
+    const std::vector<AsrWord>& words,
+    const SherpaDiarizationResult& diar_result,
+    AssignmentState& state,
+    std::size_t first_word,
+    std::size_t last_word);
+
+// For a group whose voice cannot separate two speakers (a margin under
+// kUtteranceEmbeddingMinMargin): every word of it that lies in a segment keeps
+// that segment's speaker. A single word is less of the same sound, so its own
+// voice never overrides that. Words outside every segment are left alone.
+void keep_segment_speakers(
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result,
     AssignmentState& state,
