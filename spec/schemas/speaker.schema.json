@@ -14,8 +14,9 @@
   ],
   "properties": {
     "id": {
+      "description": "speaker_unknown holds the words no diarized speaker could be assigned to. It is not one person and never has a voice vector.",
       "type": "string",
-      "pattern": "^speaker_[0-9]{4,}$"
+      "pattern": "^speaker_([0-9]{4,}|unknown)$"
     },
     "display_name": {
       "type": "string"

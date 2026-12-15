@@ -1,5 +1,7 @@
 #include "speaker_voice/processor_check.hpp"
 
+#include "speaker_voice/processor_model_check.hpp"
+
 #include <cstdint>
 #include <utility>
 
@@ -52,10 +54,12 @@ bool counts_equal(const nlohmann::json& processor, std::string_view object,
 void check_voice_processor(const VoiceCheck& check) {
   const auto& processors = check.package.voice_processors();
   const auto path = entry_report_path(kProcessorsEntry);
-  // A legacy package records no voice processor, and one without speakers or
-  // observation records has no voice evidence for one to describe.
-  const bool has_evidence = !check.package.speakers().records.empty() ||
-                            !check.package.observations().records.empty();
+  // A legacy package records no voice processor. Neither does one in which
+  // voice embedding had nothing to run on: a blocked transcript, no speakers,
+  // or the diarization fallback's fabricated speaker.
+  const bool has_evidence = check.package.transcript_completed() &&
+                            check.package.evidence_kind().has_value() &&
+                            !check.package.speakers().records.empty();
   if (processors.empty() &&
       (check.category.state != EmbeddingCategoryState::enabled || !has_evidence)) {
     return;
@@ -83,19 +87,21 @@ void check_voice_processor(const VoiceCheck& check) {
                        "voice processor record's bounds differ from its selection policy",
                        subject);
   }
+  check_processor_model(check, record);
   const auto sources = processor.find("sources");
   bool sources_valid = sources != processor.end() && sources->is_array();
   if (sources_valid) {
     for (const auto& source : *sources) {
       const auto ref = json_string_field(source, "source_audio_ref");
-      const auto timeline = ref.has_value() ? VoicePackage::timeline(processor, *ref) : std::nullopt;
-      sources_valid = sources_valid && timeline.has_value() &&
-                      timeline->sample_rate_hz == selection::kVoiceContractSampleRateHz;
+      sources_valid = sources_valid && ref.has_value() &&
+                      check.package.confirmed_timeline(processor, *ref).has_value();
     }
   }
   if (!sources_valid) {
     check.findings.add(kCodeSpeakerVoiceEvidenceInvalid, record_path,
-                       "voice processor record's sources are not contract timelines", subject);
+                       "voice processor record's sources are not timelines the packaged audio "
+                       "confirms",
+                       subject);
   }
 
   const auto counts = status_counts(check.package);

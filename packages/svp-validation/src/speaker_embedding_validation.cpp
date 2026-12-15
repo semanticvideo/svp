@@ -60,7 +60,8 @@ ExpectedEmbeddingSources speaker_voice_sources(EmbeddingCoverageContext& context
   for (const auto& speaker : speakers->records) {
     const auto id = json_string_field(speaker.value, "id");
     const auto* voice = object_field(speaker.value, "voice_embedding");
-    if (id.has_value() &&
+    // speaker_unknown is not one person and never gets a vector (RC2 §11.4).
+    if (id.has_value() && *id != selection::kUnassignedSpeakerId &&
         (voice == nullptr || json_string_field(*voice, "status") == kStatusEmbedded)) {
       expected.sources.push_back({EmbeddingInputKind::speaker_voice, *id});
     }

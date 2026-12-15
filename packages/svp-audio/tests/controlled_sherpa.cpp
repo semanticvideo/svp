@@ -97,10 +97,14 @@ void destroy_stream(const SherpaOnnxOnlineStream* stream) { delete stream_of(str
 
 }  // namespace
 
-ControlledSherpa::ControlledSherpa(std::int32_t embedding_dimension)
-    : dimension_(embedding_dimension), replaced_(get_api()) {
+ControlledSherpa::ControlledSherpa(std::int32_t embedding_dimension,
+                                   const std::filesystem::path& library)
+    : dimension_(embedding_dimension),
+      replaced_(get_api()),
+      replaced_library_(lib_state().loaded_path) {
   if (active != nullptr) throw std::logic_error("one controlled sherpa at a time");
   active = this;
+  lib_state().loaded_path = library.string();
   get_api() = {.lib_handle = &handle,
                .create = create_diarization,
                .destroy = destroy_handle,
@@ -125,6 +129,7 @@ ControlledSherpa::ControlledSherpa(std::int32_t embedding_dimension)
 
 ControlledSherpa::~ControlledSherpa() {
   get_api() = replaced_;
+  lib_state().loaded_path = replaced_library_;
   active = nullptr;
 }
 

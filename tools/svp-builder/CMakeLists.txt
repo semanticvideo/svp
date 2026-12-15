@@ -759,6 +759,49 @@ if(BUILD_TESTING)
   endforeach()
   target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE svp::vision_tasks)
 
+  # Speaker voice (E): the producer over a controlled sherpa-onnx, and packages
+  # around its output.
+  add_library(svp-speaker-voice-test-support STATIC
+    tests/speaker_voice/voice_package.cpp
+    tests/speaker_voice/voice_scenarios.cpp
+    tests/speaker_voice/voice_staging.cpp
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests/controlled_sherpa.cpp
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
+  )
+  target_compile_features(svp-speaker-voice-test-support PUBLIC cxx_std_20)
+  target_include_directories(svp-speaker-voice-test-support PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/src
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
+  )
+  target_compile_definitions(svp-speaker-voice-test-support PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-speaker-voice-test-support PUBLIC
+    svp::audio
+    svp::audio_voice_selection
+    svp::blocks
+    svp::models
+    svp::package
+    svp::validation
+    svp::vision
+    SQLite::SQLite3
+    nlohmann_json::nlohmann_json
+  )
+  target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE
+    svp-speaker-voice-test-support)
+  foreach(voice_test producer validation)
+    set(voice_test_target svp-speaker-voice-${voice_test}-tests)
+    add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)
+    target_link_libraries(${voice_test_target} PRIVATE svp-speaker-voice-test-support)
+    add_test(NAME ${voice_test_target} COMMAND ${voice_test_target})
+  endforeach()
+  target_include_directories(svp-speaker-voice-producer-tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tasks/tests
+  )
+  target_link_libraries(svp-speaker-voice-producer-tests PRIVATE svp::audio_tasks)
+
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp
   )

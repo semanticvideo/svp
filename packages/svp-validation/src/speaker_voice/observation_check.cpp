@@ -98,12 +98,12 @@ void check_observation(const VoiceCheck& check, const JsonLineRecord& record) {
   const auto* processor = check.package.voice_processor(value);
   const auto source = json_string_field(value, "source_audio_ref");
   const auto timeline = processor != nullptr && source.has_value()
-                            ? VoicePackage::timeline(*processor, *source)
+                            ? check.package.confirmed_timeline(*processor, *source)
                             : std::nullopt;
   if (!timeline.has_value()) {
     check.observation_finding(record.line,
                               "voice observation record's source has no timeline in a voice "
-                              "processor record",
+                              "processor record that the packaged audio confirms",
                               id);
     return;
   }
@@ -164,9 +164,14 @@ void check_observations(const VoiceCheck& check) {
     return;
   }
   check_schema(check, layer, kVoiceObservationsEntry, kVoiceObservationSchemaFile);
-  if (check.package.evidence_kind() != selection::VoiceEvidenceKind::diarization_segments && !layer.records.empty()) {
+  if (check.package.evidence_kind() != selection::VoiceEvidenceKind::diarization_segments &&
+      !layer.records.empty()) {
     check.findings.add(kCodeSpeakerVoiceEvidenceInvalid, path,
                        "voice observation records exist outside ordinary diarization", "");
+  }
+  if (!check.package.transcript_completed() && !layer.records.empty()) {
+    check.findings.add(kCodeSpeakerVoiceEvidenceInvalid, path,
+                       "voice observation records exist for a blocked transcript", "");
   }
   std::optional<std::string> previous;
   for (const auto& record : layer.records) {

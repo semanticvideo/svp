@@ -2,7 +2,10 @@
 
 #include "json_schema_subset.hpp"
 #include "record_file_reader.hpp"
+#include "speaker_voice/voice_source_timeline.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -15,12 +18,32 @@ namespace {
 namespace selection = svp::audio::voice_selection;
 
 constexpr std::string_view kTranscriptEntry = "transcript/transcript.json";
+constexpr std::string_view kAudioAbsenceEntry = "media/audio/audio_absence.json";
 
 // A voice processor record identifies the speaker selection policy (RC2
 // §16.2.8, Provenance).
 bool is_voice_processor(const nlohmann::json& record) {
   const auto* policy = object_field(record, "selection_policy");
   return policy != nullptr && json_string_field(*policy, "id") == kPolicy.id;
+}
+
+// original_audio_stream_ids and microphone_analysis_refs list the same streams
+// in the same order when every stream was extracted for analysis. Lists of
+// different lengths map nothing.
+std::map<std::string, std::string> stream_audio_refs(const nlohmann::json& audio) {
+  std::map<std::string, std::string> refs;
+  if (!audio.is_object()) return refs;
+  const auto streams = audio.find("original_audio_stream_ids");
+  const auto analysis = audio.find("microphone_analysis_refs");
+  if (streams == audio.end() || analysis == audio.end() || !streams->is_array() ||
+      !analysis->is_array() || streams->size() != analysis->size()) {
+    return refs;
+  }
+  for (std::size_t index = 0; index < streams->size(); ++index) {
+    if (!(*streams)[index].is_string() || !(*analysis)[index].is_string()) return {};
+    refs.emplace((*streams)[index].get<std::string>(), (*analysis)[index].get<std::string>());
+  }
+  return refs;
 }
 
 nlohmann::json load_schema(const std::filesystem::path& path) {
@@ -61,10 +84,15 @@ VoicePackage::VoicePackage(EmbeddingSourceLayers& layers)
   const auto transcript =
       read_json_from_package(layers.package_path(), std::string{kTranscriptEntry});
   if (transcript.has_value()) {
+    transcript_completed_ = json_string_field(transcript.value, "asr_status") ==
+                            svp::package::kTranscriptCompletedAsrStatus;
     if (const auto* diarization = object_field(transcript.value, "diarization")) {
       diarization_status_ = json_string_field(*diarization, "status").value_or("");
     }
   }
+  const auto audio =
+      read_json_from_package(layers.package_path(), std::string{kAudioAbsenceEntry});
+  if (audio.has_value()) microphone_stream_audio_refs_ = stream_audio_refs(audio.value);
   for (const auto& record : processors_.records) {
     if (is_voice_processor(record.value)) {
       voice_processors_.push_back(&record);
@@ -101,6 +129,18 @@ std::optional<selection::VoiceSampleTimeline> VoicePackage::timeline(
         .sample_rate_hz = *rate, .media_time_origin_us = *origin, .analyzed_sample_count = *analyzed};
   }
   return std::nullopt;
+}
+
+std::optional<selection::VoiceSampleTimeline> VoicePackage::confirmed_timeline(
+    const nlohmann::json& processor, const std::string& source_audio_ref) {
+  const auto [entry, added] = confirmed_timelines_.try_emplace({&processor, source_audio_ref});
+  if (added) {
+    const auto recorded = timeline(processor, source_audio_ref);
+    if (recorded.has_value() && package_confirms_timeline(layers_, source_audio_ref, *recorded)) {
+      entry->second = recorded;
+    }
+  }
+  return entry->second;
 }
 
 void check_schema(const VoiceCheck& check, const SourceLayer& layer, std::string_view entry,

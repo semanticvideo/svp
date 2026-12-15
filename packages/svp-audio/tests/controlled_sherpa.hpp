@@ -14,14 +14,18 @@
 #include "sherpa_diarization/private.hpp"
 
 #include <cstdint>
+#include <filesystem>
+#include <string>
 #include <vector>
 
 namespace svp::audio::test {
 
 class ControlledSherpa {
  public:
-  // `embedding_dimension` is what the extractor reports.
-  explicit ControlledSherpa(std::int32_t embedding_dimension);
+  // `embedding_dimension` is what the extractor reports. `library` is the
+  // file tasks identify the loaded library by; only they need one.
+  explicit ControlledSherpa(std::int32_t embedding_dimension,
+                            const std::filesystem::path& library = {});
   ~ControlledSherpa();
   ControlledSherpa(const ControlledSherpa&) = delete;
   ControlledSherpa& operator=(const ControlledSherpa&) = delete;
@@ -37,6 +41,7 @@ class ControlledSherpa {
  private:
   std::int32_t dimension_;
   sherpa_diarization_internal::SherpaDiarizationApi replaced_;
+  std::string replaced_library_;
 };
 
 // The process has no sherpa-onnx library while one is alive.
