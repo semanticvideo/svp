@@ -30,8 +30,10 @@ struct BestOverlap {
 };
 
 bool sizes_agree(const FaceBox& left, const FaceBox& right) {
-  const auto [low, high] = std::minmax(left.height(), right.height());
-  return high <= low * kMaxLinkScale;
+  const double left_height = left.height();
+  const double right_height = right.height();
+  return std::max(left_height, right_height) <=
+         std::min(left_height, right_height) * kMaxLinkScale;
 }
 
 bool looks_agree(const FaceObservation& left, const FaceObservation& right) {
