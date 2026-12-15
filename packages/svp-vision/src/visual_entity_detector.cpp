@@ -2,6 +2,7 @@
 
 #include "tracking_measurement.hpp"
 
+#include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/verification.hpp"
 
@@ -22,27 +23,6 @@ struct DetectionCandidate {
   VisualEntityDetection detection;
   std::size_t class_index = 0;
 };
-
-std::optional<std::filesystem::path> find_model_bundle_dir(
-    const std::filesystem::path& cache_root,
-    const std::string& model_id) {
-  const auto direct = cache_root / model_id;
-  if (std::filesystem::exists(direct / "model.svpmodel.json")) return direct;
-  if (!std::filesystem::exists(cache_root)) return std::nullopt;
-  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
-    if (!entry.is_directory()) continue;
-    const auto manifest_path = entry.path() / "model.svpmodel.json";
-    if (!std::filesystem::exists(manifest_path)) continue;
-    try {
-      if (svp::models::load_model_bundle_manifest(manifest_path).model_id ==
-          model_id) {
-        return entry.path();
-      }
-    } catch (...) {
-    }
-  }
-  return std::nullopt;
-}
 
 double iou(const VisualEntityDetection& left,
            const VisualEntityDetection& right) {
@@ -135,7 +115,7 @@ VisualEntityDetectorRuntime load_visual_entity_detector(
     runtime.blocker = "invalid visual entity detector thresholds";
     return runtime;
   }
-  const auto model_dir = find_model_bundle_dir(model_cache_root, options.model_id);
+  const auto model_dir = svp::models::find_model_bundle_dir(model_cache_root, options.model_id);
   if (!model_dir) {
     runtime.blocker = "visual entity detector bundle not found";
     return runtime;

@@ -17,6 +17,17 @@ frames decoded. For a dispatched window, a worker reports a retryable failure
 and the coordinator can commit the failed-window outcome. Tracking processor
 provenance records the cadence, window bounds policy, and EOF rule.
 
+Windows overlap, so the tracker also records which window produced each
+region. A window contributes only the regions sampled after the end of the
+last window that tracked successfully before it. The processor record's
+`parameters.window_ownership` holds `duration_us`, the planned duration, and
+`succeeded_window_indices`, the zero-based indices of the successful windows
+in ascending order. With `parameters.visual_entity_sampling`, which holds the
+sampling interval, window duration, and overlap, that rebuilds the window plan
+and finds the window behind any region. Entity crop embeddings use it to
+decode the same window again. When no window succeeded, the index list is empty
+and there are no sampling options.
+
 In a distributed build, a ready worker can start a tracking window as soon
 as it has the verified video, models, and tracking capacity. These workers
 can run windows while the coordinator reads text. The coordinator keeps its

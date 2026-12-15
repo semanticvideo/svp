@@ -45,6 +45,7 @@ add_library(svp-vision
   src/ocr_recognition_reuse.cpp
   src/ocr_sample_plan.cpp
   src/ocr_temporal_sampling.cpp
+  src/parallel_group_memory.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
   src/pp_ocr/recognition.cpp
@@ -708,7 +709,8 @@ if(BUILD_TESTING)
   add_test(NAME svp-vision-text-embedding-parity-tests
            COMMAND svp-vision-text-embedding-parity-tests
                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/text_embedding_parity
-                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json
+                   ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
 
   set_tests_properties(svp-vision-text-embedding-parity-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")

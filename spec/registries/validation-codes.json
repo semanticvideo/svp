@@ -890,7 +890,7 @@
       "affects_core_status": true,
       "status_effect": "invalid",
       "section": "16.2, 23.6",
-      "description": "An embedding set, index row, chunk record, or coverage record is invalid or inconsistent with its set, model provenance, block, or vector, or output exists for a category recorded as omitted by request.",
+      "description": "An embedding set, index row, chunk record, coverage record, or embedding processor record is invalid or inconsistent with its set, model provenance, block, or vector, or output exists for a category recorded as omitted by request.",
       "introduced": "1.0-rc.2"
     },
     {

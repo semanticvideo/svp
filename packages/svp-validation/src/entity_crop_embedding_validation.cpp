@@ -1,6 +1,8 @@
 // Owned by Wave 2 area C (entity primary crops).
 #include "entity_crop_embedding_validation.hpp"
 
+#include "embedding_processor_records.hpp"
+#include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
 
 #include <map>
@@ -154,13 +156,19 @@ void check_winners(const EmbeddingCategoryCheck& check) {
   findings.flush(check.report, check.registry);
 }
 
+void check_category(const EmbeddingCategoryCheck& check) {
+  check_winners(check);
+  check_embedding_processor_record(check, svp::package::kEntityPrimaryCropEmbeddingProcessorId,
+                                   EmbeddingInputKind::entity_primary_crop);
+}
+
 }  // namespace
 
 EmbeddingCategoryValidation entity_crop_embedding_validation() {
   return {.category = EmbeddingCoverageCategory::entity_primary_crop,
           .enumerator = entity_sources,
           .check_row = check_row,
-          .check_category = check_winners,
+          .check_category = check_category,
           .own_records_entry = {}};
 }
 

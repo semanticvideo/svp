@@ -314,6 +314,24 @@ void write_completed_empty_transcript(const fs::path& staging) {
   write_jsonl(staging / svp::package::kTranscriptWordsPath, {});
 }
 
+void write_test_index(const fs::path& staging) {
+  require(svp::package::write_index_foundation(staging, kManifest), "index written");
+}
+
+void write_test_package(const fs::path& package, const fs::path& staging) {
+  require(svp::package::write_package_skeleton(package, staging, "", kManifest),
+          "package written");
+}
+
+ValidationReport validate_test_package(const fs::path& package) {
+  const fs::path source_root{SVP_SOURCE_DIR};
+  ValidatorOptions options;
+  options.validation_codes_path = source_root / "spec" / "registries" / "validation-codes.json";
+  options.registry_root_path = source_root / "spec" / "registries";
+  options.schema_root_path = source_root / "spec" / "schemas";
+  return validate_package(package, options);
+}
+
 BuiltPackage::BuiltPackage(const std::string& name, const PackageSpec& spec)
     : root_(fs::temp_directory_path() /
             ("svp-embedding-" + name + "-" + std::to_string(std::random_device{}()))) {
@@ -328,7 +346,7 @@ BuiltPackage::BuiltPackage(const std::string& name, const PackageSpec& spec)
   if (spec.edit_staging) {
     spec.edit_staging(staging);
   }
-  require(svp::package::write_index_foundation(staging, kManifest), "index written");
+  write_test_index(staging);
   if (spec.edit_index) {
     edit_index(staging, spec.edit_index);
   }
@@ -339,8 +357,7 @@ BuiltPackage::BuiltPackage(const std::string& name, const PackageSpec& spec)
     spec.edit_after_index(staging);
   }
   package_ = root_ / "test.svp";
-  require(svp::package::write_package_skeleton(package_, staging, "", kManifest),
-          "package written");
+  write_test_package(package_, staging);
 }
 
 BuiltPackage::~BuiltPackage() {
@@ -348,14 +365,7 @@ BuiltPackage::~BuiltPackage() {
   fs::remove_all(root_, ignored);
 }
 
-ValidationReport BuiltPackage::validate() const {
-  const fs::path source_root{SVP_SOURCE_DIR};
-  ValidatorOptions options;
-  options.validation_codes_path = source_root / "spec" / "registries" / "validation-codes.json";
-  options.registry_root_path = source_root / "spec" / "registries";
-  options.schema_root_path = source_root / "spec" / "schemas";
-  return validate_package(package_, options);
-}
+ValidationReport BuiltPackage::validate() const { return validate_test_package(package_); }
 
 ValidationReport build_and_validate(const std::string& name, const PackageSpec& spec) {
   return BuiltPackage{name, spec}.validate();

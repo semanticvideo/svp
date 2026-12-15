@@ -91,6 +91,14 @@ void write_jsonl(const std::filesystem::path& path, const std::vector<nlohmann::
 // chunks are required.
 void write_completed_empty_transcript(const std::filesystem::path& staging);
 
+// Writes the index of the staged files, and the package of them, with the
+// manifest every test package has.
+void write_test_index(const std::filesystem::path& staging);
+void write_test_package(const std::filesystem::path& package,
+                        const std::filesystem::path& staging);
+// The strict validator's report under the repository's schemas and registries.
+[[nodiscard]] ValidationReport validate_test_package(const std::filesystem::path& package);
+
 // A package built from `spec`, kept until the returned object goes away.
 class BuiltPackage {
  public:
