@@ -551,6 +551,11 @@ void test_text_memory_estimate() {
               tasks::embed_text_batch_estimated_peak_mb(long_input / 2) <
                   tasks::embed_text_batch_estimated_peak_mb(long_input),
           "the text estimate grows with the longest input");
+  require(tasks::embed_text_batch_estimated_peak_mb(short_input) ==
+                  tasks::embed_text_batch_estimated_peak_mb(tasks::kEmbedTextBatchBaseTokens) &&
+              tasks::embed_text_batch_estimated_peak_mb(tasks::kEmbedTextBatchBaseTokens) <
+                  tasks::embed_text_batch_estimated_peak_mb(tasks::kEmbedTextBatchBaseTokens + 1),
+          "every input the base covers is estimated alike");
   const std::vector<vision::TextEmbeddingItem> items = {
       {.id = "chunk_000001_000002", .text = "a"},
       {.id = "chunk_000003_000004", .text = "b"},
