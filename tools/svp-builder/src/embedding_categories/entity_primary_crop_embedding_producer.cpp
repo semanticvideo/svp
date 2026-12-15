@@ -3,6 +3,7 @@
 
 #include "embedding_required_sources.hpp"
 
+#include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/models/runtime.hpp"
@@ -88,12 +89,17 @@ struct CropModel {
 };
 
 std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std::string& blocker) {
-  const std::filesystem::path bundle =
-      inputs.settings.model_cache_dir / svp::models::kNomicEmbedVisionV15ModelId;
   try {
+    const std::string model_id = svp::models::kNomicEmbedVisionV15ModelId;
+    const std::optional<std::filesystem::path> bundle =
+        svp::models::find_model_bundle_dir(inputs.settings.model_cache_dir, model_id);
+    if (!bundle.has_value()) {
+      blocker = "vision model bundle not found in cache: " + model_id;
+      return std::nullopt;
+    }
     const svp::models::ModelBundleManifest manifest =
-        svp::models::load_model_bundle_manifest(bundle / kModelManifestName);
-    if (!svp::models::verify_manifest_files(manifest, bundle).ok()) {
+        svp::models::load_model_bundle_manifest(*bundle / kModelManifestName);
+    if (!svp::models::verify_manifest_files(manifest, *bundle).ok()) {
       blocker = "vision model bundle failed BLAKE3 verification";
       return std::nullopt;
     }
@@ -108,7 +114,7 @@ std::optional<CropModel> load_crop_model(const EmbeddingJoinInputs& inputs, std:
     svp::models::OnnxSessionOptions options;
     options.execution_provider = kExecutionProvider;
     options.threads = inputs.context.thread_plan.visual_entity_embedding;
-    model.session = svp::models::OnnxSession::load(manifest, bundle, options);
+    model.session = svp::models::OnnxSession::load(manifest, *bundle, options);
     model.set.id = kCropEmbeddingSetId;
     model.set.modality = kVisionModality;
     model.set.model_id = manifest.model_id;
