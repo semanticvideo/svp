@@ -97,8 +97,13 @@ void test_inactive_category_is_not_enforced_yet() {
 void test_recorded_omission_is_info_until_the_record_is_removed() {
   const std::map<std::string, std::string> omitted{
       {"transcript_chunk", "--transcript-chunk-embeddings"}};
+  const auto remove_chunk_layer = [](const fs::path& staging) {
+    fs::remove(staging / svp::package::kTranscriptChunksPath);
+  };
   BuiltPackage recorded{"omitted-recorded",
-                        {.rows = complete_rows(), .coverage = coverage_record(omitted)}};
+                        {.rows = complete_rows(),
+                         .coverage = coverage_record(omitted),
+                         .edit_staging = remove_chunk_layer}};
   const auto findings = embedding_findings(recorded.validate());
   require(has_finding(findings, kCodeEmbeddingOmittedByRequest,
                       kCoverageCategoryPath + "transcript_chunk"),
