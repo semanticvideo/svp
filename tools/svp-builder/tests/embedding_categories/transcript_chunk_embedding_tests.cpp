@@ -34,15 +34,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -68,6 +71,12 @@ constexpr std::array kCookingWords{"we", "simmer", "the", "tomato", "sauce", "wi
 constexpr std::array kRocketWords{"the", "rocket", "engines", "ignite", "and", "the",
                                   "spacecraft", "climbs", "toward", "orbit", "after",
                                   "liftoff"};
+
+// Enough cooking words that the first chunk holds nothing else, and enough
+// rocket words after them for a later chunk.
+constexpr std::size_t kCookingUnits =
+    package::kTranscriptChunkTargetWords + package::kTranscriptChunkOverlapWords;
+constexpr std::size_t kRocketUnits = package::kTranscriptChunkTargetWords;
 
 // A word stream: `cooking` units about cooking, then `rockets` units about a
 // launch, each 400 ms long.
@@ -348,9 +357,37 @@ double cosine(const std::vector<float>& left, const std::vector<float>& right) {
   return dot;
 }
 
+// Embeds each item on its own thread, the last item first: an item starts only
+// when every later one has finished. `completed` receives the item indices in
+// completion order.
+std::vector<vision::TextEmbeddingOutcome> embed_last_item_first(
+    const vision::LoadedTextEmbeddingModel& model,
+    const std::vector<vision::TextEmbeddingItem>& items, std::uint32_t embedding_dim,
+    std::vector<std::size_t>& completed) {
+  std::vector<vision::TextEmbeddingOutcome> outcomes(items.size());
+  std::mutex mutex;
+  std::condition_variable finished;
+  std::vector<std::jthread> workers;
+  for (std::size_t index = 0; index < items.size(); ++index) {
+    workers.emplace_back([&, index] {
+      std::unique_lock lock(mutex);
+      finished.wait(lock, [&] { return completed.size() == items.size() - 1 - index; });
+      lock.unlock();
+      vision::TextEmbeddingOutcome outcome =
+          vision::embed_text_item(model.session, model.tokenizer, items[index], embedding_dim);
+      lock.lock();
+      outcomes[index] = std::move(outcome);
+      completed.push_back(index);
+      finished.notify_all();
+    });
+  }
+  workers.clear();  // Joins them.
+  return outcomes;
+}
+
 void test_build_and_meaning_search(const fs::path& cache) {
   const Staging staging;
-  const auto words = word_records(200, 100);
+  const auto words = word_records(kCookingUnits, kRocketUnits);
   write_transcript(staging.path, package::kTranscriptCompletedAsrStatus, words);
   const auto chunks = planned_chunks(words);
 
@@ -378,37 +415,47 @@ void test_build_and_meaning_search(const fs::path& cache) {
       build_and_validate("chunk-built", transcript_package(words, chunks, rows)));
   require(findings.empty(), "the built chunks validate");
 
-  // Dispatched work completes out of order; IDs, order and vectors do not
+  const auto loaded = vision::load_text_embedding_model(
+      cache, std::string(svp::models::kNomicEmbedTextV15ModelId), "cpu",
+      {.intra_op = 2, .inter_op = 1});
+  require(loaded.model.has_value(), "the text model loads");
+
+  // Dispatched work completes last item first; IDs, order and vectors do not
   // depend on it.
   std::string seen_producer;
   std::size_t seen_tokens = 0;
+  std::vector<std::size_t> completed;
   vision::SearchDocumentEmbeddingRequest dispatched = request_for(cache);
-  const vision::TextEmbeddingOutcome placeholder{.vector = {}, .error = "not yet"};
   dispatched.dispatcher = [&](const vision::TextEmbeddingDispatch& dispatch,
-                              const vision::DispatchedModel&, std::uint32_t,
+                              const vision::DispatchedModel&, std::uint32_t embedding_dim,
                               const std::function<void(std::size_t, std::size_t)>&)
       -> std::optional<std::vector<vision::TextEmbeddingOutcome>> {
     seen_producer = std::string(dispatch.producer);
     seen_tokens = dispatch.longest_input_tokens.size();
-    std::vector<vision::TextEmbeddingOutcome> outcomes(dispatch.items.size(), placeholder);
-    for (std::size_t done = dispatch.items.size(); done-- > 0;) {
-      outcomes[done] = {.vector = local.embeddings[done].vector, .error = {}};
-    }
-    return outcomes;
+    return embed_last_item_first(*loaded.model, dispatch.items, embedding_dim, completed);
   };
   const vision::EmbeddingGenerationResult reordered =
       svp::builder::embed_transcript_chunks(staging.path, dispatched);
   require(seen_producer == kChunkCategory && seen_tokens == chunks.size(),
           "the dispatch names the transcript_chunk producer and each item's tokens");
+  require(completed.size() > 1 && completed.size() == chunks.size() &&
+              std::is_sorted(completed.rbegin(), completed.rend()),
+          "the dispatched chunks completed last first");
   require(reordered.embeddings == local.embeddings && reordered.sets == local.sets,
           "completion order changes no ID, order or vector");
 
-  // A meaning query resolves to the chunk about it and through the chunk to
-  // its words.
-  const auto loaded = vision::load_text_embedding_model(
-      cache, std::string(svp::models::kNomicEmbedTextV15ModelId), "cpu",
-      {.intra_op = 2, .inter_op = 1});
-  require(loaded.model.has_value(), "the text model loads");
+  // A meaning query resolves to a chunk about it and through the chunk to its
+  // words. The first chunk has no words about the launch, so a search that
+  // ignores meaning does not pass by returning it.
+  const auto records = read_jsonl(staging.path / package::kTranscriptWordsPath);
+  const auto spoken_in = [&](const package::TranscriptChunk& chunk, std::string_view word) {
+    for (std::size_t record = chunk.first_record; record <= chunk.last_record; ++record) {
+      if (records.at(record).at("text").get<std::string>() == word) return true;
+    }
+    return false;
+  };
+  require(!spoken_in(chunks.front(), "spacecraft") && !spoken_in(chunks.front(), "liftoff"),
+          "the first chunk is only about cooking");
   const auto query = vision::embed_text(loaded.model->session, loaded.model->tokenizer, "query",
                                         "spacecraft launch into orbit",
                                         vision::TextEmbeddingRole::search_query,
@@ -421,17 +468,11 @@ void test_build_and_meaning_search(const fs::path& cache) {
       best = index;
     }
   }
-  const auto records = read_jsonl(staging.path / package::kTranscriptWordsPath);
   const package::TranscriptChunk& hit = chunks.at(best);
-  std::vector<std::string> hit_words;
-  for (std::size_t record = hit.first_record; record <= hit.last_record; ++record) {
-    hit_words.push_back(records.at(record).at("text").get<std::string>());
-  }
   require(records.at(hit.first_record).at("id") == hit.first_word_id &&
               records.at(hit.last_record).at("id") == hit.last_word_id,
           "the hit's word bounds resolve to word records");
-  require(std::find(hit_words.begin(), hit_words.end(), "spacecraft") != hit_words.end() &&
-              std::find(hit_words.begin(), hit_words.end(), "liftoff") != hit_words.end(),
+  require(spoken_in(hit, "spacecraft") && spoken_in(hit, "liftoff"),
           "the meaning hit resolves to the words about the launch");
   std::cout << "build and meaning search: PASS\n";
 }
