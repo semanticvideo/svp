@@ -186,27 +186,30 @@ class IndexComparison {
     }
   }
 
+  // Nothing makes IDs unique in a table whose declaration leaves out the
+  // primary key, so each comparison keeps every row of an ID and accepts
+  // exactly one.
   void compare_objects() {
-    std::map<std::string, ObjectRow> actual;
+    std::map<std::string, std::vector<ObjectRow>> actual;
     auto statement = prepare(database_,
                              "SELECT object_id, object_type, start_us, end_us, json_path FROM objects " +
                                  locator_types_clause());
     while (step(database_, *statement)) {
-      actual[column_text(*statement, 0).value_or("")] =
+      actual[column_text(*statement, 0).value_or("")].push_back(
           ObjectRow{column_text(*statement, 1), column_integer(*statement, 2),
-                    column_integer(*statement, 3), column_text(*statement, 4)};
+                    column_integer(*statement, 3), column_text(*statement, 4)});
     }
     for (const auto& [id, expected] : expected_objects_) {
       const auto found = actual.find(id);
       if (found == actual.end()) {
         mismatch("objects", "required objects row is missing", id);
-      } else if (found->second != expected) {
-        mismatch("objects", "objects row differs from its record", id);
+      } else if (found->second.size() != 1 || found->second.front() != expected) {
+        mismatch("objects", "objects rows differ from the record", id);
       }
     }
-    for (const auto& [id, row] : actual) {
+    for (const auto& [id, rows] : actual) {
       if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id) &&
-          comparable(row.object_type)) {
+          comparable(rows.front().object_type)) {
         mismatch("objects", "objects row has no embedding or chunk record", id);
       }
     }
@@ -269,7 +272,7 @@ class IndexComparison {
       };
     }
 
-    std::map<std::string, BlockRow> actual;
+    std::map<std::string, std::vector<BlockRow>> actual;
     auto statement = prepare(
         database_,
         "SELECT block_id, block_file, block_offset, block_length, payload_offset, "
@@ -285,18 +288,18 @@ class IndexComparison {
       row.payload_blake3 = column_text(*statement, 15);
       row.header_blake3 = column_text(*statement, 16);
       row.block_blake3 = column_text(*statement, 17);
-      actual[column_text(*statement, 0).value_or("")] = std::move(row);
+      actual[column_text(*statement, 0).value_or("")].push_back(std::move(row));
     }
     for (const auto& [id, row] : expected) {
       const auto found = actual.find(id);
       if (found == actual.end()) {
         mismatch("binary_blocks", "required binary_blocks row is missing", id);
-      } else if (found->second != row) {
-        mismatch("binary_blocks", "binary_blocks row differs from its verified block and record",
+      } else if (found->second.size() != 1 || found->second.front() != row) {
+        mismatch("binary_blocks", "binary_blocks rows differ from the verified block and record",
                  id);
       }
     }
-    for (const auto& [id, row] : actual) {
+    for (const auto& [id, rows] : actual) {
       if (!expected.contains(id) && !unchecked.contains(id)) {
         mismatch("binary_blocks", "embedding binary_blocks row has no embedding record", id);
       }

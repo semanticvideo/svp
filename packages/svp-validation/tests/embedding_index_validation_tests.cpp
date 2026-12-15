@@ -11,6 +11,7 @@
 #include "svp/package/transcript_chunk_records.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -80,6 +81,30 @@ void test_index_rows_differing_from_records_mismatch() {
                                      "start_us, end_us FROM vector_index WHERE rowid = 1"),
                       kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
           "a vector row past the records of the table's dimension mismatches");
+}
+
+// Replaces `table` by a copy without its primary key, in which a changed copy
+// of every embedding row precedes the row itself.
+std::string repeat_rows_sql(const std::string& table, const std::string& id_column,
+                            const std::string& type_column) {
+  const std::string embeddings = " WHERE " + type_column + " = 'embedding'";
+  return "ALTER TABLE " + table + " RENAME TO original; "
+         "CREATE TABLE " + table + " AS SELECT * FROM original" + embeddings + "; "
+         "UPDATE " + table + " SET end_us = end_us + 1; "
+         "INSERT INTO " + table + " SELECT * FROM original ORDER BY " + id_column + "; "
+         "DROP TABLE original";
+}
+
+void test_repeated_index_rows_mismatch() {
+  for (const auto& [table, id_column, type_column] :
+       {std::array<std::string, 3>{"objects", "object_id", "object_type"},
+        std::array<std::string, 3>{"temporal_spans", "object_id", "object_type"},
+        std::array<std::string, 3>{"binary_blocks", "block_id", "block_type"}}) {
+    require(has_finding(findings_after("repeated-" + table,
+                                       repeat_rows_sql(table, id_column, type_column)),
+                        kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            "a wrong " + table + " row is found when a right one with its ID follows");
+  }
 }
 
 void test_vector_differing_from_its_block_mismatches() {
@@ -210,6 +235,7 @@ int main() {
   try {
     test_written_index_matches_its_records();
     test_index_rows_differing_from_records_mismatch();
+    test_repeated_index_rows_mismatch();
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
     test_block_manifest_digest_is_recomputed();
