@@ -209,8 +209,8 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
                      std::string(svp::package::kTranscriptMetadataPath)},
       .runtime = "onnxruntime",
       .execution_provider = text_request(inputs).execution_provider,
-      .parameters = {{"transcript_window", "owning_word_start_in_half_open_scene_interval"},
-                     {"visual_aggregation", "equal_weight_shot_keyframe_sum_l2_normalized"}}};
+      .parameters = {{"transcript_window", svp::package::kSceneTranscriptWindowPolicyId},
+                     {"visual_aggregation", svp::vision::kSceneVisualAggregationPolicyId}}};
   const SceneWindows planned = plan_windows(staging_dir, read_scenes(staging_dir));
   if (planned.transcript_completed) {
     record.input_refs.emplace_back(svp::package::kTranscriptWordsPath);

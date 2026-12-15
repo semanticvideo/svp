@@ -288,7 +288,7 @@ EmbeddingUnitProcessor processor(const EmbeddingJoinInputs& inputs,
       .input_refs = {std::string(svp::package::kEntitiesEntry)},
       .runtime = "onnxruntime",
       .execution_provider = kExecutionProvider,
-      .parameters = {{"selection", "largest_clamped_area_earliest_frame_smallest_evidence_id"},
+      .parameters = {{"selection", svp::package::kEntityPrimaryCropSelectionPolicyId},
                      {"preprocessing_id", svp::vision::kEntityCropPreprocessingId}}};
   if (produced.embeddings.empty()) return record;
   for (const std::string_view entry : kEvidenceEntries) {

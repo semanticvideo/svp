@@ -3,10 +3,18 @@
 #include "embedding_coverage_record.hpp"
 
 #include "svp/audio/sherpa_diarization.hpp"
+#include "svp/audio/speaker_voice_embedding.hpp"
 #include "svp/audio/voice_selection/voice_selection_policy.hpp"
 #include "svp/models/model_lock.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
+#include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/package/scene_transcript_window_policy.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/vision/embedding_generation.hpp"
+#include "svp/vision/entity_crop_input.hpp"
+#include "svp/vision/scene_visual_embedding.hpp"
+#include "svp/vision/shot_keyframe_contract.hpp"
+#include "svp/vision/text_embedding_work.hpp"
 
 #include <optional>
 #include <string>
@@ -53,6 +61,7 @@ nlohmann::json describe_embedding_build_identity(const std::filesystem::path& mo
   // The text and vision models the embedding generator resolves by default,
   // and the voice model.
   const svp::vision::EmbeddingGenerationOptions generator;
+  using CropEvidence = svp::package::EntityCropEvidenceKind;
   return {{"models",
            nlohmann::json::array(
                {model_identity(lock, generator.text_model_id),
@@ -60,8 +69,20 @@ nlohmann::json describe_embedding_build_identity(const std::filesystem::path& mo
                 model_identity(lock, svp::models::kSherpaOnnxDiarizationModelId)})},
           {"policies",
            {{"coverage_record", kEmbeddingCoverageSchemaVersion},
+            {"entity_crop_preprocessing", svp::vision::kEntityCropPreprocessingId},
+            {"entity_crop_region_sampling",
+             svp::package::entity_crop_sampling_policy_id(CropEvidence::spatial_region)},
+            {"entity_crop_selection", svp::package::kEntityPrimaryCropSelectionPolicyId},
+            {"entity_crop_text_sampling",
+             svp::package::entity_crop_sampling_policy_id(CropEvidence::text_region)},
+            {"scene_transcript_window", svp::package::kSceneTranscriptWindowPolicyId},
+            {"scene_visual_aggregation", svp::vision::kSceneVisualAggregationPolicyId},
+            {"shot_keyframe_preprocessing", svp::vision::kShotKeyframePreprocessingId},
             {"speaker_grouping", svp::audio::kSpeakerGroupingPolicy},
+            {"speaker_voice_preprocessing", svp::audio::kVoicePreprocessingId},
             {"speaker_voice_selection", svp::audio::voice_selection::kBoundedFinalSpeakerPcmV1.id},
+            {"text_preprocessing", svp::vision::kTextEmbeddingPreprocessingId},
+            {"transcript_chunk", svp::package::kTranscriptChunkPolicyId},
             {"voice_observation_selection",
              svp::audio::voice_selection::kDiarizationObservationSamplesV1}}}};
 }
