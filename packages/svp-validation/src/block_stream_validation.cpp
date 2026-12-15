@@ -2,14 +2,15 @@
 
 #include "svp/blocks/block_stream.hpp"
 #include "svp/package/package_layout.hpp"
+#include "zip_entry_reader.hpp"
 
 #include <nlohmann/json.hpp>
-#include <zip.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -26,32 +27,8 @@ constexpr std::string_view kEmbeddingSetsEntry = "embeddings/embedding_sets.json
 constexpr std::string_view kEmbeddingIndexEntry = "embeddings/embeddings.index.jsonl";
 constexpr std::string_view kEmbeddingBlocksEntry = "embeddings/embeddings.blocks.svpez";
 
-struct ZipDeleter {
-  void operator()(zip_t* archive) const noexcept {
-    if (archive != nullptr) {
-      zip_discard(archive);
-    }
-  }
-};
-
-struct ZipFileDeleter {
-  void operator()(zip_file_t* file) const noexcept {
-    if (file != nullptr) {
-      zip_fclose(file);
-    }
-  }
-};
-
 std::string package_entry_path(std::string_view entry) {
   return "/" + std::string{entry};
-}
-
-std::string zip_error_message(int error_code) {
-  zip_error_t error;
-  zip_error_init_with_code(&error, error_code);
-  std::string message = zip_error_strerror(&error);
-  zip_error_fini(&error);
-  return message;
 }
 
 std::optional<svp::blocks::RasterExtent> read_manifest_raster(
@@ -89,61 +66,6 @@ void add_missing_required_entry(ValidationReport& report,
                                    "Required SVPB package entry is absent."));
 }
 
-class ZipEntryReader {
- public:
-  ZipEntryReader(const std::filesystem::path& package_path, std::string_view entry) {
-    int error_code = ZIP_ER_OK;
-    archive_.reset(zip_open(package_path.string().c_str(), ZIP_RDONLY, &error_code));
-    if (!archive_) {
-      throw std::runtime_error(zip_error_message(error_code));
-    }
-
-    zip_stat_init(&stat_);
-    if (zip_stat(archive_.get(), std::string{entry}.c_str(), 0, &stat_) != 0) {
-      throw std::runtime_error(zip_strerror(archive_.get()));
-    }
-
-    file_.reset(zip_fopen(archive_.get(), std::string{entry}.c_str(), 0));
-    if (!file_) {
-      throw std::runtime_error(zip_strerror(archive_.get()));
-    }
-  }
-
-  [[nodiscard]] std::uint64_t size() const {
-    if ((stat_.valid & ZIP_STAT_SIZE) == 0) {
-      throw std::runtime_error("ZIP entry size is unavailable");
-    }
-    return stat_.size;
-  }
-
-  [[nodiscard]] bool is_stored() const noexcept {
-    return (stat_.valid & ZIP_STAT_COMP_METHOD) != 0 && stat_.comp_method == ZIP_CM_STORE;
-  }
-
-  bool read_exact(std::byte* output, std::size_t byte_count, std::string& error_message) {
-    std::size_t offset = 0;
-    while (offset < byte_count) {
-      const auto bytes_read =
-          zip_fread(file_.get(), output + offset, byte_count - offset);
-      if (bytes_read < 0) {
-        error_message = zip_file_strerror(file_.get());
-        return false;
-      }
-      if (bytes_read == 0) {
-        error_message = "ZIP entry ended before declared SVPB block range.";
-        return false;
-      }
-      offset += static_cast<std::size_t>(bytes_read);
-    }
-    return true;
-  }
-
- private:
-  std::unique_ptr<zip_t, ZipDeleter> archive_;
-  std::unique_ptr<zip_file_t, ZipFileDeleter> file_;
-  zip_stat_t stat_{};
-};
-
 std::string_view code_for_issue(svp::blocks::IssueKind issue) noexcept {
   switch (issue) {
     case svp::blocks::IssueKind::invalid_header:
@@ -173,11 +95,29 @@ void add_parser_findings(ValidationReport& report,
   }
 }
 
-void validate_block_stream_entry(ValidationReport& report,
-                                 const ValidationCodeRegistry& registry,
-                                 const std::filesystem::path& package_path,
-                                 std::string_view entry,
-                                 const svp::blocks::ParseOptions& options) {
+// A block is valid when the traversal raised no issue at its header or at
+// its payload; issues name the offset of the part they concern.
+EmbeddingBlockEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
+  std::set<std::uint64_t> issue_offsets;
+  for (const auto& issue : result.issues) {
+    issue_offsets.insert(issue.offset);
+  }
+  EmbeddingBlockEvidence evidence;
+  evidence.traversed = true;
+  for (const auto& header : result.blocks) {
+    const bool valid = !issue_offsets.contains(header.offset) &&
+                       !issue_offsets.contains(header.offset + svp::blocks::kBlockHeaderSize);
+    evidence.blocks.emplace(header.offset, EmbeddingBlockLocation{.header = header, .valid = valid});
+  }
+  return evidence;
+}
+
+std::optional<svp::blocks::ParseResult> validate_block_stream_entry(
+    ValidationReport& report,
+    const ValidationCodeRegistry& registry,
+    const std::filesystem::path& package_path,
+    std::string_view entry,
+    const svp::blocks::ParseOptions& options) {
   try {
     ZipEntryReader reader{package_path, entry};
     if (!reader.is_stored()) {
@@ -193,18 +133,20 @@ void validate_block_stream_entry(ValidationReport& report,
           return reader.read_exact(output, byte_count, error_message);
         });
     add_parser_findings(report, registry, entry, result);
+    return result;
   } catch (const std::exception& error) {
     add_finding(report, make_finding(registry, kCodeInvalidBlockHeader,
                                      package_entry_path(entry), error.what()));
   }
+  return std::nullopt;
 }
 
 }  // namespace
 
-void add_block_stream_findings(ValidationReport& report,
-                               const ValidationCodeRegistry& registry,
-                               const std::filesystem::path& package_path,
-                               const svp::package::PackageLayout& layout) {
+EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
+                                                 const ValidationCodeRegistry& registry,
+                                                 const std::filesystem::path& package_path,
+                                                 const svp::package::PackageLayout& layout) {
   const auto raster = read_manifest_raster(package_path, layout);
 
   if (!layout.has_entry(std::string{kDepthIndexEntry})) {
@@ -216,7 +158,8 @@ void add_block_stream_findings(ValidationReport& report,
     svp::blocks::ParseOptions options;
     options.required_block_type = svp::blocks::BlockType::depth;
     options.required_raster_extent = raster;
-    validate_block_stream_entry(report, registry, package_path, kDepthBlocksEntry, options);
+    (void)validate_block_stream_entry(report, registry, package_path, kDepthBlocksEntry,
+                                      options);
   }
 
   if (!layout.has_entry(std::string{kMaskIndexEntry})) {
@@ -229,7 +172,8 @@ void add_block_stream_findings(ValidationReport& report,
     options.required_block_type = svp::blocks::BlockType::mask;
     options.required_raster_extent = raster;
     options.allow_empty = true;
-    validate_block_stream_entry(report, registry, package_path, kMaskBlocksEntry, options);
+    (void)validate_block_stream_entry(report, registry, package_path, kMaskBlocksEntry,
+                                      options);
   }
 
   if (!layout.has_entry(std::string{kEmbeddingSetsEntry})) {
@@ -240,15 +184,23 @@ void add_block_stream_findings(ValidationReport& report,
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingIndexEntry);
   }
+  EmbeddingBlockEvidence embedding_blocks;
   if (!layout.has_entry(std::string{kEmbeddingBlocksEntry})) {
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingBlocksEntry);
   } else {
+    // An empty stream is allowed here; whether it may be empty depends on the
+    // embedding index and coverage (RC2 Section 16.2.3 rule 4), which the
+    // embedding record and coverage checks own.
     svp::blocks::ParseOptions options;
     options.required_block_type = svp::blocks::BlockType::embedding;
-    validate_block_stream_entry(report, registry, package_path, kEmbeddingBlocksEntry,
-                                options);
+    options.allow_empty = true;
+    if (const auto result = validate_block_stream_entry(report, registry, package_path,
+                                                        kEmbeddingBlocksEntry, options)) {
+      embedding_blocks = block_evidence_of(*result);
+    }
   }
+  return embedding_blocks;
 }
 
 }  // namespace svp::validation

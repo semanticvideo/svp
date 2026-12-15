@@ -1,5 +1,6 @@
 #include "index_validation.hpp"
 
+#include "block_manifest_digest_validation.hpp"
 #include "svp/package/index_logical_rows.hpp"
 #include "json_schema_subset.hpp"
 #include "sqlite_index_access.hpp"
@@ -250,7 +251,8 @@ std::optional<svp::package::LogicalRowStreamSummary> validate_sqlite_index(
     ValidationReport& report,
     const ValidationCodeRegistry& registry,
     const std::filesystem::path& package_path,
-    const svp::package::PackageLayout& layout) {
+    const svp::package::PackageLayout& layout,
+    const EmbeddingIndexInputs& embeddings) {
   if (!layout.has_entry(std::string{kIndexSqliteEntry})) {
     add_finding(report, make_finding(registry, kCodeIndexSchemaInvalid,
                                      package_entry_path(kIndexSqliteEntry),
@@ -265,6 +267,8 @@ std::optional<svp::package::LogicalRowStreamSummary> validate_sqlite_index(
     validate_required_tables(report, registry, table_names);
     add_ocr_color_index_consistency_findings(report, registry, package_path, layout,
                                              *database);
+    add_embedding_index_findings(report, registry, *database, table_names, embeddings.records,
+                                 embeddings.layers);
     return svp::package::compute_logical_row_stream_summary(*database, table_names);
   } catch (const std::exception& error) {
     add_finding(report, make_finding(registry, kCodeIndexSchemaInvalid,
@@ -279,10 +283,14 @@ void add_index_findings(ValidationReport& report,
                         const ValidationCodeRegistry& registry,
                         const std::filesystem::path& package_path,
                         const svp::package::PackageLayout& layout,
-                        const std::filesystem::path& schema_root) {
+                        const std::filesystem::path& schema_root,
+                        const EmbeddingIndexInputs& embeddings) {
   const auto manifest =
       validate_index_manifest(report, registry, package_path, layout, schema_root);
-  const auto stream = validate_sqlite_index(report, registry, package_path, layout);
+  const auto stream = validate_sqlite_index(report, registry, package_path, layout, embeddings);
+  if (manifest.has_value()) {
+    add_block_manifest_digest_findings(report, registry, package_path, layout, manifest.value());
+  }
   if (manifest.has_value() && stream.has_value()) {
     validate_table_count(report, registry, manifest.value(), stream.value());
     validate_row_count(report, registry, manifest.value(), stream.value());

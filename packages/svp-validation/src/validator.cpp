@@ -1,6 +1,7 @@
 #include "svp/validation/validator.hpp"
 
 #include "svp/core/version.hpp"
+#include "svp/models/reference_model_set.hpp"
 #include "svp/package/package_contract.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
@@ -10,6 +11,7 @@
 #include "block_stream_validation.hpp"
 #include "color_record_validation.hpp"
 #include "diarization_validation.hpp"
+#include "embedding_validation.hpp"
 #include "entity_record_validation.hpp"
 #include "index_validation.hpp"
 #include "capture_validation.hpp"
@@ -292,7 +294,8 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
   }
 
   add_layout_findings(report, registry, layout_result.value());
-  add_block_stream_findings(report, registry, probe.path, layout_result.value());
+  const auto embedding_blocks =
+      add_block_stream_findings(report, registry, probe.path, layout_result.value());
   add_diarization_findings(report, registry, probe.path, layout_result.value());
   add_entity_record_findings(
       report, registry, probe.path, layout_result.value());
@@ -300,7 +303,22 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
   try {
     const auto registry_root = registry_root_for(resolved_options);
     const auto schema_root = schema_root_for(resolved_options, registry_root);
-    add_index_findings(report, registry, probe.path, layout_result.value(), schema_root);
+    const EmbeddingSchemas embedding_schemas{
+        .embedding_set = load_json_document(schema_root / "embedding-set.schema.json"),
+        .embedding_index_record =
+            load_json_document(schema_root / "embedding-index-record.schema.json"),
+        .embedding_coverage = load_json_document(schema_root / "embedding-coverage.schema.json"),
+        .transcript_chunk_record =
+            load_json_document(schema_root / "transcript-chunk-record.schema.json"),
+    };
+    const auto reference_models = svp::models::load_reference_model_set(
+        registry_root / std::string{kReferenceModelSetAsset});
+    EmbeddingSourceLayers embedding_layers{probe.path, layout_result.value()};
+    const auto embedding_records = add_embedding_findings(
+        report, registry, probe.path, layout_result.value(), embedding_blocks, embedding_layers,
+        embedding_schemas, reference_models);
+    add_index_findings(report, registry, probe.path, layout_result.value(), schema_root,
+                       {.records = embedding_records, .layers = embedding_layers});
     const auto ocr_color_spec = load_ocr_color_spec(registry_root, schema_root);
     add_text_record_findings(report, registry, probe.path, layout_result.value(),
                              ocr_color_spec);

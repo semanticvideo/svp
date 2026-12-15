@@ -1,6 +1,30 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(whisper CONFIG QUIET)
 
+# Speaker voice sample selection and voice observation evidence policy
+# (RC2 Section 16.2.8). Pure and model-independent: no model loading, WAV
+# access or inference, so the voice producer and the validator share one
+# implementation without the validator linking the audio runtime.
+add_library(svp-audio-voice-selection
+  src/voice_selection/speaker_voice_selection.cpp
+  src/voice_selection/voice_observation_evidence.cpp
+  src/voice_selection/voice_sample_range.cpp
+)
+
+add_library(svp::audio_voice_selection ALIAS svp-audio-voice-selection)
+
+target_include_directories(svp-audio-voice-selection
+  PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_compile_features(svp-audio-voice-selection PUBLIC cxx_std_20)
+
+target_link_libraries(svp-audio-voice-selection
+  PUBLIC
+    svp::core
+)
+
 if(TARGET whisper::whisper)
   set(SVP_AUDIO_WHISPER_CPP_AVAILABLE TRUE)
   set(SVP_AUDIO_WHISPER_CPP_TARGET whisper::whisper)
@@ -143,6 +167,12 @@ if(BUILD_TESTING)
   )
 
   add_test(NAME svp-audio-tests COMMAND svp-audio-tests)
+
+  add_executable(svp-audio-voice-selection-tests tests/voice_selection_tests.cpp)
+  target_compile_features(svp-audio-voice-selection-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-voice-selection-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-audio-voice-selection-tests PRIVATE svp::audio_voice_selection)
+  add_test(NAME svp-audio-voice-selection-tests COMMAND svp-audio-voice-selection-tests)
 
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).

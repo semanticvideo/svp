@@ -9,8 +9,10 @@ constexpr std::array<std::string_view, 1> kIndexSqliteSource{"index/index.sqlite
 constexpr std::array<std::string_view, 1> kManifestSource{"manifest.json"};
 constexpr std::array<std::string_view, 1> kEmbeddingSetsSource{
     "embeddings/embedding_sets.json"};
-// binary_blocks_manifest.json is a builder staging file that is not packaged;
-// it is derived from the three block streams and their index records.
+// The canonical block manifest (RC2 §17.6) is never written as a file: its
+// bytes are computed in memory from the block index records of the three
+// block streams, one entry per distinct block, so it derives from these six
+// entries.
 constexpr std::array<std::string_view, 6> kBlockStreamSources{
     "spatial/depth.blocks.svpdz",       "spatial/depth.index.jsonl",
     "spatial/masks.blocks.svpmz",       "spatial/masks.index.jsonl",

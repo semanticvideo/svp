@@ -5,6 +5,7 @@ find_path(BLAKE3_INCLUDE_DIR NAMES blake3.h REQUIRED)
 find_library(BLAKE3_LIBRARY NAMES blake3 REQUIRED)
 
 add_library(svp-validation
+  src/block_manifest_digest_validation.cpp
   src/block_stream_validation.cpp
   src/capture_validation.cpp
   src/color_record_validation.cpp
@@ -13,6 +14,21 @@ add_library(svp-validation
   src/entity_record_validation.cpp
   src/embedded_svpi_transport_validator.cpp
   src/embedded_media_binding_validation.cpp
+  src/embedding_coverage_enumerators.cpp
+  src/embedding_coverage_record.cpp
+  src/embedding_coverage_validation.cpp
+  src/embedding_finding_aggregator.cpp
+  src/embedding_index_validation.cpp
+  src/embedding_kind_rules.cpp
+  src/embedding_model_provenance.cpp
+  src/embedding_record_validation.cpp
+  src/embedding_records.cpp
+  src/embedding_reference_validation.cpp
+  src/embedding_set_contracts.cpp
+  src/embedding_source_layers.cpp
+  src/embedding_unreferenced_blocks.cpp
+  src/embedding_validation.cpp
+  src/embedding_vector_reader.cpp
   src/equivalence/block_compare.cpp
   src/equivalence/block_payload_rules.cpp
   src/equivalence/build_metadata_registry.cpp
@@ -46,7 +62,9 @@ add_library(svp-validation
   src/sqlite_index_access.cpp
   src/text_record_validation.cpp
   src/validator.cpp
+  src/vec0_storage_tables.cpp
   src/svpi_validator.cpp
+  src/zip_entry_reader.cpp
 )
 
 add_library(svp::validation ALIAS svp-validation)
@@ -68,9 +86,11 @@ target_link_libraries(svp-validation
     libzip::zip
     SQLite::SQLite3
     ${BLAKE3_LIBRARY}
+    svp::audio_voice_selection
     svp::blocks
     svp::core
     svp::exec
+    svp::models
     svp::package
 )
 
@@ -132,12 +152,56 @@ if(BUILD_TESTING)
            COMMAND svp-package-equivalence-tests
                    ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
 
+  add_executable(svp-schema-fixture-tests
+    tests/schema_fixture_tests.cpp
+  )
+  target_compile_features(svp-schema-fixture-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-schema-fixture-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_definitions(svp-schema-fixture-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
+  add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
+
+  foreach(embedding_test IN ITEMS record coverage index)
+    set(embedding_test_target svp-embedding-${embedding_test}-validation-tests)
+    add_executable(${embedding_test_target}
+      tests/embedding_${embedding_test}_validation_tests.cpp
+      tests/embedding_test_package.cpp
+    )
+    target_compile_features(${embedding_test_target} PRIVATE cxx_std_20)
+    target_include_directories(${embedding_test_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    )
+    target_compile_definitions(${embedding_test_target} PRIVATE
+      SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(${embedding_test_target} PRIVATE
+      svp::validation
+      svp::blocks
+      svp::exec
+      svp::package
+      SQLite::SQLite3
+    )
+    add_test(NAME ${embedding_test_target} COMMAND ${embedding_test_target})
+  endforeach()
+
   target_compile_features(svp-diarization-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-embedded-svpi-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-entity-record-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-capture-validation-tests PRIVATE cxx_std_20)
   target_compile_features(svp-runtime-resource-tests PRIVATE cxx_std_20)
-  target_compile_options(svp-runtime-resource-tests PRIVATE -UNDEBUG)
+  # These tests check with assert, so they keep it in every build type.
+  foreach(assert_test IN ITEMS
+      svp-diarization-validation-tests
+      svp-entity-record-validation-tests
+      svp-capture-validation-tests
+      svp-runtime-resource-tests)
+    target_compile_options(${assert_test} PRIVATE -UNDEBUG)
+  endforeach()
   target_compile_definitions(svp-runtime-resource-tests PRIVATE
     SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     SVP_RUNTIME_RESOURCE_DIR="${SVP_RUNTIME_RESOURCE_ROOT}"

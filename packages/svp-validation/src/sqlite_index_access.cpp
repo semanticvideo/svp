@@ -1,5 +1,8 @@
 #include "sqlite_index_access.hpp"
 
+#include "svp/package/vector_index_table.hpp"
+#include "vec0_storage_tables.hpp"
+
 #include <zip.h>
 
 #include <array>
@@ -8,6 +11,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace svp::validation {
 namespace {
@@ -113,8 +117,29 @@ std::unique_ptr<sqlite3, SqliteDeleter> open_read_only_database(
   }
 
   sqlite3_db_config(database.get(), SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 0, nullptr);
+  // The index's vec0 vector table can only be read with its module
+  // registered (RC2 Section 17.5 step 1); the module is linked statically.
+  svp::package::register_vector_index_module(*database);
   return database;
 }
+
+namespace {
+
+// RC2 Section 17.5 step 4: SQLite cannot report vec0's
+// <table>_vector_chunksNN storage tables as shadow tables, so exclude exactly
+// the ones each vec0 declaration owns. Any other table is still enumerated.
+std::set<std::string> without_vec0_storage_tables(sqlite3& database,
+                                                  std::set<std::string> table_names,
+                                                  const std::set<std::string>& virtual_tables) {
+  for (const auto& virtual_table : virtual_tables) {
+    for (const auto& storage : vec0_vector_chunk_tables(database, virtual_table)) {
+      table_names.erase(storage);
+    }
+  }
+  return table_names;
+}
+
+}  // namespace
 
 std::set<std::string> read_user_table_names(sqlite3& database) {
   constexpr std::string_view table_list_query = "PRAGMA table_list";
@@ -125,10 +150,11 @@ std::set<std::string> read_user_table_names(sqlite3& database) {
                          &raw_table_list_statement, nullptr) == SQLITE_OK) {
     std::unique_ptr<sqlite3_stmt, StatementDeleter> statement{raw_table_list_statement};
     std::set<std::string> table_names;
+    std::set<std::string> virtual_tables;
     while (true) {
       const auto step = sqlite3_step(statement.get());
       if (step == SQLITE_DONE) {
-        return table_names;
+        return without_vec0_storage_tables(database, std::move(table_names), virtual_tables);
       }
       if (step != SQLITE_ROW) {
         break;
@@ -147,6 +173,9 @@ std::set<std::string> read_user_table_names(sqlite3& database) {
       if (schema == "main" && (type == "table" || type == "virtual") &&
           !starts_with(name, "sqlite_")) {
         table_names.insert(name);
+        if (type == "virtual") {
+          virtual_tables.insert(name);
+        }
       }
     }
   } else if (raw_table_list_statement != nullptr) {
@@ -181,7 +210,9 @@ std::set<std::string> read_user_table_names(sqlite3& database) {
     }
   }
 
-  return table_names;
+  // sqlite_schema lists virtual tables as type 'table'; only vec0
+  // declarations yield storage tables to exclude.
+  return without_vec0_storage_tables(database, table_names, table_names);
 }
 
 }  // namespace svp::validation
