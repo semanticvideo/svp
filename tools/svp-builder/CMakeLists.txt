@@ -757,6 +757,7 @@ if(BUILD_TESTING)
     )
     add_test(NAME ${embedding_area_target} COMMAND ${embedding_area_target})
   endforeach()
+  target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE svp::vision_tasks)
 
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp
