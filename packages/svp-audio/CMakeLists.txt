@@ -80,6 +80,7 @@ add_library(svp-audio
   src/sherpa_diarization/word_assignment/speaker_fingerprints.cpp
   src/sherpa_diarization/word_assignment/speaker_ids.cpp
   src/sherpa_diarization/word_assignment/strong_segment_lock.cpp
+  src/speaker_voice_embedding.cpp
   src/spectrum_analyzer.cpp
   src/sherpa_diarization/word_assignment/word_local_boundary_marking.cpp
   src/sherpa_diarization/word_assignment_replay.cpp
@@ -88,6 +89,7 @@ add_library(svp-audio
   src/transcript_writer.cpp
   src/transcript_writer/speaker_assignment.cpp
   src/transcript_writer/speaker_records.cpp
+  src/transcript_writer/speaker_voice_observation_records.cpp
   src/transcript_writer/status_strings.cpp
   src/transcript_writer/transcript_metadata.cpp
   src/transcript_writer/word_records.cpp

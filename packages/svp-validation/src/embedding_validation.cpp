@@ -1,5 +1,6 @@
 #include "embedding_validation.hpp"
 
+#include "embedding_category_validations.hpp"
 #include "embedding_coverage_record.hpp"
 #include "embedding_coverage_validation.hpp"
 #include "embedding_model_provenance.hpp"
@@ -43,6 +44,16 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
     }
     add_embedding_reference_findings(report, registry, records, layers, omitted);
     add_embedding_coverage_findings(report, registry, records, layers, coverage, schemas);
+    for (const auto& validation : embedding_category_validations()) {
+      if (validation.check_category != nullptr) {
+        validation.check_category(EmbeddingCategoryCheck{.report = report,
+                                                         .registry = registry,
+                                                         .records = records,
+                                                         .layers = layers,
+                                                         .schemas = schemas,
+                                                         .state = coverage.state(validation.category)});
+      }
+    }
   } catch (const std::exception& error) {
     add_finding(report, make_finding(registry, kCodeEmbeddingRecordInvalid,
                                      entry_report_path(kEmbeddingIndexEntry),

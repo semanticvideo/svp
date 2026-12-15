@@ -34,6 +34,9 @@ struct EmbeddingSchemas {
   nlohmann::json embedding_index_record;
   nlohmann::json embedding_coverage;
   nlohmann::json transcript_chunk_record;
+  // Where the schemas were loaded from, for a category unit's own schemas
+  // (embedding_category_validation.hpp).
+  std::filesystem::path schema_root;
 };
 
 struct EmbeddingSetRecord {

@@ -310,6 +310,7 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
         .embedding_coverage = load_json_document(schema_root / "embedding-coverage.schema.json"),
         .transcript_chunk_record =
             load_json_document(schema_root / "transcript-chunk-record.schema.json"),
+        .schema_root = schema_root,
     };
     const auto reference_models = svp::models::load_reference_model_set(
         registry_root / std::string{kReferenceModelSetAsset});

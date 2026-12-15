@@ -1,6 +1,7 @@
 #include "engine/stage_task_plan.hpp"
 
 #include "capture_provenance.hpp"
+#include "embedding_categories/embedding_category_producers.hpp"
 #include "embedding_coverage_record.hpp"
 #include "embedding_model_hashes.hpp"
 #include "processor_provenance.hpp"
@@ -13,6 +14,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace svp::builder::engine {
 namespace {
@@ -61,9 +63,17 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
       // Composes processors.jsonl from the fragments and removes them.
       return {{std::string(kProcessorsJsonl), std::string(kStageProcessorFragmentDir),
                "timeline/frames.jsonl", "entities/"}};
-    case StageTaskKind::embeddings:
-      return {{"embeddings/", std::string(kModelHashesPath),
-               std::string(kEmbeddingCoverageRecordPath)}};
+    case StageTaskKind::embeddings: {
+      StagingScope scope{{"embeddings/", std::string(kModelHashesPath),
+                          std::string(kEmbeddingCoverageRecordPath)}};
+      // The owner records the join's producer units rewrite with references.
+      for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
+        for (const std::string_view entry : producer.owner_entries) {
+          scope.prefixes.emplace_back(entry);
+        }
+      }
+      return scope;
+    }
     case StageTaskKind::relationships:
       return {{"relationships/", "provenance/"}};
     case StageTaskKind::index:

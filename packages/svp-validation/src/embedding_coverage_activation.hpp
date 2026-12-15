@@ -5,10 +5,11 @@
 //
 // A category is enforced only once its reference producer exists. The shared
 // category table (svp/package/embedding_coverage_category.hpp) marks a
-// category active in the same change that lands its producer, so the builder
-// records it and a default build validates strictly at every step. A producer
-// whose category needs an expected-source enumerator registers it in
-// embedding_coverage_enumerators.cpp in that same change.
+// category active, from the category's own activation file, in the same
+// change that lands its producer, so the builder records it and a default
+// build validates strictly at every step. A category that needs an
+// expected-source enumerator sets it in its validation unit
+// (embedding_category_validations.hpp) in that same change.
 //
 // An inactive category is still honored when the coverage record declares it
 // omitted by request: its output must then be absent, and the omission is

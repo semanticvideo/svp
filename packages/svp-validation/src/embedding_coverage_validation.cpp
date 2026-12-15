@@ -1,5 +1,6 @@
 #include "embedding_coverage_validation.hpp"
 
+#include "embedding_category_validations.hpp"
 #include "embedding_coverage_enumerators.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_kind_rules.hpp"
@@ -16,11 +17,6 @@ namespace {
 using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
 using svp::package::embedding_coverage_category_of;
-
-// The records that exist only for a category's output, which an omitted
-// category must not carry (RC2 §16.2.4 rule 3).
-constexpr std::string_view kChunksEntry = "transcript/chunks.jsonl";
-constexpr std::string_view kVoiceObservationsEntry = "transcript/speaker_voice_observations.jsonl";
 
 std::string category_key(EmbeddingCoverageCategory category) {
   return std::string{svp::package::embedding_coverage_category_info(category).key};
@@ -75,11 +71,9 @@ void check_omission(ValidationReport& report,
   if (references > 0) {
     contradictions.push_back(std::to_string(references) + " owning references");
   }
-  const auto own_records = category == EmbeddingCoverageCategory::transcript_chunk
-                               ? kChunksEntry
-                               : category == EmbeddingCoverageCategory::speaker_voice
-                                     ? kVoiceObservationsEntry
-                                     : std::string_view{};
+  // The records that exist only for the category's output, which an omitted
+  // category must not carry (RC2 §16.2.4 rule 3).
+  const auto own_records = embedding_category_validation(category).own_records_entry;
   if (!own_records.empty() && layers.has_entry(own_records)) {
     contradictions.push_back(std::string{own_records});
   }

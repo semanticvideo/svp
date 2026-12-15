@@ -18,7 +18,8 @@ StageStates run_embeddings_task(const StageTaskEnvironment& environment) {
       std::span<const std::byte>(vectors));
 
   const PackageEmbeddingStageResult result = run_package_embedding_stage(
-      task.context(), make_package_embedding_settings(environment.options), vision_lane);
+      task.context(), make_package_embedding_settings(environment.options), vision_lane,
+      &environment);
 
   StageStates states;
   states[state_name::kFoundation] =
