@@ -1,4 +1,7 @@
 #include "svp/audio/asr_execution_boundary.hpp"
+
+#include "asr_timing_description.hpp"
+
 #include "svp/audio/asr_chunk_context.hpp"
 #include "svp/audio/asr_chunk_run.hpp"
 #include "svp/audio/asr_slice_workspace.hpp"
@@ -98,38 +101,6 @@ nlohmann::json speaker_record_json(const std::string& speaker_id,
       {"total_speech_us", total_speech_us},
       {"confidence", 0.0},
       {"processor_id", processor_id},
-  };
-}
-
-nlohmann::json asr_timing_fields(const AsrExecutionBoundary& boundary) {
-  const bool aligned = boundary.alignment_status == "applied" ||
-                       boundary.alignment_status == "partial";
-  return {
-      {"timestamp_method",
-       boundary.alignment_status == "applied"
-           ? "wav2vec2_espeak_ctc_forced_alignment_with_nle_boundary_rules"
-           : (aligned
-                  ? "wav2vec2_espeak_ctc_forced_alignment_with_nle_boundary_"
-                    "rules_and_whisper_dtw_fallback"
-                  : "whisper_cpp_dtw_token_onsets_with_vad_region_caps")},
-      {"timestamp_precision",
-       aligned ? "20ms_ctc_phone_frames_with_phonetic_boundary_rules"
-               : "centisecond_dtw_onsets_with_vad_region_caps_and_t1_word_"
-                 "ends"},
-      {"timestamp_note",
-       aligned
-           ? "Word starts come from a wav2vec2 espeak phoneme CTC forced "
-             "alignment over the Whisper transcript, converted to "
-             "packed-word boundaries by phonetic transition rules; words "
-             "the pronunciation lexicon cannot resolve keep whisper.cpp "
-             "DTW timing."
-           : "Word starts use whisper.cpp DTW token onsets, capped by t0 "
-             "within a VAD speech region or by the VAD region onset across "
-             "a speech gap; invalid DTW onsets fall back to t0/t1. Word "
-             "ends use decoder token t1, clamped to the next word onset "
-             "and converted from centiseconds to integer microseconds."},
-      {"alignment_model_id", boundary.alignment_model_id},
-      {"alignment_status", boundary.alignment_status},
   };
 }
 
