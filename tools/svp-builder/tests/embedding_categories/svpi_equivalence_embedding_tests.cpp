@@ -23,6 +23,8 @@
 #include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/package/media_binding_factory.hpp"
 #include "svp/package/package_layout.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
+#include "svp/package/transcript_chunk_records.hpp"
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/embedded_svpi_transport_validator.hpp"
@@ -47,6 +49,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -291,6 +294,60 @@ test::PackageSpec spec_with_crops() {
   return spec;
 }
 
+// One word more than a chunk holds, so the policy plans two overlapping
+// chunks.
+constexpr std::size_t kChunkedWords = svp::package::kTranscriptChunkTargetWords + 1;
+
+std::vector<nlohmann::json> chunked_words() {
+  constexpr std::int64_t kWordUs = 1'000;
+  std::vector<nlohmann::json> words;
+  for (std::size_t index = 0; index < kChunkedWords; ++index) {
+    const std::string number = std::to_string(index + 1);
+    words.push_back({{"id", "word_" + std::string(6 - number.size(), '0') + number},
+                     {"text", "spoken" + number},
+                     {"start_us", static_cast<std::int64_t>(index) * kWordUs},
+                     {"end_us", static_cast<std::int64_t>(index + 1) * kWordUs}});
+  }
+  return words;
+}
+
+// complete_spec plus a transcript of two chunks and their vectors, the later
+// chunk's last.
+test::PackageSpec spec_with_chunks() {
+  using svp::package::EmbeddingInputKind;
+  constexpr std::uint32_t kFirstChunkSeed = 21;
+  const auto words = chunked_words();
+  const auto chunks = svp::package::plan_transcript_chunks(
+      svp::package::kTranscriptCompletedAsrStatus,
+      svp::package::transcript_chunk_words_from_records(words));
+  require(chunks.size() == 2, "precondition: the words make two chunks");
+
+  test::PackageSpec spec = complete_spec();
+  for (std::size_t index = 0; index < chunks.size(); ++index) {
+    test::FixtureRow fixture;
+    fixture.row.id = svp::package::transcript_chunk_embedding_id(chunks[index]);
+    fixture.row.set_id = test::text_set().id;
+    fixture.row.input_kind = EmbeddingInputKind::transcript_chunk;
+    fixture.row.input_ref = chunks[index].id;
+    fixture.row.source_order = index;
+    fixture.row.time = svp::package::EmbeddingInterval{.start_us = chunks[index].start_us,
+                                                       .end_us = chunks[index].end_us};
+    fixture.vector = test::unit_vector(test::text_set().dimension,
+                                       kFirstChunkSeed + static_cast<std::uint32_t>(index));
+    spec.rows.push_back(fixture);
+  }
+  spec.edit_staging = [words, chunks](const fs::path& staging) {
+    write_empty_spatial_streams(staging);
+    const fs::path metadata = staging / svp::package::kTranscriptMetadataPath;
+    auto transcript = nlohmann::json::parse(read_file(metadata));
+    transcript["word_count"] = words.size();
+    write_file(metadata, transcript.dump());
+    test::write_jsonl(staging / svp::package::kTranscriptWordsPath, words);
+    svp::package::write_transcript_chunk_records(staging, chunks);
+  };
+  return spec;
+}
+
 // Adds a shot no embedding row covers, so the sidecar misses required shot
 // keyframe coverage.
 void add_shot_without_vector(const fs::path& svpi) {
@@ -522,6 +579,53 @@ void test_svpi_checks_entity_crop_rows() {
   require(test::has_code(test::embedding_findings(validate_svpi(unindexed.svpi)),
                          svp::validation::kCodeEmbeddingIndexMismatch),
           "an SVPI whose index lost a vector row of its crops is refused");
+}
+
+// The sidecar reports `code` both on its own and embedded in a media file.
+void require_code_in_both_transports(const ExtractedSvpi& sidecar, std::string_view code,
+                                     const std::string& name) {
+  require(test::has_code(test::embedding_findings(validate_svpi(sidecar.svpi)), code),
+          name + ": the extracted SVPI reports " + std::string{code});
+  require(test::has_code(embedded_embedding_findings(sidecar, name), code),
+          name + ": the embedded SVPI reports " + std::string{code});
+}
+
+void test_svpi_checks_transcript_chunk_rows() {
+  const test::PackageSpec spec = spec_with_chunks();
+  const std::string chunk_vector = spec.rows.back().row.id;
+
+  const ExtractedSvpi valid("svpi-chunks", spec);
+  require_no_embedding_findings(validate_svpi(valid.svpi), "extracted SVPI with chunks");
+  require(embedded_embedding_findings(valid, "chunks").empty(),
+          "an embedded SVPI with chunks passes the embedding checks");
+
+  const ExtractedSvpi missing("svpi-chunk-missing", spec);
+  const std::string index_entry{svp::package::kEmbeddingIndexPath};
+  const fs::path index = missing.scratch.path() / "embeddings.index.jsonl";
+  write_file(index, read_entry(missing.svpi, index_entry));
+  auto records = test::read_jsonl(index);
+  require(std::erase_if(records, [&](const auto& record) {
+            return record.at("id") == chunk_vector;
+          }) == 1,
+          "the sidecar had the chunk's vector record");
+  test::write_jsonl(index, records);
+  put_entry(missing.svpi, index_entry, read_file(index));
+  require_code_in_both_transports(
+      missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing, "chunk-missing");
+
+  const ExtractedSvpi changed("svpi-chunk-changed", spec);
+  const std::string table{svp::package::kVectorIndexTableName};
+  edit_svpi_index(changed, changed.svpi,
+                  "UPDATE " + table + " SET embedding = (SELECT embedding FROM " + table +
+                      " WHERE object_id = '" + spec.rows.front().row.input_ref +
+                      "') WHERE object_id = '" + spec.rows.back().row.input_ref + "'");
+  require_code_in_both_transports(changed, svp::validation::kCodeEmbeddingIndexMismatch,
+                                  "chunk-changed");
+
+  const ExtractedSvpi unlisted("svpi-chunk-layer", spec);
+  put_entry(unlisted.svpi, std::string{svp::package::kTranscriptChunksPath}, "");
+  require_code_in_both_transports(unlisted, svp::validation::kCodeEmbeddingRecordInvalid,
+                                  "chunk-layer");
 }
 
 // --- Equivalence -----------------------------------------------------------
@@ -844,50 +948,61 @@ void test_missing_mapping_is_not_equivalent() {
           "the key without a counterpart is a missing mapping");
 }
 
-// The pairing decides entity crop rows as it decides every other kind.
-void test_entity_crop_vectors_are_paired() {
-  const test::BuiltPackage left("eq-crops", spec_with_crops());
+// The pairing decides rows of `complete`'s last input kind as it decides
+// every other kind. `name` labels the packages.
+void require_last_vector_is_paired(const std::string& name, const test::PackageSpec& complete) {
+  const auto dimension = static_cast<std::uint32_t>(complete.rows.back().vector.size());
+  const test::BuiltPackage left("eq-" + name, complete);
 
-  test::PackageSpec relocated_spec = spec_with_crops();
+  test::PackageSpec relocated_spec = complete;
   relocated_spec.edit_staging = [edit = relocated_spec.edit_staging](const fs::path& staging) {
     edit(staging);
     reverse_block_order(staging);
   };
-  const test::BuiltPackage relocated("eq-crops-relocated", relocated_spec);
+  const test::BuiltPackage relocated("eq-" + name + "-relocated", relocated_spec);
   expect_class(compare(left, relocated), EquivalenceClass::structurally_equivalent,
-               "bit-identical crop vectors at other offsets");
+               name + ": bit-identical vectors at other offsets");
 
-  test::PackageSpec nudged_spec = spec_with_crops();
+  test::PackageSpec nudged_spec = complete;
   nudged_spec.rows.back().vector = nudged(nudged_spec.rows.back().vector);
-  const test::BuiltPackage within("eq-crops-nudged", nudged_spec);
+  const test::BuiltPackage within("eq-" + name + "-nudged", nudged_spec);
   expect_class(compare(left, within), EquivalenceClass::numerically_equivalent,
-               "a crop vector within cosine 0.999");
+               name + ": a vector within cosine 0.999");
 
   constexpr std::uint32_t kOtherSeed = 78;
-  test::PackageSpec far_spec = spec_with_crops();
-  far_spec.rows.back().vector = test::unit_vector(test::crop_set().dimension, kOtherSeed);
-  const test::BuiltPackage beyond("eq-crops-far", far_spec);
+  test::PackageSpec far_spec = complete;
+  far_spec.rows.back().vector = test::unit_vector(dimension, kOtherSeed);
+  const test::BuiltPackage beyond("eq-" + name + "-far", far_spec);
   const auto far_report = compare(left, beyond);
-  expect_class(far_report, EquivalenceClass::not_equivalent, "a crop vector outside cosine 0.999");
+  expect_class(far_report, EquivalenceClass::not_equivalent,
+               name + ": a vector outside cosine 0.999");
   require(has_outcome(far_report, EquivalenceOutcome::not_equivalent,
                       "embeddings.cosine_similarity"),
-          "the paired crop blocks fail the cosine rule");
+          name + ": the paired blocks fail the cosine rule");
 
-  test::PackageSpec missing_spec = spec_with_crops();
+  test::PackageSpec missing_spec = complete;
   missing_spec.rows.pop_back();
-  const test::BuiltPackage missing("eq-crops-missing", missing_spec);
+  const test::BuiltPackage missing("eq-" + name + "-missing", missing_spec);
   require(has_outcome(compare(left, missing), EquivalenceOutcome::not_equivalent,
                       "embeddings.missing_mapping"),
-          "a crop in one package only is a missing mapping");
+          name + ": a vector in one package only is a missing mapping");
 
-  test::PackageSpec nan_spec = spec_with_crops();
+  test::PackageSpec nan_spec = complete;
   auto with_nan = nan_spec.rows.back().vector;
   with_nan[0] = std::numeric_limits<float>::quiet_NaN();
-  nan_spec.vector_overrides[nan_spec.rows.back().row.id] = {with_nan, test::crop_set().dimension};
-  const test::BuiltPackage not_finite("eq-crops-nan", nan_spec);
+  nan_spec.vector_overrides[nan_spec.rows.back().row.id] = {with_nan, dimension};
+  const test::BuiltPackage not_finite("eq-" + name + "-nan", nan_spec);
   require(has_outcome(compare(left, not_finite), EquivalenceOutcome::not_equivalent,
                       "embeddings.finite_vectors"),
-          "a crop vector that is not finite has no cosine similarity");
+          name + ": a vector that is not finite has no cosine similarity");
+}
+
+void test_entity_crop_vectors_are_paired() {
+  require_last_vector_is_paired("crops", spec_with_crops());
+}
+
+void test_transcript_chunk_vectors_are_paired() {
+  require_last_vector_is_paired("chunks", spec_with_chunks());
 }
 
 void test_depth_block_locators_stay_exact() {
@@ -1240,6 +1355,7 @@ int main() {
     test_svpi_traverses_the_embedding_block_stream();
     test_embedded_svpi_gets_the_embedding_checks();
     test_svpi_checks_entity_crop_rows();
+    test_svpi_checks_transcript_chunk_rows();
     test_profile_mirrors_the_registry();
     test_relocated_identical_vectors_are_structurally_equivalent();
     test_vectors_within_tolerance_are_numerically_equivalent();
@@ -1248,6 +1364,7 @@ int main() {
     test_matching_non_finite_index_vectors_are_not_equivalent();
     test_missing_mapping_is_not_equivalent();
     test_entity_crop_vectors_are_paired();
+    test_transcript_chunk_vectors_are_paired();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';
