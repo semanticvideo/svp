@@ -13,6 +13,7 @@
 #include "fake_embedding_generator.hpp"
 #include "journal_test_support.hpp"
 #include "model_cache_test_fixture.hpp"
+#include "no_frames_ffmpeg.hpp"
 #include "pipeline_input_fixture.hpp"
 #include "real_media_fixture.hpp"
 #include "svp/builder/build_pipeline.hpp"
@@ -195,7 +196,7 @@ void test_stage_failure_is_reported_over_a_pending_supply(bool break_journal) {
   svp::builder::BuildPipelineOptions options = package_build_options(dir, fleet);
   options.source_path = source_path.string();
   options.probe_json_path = svp::builder::test::write_minimal_probe_json(dir).string();
-  options.ffmpeg_path = "/bin/echo";  // answers -version, decodes nothing
+  options.ffmpeg_path = svp::builder::test::write_no_frames_ffmpeg(dir).string();
 
   const auto result = svp::builder::BuildPipeline{}.run(options);
 

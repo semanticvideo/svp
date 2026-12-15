@@ -43,6 +43,7 @@ add_library(svp-builder-lib
   src/package_final_stages.cpp
   src/package_draft.cpp
   src/processor_provenance.cpp
+  src/source_audio_decoders.cpp
   src/vision_stage_progress.cpp
   src/calibration/asr_lease_probe.cpp
   src/calibration/audio_capacity_workloads.cpp
@@ -340,6 +341,28 @@ if(BUILD_TESTING)
            COMMAND svp-builder-distributed-build-failure-tests --real-media
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
+  # Decodes generated clips; skips without ffmpeg and ffprobe
+  # (tests/real_media_fixture.hpp).
+  add_executable(svp-builder-undecodable-audio-tests
+    tests/undecodable_audio_tests.cpp
+  )
+  target_include_directories(svp-builder-undecodable-audio-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-undecodable-audio-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-undecodable-audio-tests PRIVATE
+    svp::builder
+    svp::media
+    svp::models
+    svp::vision
+  )
+  add_test(NAME svp-builder-undecodable-audio-tests
+           COMMAND svp-builder-undecodable-audio-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-undecodable-audio-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-builder-pipeline-tests

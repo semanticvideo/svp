@@ -38,6 +38,9 @@ struct AudioStreamProbe {
   std::int32_t channels = 0;
   StreamTiming timing;
   bool is_default = true;
+  // False when the build's FFmpeg has no decoder for the codec. FFprobe does
+  // not say, so it stays true until audio_decoder_availability.hpp settles it.
+  bool has_decoder = true;
 };
 
 struct MediaProbe {

@@ -1,6 +1,7 @@
 #include "svp/audio/audio_extraction_executor.hpp"
 #include "svp/audio/loudness_meter.hpp"
 #include "svp/audio/waveform_envelope.hpp"
+#include "undecodable_audio_record.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -228,9 +229,10 @@ nlohmann::json audio_absence_record(const AudioExtractionPlan& plan,
     }
   }
 
-  return {
+  nlohmann::json record = {
       {"source_audio_present", plan.source_audio_present},
-      {"source_audio_stream_count", plan.original_streams.size()},
+      {"source_audio_stream_count",
+       plan.original_streams.size() + plan.undecodable_streams.size()},
       {"selected_source_audio_stream_id",
        plan.analysis_audio.selected_source_audio_stream_id},
       {"canonical_silence_generated", false},
@@ -244,6 +246,11 @@ nlohmann::json audio_absence_record(const AudioExtractionPlan& plan,
       {"final_package_ready", false},
       {"blockers", run.blockers},
   };
+  if (!plan.undecodable_streams.empty()) {
+    record[kUndecodableAudioStreamsField] =
+        undecodable_audio_streams_to_json(plan.undecodable_streams);
+  }
+  return record;
 }
 
 nlohmann::json extraction_processor_record(const AudioExtractionPlan& plan,
