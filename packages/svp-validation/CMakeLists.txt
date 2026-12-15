@@ -14,6 +14,14 @@ add_library(svp-validation
   src/entity_record_validation.cpp
   src/embedded_svpi_transport_validator.cpp
   src/embedded_media_binding_validation.cpp
+  src/embedding_category_validations.cpp
+  # One coverage category's expected sources and checks each.
+  src/transcript_chunk_embedding_validation.cpp
+  src/visible_text_embedding_validation.cpp
+  src/shot_keyframe_embedding_validation.cpp
+  src/scene_embedding_validation.cpp
+  src/entity_crop_embedding_validation.cpp
+  src/speaker_embedding_validation.cpp
   src/embedding_coverage_enumerators.cpp
   src/embedding_coverage_record.cpp
   src/embedding_coverage_validation.cpp
@@ -34,6 +42,7 @@ add_library(svp-validation
   src/equivalence/build_metadata_registry.cpp
   src/equivalence/canonical_json_compare.cpp
   src/equivalence/derived_digest_registry.cpp
+  src/equivalence/embedding_block_pairing.cpp
   src/equivalence/entry_layers.cpp
   src/equivalence/equivalence_ledger.cpp
   src/equivalence/geometry_metrics.cpp
@@ -63,6 +72,7 @@ add_library(svp-validation
   src/text_record_validation.cpp
   src/validator.cpp
   src/vec0_storage_tables.cpp
+  src/svpi_embedding_validation.cpp
   src/svpi_validator.cpp
   src/zip_entry_reader.cpp
 )
