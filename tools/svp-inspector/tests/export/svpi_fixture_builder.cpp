@@ -8,6 +8,7 @@
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/media_binding.hpp"
+#include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 
@@ -292,6 +293,9 @@ SvpiFixture make_svpi_fixture() {
       {"media_binding.json", media_binding_json()},
       {"timeline/frames.jsonl", frames_jsonl()},
       {"timeline/shots.jsonl", shots_jsonl()},
+      // No scenes: the required layer holds zero records, so no scene text or
+      // visual vector is required (RC2 §16.2.3 rule 1).
+      {std::string{svp::package::kSceneRecordsEntry}, ""},
       // No retained entities: the required layer holds zero records, so no
       // entity crop vector is required (RC2 §16.2.3 rule 1).
       {"entities/entities.jsonl", ""},

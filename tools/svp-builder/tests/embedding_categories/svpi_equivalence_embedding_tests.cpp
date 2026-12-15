@@ -19,10 +19,13 @@
 #include "svp/builder/interlace_batch.hpp"
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedding_block_writer.hpp"
+#include "svp/package/embedding_coverage_category.hpp"
+#include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/package/media_binding_factory.hpp"
 #include "svp/package/package_layout.hpp"
+#include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 #include "svp/package/vector_index_table.hpp"
@@ -36,6 +39,7 @@
 #include <zip.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -50,6 +54,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -348,6 +353,65 @@ test::PackageSpec spec_with_chunks() {
   return spec;
 }
 
+constexpr std::string_view kSpokenScene = "scene_000001";
+
+// The kinds whose rows spec_with_scene can put last.
+constexpr std::array kSceneAndShotKinds{
+    svp::package::EmbeddingInputKind::scene_transcript_window,
+    svp::package::EmbeddingInputKind::scene_visual,
+    svp::package::EmbeddingInputKind::shot_keyframe,
+};
+
+// A row of `kind` that covers the spoken scene, which spans the fixture shot.
+test::FixtureRow scene_row(svp::package::EmbeddingInputKind kind, const std::string& set_id,
+                           std::vector<float> vector) {
+  test::FixtureRow fixture;
+  fixture.row.id = svp::package::embedding_record_id(kind, kSpokenScene);
+  fixture.row.set_id = set_id;
+  fixture.row.input_kind = kind;
+  fixture.row.input_ref = std::string{kSpokenScene};
+  fixture.row.time =
+      svp::package::EmbeddingInterval{.start_us = 0, .end_us = test::kTextRegionEndUs};
+  fixture.vector = std::move(vector);
+  return fixture;
+}
+
+// spec_with_chunks plus a scene that holds every word and the fixture shot,
+// with its text and visual vectors. The row of `last` comes last.
+test::PackageSpec spec_with_scene(svp::package::EmbeddingInputKind last) {
+  using svp::package::EmbeddingInputKind;
+  constexpr std::uint32_t kSceneTextSeed = 31;
+  test::PackageSpec spec = spec_with_chunks();
+  spec.rows.push_back(
+      scene_row(EmbeddingInputKind::scene_transcript_window, test::text_set().id,
+                test::unit_vector(test::text_set().dimension, kSceneTextSeed)));
+  // The visual vector of a scene with one shot is that shot's keyframe vector.
+  spec.rows.push_back(scene_row(EmbeddingInputKind::scene_visual, test::vision_set().id,
+                                test::shot_keyframe_row().vector));
+  const auto last_row =
+      std::find_if(spec.rows.begin(), spec.rows.end(), [last](const test::FixtureRow& fixture) {
+        return fixture.row.input_kind == last;
+      });
+  require(last_row != spec.rows.end(), "precondition: the scene package has the last row's kind");
+  std::rotate(last_row, last_row + 1, spec.rows.end());
+
+  spec.edit_staging = [edit = spec.edit_staging](const fs::path& staging) {
+    edit(staging);
+    test::write_jsonl(
+        staging / svp::package::kSceneRecordsEntry,
+        {{{"id", kSpokenScene},
+          {"start_us", 0},
+          {"end_us", test::kTextRegionEndUs},
+          {"shot_ids", {test::kShotId}},
+          {"text_embedding_ref",
+           svp::package::embedding_record_id(EmbeddingInputKind::scene_transcript_window,
+                                             kSpokenScene)},
+          {"visual_embedding_ref",
+           svp::package::embedding_record_id(EmbeddingInputKind::scene_visual, kSpokenScene)}}});
+  };
+  return spec;
+}
+
 // Adds a shot no embedding row covers, so the sidecar misses required shot
 // keyframe coverage.
 void add_shot_without_vector(const fs::path& svpi) {
@@ -590,42 +654,65 @@ void require_code_in_both_transports(const ExtractedSvpi& sidecar, std::string_v
           name + ": the embedded SVPI reports " + std::string{code});
 }
 
-void test_svpi_checks_transcript_chunk_rows() {
-  const test::PackageSpec spec = spec_with_chunks();
-  const std::string chunk_vector = spec.rows.back().row.id;
+// A sidecar of `spec` passes the embedding checks, extracted and embedded. It
+// is refused once the record of the spec's last row, the only one of its kind
+// that covers its source, is gone, and once that row's indexed vector is not
+// its block's. `name` labels the sidecars.
+void require_svpi_checks_last_row(const std::string& name, const test::PackageSpec& spec) {
+  const svp::package::EmbeddingRow& last = spec.rows.back().row;
+  const auto& category = svp::package::embedding_coverage_category_info(
+      svp::package::embedding_coverage_category_of(last.input_kind));
 
-  const ExtractedSvpi valid("svpi-chunks", spec);
-  require_no_embedding_findings(validate_svpi(valid.svpi), "extracted SVPI with chunks");
-  require(embedded_embedding_findings(valid, "chunks").empty(),
-          "an embedded SVPI with chunks passes the embedding checks");
+  const ExtractedSvpi valid("svpi-" + name, spec);
+  require_no_embedding_findings(validate_svpi(valid.svpi), "extracted SVPI: " + name);
+  require(embedded_embedding_findings(valid, name).empty(),
+          name + ": the embedded SVPI passes the embedding checks");
 
-  const ExtractedSvpi missing("svpi-chunk-missing", spec);
+  const ExtractedSvpi missing("svpi-" + name + "-missing", spec);
   const std::string index_entry{svp::package::kEmbeddingIndexPath};
   const fs::path index = missing.scratch.path() / "embeddings.index.jsonl";
   write_file(index, read_entry(missing.svpi, index_entry));
   auto records = test::read_jsonl(index);
-  require(std::erase_if(records, [&](const auto& record) {
-            return record.at("id") == chunk_vector;
-          }) == 1,
-          "the sidecar had the chunk's vector record");
+  require(std::erase_if(records, [&](const auto& record) { return record.at("id") == last.id; }) ==
+              1,
+          name + ": the sidecar had the vector record");
   test::write_jsonl(index, records);
   put_entry(missing.svpi, index_entry, read_file(index));
   require_code_in_both_transports(
-      missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing, "chunk-missing");
+      missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing, name + "-missing");
+  require(test::has_finding(test::embedding_findings(validate_svpi(missing.svpi)),
+                            svp::validation::kCodeEmbeddingRequiredCoverageMissing,
+                            "/" + index_entry + "#" + std::string{category.key}),
+          name + ": the missing coverage names the row's category");
 
-  const ExtractedSvpi changed("svpi-chunk-changed", spec);
+  // A scene's text and visual rows share their object_id, so the type tells
+  // them apart.
+  const ExtractedSvpi changed("svpi-" + name + "-changed", spec);
   const std::string table{svp::package::kVectorIndexTableName};
   edit_svpi_index(changed, changed.svpi,
                   "UPDATE " + table + " SET embedding = (SELECT embedding FROM " + table +
                       " WHERE object_id = '" + spec.rows.front().row.input_ref +
-                      "') WHERE object_id = '" + spec.rows.back().row.input_ref + "'");
+                      "') WHERE object_id = '" + last.input_ref + "' AND object_type = '" +
+                      std::string{svp::package::embedding_input_kind_name(last.input_kind)} + "'");
   require_code_in_both_transports(changed, svp::validation::kCodeEmbeddingIndexMismatch,
-                                  "chunk-changed");
+                                  name + "-changed");
+}
+
+void test_svpi_checks_transcript_chunk_rows() {
+  const test::PackageSpec spec = spec_with_chunks();
+  require_svpi_checks_last_row("chunk", spec);
 
   const ExtractedSvpi unlisted("svpi-chunk-layer", spec);
   put_entry(unlisted.svpi, std::string{svp::package::kTranscriptChunksPath}, "");
   require_code_in_both_transports(unlisted, svp::validation::kCodeEmbeddingRecordInvalid,
                                   "chunk-layer");
+}
+
+void test_svpi_checks_scene_and_shot_rows() {
+  for (const auto kind : kSceneAndShotKinds) {
+    require_svpi_checks_last_row(std::string{svp::package::embedding_input_kind_name(kind)},
+                                 spec_with_scene(kind));
+  }
 }
 
 // --- Equivalence -----------------------------------------------------------
@@ -1005,6 +1092,13 @@ void test_transcript_chunk_vectors_are_paired() {
   require_last_vector_is_paired("chunks", spec_with_chunks());
 }
 
+void test_scene_and_shot_vectors_are_paired() {
+  for (const auto kind : kSceneAndShotKinds) {
+    require_last_vector_is_paired(std::string{svp::package::embedding_input_kind_name(kind)},
+                                  spec_with_scene(kind));
+  }
+}
+
 void test_depth_block_locators_stay_exact() {
   const auto with_depth_row = [](std::uint64_t block_offset) {
     test::PackageSpec spec = complete_spec();
@@ -1356,6 +1450,7 @@ int main() {
     test_embedded_svpi_gets_the_embedding_checks();
     test_svpi_checks_entity_crop_rows();
     test_svpi_checks_transcript_chunk_rows();
+    test_svpi_checks_scene_and_shot_rows();
     test_profile_mirrors_the_registry();
     test_relocated_identical_vectors_are_structurally_equivalent();
     test_vectors_within_tolerance_are_numerically_equivalent();
@@ -1365,6 +1460,7 @@ int main() {
     test_missing_mapping_is_not_equivalent();
     test_entity_crop_vectors_are_paired();
     test_transcript_chunk_vectors_are_paired();
+    test_scene_and_shot_vectors_are_paired();
     test_depth_block_locators_stay_exact();
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';
