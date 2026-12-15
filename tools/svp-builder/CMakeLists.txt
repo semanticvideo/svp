@@ -329,6 +329,13 @@ if(BUILD_TESTING)
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
+  # Its checks that decode video: also skips without ffmpeg and ffprobe
+  # (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-distributed-build-failure-real-media-tests
+           COMMAND svp-builder-distributed-build-failure-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
