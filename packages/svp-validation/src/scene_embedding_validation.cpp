@@ -2,6 +2,7 @@
 #include "scene_embedding_validation.hpp"
 
 #include "embedding_coverage_activation.hpp"
+#include "embedding_processor_records.hpp"
 #include "embedding_vector_reader.hpp"
 #include "svp/package/embedding_vector_validity.hpp"
 #include "svp/package/scene_embedding_provenance.hpp"
@@ -26,7 +27,6 @@ using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
 
 constexpr std::string_view kShotsEntry = "timeline/shots.jsonl";
-constexpr std::string_view kProcessorsEntry = "provenance/processors.jsonl";
 
 ExpectedEmbeddingSources scene_visual_sources(EmbeddingCoverageContext& context) {
   return every_source_record(context, svp::package::kSceneRecordsEntry, EmbeddingInputKind::scene_visual);
@@ -210,21 +210,6 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
   findings.flush(check.report, check.registry);
 }
 
-// The strings of a JSON array; nullopt when `value` is anything else.
-std::optional<std::set<std::string>> string_set(const nlohmann::json& value) {
-  if (!value.is_array()) {
-    return std::nullopt;
-  }
-  std::set<std::string> strings;
-  for (const auto& item : value) {
-    if (!item.is_string()) {
-      return std::nullopt;
-    }
-    strings.insert(item.get<std::string>());
-  }
-  return strings;
-}
-
 // Checks the scenes that this builder's own scene processor record lists as
 // having an empty transcript window against the recomputed windows, as a set.
 // RC2 §16.2.6 item 1 fixes no shape for that provenance, so a package without
@@ -236,14 +221,8 @@ void check_empty_windows(const EmbeddingCategoryCheck& check) {
   }
   const std::string id{svp::package::kSceneEmbeddingProcessorId};
   EmbeddingFindingAggregator findings;
-  const auto& processors = check.layers.layer(kProcessorsEntry, "id");
-  if (processors.present && !processors.readable()) {
-    findings.add(kCodeEmbeddingRecordInvalid, entry_report_path(kProcessorsEntry),
-                 "the processor records cannot be read: " + processors.error, id);
-    findings.flush(check.report, check.registry);
-    return;
-  }
-  const auto* record = processors.find(id);
+  const auto& processors = check.layers.layer(kProcessorRecordsEntry, "id");
+  const auto* record = processors.readable() ? processors.find(id) : nullptr;
   if (record == nullptr) {
     return;
   }
@@ -253,8 +232,8 @@ void check_empty_windows(const EmbeddingCategoryCheck& check) {
     return;
   }
 
-  const auto path = record_report_path(kProcessorsEntry, record->line);
-  const auto recorded = string_set(*field);
+  const auto path = record_report_path(kProcessorRecordsEntry, record->line);
+  const auto recorded = json_string_set(*field);
   EmbeddingCoverageContext context{check.report, check.registry, check.layers, check.schemas};
   std::optional<std::string> cause;
   const auto windows = recomputed_windows(context, cause);

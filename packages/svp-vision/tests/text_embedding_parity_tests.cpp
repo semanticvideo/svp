@@ -53,12 +53,6 @@ namespace fs = std::filesystem;
 namespace vision = svp::vision;
 using Json = nlohmann::json;
 
-// RC2 §5.16.2 "Embeddings": corresponding normalized vectors must have
-// cosine similarity >= 0.999. The validator's copy is
-// EquivalenceProfile::kEmbeddingCosineMin in svp-validation, which this
-// package does not link.
-constexpr double kEmbeddingCosineMin = 0.999;
-
 constexpr svp::models::OrtThreadCounts kTestThreads{.intra_op = 2, .inter_op = 1};
 
 void require(bool condition, const std::string& message) {
@@ -78,6 +72,18 @@ std::vector<Value> read_values(const fs::path& path, std::size_t count) {
               input.peek() == std::char_traits<char>::eof(),
           path.filename().string() + " has the manifest's count");
   return values;
+}
+
+// RC2 §5.16.2 "Embeddings": the least cosine similarity of corresponding
+// vectors, from the profile registry, its one owner. The validator's
+// EquivalenceProfile is checked against the same file.
+double embedding_cosine_min(const fs::path& equivalence_profile) {
+  std::ifstream input(equivalence_profile);
+  return Json::parse(input)
+      .at("rules")
+      .at("embeddings")
+      .at("cosine_similarity_min")
+      .get<double>();
 }
 
 struct Fixture {
@@ -198,7 +204,7 @@ void test_contract_tokens(const vision::WordPieceTokenizer& tokenizer,
 // --- 2. vector parity ----------------------------------------------------------
 
 void test_vector_parity(const Fixture& fixture, const svp::models::OnnxSession& session,
-                        const vision::WordPieceTokenizer& tokenizer) {
+                        const vision::WordPieceTokenizer& tokenizer, double cosine_min) {
   const double norm_tolerance = svp::package::embedding_unit_norm_tolerance(fixture.dimension);
   const std::vector<std::pair<std::string, vision::TextEmbeddingRole>> recipes = {
       {"reference_document", vision::TextEmbeddingRole::search_document},
@@ -218,7 +224,7 @@ void test_vector_parity(const Fixture& fixture, const svp::models::OnnxSession& 
       require(check.defect == svp::package::EmbeddingVectorDefect::none,
               id + " " + recipe + " is a valid stored vector");
       const double similarity = cosine(outcome.vector, *expected);
-      require(similarity >= kEmbeddingCosineMin, id + " " + recipe + " matches the reference");
+      require(similarity >= cosine_min, id + " " + recipe + " matches the reference");
       worst_cosine = std::min(worst_cosine, similarity);
       worst_norm_error = std::max(worst_norm_error, std::abs(check.norm - 1.0));
       ++compared;
@@ -337,9 +343,9 @@ void test_special_token_names_are_text(const vision::WordPieceTokenizer& tokeniz
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 3) {
+  if (argc < 4) {
     std::cerr << "usage: svp-vision-text-embedding-parity-tests <fixture dir> "
-                 "<reference-model-set.json>\n";
+                 "<reference-model-set.json> <equivalence-profile.json>\n";
     return 2;
   }
   const Fixture fixture = load_fixture(argv[1]);
@@ -377,7 +383,7 @@ int main(int argc, char** argv) {
   options.execution_provider = "cpu";
   options.threads = kTestThreads;
   const auto session = svp::models::OnnxSession::load(manifest, bundle, options);
-  test_vector_parity(fixture, session, tokenizer);
+  test_vector_parity(fixture, session, tokenizer, embedding_cosine_min(argv[3]));
   const char* overflow = std::getenv("SVP_TEXT_EMBEDDING_OVERFLOW_TEST");
   if (overflow != nullptr && std::string(overflow) == "1") {
     test_overflow(fixture, session, tokenizer);

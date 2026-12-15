@@ -22,6 +22,8 @@ inline constexpr std::string_view kTranscriptWordsPath = "transcript/words.jsonl
 
 // The staged word stream and the policy's chunks of it.
 struct StagedTranscriptChunks {
+  // The transcript is completed, so its words were read.
+  bool completed = false;
   std::vector<TranscriptChunkWord> words;
   std::vector<TranscriptChunk> chunks;
 };

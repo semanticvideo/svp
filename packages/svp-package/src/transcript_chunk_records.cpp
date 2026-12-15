@@ -63,6 +63,7 @@ StagedTranscriptChunks plan_staged_transcript_chunks(const std::filesystem::path
   // A blocked transcript stages zero chunks; validation reports its chunk
   // coverage as missing (RC2 §16.2.3 rule 3, §16.2.5 item 7).
   if (asr_status != kTranscriptCompletedAsrStatus) return staged;
+  staged.completed = true;
   staged.words = transcript_chunk_words_from_records(staged_word_records(staging_dir));
   staged.chunks = plan_transcript_chunks(asr_status, staged.words);
   return staged;
