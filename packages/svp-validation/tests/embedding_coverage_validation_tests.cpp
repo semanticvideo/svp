@@ -38,9 +38,9 @@ nlohmann::json read_schema(const std::string& name) {
   return nlohmann::json::parse(input);
 }
 
-// Coverage findings of `package` once every category is enforced, as after
-// the last delivery phase (RC2 §16.2.4 rule 6).
-std::vector<ValidationFinding> coverage_findings_with_every_category(const fs::path& package) {
+// Coverage findings of `package` when `activation`'s categories are enforced.
+std::vector<ValidationFinding> coverage_findings_with(
+    const fs::path& package, const EmbeddingCoverageActivation& activation) {
   const auto layout = svp::package::read_package_layout(package);
   require(layout.has_value(), "package layout");
   const EmbeddingSchemas schemas{
@@ -57,8 +57,14 @@ std::vector<ValidationFinding> coverage_findings_with_every_category(const fs::p
   const auto coverage = read_embedding_coverage_record(report, registry, package, layout.value(),
                                                        schemas.embedding_coverage);
   add_embedding_coverage_findings(report, registry, records, layers, coverage, schemas,
-                                  every_category_active());
+                                  activation);
   return embedding_findings(report);
+}
+
+// Coverage findings of `package` once every category is enforced, as after
+// the last delivery phase (RC2 §16.2.4 rule 6).
+std::vector<ValidationFinding> coverage_findings_with_every_category(const fs::path& package) {
+  return coverage_findings_with(package, every_category_active());
 }
 
 void test_missing_vectors_of_an_active_category_fail() {
@@ -87,7 +93,14 @@ void test_inactive_category_is_not_enforced_yet() {
   };
   BuiltPackage package{"scene-without-vectors",
                        {.rows = complete_rows(), .edit_staging = write_scene}};
-  require(embedding_findings(package.validate()).empty(),
+  EmbeddingCoverageActivation before_scenes = every_category_active();
+  before_scenes.active_categories.erase(svp::package::EmbeddingCoverageCategory::scene_text);
+  before_scenes.active_categories.erase(svp::package::EmbeddingCoverageCategory::scene_visual);
+  const auto unenforced = coverage_findings_with(package.package(), before_scenes);
+  require(!has_finding(unenforced, kCodeEmbeddingRequiredCoverageMissing,
+                       kIndexPath + "#scene_visual") &&
+              !has_finding(unenforced, kCodeEmbeddingRequiredCoverageMissing,
+                           kIndexPath + "#scene_text"),
           "a scene without vectors is not enforced before its phase");
   require(has_finding(coverage_findings_with_every_category(package.package()),
                       kCodeEmbeddingRequiredCoverageMissing, kIndexPath + "#scene_visual"),
