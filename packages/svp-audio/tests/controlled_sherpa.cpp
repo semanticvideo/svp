@@ -163,8 +163,8 @@ ControlledSherpa::~ControlledSherpa() {
 }
 
 NoSherpa::NoSherpa() : replaced_(get_api()) {
-  get_api() = {};
-  get_api().loaded = true;
+  // Marked loaded in one step: get_api() searches for a library otherwise.
+  get_api() = {.loaded = true};
 }
 
 NoSherpa::~NoSherpa() { get_api() = replaced_; }
