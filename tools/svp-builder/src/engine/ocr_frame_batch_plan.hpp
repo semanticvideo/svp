@@ -16,9 +16,12 @@
 //
 // The stage only splits when every batch can run the batched path the stage
 // itself would run: a package build, the model runtime available, a media
-// plan with a decode size and at least one sample, and an ffmpeg whose build
+// plan with a decode size and at least one sample, an ffmpeg whose build
 // identity can be read (that identity is what every executor must decode
-// with). Otherwise the `ocr` task runs the whole stage in-process as before.
+// with), and a thread plan that names PP-OCR's thread counts (a batch carries
+// them, so every executor runs it alike; off macOS the host's own plan leaves
+// them to ONNX Runtime). Otherwise the `ocr` task runs the whole stage
+// in-process as before.
 
 #include "engine/stage_task_plan.hpp"
 

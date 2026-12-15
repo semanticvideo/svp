@@ -725,6 +725,21 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-tracking-window-plan-tests
            COMMAND svp-builder-tracking-window-plan-tests)
 
+  # When the OCR stage splits into frame batches (engine/ocr_frame_batch_plan).
+  add_executable(svp-builder-ocr-work-plan-tests tests/ocr_work_plan_tests.cpp)
+  target_include_directories(svp-builder-ocr-work-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-ocr-work-plan-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-ocr-work-plan-tests
+    PRIVATE
+      svp::builder
+      svp::models
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-ocr-work-plan-tests COMMAND svp-builder-ocr-work-plan-tests)
+
   # The package embedding join: coverage categories, record, gaps, sources.
   add_executable(svp-builder-embedding-join-tests
     tests/embedding_join_tests.cpp
