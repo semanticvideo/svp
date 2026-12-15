@@ -324,7 +324,8 @@ Json processor_record(const std::vector<Json>& records, std::string_view id) {
 }
 
 // Both records identify their inputs, outputs and model, and one that leaves
-// out a field RC2 §18.1 lists, or names another model, is a finding.
+// out a field RC2 §18.1 lists, leaves a name in it blank, names another model,
+// or repeats the ID is a finding.
 void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
   const std::vector<ProcessorCase> cases{
       {.id = svp::package::kTranscriptChunkEmbeddingProcessorId,
@@ -381,6 +382,30 @@ void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
     for (const std::string field : {"model_refs", "model_bundle_ids"}) {
       rejected("of another model in " + field,
                [&](Json& candidate) { candidate[field] = {"model_other"}; });
+    }
+    for (const std::string field :
+         {"input_refs", "output_refs", "task_ids", "model_refs", "model_bundle_ids"}) {
+      for (const std::string blank : {"", " "}) {
+        rejected("with only a blank name in " + field,
+                 [&](Json& candidate) { candidate[field] = Json::array({blank}); });
+        rejected("with a blank name beside those in " + field,
+                 [&](Json& candidate) { candidate[field].push_back(blank); });
+      }
+    }
+    // IDs are unique within the package (RC2 §8). However often the ID
+    // repeats and whatever the later records hold, it is one finding.
+    for (const bool identified : {true, false}) {
+      const auto repeated = findings_after(staging, [&](const fs::path& edited) {
+        edit_jsonl(edited / processors_entry, [&](std::vector<Json>& records) {
+          Json again = record;
+          if (!identified) again.erase("version");
+          records.insert(records.end(), 2, again);
+        });
+      });
+      require(repeated.size() == 1 &&
+                  repeated.front().code == svp::validation::kCodeEmbeddingRecordInvalid &&
+                  repeated.front().path.starts_with(processors_path + ":"),
+              std::string(expected.id) + " recorded again is one finding:" + describe(repeated));
     }
     // RC2 fixes no processor ID, so a package without this one is conforming.
     const auto unrecorded = findings_after(staging, [&](const fs::path& edited) {

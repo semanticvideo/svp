@@ -2,8 +2,8 @@
 
 // The processor records of embedding work in provenance/processors.jsonl
 // (RC2 §18.1): that the file reads, and that a record this builder's chunk
-// or crop processor wrote identifies what §18.1 lists and names the models of
-// the rows it produced.
+// or crop processor wrote has an ID of its own (§8, §23 rule 6), identifies
+// what §18.1 lists and names the models of the rows it produced.
 //
 // §18.1 fixes no processor ID, so only a record with the reference builder's
 // own ID can be recognized (embedding_processor_ids.hpp). A package without
