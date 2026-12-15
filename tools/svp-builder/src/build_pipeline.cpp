@@ -861,9 +861,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       const std::string message =
           outcome.failure ? outcome.failure->message : std::string("build failed");
       if (const std::optional<int> exit_code = stage_exits.exit_code()) {
-        // A stage that asked for an exit status already printed its
-        // diagnosis; the message (task and reason) is for callers such as
-        // interlace create, which report the failure themselves.
+        // Say here, once every stage has ended, why one asked for an exit
+        // status: what it printed while others ran may be lost, because they
+        // silence stderr around noisy libraries (noise_suppression.hpp). An
+        // SVPI build's caller reports the message (task and reason) itself.
+        if (!effective_options.svpi) {
+          std::cerr << "svp-builder: " << message << "\n";
+        }
         return with_plan({.exit_code = *exit_code,
                           .failure = BuildPipelineFailure::processing,
                           .error_message = message});

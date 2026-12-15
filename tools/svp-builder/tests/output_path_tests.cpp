@@ -429,6 +429,43 @@ void test_cli_svpi_build_fails_when_a_stage_stops_it(
   std::cout << "  test_cli_svpi_build_fails_when_a_stage_stops_it passed\n";
 }
 
+// The same stop in a package build: the reason is on stderr once, whatever
+// the stage's own lines did. An SVPI build reports it only in its own words.
+void test_cli_build_says_once_why_a_stage_stopped_it(
+    const fs::path& builder, const fs::path& root,
+    const PipelineInputs& inputs) {
+  // Every stage exit's error code (src/engine/stage_task_registry.hpp).
+  const std::string stage_exit_code = "stage_exit_status";
+  const auto occurrences = [](const std::string& text, const std::string& part) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos;
+         at = text.find(part, at + part.size())) {
+      ++count;
+    }
+    return count;
+  };
+  for (const std::string format : {"svp", "svpi"}) {
+    const fs::path cwd = root / ("cli-stage-stops-" + format);
+    ScopedCwd scoped(cwd);
+    const fs::path output = cwd / ("clip." + format);
+    const auto result = run_builder(
+        builder,
+        {"build", inputs.real->clip.string(),
+         "--output-format", format,
+         "--ffprobe", inputs.real->ffprobe.string(),
+         "--ffmpeg", inputs.real->ffmpeg.string(),
+         "--model-cache", inputs.model_cache.string(),
+         "--progress", "none",
+         "--out", output.string()},
+        root / "capture");
+    if (result.exit_code != svp::builder::kBuildFailedExitCode || fs::exists(output) ||
+        occurrences(result.err, stage_exit_code) != 1) {
+      fail("a build stopped by a stage must say why once", result);
+    }
+  }
+  std::cout << "  test_cli_build_says_once_why_a_stage_stopped_it passed\n";
+}
+
 void test_cli_run_report_accepts_bare_filename(const fs::path& builder,
                                                const fs::path& root,
                                                const PipelineInputs& inputs) {
@@ -484,6 +521,7 @@ int main(int argc, char** argv) {
       test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
       test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
       test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
+      test_cli_build_says_once_why_a_stage_stopped_it(builder, root, inputs);
       std::cout << "All output path real-media tests passed.\n";
     }
     fs::remove_all(root);
