@@ -1,5 +1,7 @@
 #include "svp/validation/package_equivalence.hpp"
 
+#include "json_text_encoding.hpp"
+
 namespace svp::validation {
 
 std::string_view to_string(EquivalenceClass value) noexcept {
@@ -48,6 +50,7 @@ void to_json(nlohmann::json& json, const EquivalenceFinding& finding) {
   if (finding.tolerance.has_value()) {
     json["tolerance"] = *finding.tolerance;
   }
+  make_text_valid_utf8(json);
 }
 
 void to_json(nlohmann::json& json, const EquivalenceReport& report) {
@@ -69,6 +72,7 @@ void to_json(nlohmann::json& json, const EquivalenceReport& report) {
       {"findings", report.findings},
       {"exact_fallbacks", report.exact_fallbacks},
   };
+  make_text_valid_utf8(json);
 }
 
 }  // namespace svp::validation

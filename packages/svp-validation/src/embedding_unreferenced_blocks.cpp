@@ -17,7 +17,7 @@ constexpr std::string_view kEmbeddingBlocksEntry = "embeddings/embeddings.blocks
 
 void add_unreferenced_embedding_block_findings(ValidationReport& report,
                                                const ValidationCodeRegistry& registry,
-                                               const EmbeddingBlockEvidence& blocks,
+                                               const BlockStreamEvidence& blocks,
                                                const EmbeddingRecordSet& records) {
   if (!blocks.traversed || !records.rows_readable) {
     return;  // Without both files the missing or unreadable one is the finding.

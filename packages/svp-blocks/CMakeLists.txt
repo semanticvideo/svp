@@ -5,6 +5,7 @@ find_library(ZSTD_LIBRARY NAMES zstd REQUIRED)
 
 add_library(svp-blocks
   src/block_payload.cpp
+  src/block_payload_reader.cpp
   src/block_stream.cpp
   src/block_writer.cpp
 )
@@ -40,4 +41,14 @@ if(BUILD_TESTING)
   )
 
   add_test(NAME svp-blocks-tests COMMAND svp-blocks-tests)
+
+  add_executable(svp-block-payload-reader-tests tests/block_payload_reader_tests.cpp)
+  target_compile_features(svp-block-payload-reader-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-block-payload-reader-tests PRIVATE svp::blocks)
+  add_test(NAME svp-block-payload-reader-tests COMMAND svp-block-payload-reader-tests)
+
+  add_executable(svp-block-sequence-tests tests/block_sequence_tests.cpp)
+  target_compile_features(svp-block-sequence-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-block-sequence-tests PRIVATE svp::blocks)
+  add_test(NAME svp-block-sequence-tests COMMAND svp-block-sequence-tests)
 endif()

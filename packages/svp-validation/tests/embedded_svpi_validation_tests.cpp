@@ -1,3 +1,5 @@
+#include "iso_bmff_test_container.hpp"
+
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/embedded_svpi_transport_validator.hpp"
@@ -12,30 +14,12 @@
 
 namespace {
 
+using svp::validation::test::write_test_container;
+using svp::validation::test::write_u32;
+
 void require(bool condition) {
   if (!condition) {
     throw std::runtime_error("embedded SVPI validation test requirement failed");
-  }
-}
-
-void write_u32(std::ostream& output, std::uint32_t value) {
-  const char bytes[] = {
-      static_cast<char>(value >> 24U), static_cast<char>(value >> 16U),
-      static_cast<char>(value >> 8U), static_cast<char>(value)};
-  output.write(bytes, sizeof(bytes));
-}
-
-void write_test_container(const std::filesystem::path& path,
-                          std::string_view brand = "isom") {
-  std::ofstream output(path, std::ios::binary);
-  write_u32(output, 20);
-  output.write("ftyp", 4);
-  output.write(brand.data(), 4);
-  write_u32(output, 0);
-  output.write(brand.data(), 4);
-  for (const char* type : {"moov", "mdat"}) {
-    write_u32(output, 8);
-    output.write(type, 4);
   }
 }
 
@@ -128,6 +112,16 @@ int main() {
   require(report.embedding_transport.status == "valid");
   require(has_code(report, svp::validation::kCodeIsoBmffEmbeddedSvpiInvalid));
   require(has_code(report, svp::validation::kCodeIsoBmffSvpiMediaBindingMismatch));
+
+  // An embedded SVPI whose own bytes are no package at all.
+  const auto damaged_payload = root / "damaged.svpi";
+  const auto damaged = root / "damaged.mp4";
+  std::ofstream(damaged_payload, std::ios::binary) << "not a ZIP archive";
+  require(svp::package::embed_svpi_in_iso_bmff(clean, damaged_payload, damaged).success);
+  report = svp::validation::validate_embedded_svpi_transport(damaged, options);
+  require(report.embedding_transport.embedded_package_status == "unreadable");
+  require(report.status == svp::validation::ValidationStatus::invalid);
+  require(has_code(report, svp::validation::kCodeIsoBmffEmbeddedSvpiInvalid));
 
   const auto inspection = svp::package::inspect_embedded_svpi(embedded);
   std::fstream tamper(embedded, std::ios::binary | std::ios::in | std::ios::out);

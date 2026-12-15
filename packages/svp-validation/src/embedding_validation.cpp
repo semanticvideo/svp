@@ -21,7 +21,7 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
                                           const ValidationCodeRegistry& registry,
                                           const std::filesystem::path& package_path,
                                           const svp::package::PackageLayout& layout,
-                                          const EmbeddingBlockEvidence& blocks,
+                                          const BlockStreamEvidence& blocks,
                                           EmbeddingSourceLayers& layers,
                                           const EmbeddingSchemas& schemas,
                                           const svp::models::ReferenceModelSet& reference_models) {
@@ -30,7 +30,7 @@ EmbeddingRecordSet add_embedding_findings(ValidationReport& report,
   // finish is an embedding finding, and the rest of the validator still runs.
   try {
     records = read_embedding_records(report, registry, package_path, layout, schemas);
-    add_embedding_record_findings(report, registry, package_path, blocks, records);
+    add_embedding_record_findings(report, registry, package_path, blocks, reference_models, records);
     add_unreferenced_embedding_block_findings(report, registry, blocks, records);
     add_embedding_model_provenance_findings(report, registry, records, layers);
     add_unreadable_processor_records_finding(report, registry, layers);

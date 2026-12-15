@@ -17,6 +17,7 @@
 
 #include "svp/package/embedded_package_session.hpp"
 #include "svp/validation/report_json.hpp"
+#include "svp/validation/resource_availability.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -110,7 +111,7 @@ AcceptedPackage accept_package(const std::filesystem::path& path) {
 
   package.report = validate_for_export(path, package.kind);
   const auto& report = package.report;
-  if (validation_resources_unavailable(report)) {
+  if (svp::validation::validation_resources_unavailable(report)) {
     throw ExportError(ExportErrorCode::validation_unavailable,
                       "The validator's registries and schemas could not be "
                       "loaded, so the package could not be validated.",

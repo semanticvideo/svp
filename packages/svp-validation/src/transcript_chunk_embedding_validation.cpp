@@ -103,8 +103,9 @@ void check_row(const EmbeddingRowCheck& check) {
 }
 
 void check_processor(const EmbeddingCategoryCheck& check) {
+  static constexpr EmbeddingInputKind kKinds[] = {EmbeddingInputKind::transcript_chunk};
   check_embedding_processor_record(check, svp::package::kTranscriptChunkEmbeddingProcessorId,
-                                   EmbeddingInputKind::transcript_chunk);
+                                   kKinds);
 }
 
 }  // namespace

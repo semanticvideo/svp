@@ -157,9 +157,10 @@ void check_winners(const EmbeddingCategoryCheck& check) {
 }
 
 void check_category(const EmbeddingCategoryCheck& check) {
+  static constexpr EmbeddingInputKind kKinds[] = {EmbeddingInputKind::entity_primary_crop};
   check_winners(check);
   check_embedding_processor_record(check, svp::package::kEntityPrimaryCropEmbeddingProcessorId,
-                                   EmbeddingInputKind::entity_primary_crop);
+                                   kKinds);
 }
 
 }  // namespace

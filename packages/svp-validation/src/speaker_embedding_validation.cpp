@@ -4,6 +4,7 @@
 
 #include "embedding_coverage_activation.hpp"
 #include "speaker_voice/observation_check.hpp"
+#include "speaker_voice/diarization_status_check.hpp"
 #include "speaker_voice/omission_check.hpp"
 #include "speaker_voice/processor_check.hpp"
 #include "speaker_voice/speaker_check.hpp"
@@ -38,6 +39,7 @@ void check_category(const EmbeddingCategoryCheck& category) {
   if (package.speakers().readable()) {
     check_schema(check, package.speakers(), kSpeakersEntry, kSpeakerSchemaFile);
   }
+  check_diarization_status(check);
   if (omitted) {
     check_omission(check);
   } else {

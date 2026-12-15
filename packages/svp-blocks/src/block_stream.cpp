@@ -328,6 +328,7 @@ bool validate_payload(ParseResult& result,
                       const BlockHeaderV1& header,
                       const ParseOptions& options,
                       std::uint64_t payload_offset,
+                      bool& digest_matches,
                       std::string& error_message) {
   std::array<std::byte, kPayloadChunkSize> input_buffer{};
   std::array<std::byte, kPayloadChunkSize> output_buffer{};
@@ -407,7 +408,8 @@ bool validate_payload(ParseResult& result,
 
   std::array<std::uint8_t, kHashSize> payload_digest{};
   blake3_hasher_finalize(&hasher, payload_digest.data(), payload_digest.size());
-  if (options.verify_hashes && payload_digest != header.payload_blake3) {
+  digest_matches = payload_digest == header.payload_blake3;
+  if (options.verify_hashes && !digest_matches) {
     add_issue(result, IssueKind::invalid_hash, payload_offset,
               "Block payload_blake3 does not match compressed payload bytes.");
   }
@@ -439,11 +441,20 @@ ParseResult parse_block_stream(std::uint64_t stream_size,
     return result;
   }
 
+  // The first block whose end nothing has confirmed yet.
+  std::optional<std::uint64_t> unconfirmed;
+  const auto lose_sequence = [&](std::uint64_t at) {
+    if (!result.sequence_lost_at.has_value()) {
+      result.sequence_lost_at = unconfirmed.value_or(at);
+    }
+  };
+
   std::uint64_t offset = 0;
   while (offset < stream_size) {
     if (stream_size - offset < kBlockHeaderSize) {
       add_issue(result, IssueKind::invalid_header, offset,
                 "Block stream ended before a complete header.");
+      lose_sequence(offset);
       break;
     }
 
@@ -451,13 +462,20 @@ ParseResult parse_block_stream(std::uint64_t stream_size,
     std::string read_error;
     if (!read_exact(header_bytes.data(), header_bytes.size(), read_error)) {
       add_issue(result, IssueKind::invalid_header, offset, std::move(read_error));
+      lose_sequence(offset);
       break;
     }
 
     auto header = parse_header(header_bytes, offset);
     validate_header(result, header_bytes, header, options);
-    if (options.verify_hashes &&
-        blake3_digest_for_header(header_bytes) != header.header_blake3) {
+    const bool header_digest_matches =
+        blake3_digest_for_header(header_bytes) == header.header_blake3;
+    if (header_digest_matches) {
+      unconfirmed.reset();
+    } else if (unconfirmed.has_value()) {
+      lose_sequence(offset);
+    }
+    if (options.verify_hashes && !header_digest_matches) {
       add_issue(result, IssueKind::invalid_hash, offset,
                 "Block header_blake3 does not match header bytes.");
     }
@@ -466,6 +484,7 @@ ParseResult parse_block_stream(std::uint64_t stream_size,
     std::uint64_t payload_start = 0;
     if (!checked_add(offset, kBlockHeaderSize, payload_start)) {
       add_issue(result, IssueKind::invalid_header, offset, "Block offset overflow.");
+      lose_sequence(offset);
       break;
     }
 
@@ -473,27 +492,38 @@ ParseResult parse_block_stream(std::uint64_t stream_size,
     if (!checked_add(payload_start, header.compressed_size, next_offset)) {
       add_issue(result, IssueKind::invalid_header, offset,
                 "Block compressed payload range overflows.");
+      lose_sequence(offset);
       break;
     }
 
     if (next_offset > stream_size) {
       add_issue(result, IssueKind::invalid_header, offset,
                 "Block compressed payload extends past the stream length.");
+      lose_sequence(offset);
       break;
     }
 
     if (header.compressed_size > options.max_compressed_payload_bytes ||
         header.uncompressed_size > options.max_uncompressed_payload_bytes) {
+      lose_sequence(offset);
       break;
     }
 
+    bool payload_digest_matches = false;
     if (!validate_payload(result, read_exact, header, options, payload_start,
-                          read_error)) {
+                          payload_digest_matches, read_error)) {
       add_issue(result, IssueKind::invalid_header, payload_start, std::move(read_error));
+      lose_sequence(offset);
       break;
+    }
+    if (!(header_digest_matches && payload_digest_matches) && !unconfirmed.has_value()) {
+      unconfirmed = offset;
     }
 
     offset = next_offset;
+  }
+  if (unconfirmed.has_value()) {
+    lose_sequence(*unconfirmed);
   }
 
   return result;

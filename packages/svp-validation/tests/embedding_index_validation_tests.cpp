@@ -6,11 +6,13 @@
 #include "sqlite_index_access.hpp"
 #include "svp/package/vector_index_table.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/validation/report_json.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -80,6 +82,81 @@ void test_index_rows_differing_from_records_mismatch() {
                                      "start_us, end_us FROM vector_index WHERE rowid = 1"),
                       kCodeEmbeddingIndexMismatch, kSqlitePath + "vector_index"),
           "a vector row past the records of the table's dimension mismatches");
+}
+
+// Replaces `table` by a copy without its primary key, in which a changed copy
+// of every embedding row precedes the row itself.
+std::string repeat_rows_sql(const std::string& table, const std::string& id_column,
+                            const std::string& type_column) {
+  const std::string embeddings = " WHERE " + type_column + " = 'embedding'";
+  return "ALTER TABLE " + table + " RENAME TO original; "
+         "CREATE TABLE " + table + " AS SELECT * FROM original" + embeddings + "; "
+         "UPDATE " + table + " SET end_us = end_us + 1; "
+         "INSERT INTO " + table + " SELECT * FROM original ORDER BY " + id_column + "; "
+         "DROP TABLE original";
+}
+
+void test_repeated_index_rows_mismatch() {
+  for (const auto& [table, id_column, type_column] :
+       {std::array<std::string, 3>{"objects", "object_id", "object_type"},
+        std::array<std::string, 3>{"temporal_spans", "object_id", "object_type"},
+        std::array<std::string, 3>{"binary_blocks", "block_id", "block_type"}}) {
+    require(has_finding(findings_after("repeated-" + table,
+                                       repeat_rows_sql(table, id_column, type_column)),
+                        kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            "a wrong " + table + " row is found when a right one with its ID follows");
+  }
+}
+
+// Replaces `table` by a copy without its primary key and adds a copy of every
+// embedding row that claims another type, under the ID `new_id` gives it.
+std::string add_rows_of_another_type_sql(const std::string& table, const std::string& id_column,
+                                         const std::string& type_column,
+                                         const std::string& new_id) {
+  const std::string embeddings = " WHERE " + type_column + " = 'embedding'";
+  return "CREATE TABLE copied AS SELECT * FROM " + table + "; "
+         "CREATE TABLE added AS SELECT * FROM " + table + embeddings + "; "
+         "UPDATE added SET " + type_column + " = 'other', " + id_column + " = " + new_id + "; "
+         "INSERT INTO copied SELECT * FROM added; "
+         "DROP TABLE added; DROP TABLE " + table + "; "
+         "ALTER TABLE copied RENAME TO " + table;
+}
+
+// RC2 §8: an ID is unique within the package, so a second row of an embedding
+// or chunk ID is wrong whatever layer it claims, and a row of another layer
+// has an ID of its own.
+void test_rows_of_an_id_under_another_type_mismatch() {
+  for (const auto& [table, id_column, type_column] :
+       {std::array<std::string, 3>{"objects", "object_id", "object_type"},
+        std::array<std::string, 3>{"temporal_spans", "object_id", "object_type"},
+        std::array<std::string, 3>{"binary_blocks", "block_id", "block_type"}}) {
+    require(has_finding(findings_after("other-type-" + table,
+                                       add_rows_of_another_type_sql(table, id_column, type_column,
+                                                                    id_column)),
+                        kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            "a second " + table + " row of an embedding ID is found under another type");
+    require(!has_finding(findings_after("other-layer-" + table,
+                                        add_rows_of_another_type_sql(table, id_column, type_column,
+                                                                     "'other_' || " + id_column)),
+                         kCodeEmbeddingIndexMismatch, kSqlitePath + table),
+            table + " rows of another layer with their own IDs are left alone");
+  }
+}
+
+// SQLite stores any bytes as text, and a finding names the row they are in.
+void test_row_id_that_is_not_utf8_is_reported() {
+  const auto report = build_and_validate(
+      "objects-not-utf8", {.rows = complete_rows(), .edit_index = [](sqlite3& database) {
+                             execute(database, "UPDATE objects SET object_id = CAST(X'ff66' AS "
+                                               "TEXT) WHERE object_id = '" +
+                                                   text_observation_row().row.id + "'");
+                           }});
+  require(has_finding(embedding_findings(report), kCodeEmbeddingIndexMismatch,
+                      kSqlitePath + "objects"),
+          "a row whose ID is not text in UTF-8 mismatches");
+  const nlohmann::json json = report;
+  require(nlohmann::json::parse(json.dump()).at("errors").size() == report.errors.size(),
+          "its report serializes with every finding");
 }
 
 void test_vector_differing_from_its_block_mismatches() {
@@ -210,6 +287,9 @@ int main() {
   try {
     test_written_index_matches_its_records();
     test_index_rows_differing_from_records_mismatch();
+    test_repeated_index_rows_mismatch();
+    test_rows_of_an_id_under_another_type_mismatch();
+    test_row_id_that_is_not_utf8_is_reported();
     test_vector_differing_from_its_block_mismatches();
     test_only_vec0_vector_storage_tables_are_excluded();
     test_block_manifest_digest_is_recomputed();

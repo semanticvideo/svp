@@ -172,6 +172,11 @@ status, Core status, and authenticity status. Transport status is one of
 `unsupported_container`, `malformed_container`, `no_embedded_svpi`,
 `invalid_embedding`, or `valid`.
 
+An embedded SVPI that is invalid, or that cannot be read because of its own
+bytes, makes the container invalid with `ERR_ISOBMFF_EMBEDDED_SVPI_INVALID`.
+When the validator's own registries or schemas are missing or damaged, the
+report is `unreadable` instead, as it is for a standalone SVPI.
+
 When `media_binding.json` contains a present full-file BLAKE3, embedded
 validation hashes the logical clean container byte stream (all bytes except
 the SVPI UUID box) and compares it with that binding. Embedding does not

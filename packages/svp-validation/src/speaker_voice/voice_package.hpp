@@ -53,6 +53,9 @@ class VoicePackage {
 
   [[nodiscard]] const SourceLayer& speakers() const { return speakers_; }
   [[nodiscard]] const SourceLayer& observations() const { return observations_; }
+  // Whether transcript/transcript.json could be read.
+  [[nodiscard]] bool transcript_readable() const { return transcript_readable_; }
+  // Its diarization.status; empty when it has none.
   [[nodiscard]] const std::string& diarization_status() const { return diarization_status_; }
   // False for a blocked transcript, which carries no voice evidence (RC2
   // §16.2.3 rule 3).
@@ -87,6 +90,7 @@ class VoicePackage {
   EmbeddingSourceLayers& layers_;
   const SourceLayer& speakers_;
   const SourceLayer& observations_;
+  bool transcript_readable_ = false;
   std::string diarization_status_;
   bool transcript_completed_ = false;
   std::map<std::string, std::string> microphone_stream_audio_refs_;
