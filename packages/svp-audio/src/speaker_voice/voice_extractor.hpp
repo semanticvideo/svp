@@ -1,8 +1,9 @@
 #pragma once
 
 // The pinned voice model: its verified identity and, once needed, its
-// sherpa-onnx extractor. Every failure throws SpeakerVoiceEmbeddingError:
-// voice embedding never falls back to an omission.
+// sherpa-onnx extractor. Every failure throws SpeakerVoiceEmbeddingError, and
+// one of the extractor itself VoiceExtractorError: voice embedding never falls
+// back to an omission.
 
 #include "svp/audio/speaker_voice_embedding.hpp"
 #include "svp/models/thread_plan.hpp"
