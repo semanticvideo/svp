@@ -47,7 +47,8 @@ EmbeddingCommitSummary commit_produced_embeddings(
                 .input_kind = *kind,
                 .input_ref = embedding.input_ref,
                 .source_order = embedding.source_order,
-                .time = std::move(time)},
+                .time = std::move(time),
+                .locators = embedding.locators},
                embedding.vector);
   }
   return writer.commit();
