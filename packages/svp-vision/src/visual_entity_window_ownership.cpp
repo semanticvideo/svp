@@ -41,9 +41,10 @@ std::optional<VisualEntityWindowOwnership> read_visual_entity_window_ownership(
     // The fold adds the sampling options with each tracked window, so a
     // tracker whose windows all failed records none. It owns no region.
     const auto indices = ownership->find(kAssembledWindowsKey);
-    if (indices != ownership->end() && indices->is_array() && indices->empty()) {
-      return std::nullopt;
+    if (indices == ownership->end() || !indices->is_array()) {
+      throw VisualEntityWindowOwnershipError("tracker window ownership lists no assembled windows");
     }
+    if (indices->empty()) return std::nullopt;
     throw VisualEntityWindowOwnershipError(
         "tracker window ownership names assembled windows but has no sampling options");
   }
