@@ -4,6 +4,101 @@ This document tracks diarization attribution experiments against fixed reference
 outputs. The goal is to compare implementation candidates without changing the
 scoring target or silently tuning behavior to a single sample.
 
+## Current Method: Speakers by Their Own Voice
+
+The method string in `transcript.json` and the build identity that `--resume`
+compares both carry its id, `per_piece_clean_voice_relative_match_v1`. The
+constants, their reasons, and their measured margins are in
+`packages/svp-audio/src/sherpa_diarization/speaker_grouping.hpp`.
+
+Diarization feeds sherpa-onnx 5 s at a time, and every call numbers its
+speakers from scratch. The earlier method carried those numbers from one piece
+to the next, which joined different people whenever the pauses between them were
+short, and then repaired the leftovers with a chain of special rules. The
+current method ignores the numbers:
+
+1. Every speaker in every 5 s piece is its own observation. Its voice is
+   measured only where nobody else in the piece talks.
+2. Observations that talk at the same time are never the same speaker. Sharing
+   a piece is not a reason to keep two observations apart.
+3. Observations with 1.5 s of clean speech are joined by voice, best match
+   first. Two groups join only when their match is at least 0.55 of how well
+   each already matches itself, and at least 0.25.
+4. A group with 3 s of clean speech in total is a speaker. Everything else goes
+   to the closest speaker, so no word is lost.
+
+It replaces the label carry, the largest-gap stitch, the fragmented-secondary
+and 95% dominant-speaker collapses, and the spectral fallback. The result does
+not depend on the model's numbering, on which Mac ran a window, or on the order
+windows finish. Word-level refinement after it is unchanged.
+
+### Scores
+
+Both columns use the same transcripts, so only the speakers differ. Words are
+those whose real speaker is known. The rule was designed on the first eleven
+recordings. The largest share, 0.55, was settled after the 13 min interview, so
+that one is not blind either.
+
+| Recording | Real | Earlier method | Current method |
+| --- | ---: | ---: | ---: |
+| Stage panel, 157 s | 4 | 1, 40% | 4, 449/451 (99.6%) |
+| Four people at an inn, 108 s | 4 | 3, 39% | 4, 279/289 (96.5%) |
+| Two people outdoors, 90 s | 2 | 3, 48% | 2, 300/301 (99.7%) |
+| House walk, 90 s | 2 | 5, 56% | 2, 237/244 (97.1%) |
+| Video-call interview, 90 s | 2 | 4, 58% | 2, 301/302 (99.7%) |
+| Phone call, 90 s | 2 | 5, 75% | 2, 309/310 (99.7%) |
+| Presenter, 60 s | 1 | 1, 100% | 1, 185/185 (100%) |
+| Presenter and a second voice, 90 s | 2 | 5, 95% | 2, 306/309 (99.0%) |
+| Presenter, 100 s | 1 | 1, 100% | 1, 325/325 (100%) |
+| Interview, 10 min | 2 | 5, 91% | 2, 2128/2143 (99.3%) |
+| Presenter with two microphones, 17 min | 1 | 4, 58% | 1, 3242/3242 (100%) |
+| Presenter in a car, 53 s | 1 | 1, 100% | 1, 194/194 (100%) |
+| Presenter outdoors, 90 s | 1 | 1, 100% | 1, 292/292 (100%) |
+| Interview, 20 min | 2 | 7, 63% | 2, 3704/3731 (99.3%) |
+| Interview, 13 min | 2 | 1, 97% | 2, 2472/2481 (99.6%) |
+| All words | | 73.4% | 14723/14799 (99.5%) |
+
+The house walk has two voices: its narrator is the host.
+The fixtures in `fixtures/audio/sherpa-diarization` keep their expected counts.
+In the similar-timbre one, a single word is now given to the wrong person: the
+half second that ends that turn matches both voices equally (0.170 and 0.167),
+and word-level refinement settles the tie the other way than before.
+
+Three more recordings were run once, with the rule frozen and the expected
+speakers written down first. For the webinars, the real speaker of each word is
+the call service's own record of who was talking:
+
+| Recording | Real | Current method |
+| --- | ---: | ---: |
+| Webinar questions, 336 s | 6 | 6, 874/916 (95.4%) |
+| Webinar questions, 326 s | 6 | 6, 910/931 (97.7%) |
+| Outdoor interview, 180 s | 2 | 2, words not scored |
+
+### Margins
+
+Measured on 19 recordings, the fifteen above and four of the sherpa fixtures:
+
+| Constant | Value | What was seen |
+| --- | --- | --- |
+| Share of own match | 0.55 | One person's joins reached 0.61 or more, two people's 0.52 or less. 0.525 to 0.60 gets every count right; 0.50 joins two people on one recording, 0.625 splits people on two. |
+| Lowest match | 0.25 | 0.20 to 0.30 change no count; 0.35 splits one person. |
+| Speech to start a speaker | 1.5 s | With 2.4 to 4 s one threshold tells same from different 97% of the time, with 0.9 to 1.5 s 86 to 88%. |
+| Speech to be a speaker | 3 s | Groups that were no person held at most 2.1 s; the quietest real speaker held 3.9 s. |
+
+What can still go wrong:
+
+- Two very alike voices can join, and one person on two very different
+  microphones can split. The measured gap is 0.52 to 0.61.
+- Somebody with less than 3 s of clean speech is folded into the closest voice.
+- Another voice model needs these numbers measured again.
+
+## The First Bake-Off
+
+The sections below record the bake-off that came before the current method. Its
+scores and implementation notes describe the code of that time; the targets and
+constraints still hold. Its recordings have not been scored with the current
+method.
+
 ## Scoring Targets
 
 The bake-off target is 100% word-level speaker attribution where a reference is
@@ -68,7 +163,7 @@ Memory acceptance framing:
 | Similar-timbre fixture source | `/Users/domesposito/Projects/svp/fixtures/audio/sherpa-diarization/similar-timbre-two-speaker.wav` | Full audio/ASR/diarization path fixture source. |
 | Gator diagnostic audio | `/Users/domesposito/Projects/svp/build/diagnostics/gator-analysis-mono-16k.wav` | Existing extracted diagnostic audio for long gator sample. |
 
-## Current Baseline
+## First Bake-Off Baseline
 
 Branch at baseline recording time:
 
@@ -76,15 +171,15 @@ Branch at baseline recording time:
 codex/fix-two-speaker-diarization
 ```
 
-Current implementation summary:
+Implementation summary at that time:
 
-- Collapses a dominant speaker plus fragmented secondary tracks into two
-  speakers using a general reconciliation policy.
-- Adds sustained non-dominant utterance expansion in transcript writing.
-- Adds local voice fingerprint refinement using diarization embeddings and
+- Collapsed a dominant speaker plus fragmented secondary tracks into two
+  speakers using a general reconciliation policy, since replaced.
+- Added sustained non-dominant utterance expansion in transcript writing.
+- Added local voice fingerprint refinement using diarization embeddings and
   bounded final speaker IDs.
 
-Latest measured attribution scores:
+Attribution scores measured then:
 
 | Case | Score | Detail |
 | --- | ---: | --- |
@@ -157,7 +252,7 @@ These memory observations were not captured by automated diagnostics. If a
 future contestant looks promising on quality, rerun it with memory diagnostics
 enabled before considering it production-worthy.
 
-## Current Checkpoint: Segment-Lock Plus One-Speaker Gap Fix
+## First Bake-Off Checkpoint: Segment-Lock Plus One-Speaker Gap Fix
 
 Recorded on branch:
 
@@ -176,7 +271,7 @@ Implementation shape at this checkpoint:
   outside segment coverage, instead of creating `speaker_unknown` as a second
   transcript speaker.
 
-Measured current results:
+Measured results at that checkpoint:
 
 | Case | Expected | Current result | Quality / count | Memory measured |
 | --- | ---: | ---: | --- | ---: |
@@ -227,7 +322,7 @@ Difference from the recorded baseline:
 | Similar-timbre attribution | 52/52 | 52/52 | No regression |
 | Gator accepted speaker count | 20 | 20 | No regression |
 
-Current caveats:
+Caveats at that checkpoint:
 
 - The MONIQUE percentage uses the current quick CSV comparison. It is useful
   for branch-to-branch comparison, but the 20 unmapped words are strict CSV-span

@@ -15,8 +15,8 @@ They are 16 kHz mono PCM files derived with FFmpeg from local preview clips:
 
 The source clips are short, so the fixtures repeat them across longer speaker
 turns. Multi-speaker fixtures use 10-second speech blocks separated by
-6-second pauses; this proves bounded Sherpa diarization can invalidate a local
-speaker assignment after a real gap and still reconcile returning speakers.
+6-second pauses, with speakers who return; this proves that diarization in 5 s
+pieces recognizes a returning speaker by voice and keeps different voices apart.
 `similar-timbre-two-speaker.wav` is a direct 16 kHz mono extraction from the
 default audio stream of `speakers.MOV`; the video is not required by the test.
 

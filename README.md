@@ -604,10 +604,11 @@ package
 
 By default a build writes one voice embedding for each speaker who talks long
 enough, and one for each person diarization hears in each few seconds of audio,
-measured where nobody else talks over them. They come from the diarization model's voice extractor, so they need
-sherpa-onnx and that model even with `--force-single-speaker`, which skips only
-diarization. A speaker with too little clear speech is recorded as
-`insufficient_speech` instead. If voice embedding fails, the build fails.
+measured where nobody else talks over them. They come from the diarization
+model's voice extractor, so they need sherpa-onnx and that model even with
+`--force-single-speaker`, which skips only diarization. A speaker with too
+little clear speech is recorded as `insufficient_speech` instead. If voice
+embedding fails, the build fails.
 
 `--voice-embeddings=off` builds without them: each speaker, and the package's
 embedding coverage record, then say they were omitted by request. The
