@@ -20,6 +20,10 @@ std::vector<SpeakerEvidence> speaker_evidence(const SpeakerVoiceEmbeddingRequest
   for (const nlohmann::json& speaker : speakers) {
     SpeakerEvidence entry;
     entry.speaker_id = string_field(speaker, "id", kSpeakersEntry);
+    if (entry.speaker_id == selection::kUnassignedSpeakerId) {
+      evidence.push_back(std::move(entry));
+      continue;
+    }
     if (kind == selection::VoiceEvidenceKind::microphone_stream_words) {
       const std::string stream = string_field(speaker, "source_audio_stream_id", kSpeakersEntry);
       const auto ref = request.microphone_stream_audio_refs.find(stream);

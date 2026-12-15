@@ -136,8 +136,10 @@ std::optional<AudioStageExit> run_voice_embedding(
          .observations = inputs.observations,
          .track_speaker_ids = inputs.track_speaker_ids,
          .microphone_stream_audio_refs = inputs.microphone_stream_audio_refs});
-    write_stage_processor_fragment(context.staging_dir, processor_fragment::kVoiceEmbedding,
-                                   {run.processor_record});
+    if (!run.processor_record.is_null()) {
+      write_stage_processor_fragment(context.staging_dir, processor_fragment::kVoiceEmbedding,
+                                     {run.processor_record});
+    }
     if (voice_embeddings != nullptr) {
       *voice_embeddings = voice_embedding_result(std::move(run));
     }
@@ -410,8 +412,10 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
               << "  Or use --sherpa-lib <path> to specify it explicitly.\n\n"
               << "  To proceed WITHOUT diarization (NOT RECOMMENDED):\n"
               << "    --allow-fallback-diarization\n\n"
-              << "  Or to skip diarization intentionally:\n"
-              << "    --force-single-speaker\n\n";
+              << "  Or to skip diarization intentionally (speaker voice embeddings also\n"
+              << "  need sherpa-onnx, so leave them out too):\n"
+              << "    --force-single-speaker "
+              << svp::package::kVoiceEmbeddingsSwitch.flag << "=off\n\n";
     return stop_without_diarization(
         context, "diarization cannot run: the sherpa-onnx C API library was not found");
   }

@@ -9,15 +9,13 @@
 #include <nlohmann/json.hpp>
 
 #include <map>
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace svp::audio::speaker_voice {
 
-// `evidence` is empty for the diarization fallback, which has none.
 [[nodiscard]] nlohmann::json voice_processor_record(
-    std::optional<voice_selection::VoiceEvidenceKind> evidence, const VoiceSources& sources,
+    voice_selection::VoiceEvidenceKind evidence, const VoiceSources& sources,
     const std::map<std::string, SpeakerVoiceOutcome>& outcomes,
     const std::vector<SpeakerVoiceObservationRecord>& observations,
     const SpeakerVoiceModelIdentity& model);

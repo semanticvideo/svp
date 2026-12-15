@@ -1,6 +1,7 @@
 #include "speaker_voice/staged_records.hpp"
 
 #include "svp/audio/speaker_voice_embedding.hpp"
+#include "transcript_writer/internal.hpp"
 
 #include <fstream>
 #include <utility>
@@ -47,7 +48,7 @@ std::int64_t integer_field(const nlohmann::json& record, const char* key, std::s
   return found->get<std::int64_t>();
 }
 
-std::string diarization_status(const std::filesystem::path& staging_dir) {
+StagedTranscript read_staged_transcript(const std::filesystem::path& staging_dir) {
   std::ifstream input(staging_dir / kTranscriptEntry);
   const nlohmann::json transcript = nlohmann::json::parse(input, nullptr, false);
   if (!transcript.is_object() || !transcript.contains("diarization") ||
@@ -55,7 +56,10 @@ std::string diarization_status(const std::filesystem::path& staging_dir) {
     throw SpeakerVoiceEmbeddingError(std::string(kTranscriptEntry) +
                                      " has no diarization object");
   }
-  return string_field(transcript["diarization"], "status", kTranscriptEntry);
+  return {.completed = string_field(transcript, "asr_status", kTranscriptEntry) ==
+                       transcript_writer_internal::asr_status_string(AsrStatus::ran),
+          .diarization_status =
+              string_field(transcript["diarization"], "status", kTranscriptEntry)};
 }
 
 }  // namespace svp::audio::speaker_voice

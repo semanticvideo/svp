@@ -33,18 +33,15 @@ static_assert(sherpa_diarization_internal::kMinSpeakerEmbeddingSamples ==
 static_assert(sherpa_diarization_internal::kDiarizationSampleRate ==
               selection::kVoiceContractSampleRateHz);
 
-// The evidence the staged speakers have, or nullopt for the fallback speaker.
-// A package without speakers (no speech, or a blocked transcript) is
-// evaluated as ordinary diarization with nothing to select; one with
-// speakers and any other status cannot be evaluated.
-std::optional<selection::VoiceEvidenceKind> staged_evidence_kind(
-    const std::filesystem::path& staging_dir, bool has_speakers) {
-  const std::string status = diarization_status(staging_dir);
-  if (const auto kind = selection::voice_evidence_kind_of(status)) return kind;
-  if (status == selection::kDiarizationFallbackStatus) return std::nullopt;
-  if (!has_speakers) return selection::VoiceEvidenceKind::diarization_segments;
-  throw SpeakerVoiceEmbeddingError("speaker voice embedding cannot evaluate diarization status '" +
-                                   status + "'");
+// The evidence a package with speakers has; a diarization status with none
+// cannot be evaluated.
+selection::VoiceEvidenceKind required_evidence_kind(const std::string& diarization_status) {
+  const auto kind = selection::voice_evidence_kind_of(diarization_status);
+  if (!kind.has_value()) {
+    throw SpeakerVoiceEmbeddingError(
+        "speaker voice embedding cannot evaluate diarization status '" + diarization_status + "'");
+  }
+  return *kind;
 }
 
 // Every other speaker's evidence on the same waveform, for the overlap
@@ -65,53 +62,62 @@ std::vector<selection::SampleRange> other_speaker_ranges(
 
 SpeakerVoiceEmbeddingRun run_speaker_voice_embedding(const SpeakerVoiceEmbeddingRequest& request) {
   SpeakerVoiceEmbeddingRun run;
+  const StagedTranscript transcript = read_staged_transcript(request.staging_dir);
   const std::vector<nlohmann::json> speakers = read_records(request.staging_dir, kSpeakersEntry);
-  const std::optional<selection::VoiceEvidenceKind> kind =
-      staged_evidence_kind(request.staging_dir, !speakers.empty());
-  VoiceSources sources(request.staging_dir);
-  std::optional<VoiceExtractor> extractor;
-  const bool has_observations = request.observations != nullptr && !request.observations->empty();
-  if (kind.has_value() && (!speakers.empty() || has_observations)) {
-    extractor.emplace(request.model_cache_root, request.threads);
-    run.model = extractor->identity();
+  std::map<std::string, SpeakerVoiceOutcome> outcomes;
+
+  // Nothing to embed: a blocked transcript, whose observations name speakers
+  // it does not carry (RC2 §16.2.3 rule 3), a package without speakers, or
+  // the fabricated fallback speaker. The model is never consulted and there
+  // is no processor record.
+  const bool fallback = transcript.diarization_status == selection::kDiarizationFallbackStatus;
+  if (!transcript.completed || speakers.empty() || fallback) {
+    if (fallback) {
+      for (const nlohmann::json& speaker : speakers) {
+        outcomes[string_field(speaker, "id", kSpeakersEntry)].status =
+            SpeakerVoiceOutcome::Status::diarization_fallback;
+      }
+      write_speaker_voice_outcomes(request.staging_dir, outcomes);
+    }
+    write_speaker_voice_observation_records(request.staging_dir, {});
+    return run;
   }
 
-  std::map<std::string, SpeakerVoiceOutcome> outcomes;
-  if (!kind.has_value()) {
-    for (const nlohmann::json& speaker : speakers) {
-      outcomes[string_field(speaker, "id", kSpeakersEntry)].status =
-          SpeakerVoiceOutcome::Status::diarization_fallback;
+  const selection::VoiceEvidenceKind kind = required_evidence_kind(transcript.diarization_status);
+  VoiceExtractor extractor(request.model_cache_root, request.threads);
+  run.model = extractor.identity();
+  VoiceSources sources(request.staging_dir);
+
+  const std::vector<SpeakerEvidence> evidence = speaker_evidence(request, kind, speakers, sources);
+  for (std::size_t index = 0; index < evidence.size(); ++index) {
+    const SpeakerEvidence& speaker = evidence[index];
+    SpeakerVoiceOutcome& outcome = outcomes[speaker.speaker_id];
+    outcome.status = SpeakerVoiceOutcome::Status::insufficient_speech;
+    outcome.evidence_kind = std::string(selection::voice_evidence_kind_name(kind));
+    if (speaker.speaker_id == selection::kUnassignedSpeakerId) {
+      continue;
     }
-  } else {
-    const std::vector<SpeakerEvidence> evidence =
-        speaker_evidence(request, *kind, speakers, sources);
-    for (std::size_t index = 0; index < evidence.size(); ++index) {
-      const SpeakerEvidence& speaker = evidence[index];
-      const VoiceSource& source = sources.at(speaker.source_audio_ref);
-      const selection::SpeakerVoiceSelection selected = selection::select_speaker_voice_samples(
-          speaker.ranges, other_speaker_ranges(evidence, speaker),
-          source.timeline.analyzed_sample_count, kPolicy);
-      SpeakerVoiceOutcome& outcome = outcomes[speaker.speaker_id];
-      outcome.evidence_kind = std::string(selection::voice_evidence_kind_name(*kind));
-      outcome.source_audio_ref = speaker.source_audio_ref;
-      outcome.eligible_sample_count = selected.eligible_sample_count;
-      outcome.selected_sample_count = selected.selected_sample_count;
-      outcome.selected_sample_ranges = selected.selected_ranges;
-      if (!selected.meets_minimum) {
-        outcome.status = SpeakerVoiceOutcome::Status::insufficient_speech;
-        continue;
-      }
-      outcome.status = SpeakerVoiceOutcome::Status::embedded;
-      const std::optional<selection::MediaEnvelope> envelope =
-          selection::media_envelope_of(selected.selected_ranges, source.timeline);
-      run.vectors.push_back({.input_kind = std::string(kSpeakerVoiceInputKind),
-                             .input_ref = speaker.speaker_id,
-                             .source_order = index,
-                             .start_us = envelope->start_us,
-                             .end_us = envelope->end_us,
-                             .vector = extractor->embed(
-                                 read_selected_samples(source, selected.selected_ranges))});
+    const VoiceSource& source = sources.at(speaker.source_audio_ref);
+    const selection::SpeakerVoiceSelection selected = selection::select_speaker_voice_samples(
+        speaker.ranges, other_speaker_ranges(evidence, speaker),
+        source.timeline.analyzed_sample_count, kPolicy);
+    outcome.source_audio_ref = speaker.source_audio_ref;
+    outcome.eligible_sample_count = selected.eligible_sample_count;
+    outcome.selected_sample_count = selected.selected_sample_count;
+    outcome.selected_sample_ranges = selected.selected_ranges;
+    if (!selected.meets_minimum) {
+      continue;
     }
+    outcome.status = SpeakerVoiceOutcome::Status::embedded;
+    const std::optional<selection::MediaEnvelope> envelope =
+        selection::media_envelope_of(selected.selected_ranges, source.timeline);
+    run.vectors.push_back({.input_kind = std::string(kSpeakerVoiceInputKind),
+                           .input_ref = speaker.speaker_id,
+                           .source_order = index,
+                           .start_us = envelope->start_us,
+                           .end_us = envelope->end_us,
+                           .vector = extractor.embed(
+                               read_selected_samples(source, selected.selected_ranges))});
   }
 
   ObservationEvidence observations;

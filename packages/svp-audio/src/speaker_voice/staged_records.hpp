@@ -22,7 +22,13 @@ namespace svp::audio::speaker_voice {
 [[nodiscard]] std::int64_t integer_field(const nlohmann::json& record, const char* key,
                                          std::string_view entry);
 
-// transcript.json diarization.status.
-[[nodiscard]] std::string diarization_status(const std::filesystem::path& staging_dir);
+// What transcript.json says about the staged transcript.
+struct StagedTranscript {
+  // asr_status is ran; anything else is a blocked transcript.
+  bool completed = false;
+  // diarization.status.
+  std::string diarization_status;
+};
+[[nodiscard]] StagedTranscript read_staged_transcript(const std::filesystem::path& staging_dir);
 
 }  // namespace svp::audio::speaker_voice

@@ -95,16 +95,20 @@ struct SpeakerVoiceVector {
 };
 
 struct SpeakerVoiceEmbeddingRun {
-  // Empty when no vector was produced.
+  // Empty when there was nothing to embed.
   SpeakerVoiceModelIdentity model;
   // Speaker vectors in speakers.jsonl order, then observation vectors in
   // record order.
   std::vector<SpeakerVoiceVector> vectors;
-  // The voice processor record (RC2 §16.2.8, Provenance).
+  // The voice processor record (RC2 §16.2.8, Provenance); null when there was
+  // nothing to embed.
   nlohmann::json processor_record;
 };
 
 // Evaluates every staged speaker and observation and writes their records.
+// There is nothing to embed in a blocked transcript, in a package without
+// speakers, or for the diarization fallback's fabricated speaker: those write
+// an empty observation file and need no model.
 // Throws SpeakerVoiceEmbeddingError when the voice model is missing or does
 // not verify, the extractor cannot be loaded or fails on sufficient input, an
 // observation has no embedding outcome, or a staged record is malformed.
@@ -122,6 +126,7 @@ struct SpeakerVoiceOutcome {
   Status status = Status::insufficient_speech;
   // embedded and insufficient_speech only.
   std::string evidence_kind;
+  // Empty for the unassigned speaker, whose words are no one voice.
   std::string source_audio_ref;
   std::int64_t eligible_sample_count = 0;
   std::int64_t selected_sample_count = 0;

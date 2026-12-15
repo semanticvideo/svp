@@ -18,6 +18,11 @@ enum class VoiceEvidenceKind {
   microphone_stream_words,
 };
 
+// The speaker ID the transcript writer gives words that no diarized speaker
+// could be assigned to (RC2 §11.4). It is not one person: it has no evidence,
+// never gets a voice vector, and is no other speaker's overlap.
+inline constexpr std::string_view kUnassignedSpeakerId = "speaker_unknown";
+
 // The diarization.status whose speaker is fabricated and supplies no evidence.
 inline constexpr std::string_view kDiarizationFallbackStatus = "fallback_one_speaker";
 

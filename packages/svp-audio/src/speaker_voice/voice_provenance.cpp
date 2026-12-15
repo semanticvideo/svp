@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <utility>
 
 namespace svp::audio::speaker_voice {
 namespace {
@@ -37,7 +36,7 @@ std::size_t count_of(const std::map<std::string, SpeakerVoiceOutcome>& outcomes,
 }  // namespace
 
 nlohmann::json voice_processor_record(
-    std::optional<selection::VoiceEvidenceKind> evidence, const VoiceSources& sources,
+    selection::VoiceEvidenceKind evidence, const VoiceSources& sources,
     const std::map<std::string, SpeakerVoiceOutcome>& outcomes,
     const std::vector<SpeakerVoiceObservationRecord>& observations,
     const SpeakerVoiceModelIdentity& model) {
@@ -46,10 +45,6 @@ nlohmann::json voice_processor_record(
   const auto embedded_observations = static_cast<std::size_t>(
       std::count_if(observations.begin(), observations.end(),
                     [](const SpeakerVoiceObservationRecord& record) { return record.embedded; }));
-  nlohmann::json input_refs = nlohmann::json::array({kSpeakersEntry});
-  if (evidence.has_value()) {
-    input_refs.push_back(selection::voice_evidence_entry(*evidence));
-  }
   nlohmann::json record = {
       {"id", kVoiceEmbeddingProcessorId},
       {"name", "SVP speaker voice embedding"},
@@ -60,28 +55,27 @@ nlohmann::json voice_processor_record(
       {"dimension", kVoiceEmbeddingDimension},
       {"selection_policy", selection_policy_json()},
       {"sources", sources.provenance()},
-      {"input_refs", std::move(input_refs)},
+      {"input_refs", nlohmann::json::array(
+                         {kSpeakersEntry, selection::voice_evidence_entry(evidence)})},
       {"output_refs", nlohmann::json::array({kSpeakersEntry, kSpeakerVoiceObservationsEntry})},
       {"speaker_counts",
        {{"covered", outcomes.size()},
         {"embedded", count_of(outcomes, Status::embedded)},
         {"insufficient_speech", count_of(outcomes, Status::insufficient_speech)},
-        {"diarization_fallback", count_of(outcomes, Status::diarization_fallback)}}},
+        {"diarization_fallback", 0}}},
       {"observation_coverage", observations_apply ? "evaluated" : "not_applicable"},
       {"observation_counts",
        {{"covered", observations.size()},
         {"embedded", embedded_observations},
         {"below_minimum", observations.size() - embedded_observations}}},
+      {"model_id", model.model_id},
+      {"model_bundle_id", model.model_bundle_id},
+      {"model_blake3", model.model_blake3},
+      {"model_file_blake3", model.model_file_blake3},
       {"completed", true},
   };
   if (observations_apply) {
     record["observation_selection_id"] = selection::kDiarizationObservationSamplesV1;
-  }
-  if (!model.model_id.empty()) {
-    record["model_id"] = model.model_id;
-    record["model_bundle_id"] = model.model_bundle_id;
-    record["model_blake3"] = model.model_blake3;
-    record["model_file_blake3"] = model.model_file_blake3;
   }
   return record;
 }

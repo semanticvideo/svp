@@ -18,6 +18,8 @@ namespace svp::audio::speaker_voice {
 // One speaker's intervals on one source.
 struct SpeakerEvidence {
   std::string speaker_id;
+  // Empty for the unassigned speaker (kUnassignedSpeakerId), which has no
+  // voice of its own and so no evidence.
   std::string source_audio_ref;
   std::vector<voice_selection::SampleRange> ranges;
 };

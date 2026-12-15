@@ -137,7 +137,9 @@ nlohmann::json speaker_voice_embedding_json(const SpeakerVoiceOutcome& outcome) 
   }
   value["selection_policy_id"] = voice_selection::kBoundedFinalSpeakerPcmV1.id;
   value["evidence_kind"] = outcome.evidence_kind;
-  value["source_audio_ref"] = outcome.source_audio_ref;
+  if (!outcome.source_audio_ref.empty()) {
+    value["source_audio_ref"] = outcome.source_audio_ref;
+  }
   value["eligible_sample_count"] = outcome.eligible_sample_count;
   value["selected_sample_count"] = outcome.selected_sample_count;
   value["selected_sample_ranges"] = std::move(ranges);
