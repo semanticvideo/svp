@@ -6,6 +6,9 @@
 #include "embedding_join_measure.hpp"
 #include "embedding_model_hashes.hpp"
 #include "embedding_required_sources.hpp"
+#include "engine/stage_task_plan.hpp"
+#include "processor_provenance.hpp"
+#include "staging_entry_snapshot.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_input_kind.hpp"
@@ -82,6 +85,31 @@ std::vector<EmbeddingCoverageCategory> built_categories() {
   return built;
 }
 
+// Records the staged files the join changes but does not own: the composed
+// processor records and every unit's owner records.
+void add_shared_entries(StagingEntrySnapshot& snapshot) {
+  snapshot.add(kProcessorsJsonl);
+  for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
+    for (const std::string_view entry : producer.owner_entries) {
+      snapshot.add(entry);
+    }
+  }
+}
+
+// The processor record of a unit that describes one.
+nlohmann::json unit_processor_record(const EmbeddingCategoryProducer& producer,
+                                     const EmbeddingJoinInputs& inputs,
+                                     const svp::vision::EmbeddingGenerationResult& unit) {
+  std::vector<std::string_view> output_refs{svp::package::kEmbeddingSetsPath,
+                                            svp::package::kEmbeddingIndexPath,
+                                            svp::package::kEmbeddingBlocksPath};
+  output_refs.insert(output_refs.end(), producer.owner_entries.begin(),
+                     producer.owner_entries.end());
+  return embedding_unit_processor_record(
+      producer.processor(inputs, unit), unit.sets, output_refs,
+      engine::stage_task_id(engine::StageTaskKind::embeddings));
+}
+
 // A unit runs when its categories are active and their switch is on.
 bool unit_runs(const EmbeddingCategoryProducer& producer, const CapabilitySwitches& switches) {
   return std::any_of(producer.categories.begin(), producer.categories.end(),
@@ -119,8 +147,10 @@ PackageEmbeddingStageResult run_package_embedding_stage(
   emit_stage_started(context, ProgressStageId::embeddings);
   EmbeddingJoinMeasure measure;
   PackageEmbeddingStageResult result;
+  StagingEntrySnapshot shared_entries(staging_dir);
   try {
     remove_join_outputs(staging_dir);
+    add_shared_entries(shared_entries);
     const std::vector<EmbeddingCoverageCategory> built = built_categories();
 
     const EmbeddingJoinInputs inputs{.context = context,
@@ -129,6 +159,7 @@ PackageEmbeddingStageResult run_package_embedding_stage(
                                      .environment = environment};
     svp::vision::EmbeddingGenerationResult produced;
     std::vector<const EmbeddingCategoryProducer*> ran;
+    std::vector<nlohmann::json> processor_records;
     for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
       if (!unit_runs(producer, settings.capability_switches)) continue;
       svp::vision::EmbeddingGenerationResult unit = producer.produce(inputs);
@@ -142,6 +173,9 @@ PackageEmbeddingStageResult run_package_embedding_stage(
         }
         measure.mark("producer", svp::package::embedding_coverage_category_info(category).key,
                      sources.size());
+      }
+      if (producer.processor != nullptr) {
+        processor_records.push_back(unit_processor_record(producer, inputs, unit));
       }
       merge_produced(produced, std::move(unit));
       ran.push_back(&producer);
@@ -167,8 +201,15 @@ PackageEmbeddingStageResult run_package_embedding_stage(
     for (const EmbeddingCategoryProducer* producer : ran) {
       producer->apply_references(staging_dir, produced.embeddings);
     }
+    add_processor_records(staging_dir, processor_records);
   } catch (const std::exception& error) {
     remove_join_outputs(staging_dir);
+    if (const std::string unrestored = shared_entries.restore(); !unrestored.empty()) {
+      const std::string message = std::string(error.what()) +
+                                  "; the failed embedding join could not restore " + unrestored;
+      emit_stage_failed(context, ProgressStageId::embeddings, message);
+      throw std::runtime_error(message);
+    }
     emit_stage_failed(context, ProgressStageId::embeddings, error.what());
     throw;
   }

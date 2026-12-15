@@ -44,7 +44,6 @@ nlohmann::json make_embedding_processor_provenance(
 // (text_embedding_work.hpp).
 constexpr const char* kVisionEmbeddingSetId = "embedset_vision_nomic_v15";
 constexpr const char* kVisionEmbeddingModality = "vision";
-constexpr const char* kShotKeyframeInputKind = "shot_keyframe";
 
 
 constexpr const char* kTextRegionsPath = "text/text_regions.jsonl";
@@ -329,7 +328,7 @@ EmbeddingGenerationResult generate_embeddings(
     const detail::ShotKeyframe& keyframe = shot_keyframes[order];
     result.embeddings.push_back({.source_id = shot_vector.shot_id,
                                  .set_id = kVisionEmbeddingSetId,
-                                 .input_kind = kShotKeyframeInputKind,
+                                 .input_kind = std::string(detail::kShotKeyframeInputKind),
                                  .input_ref = shot_vector.shot_id,
                                  .source_order = order,
                                  .sample_time_us = keyframe.pts_us,

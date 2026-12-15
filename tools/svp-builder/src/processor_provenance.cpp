@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -11,7 +12,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view kProcessorsJsonl = "provenance/processors.jsonl";
 constexpr std::string_view kFragmentExtension = ".jsonl";
 
 std::vector<nlohmann::json> read_jsonl(const fs::path& path) {
@@ -118,6 +118,27 @@ ProcessorRecordMerge compose_processor_provenance(
   write_jsonl(staging_dir / kProcessorsJsonl, merge.records);
   fs::remove_all(fragment_dir);
   return merge;
+}
+
+void add_processor_records(const fs::path& staging_dir,
+                           const std::vector<nlohmann::json>& records) {
+  if (records.empty()) {
+    return;
+  }
+  std::set<std::string> added;
+  for (const nlohmann::json& record : records) {
+    added.insert(record.at("id").get<std::string>());
+  }
+  const fs::path path = staging_dir / kProcessorsJsonl;
+  std::vector<nlohmann::json> earlier;
+  if (fs::exists(path)) {
+    earlier = read_jsonl(path);
+    std::erase_if(earlier, [&added](const nlohmann::json& record) {
+      const auto id = record.find("id");
+      return id != record.end() && id->is_string() && added.contains(id->get<std::string>());
+    });
+  }
+  write_jsonl(path, merge_processor_records_canonically({std::move(earlier), records}).records);
 }
 
 }  // namespace svp::builder

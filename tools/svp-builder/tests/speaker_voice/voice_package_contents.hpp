@@ -27,6 +27,7 @@ inline const std::string kObservationsPath = "/transcript/speaker_voice_observat
 inline const std::string kProcessorsPath = "/provenance/processors.jsonl";
 inline const std::string kVoiceCoveragePath = "/embeddings/embeddings.index.jsonl#speaker_voice";
 inline const std::string kChunkCoveragePath = "/embeddings/embeddings.index.jsonl#transcript_chunk";
+inline const std::string kSceneTextCoveragePath = "/embeddings/embeddings.index.jsonl#scene_text";
 
 struct VoicePackageContents {
   nlohmann::json transcript;
