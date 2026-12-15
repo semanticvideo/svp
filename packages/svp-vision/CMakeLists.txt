@@ -6,9 +6,16 @@ add_library(svp-vision
   src/color_frame_sampling.cpp
   src/face_capture/face_capture_parameters.cpp
   src/face_capture/face_capture_policy.cpp
+  src/face_capture/face_finder.cpp
+  src/face_capture/face_frame_analysis.cpp
   src/face_capture/face_geometry.cpp
+  src/face_capture/face_matcher.cpp
+  src/face_capture/face_models.cpp
   src/face_capture/face_record_names.cpp
   src/face_capture/face_sampling.cpp
+  src/face_capture/face_selection.cpp
+  src/face_capture/snapshot_cut.cpp
+  src/face_capture/yunet_decoder.cpp
   src/frame_catalog.cpp
   src/frame_plan.cpp
   src/color_observation_records.cpp
@@ -182,6 +189,28 @@ if(BUILD_TESTING)
   target_compile_features(svp-vision-face-contract-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-vision-face-contract-tests PRIVATE svp::vision)
   add_test(NAME svp-vision-face-contract-tests COMMAND svp-vision-face-contract-tests)
+
+  # Finding faces: the detector's answer, what the policy keeps, and the
+  # pixels cut out of a frame.
+  foreach(face_test yunet-decoder face-selection face-pixels face-frame-analysis)
+    string(REPLACE "-" "_" face_test_source ${face_test})
+    add_executable(svp-vision-${face_test}-tests
+      tests/face_capture/${face_test_source}_tests.cpp
+    )
+    target_compile_features(svp-vision-${face_test}-tests PRIVATE cxx_std_20)
+    target_include_directories(svp-vision-${face_test}-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(svp-vision-${face_test}-tests PRIVATE
+      svp::vision
+      opencv_core
+      opencv_imgproc
+    )
+    add_test(NAME svp-vision-${face_test}-tests COMMAND svp-vision-${face_test}-tests)
+  endforeach()
+  # Needs the two face models in SVP_MODEL_CACHE_ROOT.
+  set_tests_properties(svp-vision-face-frame-analysis-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-vision-visual-entity-frame-decoder-tests
     tests/visual_entity_frame_decoder_tests.cpp
