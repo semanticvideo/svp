@@ -225,7 +225,7 @@ svp::vision::EmbeddingGenerationResult produce(const EmbeddingJoinInputs& inputs
   std::vector<std::optional<std::vector<float>>> vectors(jobs.size());
   std::mutex inference;
   const svp::vision::EntityCropFrameSource source = svp::vision::ffmpeg_entity_crop_frame_source(
-      inputs.context.plan, inputs.context.options.ffmpeg_path);
+      inputs.context.plan.source_path, inputs.context.options.ffmpeg_path);
   (void)svp::vision::run_entity_crop_batch(
       jobs, source,
       {.parallel_groups = svp::vision::local_entity_crop_lanes(

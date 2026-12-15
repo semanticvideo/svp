@@ -384,6 +384,14 @@ std::vector<TextEmbeddingOutcome> embed_search_documents(
   return outcomes;
 }
 
+TextEmbeddingModelLoad load_text_embedding_model(const SearchDocumentEmbeddingRequest& request) {
+  return load_text_embedding_model(request.model_cache_root.empty()
+                                       ? svp::models::model_cache_root()
+                                       : request.model_cache_root,
+                                   request.text_model_id, request.execution_provider,
+                                   request.threads);
+}
+
 SearchDocumentEmbeddings embed_search_documents(const SearchDocumentEmbeddingRequest& request,
                                                 const std::vector<TextEmbeddingItem>& items) {
   if (request.producer.empty()) {
@@ -397,13 +405,13 @@ SearchDocumentEmbeddings embed_search_documents(const SearchDocumentEmbeddingReq
     result.blocker = "ONNX Runtime is not available in this build";
     return result;
   }
-  const std::filesystem::path cache_root = request.model_cache_root.empty()
-                                               ? svp::models::model_cache_root()
-                                               : request.model_cache_root;
-  TextEmbeddingModelLoad load = load_text_embedding_model(
-      cache_root, request.text_model_id, request.execution_provider, request.threads);
+  std::optional<TextEmbeddingModelLoad> own;
+  if (!request.shared_model) {
+    own = load_text_embedding_model(request);
+  }
+  const TextEmbeddingModelLoad& load = own ? *own : request.shared_model();
   if (!load.model.has_value()) {
-    result.blocker = std::move(load.blocker);
+    result.blocker = load.blocker;
     return result;
   }
   result.outcomes = embed_search_documents(*load.model, request, items);

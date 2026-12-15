@@ -2,67 +2,57 @@
 #include "svp/vision/entity_crop_batch.hpp"
 
 #include "svp/vision/entity_crop_cut.hpp"
+#include "svp/vision/entity_crop_decode_groups.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <future>
-#include <map>
 #include <optional>
-#include <tuple>
+#include <variant>
 
 namespace svp::vision {
 namespace {
 
-// Jobs decoded together: the same tracking window, or the same seek time, at
-// the same raster.
-using DecodeKey = std::tuple<int, std::int64_t, int, int>;
-constexpr int kWindowReplayKey = 0;
-constexpr int kSampleSeekKey = 1;
+// The frames one decode supplies to its jobs: a window replay's outputs at
+// `ordinals`, or the one frame of a seek.
+struct DecodedOutputs {
+  std::vector<std::size_t> ordinals;
+  std::vector<ColorRasterFrame> frames;
+};
 
-DecodeKey decode_key(const EntityCropJob& job) {
-  if (const auto* window = std::get_if<EntityCropWindowReplay>(&job.decode)) {
-    return {kWindowReplayKey, static_cast<std::int64_t>(window->window_index), job.raster_width,
-            job.raster_height};
-  }
-  return {kSampleSeekKey, std::get<EntityCropSampleSeek>(job.decode).seek_us, job.raster_width,
-          job.raster_height};
+// The output a job takes; a seek has one.
+std::size_t output_ordinal(const EntityCropJob& job) {
+  const auto* window = std::get_if<EntityCropWindowReplay>(&job.decode);
+  return window != nullptr ? window->output_ordinal : 0;
 }
 
-// Groups in first-job order, each listing its jobs in job order.
-std::vector<std::vector<std::size_t>> group_jobs(std::span<const EntityCropJob> jobs) {
-  std::vector<std::vector<std::size_t>> groups;
-  std::map<DecodeKey, std::size_t> group_of;
-  for (std::size_t index = 0; index < jobs.size(); ++index) {
-    const auto [entry, inserted] = group_of.try_emplace(decode_key(jobs[index]), groups.size());
-    if (inserted) groups.emplace_back();
-    groups[entry->second].push_back(index);
-  }
-  return groups;
-}
-
-// The decoded frames of one decode, by the job's output position: every
-// output of a window replay, the one frame of a seek.
-std::vector<ColorRasterFrame> decode_for(const EntityCropJob& job,
-                                         const EntityCropFrameSource& frames) {
+// Runs the decode `group` (indices of `jobs`) shares, for the outputs its
+// jobs take.
+DecodedOutputs decode_for(std::span<const EntityCropJob> jobs, std::span<const std::size_t> group,
+                          const EntityCropFrameSource& frames) {
+  DecodedOutputs decoded;
+  for (const std::size_t index : group) decoded.ordinals.push_back(output_ordinal(jobs[index]));
+  std::sort(decoded.ordinals.begin(), decoded.ordinals.end());
+  decoded.ordinals.erase(std::unique(decoded.ordinals.begin(), decoded.ordinals.end()),
+                         decoded.ordinals.end());
+  const EntityCropJob& job = jobs[group.front()];
   if (const auto* window = std::get_if<EntityCropWindowReplay>(&job.decode)) {
-    return frames.decode_window(window->timestamps_us, job.raster_width, job.raster_height);
-  }
-  std::vector<ColorRasterFrame> decoded;
-  if (auto frame = frames.decode_seek(std::get<EntityCropSampleSeek>(job.decode).seek_us,
-                                      job.raster_width, job.raster_height)) {
-    decoded.push_back(std::move(*frame));
+    decoded.frames = frames.decode_window(window->timestamps_us, decoded.ordinals,
+                                          job.raster_width, job.raster_height);
+  } else if (auto frame = frames.decode_seek(std::get<EntityCropSampleSeek>(job.decode).seek_us,
+                                             job.raster_width, job.raster_height)) {
+    decoded.frames.push_back(std::move(*frame));
   }
   return decoded;
 }
 
-std::optional<EntityCropPixels> crop_from(const std::vector<ColorRasterFrame>& decoded,
+std::optional<EntityCropPixels> crop_from(const DecodedOutputs& decoded,
                                           const EntityCropJob& job) {
-  std::size_t position = 0;
-  if (const auto* window = std::get_if<EntityCropWindowReplay>(&job.decode)) {
-    position = window->output_ordinal;
-  }
-  if (position >= decoded.size()) return std::nullopt;
-  return cut_entity_crop(decoded[position], job);
+  const auto found = std::lower_bound(decoded.ordinals.begin(), decoded.ordinals.end(),
+                                      output_ordinal(job));
+  const auto position = static_cast<std::size_t>(found - decoded.ordinals.begin());
+  if (position >= decoded.frames.size()) return std::nullopt;
+  return cut_entity_crop(decoded.frames[position], job);
 }
 
 }  // namespace
@@ -71,7 +61,7 @@ std::vector<std::size_t> run_entity_crop_batch(
     std::span<const EntityCropJob> jobs, const EntityCropFrameSource& frames,
     const EntityCropBatchExecution& execution,
     const std::function<void(std::size_t job_index, EntityCropPixels&& pixels)>& on_crop) {
-  const auto groups = group_jobs(jobs);
+  const auto groups = entity_crop_decode_groups(jobs);
   std::vector<char> cropped(jobs.size(), 0);
   std::atomic<std::size_t> next{0};
 
@@ -89,7 +79,7 @@ std::vector<std::size_t> run_entity_crop_batch(
         // retry decodes again.
         std::vector<std::size_t> retry;
         {
-          const std::vector<ColorRasterFrame> shared = decode_for(jobs[group.front()], frames);
+          const DecodedOutputs shared = decode_for(jobs, group, frames);
           for (const std::size_t index : group) {
             if (auto crop = crop_from(shared, jobs[index])) {
               cropped[index] = 1;
@@ -102,7 +92,7 @@ std::vector<std::size_t> run_entity_crop_batch(
         // A frame the shared decode did not supply is decoded again for
         // that job alone, keeping its winning box.
         for (const std::size_t index : retry) {
-          if (auto crop = crop_from(decode_for(jobs[index], frames), jobs[index])) {
+          if (auto crop = crop_from(decode_for(jobs, {&index, 1}, frames), jobs[index])) {
             cropped[index] = 1;
             on_crop(index, std::move(*crop));
           }

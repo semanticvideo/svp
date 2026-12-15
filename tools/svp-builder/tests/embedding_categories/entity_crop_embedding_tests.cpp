@@ -32,6 +32,7 @@
 #include "svp/vision/entity_crop_cut.hpp"
 #include "svp/vision/entity_crop_frame_source.hpp"
 #include "svp/vision/entity_crop_input.hpp"
+#include "svp/vision/visual_entity_frame_decoder.hpp"
 #include "svp/vision/visual_entity_window_codec.hpp"
 #include "svp/vision/visual_entity_window_fold.hpp"
 #include "svp/vision/visual_entity_window_ownership.hpp"
@@ -313,13 +314,15 @@ struct CountingSource {
 
   svp::vision::EntityCropFrameSource source() {
     return {.decode_window =
-                [this](const std::vector<std::int64_t>& timestamps, int width, int height) {
+                [this](const std::vector<std::int64_t>& timestamps,
+                       std::span<const std::size_t> ordinals, int width, int height) {
                   ++window_decodes;
                   std::size_t count = timestamps.size();
                   if (fail_first_window.exchange(false)) count = 1;
                   std::vector<svp::vision::ColorRasterFrame> frames;
-                  for (std::size_t index = 0; index < count; ++index) {
-                    frames.push_back(synthetic_frame(timestamps[index], width, height));
+                  for (const std::size_t ordinal : ordinals) {
+                    if (ordinal >= count) break;
+                    frames.push_back(synthetic_frame(timestamps[ordinal], width, height));
                   }
                   return frames;
                 },
@@ -489,14 +492,42 @@ EntityCropPixels whole_frame(const svp::vision::ColorRasterFrame& frame) {
   return {frame.width, frame.height, frame.pixels};
 }
 
+// A window replay that stops after the last output it needs gives exactly
+// the frames the whole replay gives there.
+void check_early_stop(const fs::path& media, const fs::path& ffmpeg, int width, int height,
+                      const std::vector<std::int64_t>& timestamps, const std::string& name) {
+  svp::media::MediaIngestPlan plan;
+  plan.source_path = media;
+  const auto whole =
+      svp::vision::decode_visual_entity_window(plan, ffmpeg, width, height, timestamps).frames;
+  const auto check = [&](const std::vector<std::size_t>& ordinals) {
+    const auto frames = svp::vision::decode_visual_entity_window_outputs(
+        media, ffmpeg, width, height, timestamps, ordinals);
+    std::size_t supplied = 0;
+    for (const std::size_t ordinal : ordinals) supplied += ordinal < whole.size() ? 1 : 0;
+    require(frames.size() == supplied, name + ": the replay supplies what the whole one has");
+    for (std::size_t index = 0; index < frames.size(); ++index) {
+      require(whole_frame(frames[index]) == whole_frame(whole[ordinals[index]]) &&
+                  frames[index].timestamp_us == timestamps[ordinals[index]],
+              name + ": output " + std::to_string(ordinals[index]) +
+                  " is the same however early the replay stops");
+    }
+  };
+  std::vector<std::size_t> every_other;
+  for (std::size_t ordinal = 0; ordinal < timestamps.size(); ++ordinal) {
+    check({ordinal});
+    if (ordinal % 2 == 0) every_other.push_back(ordinal);
+  }
+  check(every_other);
+}
+
 void check_fixture(const fs::path& directory, const std::string& name,
                    const std::filesystem::path& ffmpeg) {
   std::ifstream manifest_file(directory / (name + ".manifest.json"));
   const Json manifest = Json::parse(manifest_file);
   const Json& encoding = manifest.at("identity_encoding");
-  svp::media::MediaIngestPlan media;
-  media.source_path = directory / manifest.at("media").get<std::string>();
-  const auto source = svp::vision::ffmpeg_entity_crop_frame_source(media, ffmpeg);
+  const auto source = svp::vision::ffmpeg_entity_crop_frame_source(
+      directory / manifest.at("media").get<std::string>(), ffmpeg);
   const int width = manifest.at("rasters").at("canonical")[0].get<int>();
   const int height = manifest.at("rasters").at("canonical")[1].get<int>();
 
@@ -554,6 +585,11 @@ void check_fixture(const fs::path& directory, const std::string& name,
     require(read_identity(shared.at(index), encoding) == identities[index],
             name + ": crop " + std::to_string(index) + " shows the frame its evidence decoded (" +
                 std::to_string(identities[index]) + ")");
+  }
+
+  for (const auto& window : ownership->windows) {
+    check_early_stop(directory / manifest.at("media").get<std::string>(), ffmpeg, width, height,
+                     window.timestamps_us, name);
   }
 
   // Same-frame groups equal crops prepared alone, for the fixture's own boxes.
