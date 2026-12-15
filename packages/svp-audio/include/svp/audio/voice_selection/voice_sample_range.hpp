@@ -41,8 +41,9 @@ struct VoiceSampleTimeline {
 // The media-time envelope that encloses `ranges` (RC2 §16.2.2: speaker voice
 // rows carry the envelope of their selected samples). Rounds outward, start
 // down and end up, so the half-open interval covers every sample even when a
-// sample boundary falls between two microseconds. nullopt for an empty span
-// or a timeline without a positive sample rate.
+// sample boundary falls between two microseconds. nullopt for an empty span,
+// a timeline without a positive sample rate, or an envelope outside 64-bit
+// media time.
 struct MediaEnvelope {
   std::int64_t start_us = 0;
   std::int64_t end_us = 0;

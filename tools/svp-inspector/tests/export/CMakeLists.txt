@@ -20,6 +20,8 @@ target_link_libraries(svp-inspector-export-test-support
     nlohmann_json::nlohmann_json
   PRIVATE
     libzip::zip
+    svp::audio
+    svp::audio_voice_selection
     svp::blocks
     svp::package
     svp::validation

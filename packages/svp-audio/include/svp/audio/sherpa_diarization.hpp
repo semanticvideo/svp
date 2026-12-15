@@ -25,6 +25,28 @@ struct ClusterMergeDecision {
   bool merged = false;
 };
 
+// One diarization voice observation that produced the final assignment
+// (RC2 §16.2.8, voice observation records): a window-local observation on
+// the windowed path, or a chunk observation when the spectral fallback
+// replaced them.
+struct DiarizationVoiceObservation {
+  enum class SourceUnit { window_observation, fallback_chunk };
+  SourceUnit source_unit = SourceUnit::window_observation;
+  // window_observation: the window and the observation's ordinal in it.
+  std::size_t window_index = 0;
+  std::size_t observation_ordinal = 0;
+  // fallback_chunk: the chunk observation's ordinal.
+  std::size_t chunk_ordinal = 0;
+  // The exact samples fed to the extractor (DiarizationObservationVoice).
+  std::vector<DiarizationSampleRange> sampled_ranges;
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
+  // L2-normalized; set only when status is embedded.
+  std::vector<float> embedding;
+  // Every final track (`segments` speaker_id) the observation's segments
+  // resolve to, ascending.
+  std::vector<int32_t> final_tracks;
+};
+
 struct SherpaDiarizationResult {
   bool ran = false;
   int32_t preliminary_cluster_count = 0;
@@ -41,6 +63,8 @@ struct SherpaDiarizationResult {
   std::vector<std::vector<float>> final_speaker_fingerprints;
   std::vector<std::vector<float>> segment_fingerprint_similarities;
   std::vector<std::string> word_speaker_assignments;
+  // In source order: by window then ordinal, or by chunk ordinal.
+  std::vector<DiarizationVoiceObservation> voice_observations;
 };
 
 struct ReconciliationResult {

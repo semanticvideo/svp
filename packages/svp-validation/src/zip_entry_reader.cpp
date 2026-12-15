@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 namespace svp::validation {
 namespace {
@@ -20,10 +21,13 @@ std::string zip_error_message(int error_code) {
 
 }  // namespace
 
-void ZipEntryReader::ArchiveDeleter::operator()(zip_t* archive) const noexcept {
-  if (archive != nullptr) {
-    zip_discard(archive);
+std::shared_ptr<zip_t> open_zip_archive(const std::filesystem::path& package_path) {
+  int error_code = ZIP_ER_OK;
+  zip_t* archive = zip_open(package_path.string().c_str(), ZIP_RDONLY, &error_code);
+  if (archive == nullptr) {
+    throw std::runtime_error(zip_error_message(error_code));
   }
+  return {archive, zip_discard};
 }
 
 void ZipEntryReader::FileDeleter::operator()(zip_file_t* file) const noexcept {
@@ -33,13 +37,11 @@ void ZipEntryReader::FileDeleter::operator()(zip_file_t* file) const noexcept {
 }
 
 ZipEntryReader::ZipEntryReader(const std::filesystem::path& package_path,
-                               std::string_view entry) {
-  int error_code = ZIP_ER_OK;
-  archive_.reset(zip_open(package_path.string().c_str(), ZIP_RDONLY, &error_code));
-  if (!archive_) {
-    throw std::runtime_error(zip_error_message(error_code));
-  }
+                               std::string_view entry)
+    : ZipEntryReader(open_zip_archive(package_path), entry) {}
 
+ZipEntryReader::ZipEntryReader(std::shared_ptr<zip_t> archive, std::string_view entry)
+    : archive_(std::move(archive)) {
   zip_stat_init(&stat_);
   if (zip_stat(archive_.get(), std::string{entry}.c_str(), 0, &stat_) != 0) {
     throw std::runtime_error(zip_strerror(archive_.get()));

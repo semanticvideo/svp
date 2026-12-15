@@ -7,7 +7,9 @@ find_package(whisper CONFIG QUIET)
 # implementation without the validator linking the audio runtime.
 add_library(svp-audio-voice-selection
   src/voice_selection/speaker_voice_selection.cpp
+  src/voice_selection/voice_evidence_kind.cpp
   src/voice_selection/voice_observation_evidence.cpp
+  src/voice_selection/voice_observation_id.cpp
   src/voice_selection/voice_sample_range.cpp
 )
 
@@ -55,6 +57,7 @@ add_library(svp-audio
   src/sherpa_diarization/api.cpp
   src/sherpa_diarization/asr_word_assignment.cpp
   src/sherpa_diarization/embeddings.cpp
+  src/sherpa_diarization/observation_embedding.cpp
   src/sherpa_diarization/reconciliation.cpp
   src/sherpa_diarization/runner.cpp
   src/sherpa_diarization/sequence_decoder.cpp
@@ -80,7 +83,14 @@ add_library(svp-audio
   src/sherpa_diarization/word_assignment/speaker_fingerprints.cpp
   src/sherpa_diarization/word_assignment/speaker_ids.cpp
   src/sherpa_diarization/word_assignment/strong_segment_lock.cpp
+  src/speaker_voice/observation_evidence.cpp
+  src/speaker_voice/speaker_evidence.cpp
+  src/speaker_voice/staged_records.cpp
+  src/speaker_voice/voice_extractor.cpp
+  src/speaker_voice/voice_provenance.cpp
+  src/speaker_voice/voice_sources.cpp
   src/speaker_voice_embedding.cpp
+  src/speaker_voice_omission.cpp
   src/spectrum_analyzer.cpp
   src/sherpa_diarization/word_assignment/word_local_boundary_marking.cpp
   src/sherpa_diarization/word_assignment_replay.cpp
@@ -111,6 +121,7 @@ target_include_directories(svp-audio
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
@@ -127,6 +138,7 @@ target_link_libraries(svp-audio
     svp::media
     svp::models
   PRIVATE
+    svp::audio_voice_selection
     svp::exec
 )
 
@@ -175,6 +187,19 @@ if(BUILD_TESTING)
   target_compile_options(svp-audio-voice-selection-tests PRIVATE -UNDEBUG)
   target_link_libraries(svp-audio-voice-selection-tests PRIVATE svp::audio_voice_selection)
   add_test(NAME svp-audio-voice-selection-tests COMMAND svp-audio-voice-selection-tests)
+
+  add_executable(svp-audio-observation-embedding-tests
+    tests/observation_embedding_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-observation-embedding-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-observation-embedding-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-observation-embedding-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-observation-embedding-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-observation-embedding-tests
+    COMMAND svp-audio-observation-embedding-tests)
 
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).

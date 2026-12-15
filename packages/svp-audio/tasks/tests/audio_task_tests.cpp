@@ -8,15 +8,15 @@
 // (SVP_MODEL_CACHE_DIR, else SVP_MODEL_CACHE_ROOT); diarization also needs
 // a loadable sherpa-onnx library. Otherwise they report a skip.
 
+#include "audio_task_runtime.hpp"
+
 #include "svp/audio/asr_execution_boundary.hpp"
 #include "svp/audio/diarization_boundary.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
 #include "svp/audio/tasks/asr_chunk_batch.hpp"
-#include "svp/audio/tasks/audio_task_environment.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
 #include "svp/audio/whisper_model.hpp"
 #include "svp/exec/blake3_digest.hpp"
-#include "svp/exec/source_fingerprint.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 
 #include <cstdint>
@@ -26,8 +26,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -38,6 +36,7 @@
 namespace {
 
 namespace tasks = svp::audio::tasks;
+using namespace svp::audio::tasks::test;
 
 void require(bool condition, const std::string& message) {
   if (!condition) {
@@ -127,72 +126,6 @@ std::filesystem::path long_speech_wav(const std::filesystem::path& directory, in
   write_u32(out, static_cast<std::uint32_t>(data.size()));
   out.write(data.data(), static_cast<std::streamsize>(data.size()));
   return path;
-}
-
-// --- An in-process runtime for the task types ---------------------------------
-
-class TaskRuntime {
- public:
-  TaskRuntime(const std::filesystem::path& model_cache, const std::filesystem::path& scratch,
-              bool record_start_failures) {
-    tasks::register_audio_tasks(
-        registry_, tasks::AudioTaskEnvironment{
-                       .model_cache_root = model_cache,
-                       .model_cache_for = {},
-                       .scratch_dir = scratch,
-                       .write_output =
-                           [this](std::span<const std::byte> bytes, std::string media_type,
-                                  std::string role) {
-                             const std::scoped_lock lock(mutex_);
-                             svp::exec::ArtifactRef ref{.blake3 = svp::exec::blake3_digest(bytes),
-                                                        .bytes = bytes.size(),
-                                                        .media_type = std::move(media_type),
-                                                        .role = std::move(role)};
-                             stored_[svp::exec::blake3_hex(ref.blake3)] =
-                                 std::vector<std::byte>(bytes.begin(), bytes.end());
-                             return ref;
-                           },
-                       .record_start_failures = record_start_failures});
-  }
-
-  // Runs `spec` with `wav` as its input; returns its output payloads.
-  std::pair<svp::exec::TaskResult, std::vector<std::vector<std::byte>>> run(
-      const svp::exec::TaskSpec& spec, const std::filesystem::path& wav) {
-    const svp::exec::TaskTypeDefinition* type = registry_.find(spec.task_type, spec.task_type_version);
-    require(type != nullptr, "task type not registered: " + spec.task_type);
-    require(!type->validate_parameters(spec.parameters), "parameters do not validate");
-    svp::exec::ResolvedInputs inputs;
-    inputs.emplace(std::string(tasks::kAudioTaskInput),
-                   svp::exec::ResolvedInput{.ref = spec.inputs.at(std::string(tasks::kAudioTaskInput)),
-                                            .path = wav});
-    const svp::exec::CancellationToken never;
-    svp::exec::TaskResult result = type->execute(spec, inputs, never);
-    std::vector<std::vector<std::byte>> payloads;
-    for (const svp::exec::ArtifactRef& output : result.outputs) {
-      payloads.push_back(stored_.at(svp::exec::blake3_hex(output.blake3)));
-    }
-    return {std::move(result), std::move(payloads)};
-  }
-
- private:
-  svp::exec::TaskTypeRegistry registry_;
-  std::mutex mutex_;
-  std::map<std::string, std::vector<std::byte>> stored_;
-};
-
-svp::exec::ArtifactRef audio_ref(const std::filesystem::path& wav) {
-  const svp::exec::SourceFingerprintRecord fingerprint = svp::exec::fingerprint_source("audio", wav);
-  return {.blake3 = fingerprint.blake3,
-          .bytes = fingerprint.size_bytes,
-          .media_type = std::string(tasks::kAudioTaskInputMediaType),
-          .role = std::string(tasks::kAudioTaskInputRole)};
-}
-
-svp::exec::TaskModelRef fake_ref(const std::string& model_id) {
-  const svp::exec::Blake3Digest digest = svp::exec::blake3_digest(std::string_view(model_id));
-  return {.model_id = model_id,
-          .model_bundle_id = model_id + "@test+blake3_" + svp::exec::blake3_hex(digest).substr(0, 12),
-          .bundle_blake3 = digest};
 }
 
 void require_same_words(const std::vector<svp::audio::AsrWord>& expected,
@@ -497,29 +430,9 @@ void test_dispatched_diarization_windows_fold_to_the_local_result() {
 
   std::filesystem::create_directories(root / "scratch");
   TaskRuntime runtime(*cache, root / "scratch", false);
-  const std::string library = *tasks::loaded_sherpa_library_identity();
   std::size_t windows_run = 0;
   const svp::audio::DiarizationWindowDispatch dispatch =
-      [&](const svp::audio::DiarizationWindowWork& work, const auto&)
-      -> std::optional<std::vector<std::optional<svp::audio::DiarizationWindowMap>>> {
-    tasks::DiarizeWindowTaskInputs inputs;
-    inputs.build_session_id = "bs_test";
-    inputs.audio = audio_ref(work.wav_path);
-    inputs.model_ref = fake_ref(svp::models::kSherpaOnnxDiarizationModelId);
-    inputs.work = work;
-    inputs.sherpa_library = library;
-    std::vector<std::optional<svp::audio::DiarizationWindowMap>> maps(work.window_count);
-    for (std::size_t window = work.window_count; window-- > 0;) {
-      const svp::exec::TaskSpec spec = tasks::make_diarize_window_task_spec(inputs, window);
-      auto [result, payloads] = runtime.run(spec, work.wav_path);
-      require(result.status == svp::exec::TaskStatus::succeeded,
-              "diarize.window failed: " + (result.error ? result.error->message : std::string()));
-      maps[window] = tasks::read_diarize_window_output(spec, result.outputs, payloads);
-      require(maps[window].has_value(), "a worker-side window must map or fail the task");
-      ++windows_run;
-    }
-    return maps;
-  };
+      dispatch_windows_as_tasks(runtime, windows_run);
   const svp::audio::SherpaDiarizationResult dispatched =
       svp::audio::run_sherpa_diarization(wav, model_dir, threads, words, {}, dispatch);
   require(windows_run >= 3, "the windows must run as tasks");

@@ -371,12 +371,13 @@ void test_cli_quiet_svpi_build_prints_only_json_progress(const fs::path& builder
   const fs::path dir = root / "cli-quiet";
   fs::create_directories(dir);
   std::vector<std::string> args = svpi_build_args(inputs, dir / "clip.svpi");
-  // Without speech models the transcript is blocked, and a sidecar can
-  // establish neither transcript chunk nor scene text coverage from it, so the
-  // build omits chunks and scenes by request.
+  // Without speech models the transcript is blocked, and a sidecar cannot
+  // establish transcript chunk, scene text or speaker voice coverage from it,
+  // so the build omits chunks, scenes and voice by request.
   args.insert(args.end(), {"--progress", "json", "--quiet",
                            "--transcript-chunk-embeddings", "off",
-                           "--scene-embeddings", "off"});
+                           "--scene-embeddings", "off",
+                           "--voice-embeddings", "off"});
   const CommandResult result = run_builder(builder, args, dir / "capture");
   if (result.exit_code != 0) {
     report_and_fail("the quiet SVPI build must succeed", result);

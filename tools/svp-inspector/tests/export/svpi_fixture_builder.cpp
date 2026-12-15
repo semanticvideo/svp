@@ -1,6 +1,8 @@
 #include "svpi_fixture_builder.hpp"
 
 #include "embedding_test_package.hpp"
+#include "svp/audio/speaker_voice_embedding.hpp"
+#include "svp/audio/voice_selection/voice_evidence_kind.hpp"
 #include "svp/blocks/block_writer.hpp"
 #include "svp/package/binary_blocks_manifest.hpp"
 #include "svp/package/embedding_block_writer.hpp"
@@ -37,6 +39,7 @@ constexpr std::int64_t kShotEndUs = 4000;
 // Seeds the shared fixtures' deterministic unit vectors.
 constexpr std::uint32_t kShotVectorSeed = 1;
 constexpr std::uint32_t kChunkVectorSeed = 2;
+constexpr auto kDiarizationStatus = svp::audio::voice_selection::kDiarizationFallbackStatus;
 
 std::string to_string(const std::vector<std::byte>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
@@ -131,8 +134,23 @@ std::string shots_jsonl() {
 std::string transcript_json() {
   return nlohmann::json{{"asr_status", svp::package::kTranscriptCompletedAsrStatus},
                         {"word_count", 2},
-                        {"speaker_count", 1}}
+                        {"speaker_count", 1},
+                        {"diarization", {{"status", kDiarizationStatus}}}}
       .dump();
+}
+
+// The one speaker a build without diarization makes up, who therefore has no
+// voice vector (RC2 §11.4 rule 5).
+std::string speakers_jsonl() {
+  return nlohmann::json{{"id", "speaker_0001"},
+                        {"display_name", "Speaker 1"},
+                        {"total_speech_us", 120000},
+                        {"confidence", 0.0},
+                        {"processor_id", "proc_test_0001"},
+                        {"diarization_status", kDiarizationStatus},
+                        {"voice_embedding", {{"status", "diarization_fallback"}}}}
+             .dump() +
+         "\n";
 }
 
 // Two words, the second written with an exponent and escapes the export must
@@ -182,6 +200,8 @@ EmbeddingEntries write_embedding_entries(const nlohmann::json& manifest) {
   write_staged(staging / "provenance" / "model_hashes.jsonl", model_hashes_jsonl());
   write_staged(staging / svp::package::kTranscriptMetadataPath, transcript_json());
   write_staged(staging / svp::package::kTranscriptWordsPath, words_jsonl());
+  write_staged(staging / svp::audio::kSpeakersEntry, speakers_jsonl());
+  write_staged(staging / svp::audio::kSpeakerVoiceObservationsEntry, "");
   const auto chunks = svp::package::plan_staged_transcript_chunks(staging).chunks;
   if (chunks.size() != 1) {
     throw std::runtime_error("the fixture transcript must make one chunk");
@@ -318,6 +338,8 @@ SvpiFixture make_svpi_fixture() {
       {std::string{svp::package::kTranscriptMetadataPath}, transcript_json()},
       {std::string{svp::package::kTranscriptWordsPath}, words_jsonl()},
       {std::string{svp::package::kTranscriptChunksPath}, embeddings.transcript_chunks},
+      {std::string{svp::audio::kSpeakersEntry}, speakers_jsonl()},
+      {std::string{svp::audio::kSpeakerVoiceObservationsEntry}, ""},
       {"provenance/processors.jsonl",
        "{\"id\":\"proc_test_0001\",\"temporal_sampling\":"
        "{\"sampled_timestamps_us\":[1000,2000,3500]}}\n"},

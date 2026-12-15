@@ -44,8 +44,7 @@ struct EmbeddingCoverageContext {
 using EmbeddingCoverageEnumerator = ExpectedEmbeddingSources (*)(EmbeddingCoverageContext&);
 
 // The category's enumerator from its validation unit
-// (embedding_category_validations.hpp), or nullptr for a category whose
-// enumerator lands with its producer (entity_primary_crop, speaker_voice). An
+// (embedding_category_validations.hpp), or nullptr while the unit has none. An
 // enumerator may report findings about the category's own records, such as
 // chunk records that disagree with the chunk policy.
 [[nodiscard]] EmbeddingCoverageEnumerator embedding_coverage_enumerator(

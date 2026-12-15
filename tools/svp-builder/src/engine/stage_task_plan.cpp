@@ -45,9 +45,10 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
       return {{"media/audio/", records_of(fragment::kAudioExtract)}};
     case StageTaskKind::audio_transcribe:
       if (microphone_stream_mode) {
-        return {{"transcript/", records_of(fragment::kAudioTranscribe)}};
+        return {{"transcript/", records_of(fragment::kAudioTranscribe),
+                 records_of(fragment::kVoiceEmbedding)}};
       }
-      return {{"transcript/"}};
+      return {{"transcript/", records_of(fragment::kVoiceEmbedding)}};
     case StageTaskKind::depth:
       return {{"spatial/depth."}};
     case StageTaskKind::ocr:

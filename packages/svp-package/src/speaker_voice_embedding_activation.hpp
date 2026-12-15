@@ -9,6 +9,6 @@
 
 namespace svp::package::detail {
 
-inline constexpr bool kSpeakerVoiceEmbeddingsActive = false;
+inline constexpr bool kSpeakerVoiceEmbeddingsActive = true;
 
 }  // namespace svp::package::detail

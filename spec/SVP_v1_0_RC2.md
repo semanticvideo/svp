@@ -1469,6 +1469,8 @@ Word-level language spans are intentionally outside SVP v1.0 Core. The document-
 
 `display_name` MUST be generic unless the labels section maps the speaker to a real identity.
 
+The speaker ID `speaker_unknown` holds the words that no diarized speaker could be assigned to; it is not one person, so it never has a voice vector, and where voice is evaluated it reports `insufficient_speech` with `eligible_sample_count: 0`.
+
 `speaker.schema.json` defines the record. Voice embedding rules:
 
 1. Each anonymous speaker row in a package whose embedding coverage record lists the `speaker_voice` category MUST carry a `voice_embedding` object with a `status`.
@@ -1481,7 +1483,7 @@ Word-level language spans are intentionally outside SVP v1.0 Core. The document-
 
 Each speaker row's `diarization_status` equals `transcript.json` `diarization.status` (Section 11.2) and uses the same values. In microphone mode a row carries `source_audio_stream_id`, the canonical `astream_NNNN` ID of the speaker's primary microphone stream.
 
-`selected_sample_ranges` are integer half-open `[start, end)` sample ranges at the contract sample rate on `source_audio_ref`, in source order. `evidence_kind` is one of `diarization_segments`, `microphone_stream_words`, or `declared_single_speaker_words` (Section 16.2.8).
+`selected_sample_ranges` are integer half-open `[start, end)` sample ranges at the contract sample rate on `source_audio_ref`, in source order. `source_audio_ref` is the audio the speaker's evidence is on: in microphone mode the analysis audio of the speaker's primary microphone stream, which `media/audio/audio_absence.json` maps by listing `original_audio_stream_ids` and `microphone_analysis_refs` in the same order, and otherwise `media/audio/analysis_mono_16k.wav` (Section 10.3). `evidence_kind` is one of `diarization_segments`, `microphone_stream_words`, or `declared_single_speaker_words` (Section 16.2.8).
 
 ### 11.5 Speaker segments
 
@@ -2282,7 +2284,7 @@ Rules:
 
 1. The ID is `voiceobs_w<window index>_<observation ordinal>` on the windowed path and `voiceobs_c<chunk ordinal>` on the fallback path. The window index and chunk ordinal are zero-padded to at least six digits, and the observation ordinal to at least four.
 2. `speaker_ids` lists every final speaker the observation's segments resolve to, in ID order. Each MUST exist in `transcript/speakers.jsonl`.
-3. `sampled_sample_ranges` are the exact integer half-open sample ranges the extractor was fed, in source order, and only those. `start_us` and `end_us` are their enclosing envelope.
+3. `sampled_sample_ranges` are the exact integer half-open sample ranges the extractor was fed, in source order, and only those. `start_us` and `end_us` are their enclosing envelope. A `below_minimum` observation that the extractor was fed no samples for has empty `sampled_sample_ranges`, a `sampled_sample_count` of 0, and no `start_us` or `end_us`.
 4. `status` is `embedded` or `below_minimum`. An `embedded` record carries `embedding_ref` to a `speaker_voice_observation` row whose `input_ref` is the record ID. A `below_minimum` record carries no `embedding_ref`. Observation vectors use the same set, validity checks, and `min_selected_speech_samples` as speaker rows. An extractor failure on sufficient input is a build failure and never appears as a record status.
 5. Records are written in ID order. Observation records exist only for ordinary diarization. In microphone and user-declared single-speaker modes, observation coverage is `not_applicable`, recorded in voice provenance, and the file has zero records.
 6. `selection_policy_id` is `diarization_observation_samples_v1`, never `bounded_final_speaker_pcm_v1`. The sampled ranges are the samples the diarization pipeline chose for the observation, not the output of the speaker selection policy. The identifier applies the speaker policy's `min_selected_speech_samples` as its minimum and adds no other bounds.
@@ -2290,12 +2292,12 @@ Rules:
    - `sampled_sample_ranges` is canonical: each range has `start < end`, ranges are in ascending start order, and no two ranges overlap or touch.
    - Every range lies inside the analyzed sample extent recorded in voice provenance.
    - `sampled_sample_count` equals the summed range lengths. An `embedded` record has a count of at least `min_selected_speech_samples`, and a `below_minimum` record has a smaller count.
-   - `start_us` and `end_us` are the envelope of the ranges converted with the recorded sample rate and media-time origin.
+   - `start_us` and `end_us` are the envelope of the ranges converted with the recorded sample rate and media-time origin, or are absent when there are no ranges.
    - The observation counts in voice provenance equal the counts of records by status.
 
    A failed check is reported as `ERR_SPEAKER_VOICE_EVIDENCE_INVALID`.
 
-**Provenance.** A dedicated voice processor record in `provenance/processors.jsonl` is written whenever voice embedding runs. It MUST identify the selection policy ID and its effective bounds, including `window_grid_samples`, and selection order, the observation selection identifier when observation records exist, the PCM and timeline mapping (sample rate, analyzed sample extent, and media-time origin per source), the model, bundle, and embedding artifact with both digests, the runtime and execution provider, input and output references, and covered, embedded, insufficient, and below-minimum counts for speaker and observation rows, with observation coverage `not_applicable` where it applies. A validator checks the selection against packaged evidence without running the model. Independent verification of the waveform or of speaker attribution requires the audio.
+**Provenance.** A dedicated voice processor record in `provenance/processors.jsonl` is written whenever voice embedding runs. It MUST identify the selection policy ID and its effective bounds, including `window_grid_samples`, and selection order, the observation selection identifier when observation records exist, the PCM and timeline mapping (sample rate, analyzed sample extent, and media-time origin per source), the model, bundle, and embedding artifact with both digests, the runtime and execution provider, input and output references, and covered, embedded, insufficient, and below-minimum counts for speaker and observation rows, with observation coverage `not_applicable` where it applies. Each source is listed once and is audio that voice evidence is on (Section 11.4); observation records are always on `media/audio/analysis_mono_16k.wav`. The sample rate and analyzed sample extent of a source equal those of its packaged WAV. The model, bundle, and both digests equal those of the voice embedding set. A validator checks the selection against packaged evidence without running the model, and checks it for every evaluated speaker except `speaker_unknown`, including an `insufficient_speech` row that does not name its source. Independent verification of the waveform or of speaker attribution requires the audio.
 
 **Recorded omission.** When `speaker_voice` is `omitted_by_request`, every speaker carries `voice_embedding.status: omitted_by_request` without a reference, and the package contains no voice set, voice vectors, voice processor record, or voice observation records.
 
@@ -3855,7 +3857,7 @@ Findings:
 | `ERR_EMBEDDING_RECORD_INVALID` | A set, row, or model field is inconsistent, a block mapping or vector is invalid, `vector_index` is a historical global ordinal, a chunk record or coverage record is invalid, or output is present for a category recorded as omitted. |
 | `ERR_EMBEDDING_INDEX_MISMATCH` | A SQLite object, span, vector, or block lookup row disagrees with the authoritative records, or a required row is missing. |
 | `INFO_EMBEDDING_OMITTED_BY_REQUEST` | A category is recorded as `omitted_by_request` and the package carries no output for it. Not a conformance failure. |
-| `ERR_SPEAKER_VOICE_EVIDENCE_INVALID` | A speaker's voice status, counts, or selected ranges contradict the declared policy or the replayed selection, a status is not supported for the speaker's diarization mode, or a speaker status of `omitted_by_request` disagrees with the coverage record. Also a voice observation record whose sampled ranges are not canonical, fall outside the analyzed sample extent, or disagree with its count, envelope, status, minimum, or the provenance counts. |
+| `ERR_SPEAKER_VOICE_EVIDENCE_INVALID` | A speaker's voice status, counts, or selected ranges contradict the declared policy or the replayed selection, a status is not supported for the speaker's diarization mode, or a speaker status of `omitted_by_request` disagrees with the coverage record. A speaker, observation, or voice processor record names audio that its evidence is not on, or a timeline the packaged audio does not confirm. The voice processor record lists a source twice, or disagrees with the voice embedding set or the voice records. Also a voice observation record whose sampled ranges are not canonical, fall outside the analyzed sample extent, or disagree with its count, envelope, status, minimum, or the provenance counts. |
 
 Existing binary block, header, and hash findings keep their own codes. When a missing file or corrupt block makes downstream embedding checks impossible, the validator reports that primary defect and continues with the independent categories it can still inspect.
 

@@ -1,5 +1,7 @@
 #include "chunk_embedding_pass.hpp"
 
+#include "observation_embedding.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -38,12 +40,18 @@ void populate_chunk_speaker_embeddings(
         wav_info.sample_count,
         static_cast<std::size_t>(
             std::ceil(last_end * kDiarizationSampleRate)));
-    if (end_sample <= start_sample) continue;
+    if (end_sample <= start_sample) {
+      // Nothing to feed: no sample reaches the extractor.
+      observation.voice.status = DiarizationEmbeddingStatus::below_minimum;
+      continue;
+    }
     const std::vector<float> samples = read_pcm_s16le_mono_wav_range(
         wav_info, start_sample, end_sample);
-    observation.embedding = compute_bounded_speaker_embedding(
+    ObservationEmbedding embedded = embed_observation(
         api, extractor, embedding_dim, samples, start_sample,
         observation_segments);
+    observation.embedding = std::move(embedded.diarization);
+    observation.voice = std::move(embedded.voice);
   }
 }
 

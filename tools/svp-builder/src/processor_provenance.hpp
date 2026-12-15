@@ -37,6 +37,9 @@ inline constexpr std::string_view kColor = "color";
 inline constexpr std::string_view kFoundationOcr = "foundation_ocr";
 inline constexpr std::string_view kAudioExtract = "audio_extract";
 inline constexpr std::string_view kAudioTranscribe = "audio_transcribe";
+// The voice processor record (RC2 §16.2.8), written by audio transcription
+// in every mode whenever voice embedding runs.
+inline constexpr std::string_view kVoiceEmbedding = "voice_embedding";
 }  // namespace processor_fragment
 
 // "provenance/stage_processors/<stage>.jsonl", relative to staging.
