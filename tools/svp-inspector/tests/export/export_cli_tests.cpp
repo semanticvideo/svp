@@ -240,16 +240,23 @@ void test_svpi_layers(const Context& context) {
   EXPORT_CHECK(depth_index[2].at("svp_export").at("block_file").at("found") ==
                false);
 
-  // Embedding: float32 vector, little-endian, non-frame block fields kept.
+  // Embeddings: float32 vectors, little-endian, non-frame block fields kept.
+  // The transcript chunk's block carries its interval; the keyframe's, sampled
+  // at a point, carries the absent-time sentinel.
   EXPORT_CHECK(export_test::read_file(layers / "embeddings" /
                                       "embeddings.blocks.svpez.decoded.bin") ==
-               le_bytes(fixture.facts.embedding_vector));
+               le_bytes(fixture.facts.transcript_chunk_vector) +
+                   le_bytes(fixture.facts.shot_keyframe_vector));
   const auto embedding_blocks = export_test::read_jsonl(
       layers / "embeddings" / "embeddings.blocks.svpez.blocks.jsonl");
-  EXPORT_CHECK(embedding_blocks[0].at("start_frame") ==
-               std::numeric_limits<std::uint64_t>::max());
-  EXPORT_CHECK(embedding_blocks[0].at("start_us") == -1);
-  EXPORT_CHECK(embedding_blocks[0].at("dtype_name") == "float32");
+  EXPORT_CHECK(embedding_blocks.size() == 2);
+  for (const auto& block : embedding_blocks) {
+    EXPORT_CHECK(block.at("start_frame") == std::numeric_limits<std::uint64_t>::max());
+    EXPORT_CHECK(block.at("dtype_name") == "float32");
+  }
+  EXPORT_CHECK(embedding_blocks[0].at("start_us") == fixture.facts.transcript_start_us);
+  EXPORT_CHECK(embedding_blocks[0].at("end_us") == fixture.facts.transcript_end_us);
+  EXPORT_CHECK(embedding_blocks[1].at("start_us") == -1);
 
   // Empty mask stream: empty files, layer state empty.
   const auto* masks = find_layer(summary, "spatial/masks.blocks.svpmz");
@@ -496,15 +503,20 @@ void test_malformed_content(const Context& context) {
     int exit_code;
     std::string error_code;
   };
-  // Layers package validation does not read, so the export finds the defect.
+  // The fixture's own words, with a member the export reserves on the first:
+  // package validation reads the words and accepts members it does not know.
+  const auto reserved_member_words =
+      "{\"svp_export\":{}," +
+      export_test::entry_content(export_test::make_svpi_fixture().entries,
+                                 "transcript/words.jsonl")
+          .substr(1);
+  // Defects package validation does not look for, so the export finds them.
   const std::vector<Case> cases{
       {"text/evidence_crops.jsonl",
        "{\"crop_id\":\"crop_000001\"}\nnot json\n", 6,
        "malformed_record"},
       {"text/evidence_crops.jsonl", "[1,2]\n", 6, "malformed_record"},
-      {"transcript/words.jsonl",
-       "{\"id\":\"word_000000\",\"svp_export\":{}}\n", 6,
-       "reserved_member_present"},
+      {"transcript/words.jsonl", reserved_member_words, 6, "reserved_member_present"},
       {"colors/color_summary.json", "{\"broken\":", 6, "malformed_document"},
   };
   for (const auto& test_case : cases) {
