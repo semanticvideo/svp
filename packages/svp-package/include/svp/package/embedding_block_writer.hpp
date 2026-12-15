@@ -163,7 +163,7 @@ class EmbeddingBlockWriter {
   // Writes the three staged files in canonical order (an empty sets list, an
   // empty index and a zero-length block stream when no row was added), each
   // through a temporary file renamed into place. Throws EmbeddingWriteError
-  // on failure. The writer accepts nothing after commit().
+  // on failure, which leaves no temporary file. The writer accepts nothing after commit().
   EmbeddingCommitSummary commit();
 
  private:
