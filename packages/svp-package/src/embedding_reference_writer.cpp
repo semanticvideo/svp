@@ -62,6 +62,11 @@ void write_embedding_references(const std::filesystem::path& staging_dir,
     }
     lines.push_back(record.dump());
   }
+  // A read error also ends the loop; replacing the file then would drop the
+  // records after the failure.
+  if (input.bad()) {
+    throw EmbeddingReferenceError("cannot read " + std::string(entry));
+  }
   if (!pending.empty()) {
     throw EmbeddingReferenceError("embedding reference owner " + pending.begin()->first +
                                   " names no record of " + std::string(entry));
