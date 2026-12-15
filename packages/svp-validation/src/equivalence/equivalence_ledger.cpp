@@ -69,14 +69,15 @@ void EquivalenceLedger::resolve_deferred_digests() {
     if (failing_source.empty()) {
       finding.outcome =
           EquivalenceOutcome::hash_mismatch_allowed_by_source_layer_equivalence;
-      finding.detail = "Digest differs; every hashed source layer compared as equivalent.";
+      finding.detail =
+          check.subject + " differs; every hashed source layer compared as equivalent.";
     } else {
       finding.outcome = EquivalenceOutcome::not_equivalent;
       const bool compared = source_not_equivalent_.contains(failing_source);
       finding.detail = compared
-          ? "Digest differs and hashed source layer '" + failing_source +
+          ? check.subject + " differs and hashed source layer '" + failing_source +
                 "' is not equivalent."
-          : "Digest differs and hashed source layer '" + failing_source +
+          : check.subject + " differs and hashed source layer '" + failing_source +
                 "' could not be compared.";
     }
     add(std::move(finding));

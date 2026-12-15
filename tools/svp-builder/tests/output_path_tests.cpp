@@ -272,6 +272,7 @@ void test_package_build_refuses_an_invalid_draft(
   const auto result = run_package_build(inputs, output, DraftVerdict::strict);
   assert(result.failure == svp::builder::BuildPipelineFailure::none);
   assert(result.exit_code != 0);
+  assert(!result.validation_errors.empty());
   assert(read_file(output) == previous);
   assert(fs::is_directory(svp::exec::journal_layout_for(output).root));
   std::cout << "  test_package_build_refuses_an_invalid_draft passed\n";

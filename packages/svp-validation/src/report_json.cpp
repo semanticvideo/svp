@@ -11,6 +11,15 @@ void to_json(nlohmann::json& json, const ValidationFinding& finding) {
   };
 }
 
+void from_json(const nlohmann::json& json, ValidationFinding& finding) {
+  finding = ValidationFinding{
+      .code = json.at("code").get<std::string>(),
+      .severity = finding_severity_from_string(json.at("severity").get<std::string>()),
+      .message = json.at("message").get<std::string>(),
+      .path = json.at("path").get<std::string>(),
+  };
+}
+
 void to_json(nlohmann::json& json, const ValidatorIdentity& validator) {
   json = nlohmann::json{
       {"name", validator.name},

@@ -1,8 +1,22 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <string_view>
 
 namespace svp::validation::equivalence {
+
+// A field of a tolerance-governed embedding block that is derived from its
+// compressed vector (Section 5.16.2 "Embeddings", Section 17.5 "Derived
+// locators of tolerance-governed embedding blocks").
+struct EmbeddingDerivedField {
+  std::string_view name;
+  // A digest (hash rule) rather than a locator.
+  bool digest = false;
+  // Also a field of the embedding index record; every one is a binary_blocks
+  // column and the locators are block header fields.
+  bool in_index_record = true;
+};
 
 // Default Equivalence Profile v1: the numeric thresholds of SVP RC2
 // Section 5.16.2, mirrored by spec/registries/equivalence-profile.json.
@@ -50,6 +64,30 @@ struct DefaultEquivalenceProfileV1 {
   // vector_index.embedding.
   static constexpr double kEmbeddingCosineMin = 0.999;
 
+  // Section 5.16.2 "Embeddings": embedding blocks, embedding index rows and
+  // embedding binary_blocks rows pair across packages by this key of their
+  // owning embedding record, never by offset or position
+  // (registry rules.embeddings.pairing_key).
+  static constexpr std::array<std::string_view, 3> kEmbeddingPairingKey{
+      "input_kind", "input_ref", "embedding_set_id"};
+  // Section 17.5: vector_index rows pair by these columns
+  // (registry rules.embeddings.vector_index_pairing_key).
+  static constexpr std::array<std::string_view, 3> kVectorIndexPairingKey{
+      "object_type", "object_id", "embedding_set_id"};
+  // Section 5.16.2 and Section 17.5: the derived locators and digests of
+  // embedding blocks, compared under the source-layer rule of the paired
+  // decoded vectors (registry rules.embeddings.derived_fields). The locators
+  // of depth and mask blocks stay exact.
+  static constexpr std::array<EmbeddingDerivedField, 7> kEmbeddingDerivedFields{{
+      {.name = "block_offset"},
+      {.name = "block_length"},
+      {.name = "payload_offset"},
+      {.name = "compressed_size"},
+      {.name = "payload_blake3", .digest = true},
+      {.name = "header_blake3", .digest = true, .in_index_record = false},
+      {.name = "block_blake3", .digest = true},
+  }};
+
   // Section 5.16.2 "Masks": non-empty masks IoU >= 0.995 and p95 boundary
   // displacement <= 1.0 canonical analysis raster pixel; empty masks match
   // only empty masks.
@@ -57,6 +95,18 @@ struct DefaultEquivalenceProfileV1 {
   static constexpr double kMaskBoundaryDisplacementQuantile = 0.95;
   static constexpr double kMaskBoundaryDisplacementPxMax = 1.0;
 };
+
+// The DefaultEquivalenceProfileV1::kEmbeddingDerivedFields entry named
+// `name`, or nullptr when the field is not derived.
+[[nodiscard]] constexpr const EmbeddingDerivedField* find_embedding_derived_field(
+    std::string_view name) {
+  const auto& fields = DefaultEquivalenceProfileV1::kEmbeddingDerivedFields;
+  const auto found = std::find_if(fields.begin(), fields.end(),
+                                  [&](const EmbeddingDerivedField& field) {
+                                    return field.name == name;
+                                  });
+  return found == fields.end() ? nullptr : &*found;
+}
 
 // Section 14.4: depth payloads are uint16 relative inverse depth where 0 is
 // the farthest and 65535 the nearest valid depth in the frame. Decoded

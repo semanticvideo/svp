@@ -98,9 +98,12 @@ add_library(svp-builder-lib
   src/runtime_tools.cpp
   src/runtime_tools_json.cpp
   src/source_fingerprint_progress.cpp
+  src/validation_error_text.cpp
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
   src/interlace/interlace_pipeline_options.cpp
+  src/interlace/svpi_draft_directory.cpp
+  src/interlace/svpi_draft_publication.cpp
   src/interlace/svpi_publication.cpp
   src/interlace/svpi_strict_outcome.cpp
   src/interlace/interlace_validate.cpp
@@ -163,6 +166,7 @@ target_link_libraries(svp-builder-lib
     svp::media
     svp::vision
     svp::progress
+    svp::validation
   PRIVATE
     nlohmann_json::nlohmann_json
     svp::audio
@@ -171,7 +175,6 @@ target_link_libraries(svp-builder-lib
     svp::vision_tasks
     svp::models
     svp::package
-    svp::validation
     libzip::zip
 )
 
@@ -816,7 +819,9 @@ if(BUILD_TESTING)
     PRIVATE
       svp::builder
       svp::exec
+      svp::package
       svp::vision
+      svp::vision_tasks
       nlohmann_json::nlohmann_json
   )
 

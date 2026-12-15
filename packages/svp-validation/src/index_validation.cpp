@@ -154,19 +154,6 @@ std::set<std::string_view> required_index_tables() {
   };
 }
 
-void validate_required_tables(ValidationReport& report,
-                              const ValidationCodeRegistry& registry,
-                              const std::set<std::string>& table_names) {
-  for (const auto table : required_index_tables()) {
-    if (!table_names.contains(std::string{table})) {
-      add_finding(report, make_finding(registry, kCodeIndexSchemaInvalid,
-                                       package_entry_path(kIndexSqliteEntry),
-                                       "Required SQLite table is missing: " +
-                                           std::string{table} + "."));
-    }
-  }
-}
-
 void validate_table_count(ValidationReport& report,
                           const ValidationCodeRegistry& registry,
                           const nlohmann::json& manifest,
@@ -264,7 +251,7 @@ std::optional<svp::package::LogicalRowStreamSummary> validate_sqlite_index(
     auto sqlite_temp = extract_package_entry_to_temp_file(package_path, kIndexSqliteEntry);
     auto database = open_read_only_database(sqlite_temp.path());
     auto table_names = read_user_table_names(*database);
-    validate_required_tables(report, registry, table_names);
+    add_required_index_table_findings(report, registry, table_names);
     add_ocr_color_index_consistency_findings(report, registry, package_path, layout,
                                              *database);
     add_embedding_index_findings(report, registry, *database, table_names, embeddings.records,
@@ -278,6 +265,19 @@ std::optional<svp::package::LogicalRowStreamSummary> validate_sqlite_index(
 }
 
 }  // namespace
+
+void add_required_index_table_findings(ValidationReport& report,
+                                       const ValidationCodeRegistry& registry,
+                                       const std::set<std::string>& table_names) {
+  for (const auto table : required_index_tables()) {
+    if (!table_names.contains(std::string{table})) {
+      add_finding(report, make_finding(registry, kCodeIndexSchemaInvalid,
+                                       package_entry_path(kIndexSqliteEntry),
+                                       "Required SQLite table is missing: " +
+                                           std::string{table} + "."));
+    }
+  }
+}
 
 void add_index_findings(ValidationReport& report,
                         const ValidationCodeRegistry& registry,

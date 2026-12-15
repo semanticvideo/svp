@@ -27,7 +27,10 @@ struct SvpiWriteRequest {
 [[nodiscard]] bool has_semantic_content(const nlohmann::json& sections);
 
 // Records the interlace provenance in staging, rewrites the index with the
-// SVPI manifest, writes the SVPI, and validates it.
+// SVPI manifest, and publishes the SVPI through a validated draft
+// (svpi_draft_publication.hpp). A draft that fails validation never reaches
+// the destination, which keeps whatever it held, and the result carries the
+// draft's validation errors.
 [[nodiscard]] InterlaceCreateResult write_svpi_from_staging(
     const SvpiWriteRequest& options,
     const svp::package::MediaBindingDocument& binding_doc,
@@ -37,8 +40,8 @@ struct SvpiWriteRequest {
     const std::string& provenance_notes,
     BuildProgressSink& sink);
 
-// Replaces staging with core-only content and writes an SVPI whose sections
-// are all `section_state`.
+// Replaces staging with core-only content and publishes, as above, an SVPI
+// whose sections are all `section_state`.
 [[nodiscard]] InterlaceCreateResult write_core_only_svpi(
     const SvpiWriteRequest& options,
     const svp::package::MediaBindingDocument& binding_doc,

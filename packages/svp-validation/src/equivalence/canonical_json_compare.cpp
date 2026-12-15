@@ -9,15 +9,41 @@
 namespace svp::validation::equivalence {
 namespace {
 
-struct JsonRecord {
-  nlohmann::json value;
-  std::size_t line = 0;
-};
+bool canonically_identical(const std::vector<JsonRecord>& left,
+                           const std::vector<JsonRecord>& right) {
+  if (left.size() != right.size()) {
+    return false;
+  }
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    // nlohmann::json keeps object keys sorted, so dump() is key-order
+    // independent; it rejects invalid UTF-8 by throwing during parse/dump.
+    if (left[index].value.dump() != right[index].value.dump()) {
+      return false;
+    }
+  }
+  return true;
+}
 
-// JSON: one record. JSONL: one record per non-blank line; a trailing "\r"
-// is dropped so CRLF and LF line endings compare equal.
-std::optional<std::vector<JsonRecord>> parse_records(const std::string& bytes,
-                                                     JsonEntryKind kind) {
+void add_canonicalization_only(std::string_view entry,
+                               const std::string& layer,
+                               EquivalenceLedger& ledger) {
+  ledger.add(EquivalenceFinding{
+      .outcome = EquivalenceOutcome::canonicalization_only,
+      .entry = std::string{entry},
+      .layer = layer,
+      .rule = "canonical_json_jsonl",
+      .detail = "Bytes differ; canonicalized content is identical.",
+  });
+}
+
+std::string record_prefix(JsonEntryKind kind, const JsonRecord& record) {
+  return kind == JsonEntryKind::jsonl ? "line " + std::to_string(record.line) : std::string{};
+}
+
+}  // namespace
+
+std::optional<std::vector<JsonRecord>> parse_json_records(const std::string& bytes,
+                                                        JsonEntryKind kind) {
   std::vector<JsonRecord> records;
   try {
     if (kind == JsonEntryKind::json) {
@@ -47,48 +73,21 @@ std::optional<std::vector<JsonRecord>> parse_records(const std::string& bytes,
   return records;
 }
 
-bool canonically_identical(const std::vector<JsonRecord>& left,
-                           const std::vector<JsonRecord>& right) {
-  if (left.size() != right.size()) {
-    return false;
-  }
-  for (std::size_t index = 0; index < left.size(); ++index) {
-    // nlohmann::json keeps object keys sorted, so dump() is key-order
-    // independent; it rejects invalid UTF-8 by throwing during parse/dump.
-    if (left[index].value.dump() != right[index].value.dump()) {
-      return false;
-    }
-  }
-  return true;
-}
-
-std::string record_prefix(JsonEntryKind kind, const JsonRecord& record) {
-  return kind == JsonEntryKind::jsonl ? "line " + std::to_string(record.line) : std::string{};
-}
-
-}  // namespace
-
 bool compare_json_entry(std::string_view entry,
                         JsonEntryKind kind,
                         const std::string& left_bytes,
                         const std::string& right_bytes,
                         const JsonCompareSettings& settings,
                         EquivalenceLedger& ledger) {
-  auto left = parse_records(left_bytes, kind);
-  auto right = parse_records(right_bytes, kind);
+  auto left = parse_json_records(left_bytes, kind);
+  auto right = parse_json_records(right_bytes, kind);
   if (!left.has_value() || !right.has_value()) {
     return false;
   }
 
   const std::string layer = kind == JsonEntryKind::json ? "canonical_json" : "canonical_jsonl";
   if (canonically_identical(*left, *right)) {
-    ledger.add(EquivalenceFinding{
-        .outcome = EquivalenceOutcome::canonicalization_only,
-        .entry = std::string{entry},
-        .layer = layer,
-        .rule = "canonical_json_jsonl",
-        .detail = "Bytes differ; canonicalized content is identical.",
-    });
+    add_canonicalization_only(entry, layer, ledger);
     return true;
   }
 
@@ -118,6 +117,38 @@ bool compare_json_entry(std::string_view entry,
     });
   }
   return true;
+}
+
+void compare_paired_embedding_index_entry(std::string_view entry,
+                                          const std::string& left_bytes,
+                                          const std::string& right_bytes,
+                                          const JsonCompareSettings& settings,
+                                          const EmbeddingPairing& pairing,
+                                          EquivalenceLedger& ledger) {
+  const std::string layer = "canonical_jsonl";
+  const auto left = parse_json_records(left_bytes, JsonEntryKind::jsonl);
+  const auto right = parse_json_records(right_bytes, JsonEntryKind::jsonl);
+  if (left.has_value() && right.has_value() && canonically_identical(*left, *right)) {
+    add_canonicalization_only(entry, layer, ledger);
+    return;
+  }
+
+  JsonValueDiff diff{entry, layer, settings, ledger};
+  for (const auto& pair : pairing.pairs()) {
+    auto left_record = pair.left.record;
+    auto right_record = pair.right.record;
+    const std::string prefix = "record " + render_pair_key(pair.key);
+    if (settings.normalize_build_metadata) {
+      normalize_build_metadata(entry, left_record, right_record, prefix, ledger);
+    }
+    defer_embedding_derived_fields(entry, left_record, right_record, prefix,
+                                   pair_source_key(pair.key), ledger);
+    diff.compare(left_record, right_record, prefix);
+  }
+  for (const auto& unpaired : pairing.unpaired()) {
+    ledger.add(missing_mapping_finding(entry, layer, "record " + render_pair_key(unpaired.key),
+                                       unpaired.present_in));
+  }
 }
 
 }  // namespace svp::validation::equivalence

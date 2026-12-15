@@ -201,6 +201,12 @@ PackageSkeletonStageResult run_package_write_stage(
   return result;
 }
 
+std::vector<svp::validation::ValidationFinding> package_validation_errors(
+    const PackageSkeletonStageResult& result) {
+  return result.validation_report_json.value(
+      "errors", std::vector<svp::validation::ValidationFinding>{});
+}
+
 nlohmann::json package_stage_result_to_json(const PackageSkeletonStageResult& result) {
   return {{"package_written", result.package_written},
           {"validator_passes", result.validator_passes},

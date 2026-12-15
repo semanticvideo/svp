@@ -44,4 +44,13 @@ namespace svp::builder::engine {
 [[nodiscard]] std::string kept_journal_note(const std::string& reason,
                                             const std::filesystem::path& journal_root);
 
+// Why the SVPI write publishes nothing, or nullopt when it may publish.
+// Semantic sections reach a sidecar only from a package draft that passed
+// strict validation, its embedding checks included: a refused draft, or one
+// that was never written or validated, is not published in a sidecar either,
+// and the destination keeps whatever it held. A sidecar without semantic
+// sections needs no package draft.
+[[nodiscard]] std::optional<std::string> svpi_refusal_reason(
+    bool semantic_content, const PackageSkeletonStageResult& package);
+
 }  // namespace svp::builder::engine

@@ -26,7 +26,11 @@ struct DepthMetrics {
 [[nodiscard]] DepthMetrics depth_metrics(std::span<const std::uint16_t> left,
                                          std::span<const std::uint16_t> right);
 
-// Cosine similarity; 0 when either vector has zero norm.
+// False when a value is NaN or infinite.
+[[nodiscard]] bool all_finite(std::span<const float> values);
+
+// Cosine similarity; 0 when either vector has zero norm or the similarity is
+// not a number, so a vector that cannot be compared never counts as similar.
 [[nodiscard]] double cosine_similarity(std::span<const float> left,
                                        std::span<const float> right);
 

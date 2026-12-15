@@ -1,9 +1,10 @@
 #include "svpi_publication.hpp"
 
+#include "svpi_draft_publication.hpp"
+
 #include "svp/package/index_writer.hpp"
 #include "svp/package/output_directory.hpp"
 #include "svp/package/svpi_writer.hpp"
-#include "svp/validation/report_json.hpp"
 #include "svp/validation/svpi_validator.hpp"
 
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace svp::builder {
 
@@ -83,6 +85,46 @@ void append_jsonl_if_exists(const std::filesystem::path& path,
   }
 }
 
+// Publishes the sidecar as svpi_draft_publication.hpp describes, reports its
+// progress as the svpi_write and validate stages, and records the outcome. A
+// sidecar that fails validation is `success` with `validator_passed` false;
+// require_strictly_valid_svpi turns that into interlace create's failure.
+void publish_created_svpi(const std::filesystem::path& output,
+                          const std::filesystem::path& staging_dir,
+                          const nlohmann::json& manifest,
+                          const svp::package::MediaBindingDocument& binding_doc,
+                          BuildProgressSink& sink,
+                          InterlaceCreateResult& result) {
+  auto publication = publish_validated_svpi(
+      output, staging_dir, manifest, binding_doc, svp::validation::SvpiValidatorOptions{}, [&] {
+        sink.emit(make_stage_completed(ProgressStageId::svpi_write));
+        sink.emit(make_stage_started(ProgressStageId::validate));
+      });
+  result.binding_state = publication.validation_status;
+  result.validation_errors = std::move(publication.validation_errors);
+  switch (publication.outcome) {
+    case SvpiPublicationOutcome::not_written:
+      result.error_message = publication.error_message;
+      sink.emit(make_stage_failed(ProgressStageId::svpi_write, result.error_message));
+      return;
+    case SvpiPublicationOutcome::invalid:
+      result.success = true;
+      sink.emit(make_stage_failed(ProgressStageId::validate, "SVPI validation reported issues"));
+      return;
+    case SvpiPublicationOutcome::not_moved:
+      result.validator_passed = true;
+      result.error_message = publication.error_message;
+      sink.emit(make_stage_failed(ProgressStageId::validate, result.error_message));
+      return;
+    case SvpiPublicationOutcome::published:
+      result.success = true;
+      result.validator_passed = true;
+      sink.emit(make_stage_completed(ProgressStageId::validate));
+      sink.emit(make_artifact_written(ProgressStageId::svpi_write, output.string()));
+      return;
+  }
+}
+
 }  // namespace
 
 nlohmann::json detect_section_states(const std::filesystem::path& staging_dir) {
@@ -152,30 +194,7 @@ InterlaceCreateResult write_svpi_from_staging(
     return result;
   }
 
-  result.success = svp::package::write_svpi_package(
-      options.output_path, staging_dir, manifest, binding_doc);
-
-  if (!result.success) {
-    result.error_message = "failed to write SVPI package";
-    sink.emit(make_stage_failed(ProgressStageId::svpi_write, result.error_message));
-    return result;
-  }
-
-  sink.emit(make_artifact_written(ProgressStageId::svpi_write, options.output_path));
-  sink.emit(make_stage_completed(ProgressStageId::svpi_write));
-
-  sink.emit(make_stage_started(ProgressStageId::validate));
-  svp::validation::SvpiValidatorOptions validator_opts;
-  auto report = svp::validation::validate_svpi_package(options.output_path, validator_opts);
-  result.binding_state = svp::validation::to_string(report.status);
-  result.validator_passed = svp::validation::exit_code(report) == 0;
-
-  if (svp::validation::exit_code(report) == 0) {
-    sink.emit(make_stage_completed(ProgressStageId::validate));
-  } else {
-    sink.emit(make_stage_failed(ProgressStageId::validate, "SVPI validation reported issues"));
-  }
-
+  publish_created_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
   return result;
 }
 
@@ -236,30 +255,7 @@ InterlaceCreateResult write_core_only_svpi(
     return result;
   }
 
-  result.success = svp::package::write_svpi_package(
-      options.output_path, staging_dir, manifest, binding_doc);
-
-  if (!result.success) {
-    result.error_message = "failed to write SVPI package";
-    sink.emit(make_stage_failed(ProgressStageId::svpi_write, result.error_message));
-    return result;
-  }
-
-  sink.emit(make_artifact_written(ProgressStageId::svpi_write, options.output_path));
-  sink.emit(make_stage_completed(ProgressStageId::svpi_write));
-
-  sink.emit(make_stage_started(ProgressStageId::validate));
-  svp::validation::SvpiValidatorOptions validator_opts;
-  auto report = svp::validation::validate_svpi_package(options.output_path, validator_opts);
-  result.binding_state = svp::validation::to_string(report.status);
-  result.validator_passed = svp::validation::exit_code(report) == 0;
-
-  if (svp::validation::exit_code(report) == 0) {
-    sink.emit(make_stage_completed(ProgressStageId::validate));
-  } else {
-    sink.emit(make_stage_failed(ProgressStageId::validate, "SVPI validation reported issues"));
-  }
-
+  publish_created_svpi(options.output_path, staging_dir, manifest, binding_doc, sink, result);
   return result;
 }
 
