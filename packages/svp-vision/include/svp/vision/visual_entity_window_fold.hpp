@@ -12,6 +12,7 @@
 #include "svp/vision/visual_entity_pipeline.hpp"
 #include "svp/vision/visual_entity_window.hpp"
 #include "svp/vision/visual_entity_window_assembler.hpp"
+#include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -37,11 +38,9 @@ class VisualEntityWindowFold {
   void append(std::size_t window_index, VisualEntityWindowOutcome outcome);
 
   // Valid once every window has been appended. The tracker parameters gain
-  // "window_ownership": the plan's duration_us and the ascending indices of
-  // the windows whose regions were assembled. With the recorded sampling
-  // options they recover each region's owning window and output ordinal
-  // (a window emits only times after the previous assembled window's end),
-  // which the entity primary crop replay needs.
+  // "window_ownership" (visual_entity_window_ownership.hpp): the plan's
+  // duration_us and the ascending indices of the windows whose regions were
+  // assembled.
   [[nodiscard]] VisualEntityPipelineResult finish();
 
  private:
@@ -56,7 +55,7 @@ class VisualEntityWindowFold {
   VisualEntityWindowAssembler assembler_;
   VisualEntityPipelineResult result_;
   VisualEntityDetectorDiagnostics detector_diagnostics_;
-  std::int64_t previous_window_end_us_ = -1;
+  std::int64_t emit_after_us_ = kVisualEntityEmitBeforeFirstWindowUs;
   // Appended in window order, so always ascending.
   std::vector<std::size_t> succeeded_window_indices_;
   std::size_t next_window_ = 0;

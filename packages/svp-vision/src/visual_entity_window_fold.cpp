@@ -66,7 +66,7 @@ void VisualEntityWindowFold::add_window_provenance(EntityTrackResult& window_res
   const VisualEntityDetectorOptions detector = visual_entity_window_detector_options(options_);
   const auto& assembly = options_.assembly;
   const auto& cuts = options_.cut_detection;
-  window_result.parameters_json["visual_entity_sampling"] = {
+  window_result.parameters_json[std::string(kVisualEntitySamplingKey)] = {
       {"quality", std::string(visual_tracking_quality_name(options_.quality))},
       {"sample_interval_us", plan_.sampling.sample_interval_us},
       {"window_duration_us", plan_.sampling.window_duration_us},
@@ -157,9 +157,9 @@ void VisualEntityWindowFold::append(std::size_t window_index,
     add_window_provenance(outcome.tracker_result);
     try {
       assembler_.append_window(std::move(outcome.tracker_result), window.timestamps_us,
-                               window.start_us, previous_window_end_us_,
+                               window.start_us, emit_after_us_,
                                outcome.cut_timestamps_us);
-      previous_window_end_us_ = window.end_us;
+      emit_after_us_ = visual_entity_emit_after_window(window);
       ++result_.windows_succeeded;
       succeeded_window_indices_.push_back(window_index);
     } catch (const std::exception& error) {
@@ -185,9 +185,8 @@ VisualEntityPipelineResult VisualEntityWindowFold::finish() {
       {"cap_filtered", detector_diagnostics_.cap_filtered},
       {"detections_emitted", detector_diagnostics_.detections_emitted}};
   tracker.parameters_json["window_failures"] = result_.failures;
-  tracker.parameters_json["window_ownership"] = {
-      {"duration_us", plan_.duration_us},
-      {"succeeded_window_indices", succeeded_window_indices_}};
+  tracker.parameters_json[std::string(kVisualEntityWindowOwnershipKey)] =
+      visual_entity_window_ownership_record(plan_.duration_us, succeeded_window_indices_);
   if (result_.windows_succeeded == 0) {
     result_.blocker = "visual entity tracking completed no windows";
     tracker.processing_status = "blocked";

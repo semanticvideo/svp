@@ -66,6 +66,7 @@ add_library(svp-vision
   src/visual_entity_window_assembler.cpp
   src/visual_entity_window_codec.cpp
   src/visual_entity_window_fold.cpp
+  src/visual_entity_window_ownership.cpp
   src/vision_embedding_input.cpp
   src/mask_writer.cpp
   src/mask_stream_writer.cpp
