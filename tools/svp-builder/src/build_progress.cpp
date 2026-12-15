@@ -108,16 +108,9 @@ void print_build_progress(const BuildPipelineContext& context,
     std::cout << "Vision/OCR/color task plan only; no observations were generated.\n";
   }
   if (context.options.stop_after == BuildStage::foundation_color) {
-    const bool real_run =
-        context.output.at("foundation_color_staging").at("manifest").value(
-            "real_media_frame_decoding_run", false);
     std::cout << "Staged foundation color observations under: "
               << context.staging_dir << "\n";
-    if (real_run) {
-      std::cout << "Real media frames were decoded for the color staging artifact.\n";
-    } else {
-      std::cout << "No real media frames were decoded; synthetic fallback was used.\n";
-    }
+    std::cout << "Real media frames were decoded for the color staging artifact.\n";
   }
   if (context.stage_plan.run_foundation_ocr) {
     const bool ocr_detection_run =

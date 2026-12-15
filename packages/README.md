@@ -142,4 +142,10 @@ SVPI validation currently enforces:
 - `svpi.media_identity.v0.1` binding contract;
 - no `media/original/`;
 - no replayable source-derived audio/video/muxed media
-  derivatives.
+  derivatives;
+- for a semantic sidecar, one with a file in any observation section, the
+  embedding checks a full package gets: the embedding block stream, the
+  records and references, the coverage RC2 requires
+  (`provenance/embedding_coverage.json` records any omission), the required
+  SQLite index tables, and the embedding rows of the index. The files decide,
+  not the manifest's `sections`. A core-only sidecar needs no embeddings.

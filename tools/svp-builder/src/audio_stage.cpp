@@ -262,6 +262,13 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
     emit_stage_completed(context, ProgressStageId::asr);
   }
 
+  if (executed_asr_boundary.words_dropped_at_chunk_end > 0) {
+    std::cerr << "svp-builder: transcript: dropped "
+              << executed_asr_boundary.words_dropped_at_chunk_end
+              << " word(s) without audio of their own from the ends of decoded "
+                 "chunks; an overlapping next chunk may still supply them\n";
+  }
+
   audio_json["microphone_asr"] = std::move(microphone_asr_json);
 
   if (microphone_stream_mode) {

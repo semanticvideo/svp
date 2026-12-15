@@ -1,15 +1,13 @@
 #include "sqlite_index_access.hpp"
 
 #include "svp/package/vector_index_table.hpp"
+#include "temporary_path.hpp"
 #include "vec0_storage_tables.hpp"
 
 #include <zip.h>
 
 #include <array>
-#include <chrono>
 #include <fstream>
-#include <random>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -44,24 +42,6 @@ std::string zip_error_message(int error_code) {
   return message;
 }
 
-std::filesystem::path unique_temp_sqlite_path() {
-  const auto base = std::filesystem::temp_directory_path();
-  std::random_device random;
-  const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-
-  for (int attempt = 0; attempt < 32; ++attempt) {
-    std::ostringstream name;
-    name << "svp-validator-index-" << ticks << "-" << random() << "-" << attempt
-         << ".sqlite";
-    auto path = base / name.str();
-    if (!std::filesystem::exists(path)) {
-      return path;
-    }
-  }
-
-  throw std::runtime_error("could not allocate a temporary SQLite path");
-}
-
 }  // namespace
 
 TemporaryFile extract_package_entry_to_temp_file(const std::filesystem::path& package_path,
@@ -79,7 +59,7 @@ TemporaryFile extract_package_entry_to_temp_file(const std::filesystem::path& pa
     throw std::runtime_error(zip_strerror(archive.get()));
   }
 
-  TemporaryFile output_path{unique_temp_sqlite_path()};
+  TemporaryFile output_path{unique_temporary_path("svp-validator-index-", ".sqlite")};
   std::ofstream output{output_path.path(), std::ios::binary};
   if (!output) {
     throw std::runtime_error("could not create temporary SQLite file");

@@ -49,11 +49,18 @@ struct VideoBuildRunOptions {
 
 struct VideoBuildRunResult {
   bool success = false;
+  // Why the build failed. One that strict validation refused names the
+  // validation errors: its output was never published, and a whole-video
+  // job's staging goes away with its session.
   std::string error_message;
   // A cancelled build (Ctrl-C, SIGTERM): the batch stops.
   bool cancelled = false;
   std::optional<svp::models::ThreadPlanResolution> thread_plan;
 };
+
+// VideoBuildRunResult::error_message of a finished .svp build; empty when it
+// succeeded.
+[[nodiscard]] std::string svp_build_error_message(const BuildPipelineResult& result);
 
 [[nodiscard]] VideoBuildRunResult run_video_build(const VideoBuildRunOptions& options);
 

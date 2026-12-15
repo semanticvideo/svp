@@ -78,6 +78,10 @@ struct ProducedEmbedding {
   // interval kinds.
   std::int64_t sample_time_us = -1;
   std::string source_frame_ref;
+  // The RC2 §16.2.7 evidence locators of an entity_primary_crop row
+  // (source_evidence_kind, source_evidence_ref, crop_box_px,
+  // sampling_policy_id); empty for every other kind.
+  nlohmann::json::object_t locators;
   std::vector<float> vector;
 
   bool operator==(const ProducedEmbedding&) const = default;

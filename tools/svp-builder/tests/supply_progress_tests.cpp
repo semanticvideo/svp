@@ -8,6 +8,7 @@
 // those tried first from the start, a replacement from when it begins, and
 // the stage waits for a replacement until the cap is met or none will begin.
 
+#include "workers/build_ended_message.hpp"
 #include "workers/supply_progress.hpp"
 
 #include "svp/builder/build_progress.hpp"
@@ -355,8 +356,10 @@ void test_end_states() {
     progress.start();
     progress.supply_ended(0, true);
     require(sink.events.back().kind == ProgressEventKind::stage_failed &&
-                sink.events.back().message.find("cancelled") != std::string::npos,
-            "a cancelled build fails the stage");
+                sink.events.back().message ==
+                    std::string(builder::workers::kBuildEndedBeforeReady) +
+                        "; 1 of 1 worker(s) supplied",
+            "a build that ended first fails the stage");
   }
   {
     RecordingSink sink;

@@ -128,7 +128,7 @@ void register_stage_task_types(svp::exec::TaskTypeRegistry& registry,
   for (const PlannedStageTask& task : tasks) {
     registry.register_type(svp::exec::TaskTypeDefinition{
         .name = std::string(stage_task_type(task.kind)),
-        .version = kStageTaskTypeVersion,
+        .version = stage_task_type_version(task.kind),
         .validate_parameters = validate_stage_parameters,
         .execute = [kind = task.kind, scope = task.scope, &environment, &outputs, &exits](
                        const svp::exec::TaskSpec& spec, const svp::exec::ResolvedInputs&,

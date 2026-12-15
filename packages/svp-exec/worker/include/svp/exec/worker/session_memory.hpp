@@ -5,10 +5,13 @@
 // is already in use, and therefore already missing from the worker's
 // available memory, and how much is still to come.
 //
-// The figure is the process's resident size: the same measure the task
-// estimates (TaskResources::est_peak_rss_mb) are taken in, so the two can be
-// compared directly. One session process runs every lease of its session,
-// so the figure belongs to the session, not to one lease.
+// The figure is the process's resident size. Task estimates
+// (TaskResources::est_peak_rss_mb) are resident sizes too, except where a task
+// type estimates its memory footprint because the system compresses or swaps
+// part of what it uses (embed.text_batch). Such memory is missing from the
+// resident size, so admission counts it as still to come, which can only hold
+// work back. One session process runs every lease of its
+// session, so the figure belongs to the session, not to one lease.
 //
 // A session whose process is not known, has exited, or cannot be read has
 // no figure (nullopt); admission then counts its estimates in full.

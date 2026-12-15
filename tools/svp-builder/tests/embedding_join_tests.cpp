@@ -253,6 +253,7 @@ void test_failed_join_leaves_nothing() {
 // every category it covers as enabled.
 void test_zero_input_join_is_covered() {
   const fs::path staging = make_staging();
+  write_completed_empty_transcript(staging);
   BuildPipelineOptions options;
   for (const CapabilitySwitchField& field : capability_switch_fields()) {
     options.capability_switches.*field.member = false;

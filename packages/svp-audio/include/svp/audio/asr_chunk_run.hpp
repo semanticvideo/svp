@@ -53,6 +53,8 @@ struct AsrChunkOutcome {
   // Words whisper decoded over the whole slice, before trimming (memory
   // diagnostics only).
   std::size_t decoded_word_count = 0;
+  // WhisperInferenceResult::words_dropped_at_chunk_end.
+  std::size_t words_dropped_at_chunk_end = 0;
 };
 
 // Slices chunk `chunk` (ordinal `chunk_ordinal`) of `input_wav` into

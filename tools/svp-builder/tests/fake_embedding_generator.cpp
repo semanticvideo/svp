@@ -2,6 +2,8 @@
 
 #include "svp/exec/blake3_digest.hpp"
 #include "svp/models/manifest.hpp"
+#include "svp/vision/shot_keyframe_contract.hpp"
+#include "svp/vision/text_embedding_work.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -66,7 +69,7 @@ std::optional<svp::models::ModelBundleManifest> cached_bundle(const fs::path& ca
 
 ProducedEmbeddingSet bundle_set(const char* id, const char* modality,
                                 const svp::models::ModelBundleManifest& manifest,
-                                std::uint32_t dimension) {
+                                std::string_view preprocessing_id, std::uint32_t dimension) {
   std::string model_file_blake3;
   for (const svp::models::ModelBundleFile& file : manifest.files) {
     if (file.role == kModelFileRole) model_file_blake3 = file.blake3.hex_value();
@@ -77,6 +80,7 @@ ProducedEmbeddingSet bundle_set(const char* id, const char* modality,
           .model_bundle_id = manifest.model_bundle_id,
           .model_blake3 = manifest.bundle_blake3.hex_value(),
           .model_file_blake3 = model_file_blake3,
+          .preprocessing_id = std::string(preprocessing_id),
           .source_slug = manifest.source_slug.value_or(""),
           .dimension = dimension};
 }
@@ -164,10 +168,12 @@ EmbeddingGenerationResult generate_fake_embeddings(
   }
 
   if (text_rows) {
-    result.sets.push_back(bundle_set(kTextSetId, "text", *text_bundle, dimension));
+    result.sets.push_back(bundle_set(kTextSetId, "text", *text_bundle,
+                                     svp::vision::kTextEmbeddingPreprocessingId, dimension));
   }
   if (shot_rows) {
-    result.sets.push_back(bundle_set(kVisionSetId, "vision", *vision_bundle, dimension));
+    result.sets.push_back(bundle_set(kVisionSetId, "vision", *vision_bundle,
+                                     svp::vision::kShotKeyframePreprocessingId, dimension));
   }
   if (!text_bundle || !vision_bundle) {
     result.blocker = "test fake: an embedding model bundle is not in the model cache";

@@ -10,9 +10,10 @@
 // with their embedding_ref, are staged once the vectors are committed
 // (transcript_chunk_embedding_references.hpp).
 //
-// A transcript whose ASR did not complete is a processing failure (RC2
-// §16.2.3 rule 3): the unit throws and the join fails. A completed empty
-// transcript has zero chunks and needs no model.
+// A transcript whose ASR did not complete plans zero chunks, and validation
+// reports its chunk coverage as missing (RC2 §16.2.3 rule 3). A completed
+// empty transcript also has zero chunks, which is full coverage. Neither
+// needs the model.
 
 #include "embedding_categories/embedding_category_producer.hpp"
 
@@ -27,9 +28,10 @@ namespace svp::builder {
 
 // The staged transcript's chunk vectors and their text set, embedded under
 // `request` with its producer set to transcript_chunk. A model that cannot be
-// used or a chunk whose inference fails leaves no vectors and sets blocker.
-// Throws svp::package::TranscriptChunkPolicyError for a transcript that is not
-// completed or a malformed word stream, std::runtime_error for unreadable
+// used or a chunk whose inference fails leaves no vectors and sets blocker; a
+// blocked transcript has no chunks to embed and sets none. Throws
+// svp::package::TranscriptChunkPolicyError for a malformed word stream of a
+// completed transcript, std::runtime_error for unreadable
 // transcript files, and svp::vision::DispatchedWorkError when dispatched work
 // cannot be delivered.
 [[nodiscard]] svp::vision::EmbeddingGenerationResult embed_transcript_chunks(

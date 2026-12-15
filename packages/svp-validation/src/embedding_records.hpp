@@ -39,6 +39,11 @@ struct EmbeddingSchemas {
   std::filesystem::path schema_root;
 };
 
+// Loads the embedding schemas from `schema_root`, for the full package and
+// SVPI validators alike. Throws std::runtime_error when a schema cannot be
+// opened and nlohmann::json::exception when one does not parse.
+[[nodiscard]] EmbeddingSchemas load_embedding_schemas(const std::filesystem::path& schema_root);
+
 struct EmbeddingSetRecord {
   std::string id;
   std::string modality;

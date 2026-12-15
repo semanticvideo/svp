@@ -84,7 +84,7 @@ class WorkerSupplyProgress {
   using Clock = std::chrono::steady_clock;
 
   struct Hooks {
-    // Whether the build was cancelled; when it was, the stage fails.
+    // Whether the build was cancelled or failed; when it was, the stage fails.
     std::function<bool()> cancelled;
     // Clock::now when unset.
     std::function<Clock::time_point()> now;
