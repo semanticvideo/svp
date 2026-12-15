@@ -18,17 +18,34 @@ void EmbeddingJoinMeasure::mark(std::string_view phase, std::string_view categor
   }
   try {
     const Clock::time_point now = Clock::now();
-    nlohmann::json event{{"phase", std::string(phase)},
-                         {"seconds", std::chrono::duration<double>(now - last_).count()},
-                         {"rows", rows}};
-    if (!category.empty()) {
-      event["category"] = std::string(category);
-    }
+    const double seconds = std::chrono::duration<double>(now - last_).count();
     last_ = now;
-    svp::progress::measurement_log("embedding_join", event.dump());
+    log(phase, category, rows, seconds);
   } catch (...) {
     // Diagnostics never affect the build.
   }
+}
+
+void EmbeddingJoinMeasure::unit(std::string_view category, std::size_t rows,
+                                double seconds) noexcept {
+  if (!enabled_) {
+    return;
+  }
+  try {
+    log("unit", category, rows, seconds);
+  } catch (...) {
+    // Diagnostics never affect the build.
+  }
+}
+
+void EmbeddingJoinMeasure::log(std::string_view phase, std::string_view category,
+                               std::size_t rows, double seconds) {
+  nlohmann::json event{
+      {"phase", std::string(phase)}, {"seconds", seconds}, {"rows", rows}};
+  if (!category.empty()) {
+    event["category"] = std::string(category);
+  }
+  svp::progress::measurement_log("embedding_join", event.dump());
 }
 
 }  // namespace svp::builder

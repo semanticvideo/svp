@@ -120,7 +120,8 @@ EmbeddingCategoryProducer transcript_chunk_embedding_producer() {
           .produce = produce,
           .apply_references = svp::package::apply_transcript_chunk_embedding_references,
           .owner_entries = kOwnerEntries,
-          .processor = processor};
+          .processor = processor,
+          .inference = EmbeddingUnitInference::text};
 }
 
 }  // namespace svp::builder

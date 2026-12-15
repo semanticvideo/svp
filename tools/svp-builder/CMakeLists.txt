@@ -28,6 +28,7 @@ add_library(svp-builder-lib
   src/embedding_coverage_record.cpp
   src/embedding_coverage_switches.cpp
   src/embedding_categories/embedding_category_producers.cpp
+  src/embedding_categories/embedding_unit_runs.cpp
   # One embedding join producer unit each.
   src/embedding_categories/transcript_chunk_embedding_producer.cpp
   src/embedding_categories/vision_lane_embedding_producer.cpp
@@ -677,7 +678,7 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
 
-  foreach(embedding_join_test IN ITEMS entity_crop_dispatch)
+  foreach(embedding_join_test IN ITEMS entity_crop_dispatch embedding_unit_runs)
     string(REPLACE "_" "-" embedding_join_test_name ${embedding_join_test})
     set(embedding_join_target svp-builder-${embedding_join_test_name}-tests)
     add_executable(${embedding_join_target} tests/${embedding_join_test}_tests.cpp)
