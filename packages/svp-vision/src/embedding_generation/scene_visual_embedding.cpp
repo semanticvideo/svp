@@ -2,6 +2,8 @@
 // of member shot keyframe vectors (RC2 §16.2.6 item 2).
 #include "svp/vision/scene_visual_embedding.hpp"
 
+#include "shot_keyframe_embedding.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -9,11 +11,6 @@
 #include <utility>
 
 namespace svp::vision {
-namespace {
-
-constexpr std::string_view kShotKeyframeInputKind = "shot_keyframe";
-
-}  // namespace
 
 std::optional<std::vector<float>> aggregate_scene_visual(std::vector<SceneMemberKeyframe> members) {
   if (members.empty()) {
@@ -58,7 +55,7 @@ SceneVisualEmbeddings embed_scene_visuals(std::span<const SceneVisualSource> sce
                                           std::span<const ProducedEmbedding> keyframes) {
   std::map<std::string, const ProducedEmbedding*, std::less<>> keyframe_by_shot;
   for (const ProducedEmbedding& keyframe : keyframes) {
-    if (keyframe.input_kind == kShotKeyframeInputKind) {
+    if (keyframe.input_kind == detail::kShotKeyframeInputKind) {
       keyframe_by_shot.emplace(keyframe.input_ref, &keyframe);
     }
   }
