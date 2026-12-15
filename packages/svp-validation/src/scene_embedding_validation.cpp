@@ -261,6 +261,15 @@ void check_empty_windows(const EmbeddingCategoryCheck& check) {
   findings.flush(check.report, check.registry);
 }
 
+// One processor produces the rows of both scene categories, so its record is
+// checked with one of them.
+void check_scene_text(const EmbeddingCategoryCheck& check) {
+  static constexpr EmbeddingInputKind kKinds[] = {EmbeddingInputKind::scene_transcript_window,
+                                                  EmbeddingInputKind::scene_visual};
+  check_embedding_processor_record(check, svp::package::kSceneEmbeddingProcessorId, kKinds);
+  check_empty_windows(check);
+}
+
 }  // namespace
 
 double scene_visual_aggregate_tolerance(std::uint32_t dimension) noexcept {
@@ -271,7 +280,7 @@ EmbeddingCategoryValidation scene_text_embedding_validation() {
   return {.category = EmbeddingCoverageCategory::scene_text,
           .enumerator = scene_text_sources,
           .check_row = check_row,
-          .check_category = check_empty_windows,
+          .check_category = check_scene_text,
           .own_records_entry = {}};
 }
 

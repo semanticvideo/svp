@@ -666,9 +666,10 @@ loss), a stage fails, or its output fails to publish, the journal stays:
 
 - `--resume` continues the build. It first verifies that the source media
   still matches and that every journaled stage output is intact, then runs only
-  the stages that had not finished. The result is the same package an
-  uninterrupted build makes. Resume with the same options as the original
-  build; a journal recorded for other inputs or options is refused.
+  the stages that had not finished. A stage whose journaled output is damaged
+  runs again, and so does every stage that comes after it. The package is the
+  same one an uninterrupted build makes. Resume with the same options as the
+  original build; a journal recorded for other inputs or options is refused.
 - `--fresh` deletes the journal and starts over.
 - With neither flag, the builder does not reuse or delete an existing journal.
   It stops and asks for `--resume` or `--fresh`, so an interrupted build's work

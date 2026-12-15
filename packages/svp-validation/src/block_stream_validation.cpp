@@ -1,5 +1,6 @@
 #include "block_stream_validation.hpp"
 
+#include "spatial_block_record_validation.hpp"
 #include "svp/blocks/block_stream.hpp"
 #include "svp/package/package_layout.hpp"
 #include "zip_entry_reader.hpp"
@@ -97,17 +98,18 @@ void add_parser_findings(ValidationReport& report,
 
 // A block is valid when the traversal raised no issue at its header or at
 // its payload; issues name the offset of the part they concern.
-EmbeddingBlockEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
+BlockStreamEvidence block_evidence_of(const svp::blocks::ParseResult& result) {
   std::set<std::uint64_t> issue_offsets;
   for (const auto& issue : result.issues) {
     issue_offsets.insert(issue.offset);
   }
-  EmbeddingBlockEvidence evidence;
+  BlockStreamEvidence evidence;
   evidence.traversed = true;
+  evidence.sequence_lost_at = result.sequence_lost_at;
   for (const auto& header : result.blocks) {
     const bool valid = !issue_offsets.contains(header.offset) &&
                        !issue_offsets.contains(header.offset + svp::blocks::kBlockHeaderSize);
-    evidence.blocks.emplace(header.offset, EmbeddingBlockLocation{.header = header, .valid = valid});
+    evidence.blocks.emplace(header.offset, BlockLocation{.header = header, .valid = valid});
   }
   return evidence;
 }
@@ -143,7 +145,7 @@ std::optional<svp::blocks::ParseResult> validate_block_stream_entry(
 
 }  // namespace
 
-EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
+BlockStreamEvidence add_block_stream_findings(ValidationReport& report,
                                                  const ValidationCodeRegistry& registry,
                                                  const std::filesystem::path& package_path,
                                                  const svp::package::PackageLayout& layout) {
@@ -158,8 +160,11 @@ EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
     svp::blocks::ParseOptions options;
     options.required_block_type = svp::blocks::BlockType::depth;
     options.required_raster_extent = raster;
-    (void)validate_block_stream_entry(report, registry, package_path, kDepthBlocksEntry,
-                                      options);
+    if (const auto result = validate_block_stream_entry(report, registry, package_path,
+                                                        kDepthBlocksEntry, options)) {
+      add_spatial_block_record_findings(report, registry, package_path, layout, kDepthIndexEntry,
+                                        kDepthBlocksEntry, block_evidence_of(*result));
+    }
   }
 
   if (!layout.has_entry(std::string{kMaskIndexEntry})) {
@@ -172,14 +177,17 @@ EmbeddingBlockEvidence add_block_stream_findings(ValidationReport& report,
     options.required_block_type = svp::blocks::BlockType::mask;
     options.required_raster_extent = raster;
     options.allow_empty = true;
-    (void)validate_block_stream_entry(report, registry, package_path, kMaskBlocksEntry,
-                                      options);
+    if (const auto result = validate_block_stream_entry(report, registry, package_path,
+                                                        kMaskBlocksEntry, options)) {
+      add_spatial_block_record_findings(report, registry, package_path, layout, kMaskIndexEntry,
+                                        kMaskBlocksEntry, block_evidence_of(*result));
+    }
   }
 
   return add_embedding_block_stream_findings(report, registry, package_path, layout);
 }
 
-EmbeddingBlockEvidence add_embedding_block_stream_findings(
+BlockStreamEvidence add_embedding_block_stream_findings(
     ValidationReport& report,
     const ValidationCodeRegistry& registry,
     const std::filesystem::path& package_path,
@@ -192,7 +200,7 @@ EmbeddingBlockEvidence add_embedding_block_stream_findings(
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingIndexEntry);
   }
-  EmbeddingBlockEvidence embedding_blocks;
+  BlockStreamEvidence embedding_blocks;
   if (!layout.has_entry(std::string{kEmbeddingBlocksEntry})) {
     add_missing_required_entry(report, registry, kTempCodeMissingEmbeddingsEntry,
                                kEmbeddingBlocksEntry);

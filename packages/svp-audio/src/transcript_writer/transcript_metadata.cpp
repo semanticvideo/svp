@@ -1,12 +1,17 @@
 #include "internal.hpp"
 
 #include "../asr_timing_description.hpp"
+#include "../sherpa_diarization/word_assignment/types.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <sstream>
 
 namespace svp::audio::transcript_writer_internal {
 namespace {
+
+namespace word_assignment = sherpa_diarization_internal::word_assignment;
 
 nlohmann::json diarization_provenance_json(const AsrExecutionBoundary& boundary) {
   std::string note;
@@ -66,6 +71,31 @@ nlohmann::json asr_limitations_json(const AsrExecutionBoundary& boundary) {
   return limitations;
 }
 
+// How assign_word_speakers gave a diarized transcript's words their speakers.
+std::string diarized_speaker_note(const AsrExecutionBoundary& boundary) {
+  if (boundary.reconciled_words.empty()) {
+    return "There are no words to give a speaker.";
+  }
+  if (!boundary.word_speaker_assignments.empty()) {
+    std::string note = "Each word starts with the speaker of the diarization segment it overlaps most, or of a segment close by. Phrases, and words near a change of speaker, are then compared with each speaker's voice and can move to the speaker they match. When a phrase's voice does not separate the speakers, its words keep the speaker of their segment. A word with no segment close by takes the speaker that fits it and the words around it best.";
+    if (word_assignment::strong_segments_keep_words(
+            static_cast<std::int64_t>(boundary.speaker_count))) {
+      note += " With this many speakers, a word at least " +
+              std::to_string(std::lround(
+                  word_assignment::kMultiSpeakerStrongSegmentOverlapLock * 100.0f)) +
+              "% inside one speaker's segments keeps that speaker, unless the voice of a very short phrase clearly matches another.";
+    }
+    return note;
+  }
+  if (boundary.speaker_segments.empty()) {
+    return "Diarization found no speaker segments, so no word has a known speaker.";
+  }
+  if (boundary.speaker_count == 1) {
+    return "Diarization found one speaker, who has every word.";
+  }
+  return "The words were not compared with the speakers' voices. Each word has the speaker of the diarization segment it overlaps most, or of a segment close by. A speaker other than the one who talks most, with enough words of an utterance, has the whole utterance. A word with no segment close by is speaker_unknown unless its utterance has a speaker that way.";
+}
+
 }  // namespace
 
 nlohmann::json blocked_transcript_json(const AsrExecutionBoundary& boundary) {
@@ -119,7 +149,7 @@ nlohmann::json ran_transcript_json(const AsrExecutionBoundary& boundary,
                ? "User requested single-speaker mode. All words have speaker_id speaker_0001. Diarization was intentionally skipped."
                : (boundary.diarization_status == "microphone_stream_assignment"
                     ? "Each microphone remains an authoritative source. Exact time-local duplicate words require transcript agreement, matching local fingerprints, and stronger channel-relative SNR on another microphone. Decoder residue is removed only after at least half the words are exact duplicates and sustained voice, shared-timing, SNR, and ASR-confidence evidence establishes bleed."
-                    : "Speaker IDs assigned by max interval overlap with nearest-segment fallback (500ms tolerance). Sustained non-dominant speaker evidence may be expanded across the current ASR utterance. Words outside all segments and tolerance are marked speaker_unknown."));
+                    : diarized_speaker_note(boundary)));
 
   nlohmann::json speaker_sources = nlohmann::json::array();
   if (boundary.diarization_status == "microphone_stream_assignment") {

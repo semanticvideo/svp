@@ -56,6 +56,13 @@ class SpeakerVoiceEmbeddingError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// The voice extractor does not load or does not return a usable vector.
+// Diarization runs the same extractor, so it cannot run either.
+class VoiceExtractorError : public SpeakerVoiceEmbeddingError {
+ public:
+  using SpeakerVoiceEmbeddingError::SpeakerVoiceEmbeddingError;
+};
+
 struct SpeakerVoiceEmbeddingRequest {
   std::filesystem::path staging_dir;
   std::filesystem::path model_cache_root;

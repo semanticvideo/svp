@@ -114,33 +114,35 @@ SherpaDiarizationResult run_sherpa_diarization(
   const SherpaOnnxOfflineSpeakerDiarizationConfig config =
       diarization_pipeline_config(model_files, threads);
 
-  const bool embedding_api = embedding_api_available(api);
-
-  const SherpaOnnxSpeakerEmbeddingExtractorConfig emb_config =
-      diarization_extractor_config(model_files, threads);
-
-  if (!embedding_api) {
+  // Speakers are told apart by voice alone, so diarization cannot run without
+  // the extractor.
+  if (!embedding_api_available(api)) {
     result.blockers.push_back(
         "sherpa-onnx embedding extractor C API not available; speakers cannot be told apart");
+    return result;
   }
-
-  const void* extractor = nullptr;
-  int32_t embedding_dim = 0;
-  if (embedding_api) {
-    extractor = api.emb_create(&emb_config);
-    if (extractor) {
-      embedding_dim = api.emb_dim(extractor);
-    } else {
-      result.blockers.push_back(
-          "sherpa-onnx failed to create speaker embedding extractor; speakers cannot be told apart");
-    }
+  const SherpaOnnxSpeakerEmbeddingExtractorConfig emb_config =
+      diarization_extractor_config(model_files, threads);
+  const void* extractor = api.emb_create(&emb_config);
+  if (!extractor) {
+    result.blockers.push_back(
+        "sherpa-onnx failed to create speaker embedding extractor; speakers cannot be told apart");
+    return result;
   }
+  const int32_t embedding_dim = api.emb_dim(extractor);
   auto destroy_extractor = [&]() {
     if (extractor) {
       api.emb_destroy(extractor);
       extractor = nullptr;
     }
   };
+  if (embedding_dim <= 0) {
+    result.blockers.push_back(
+        "sherpa-onnx speaker embedding extractor has no output dimension; speakers cannot be told "
+        "apart");
+    destroy_extractor();
+    return result;
+  }
 
   FoldedObservations folded;
 
@@ -167,8 +169,7 @@ SherpaDiarizationResult run_sherpa_diarization(
               .wav_path = wav_path,
               .sample_count = wav_info.sample_count,
               .window_count = windows.size(),
-              .settings = {.threads = threads,
-                           .compute_embeddings = extractor != nullptr && embedding_dim > 0}},
+              .settings = {.threads = threads, .compute_embeddings = true}},
           on_progress);
     } catch (...) {
       destroy_extractor();
@@ -333,10 +334,17 @@ SherpaDiarizationResult run_sherpa_diarization(
   result.voice_observations =
       voice_observations_of(speaker_observations, final_speakers);
 
-  if (extractor && embedding_dim > 0 && !words.empty()) {
-    result.word_speaker_assignments =
-        assign_word_speakers_with_extractor(
-            api, extractor, embedding_dim, wav_info, words, result);
+  if (!words.empty()) {
+    try {
+      result.word_speaker_assignments =
+          assign_word_speakers_with_extractor(
+              api, extractor, embedding_dim, wav_info, words, result);
+    } catch (const WordVoiceError& error) {
+      destroy_extractor();
+      SherpaDiarizationResult not_run;
+      not_run.blockers.push_back(error.what());
+      return not_run;
+    }
   }
   destroy_extractor();
 

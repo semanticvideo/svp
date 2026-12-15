@@ -48,12 +48,12 @@ std::vector<float> floats_from_json(const nlohmann::json& value, const std::stri
   return values;
 }
 
-constexpr std::array<std::pair<svp::audio::DiarizationEmbeddingStatus, std::string_view>, 4>
+// The statuses a window's map can hold; an extractor failure has no map.
+constexpr std::array<std::pair<svp::audio::DiarizationEmbeddingStatus, std::string_view>, 3>
     kEmbeddingStatusNames{{
         {svp::audio::DiarizationEmbeddingStatus::not_computed, "not_computed"},
         {svp::audio::DiarizationEmbeddingStatus::embedded, "embedded"},
         {svp::audio::DiarizationEmbeddingStatus::below_minimum, "below_minimum"},
-        {svp::audio::DiarizationEmbeddingStatus::extractor_failed, "extractor_failed"},
     }};
 
 std::string_view embedding_status_name(svp::audio::DiarizationEmbeddingStatus status) {

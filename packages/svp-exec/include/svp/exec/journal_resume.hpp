@@ -31,21 +31,29 @@ enum class DemotionReason {
   artifact_record_invalid,
   // committed without output_blake3.
   output_digest_missing,
+  // Its own outputs verified, but a task it depends on, directly or through
+  // others, was demoted.
+  dependency_demoted,
 };
 
 [[nodiscard]] std::string_view demotion_reason_name(DemotionReason reason) noexcept;
 
-// A committed task whose recorded outputs failed verification. Its artifact,
-// provenance, and cache_hit rows were deleted and it will run again.
+// A committed task whose recorded outputs failed verification, or that depends
+// on one. Its artifact, provenance, and cache_hit rows were deleted and it will
+// run again: a task may rewrite what its dependencies left behind, so its
+// result holds only on top of the results it was made from.
 struct DemotedTask {
   std::string task_id;
-  std::string artifact_id;  // empty for output_digest_missing
+  // Empty for output_digest_missing and dependency_demoted.
+  std::string artifact_id;
   DemotionReason reason = DemotionReason::artifact_missing;
 };
 
 struct ResumeReport {
   // Sorted by task_id.
   std::vector<ResumedTask> tasks;
+  // The tasks whose own outputs failed verification, then the tasks that
+  // depend on them; each part sorted by task_id.
   std::vector<DemotedTask> demoted;
   std::uint64_t discarded_pending_blobs = 0;
   // Files in blobs/completed/ no artifact row references (a crash between

@@ -18,6 +18,7 @@
 #include "loudness_record_validation.hpp"
 #include "spectrum_record_validation.hpp"
 #include "ocr_color_spec.hpp"
+#include "spec_asset_validation.hpp"
 #include "spec_assets.hpp"
 #include "text_record_validation.hpp"
 
@@ -70,41 +71,6 @@ std::filesystem::path schema_root_for(const ValidatorOptions& options,
   return registry_root.parent_path() / "schemas";
 }
 
-std::filesystem::path asset_path_for(const SpecAsset& asset,
-                                     const std::filesystem::path& registry_root,
-                                     const std::filesystem::path& schema_root) {
-  switch (asset.kind) {
-    case SpecAssetKind::registry:
-      return registry_root / std::string{asset.relative_path};
-    case SpecAssetKind::schema:
-      return schema_root / std::string{asset.relative_path};
-  }
-
-  return registry_root / std::string{asset.relative_path};
-}
-
-std::string_view unreadable_code_for(SpecAssetKind kind) noexcept {
-  switch (kind) {
-    case SpecAssetKind::registry:
-      return kTempCodeRegistryUnreadable;
-    case SpecAssetKind::schema:
-      return kTempCodeSchemaUnreadable;
-  }
-
-  return kTempCodeRegistryUnreadable;
-}
-
-std::string_view invalid_code_for(SpecAssetKind kind) noexcept {
-  switch (kind) {
-    case SpecAssetKind::registry:
-      return kTempCodeRegistryInvalid;
-    case SpecAssetKind::schema:
-      return kTempCodeSchemaInvalid;
-  }
-
-  return kTempCodeRegistryInvalid;
-}
-
 nlohmann::json load_json_document(const std::filesystem::path& path) {
   std::ifstream input{path};
   if (!input) {
@@ -113,35 +79,6 @@ nlohmann::json load_json_document(const std::filesystem::path& path) {
   nlohmann::json document;
   input >> document;
   return document;
-}
-
-bool add_spec_asset_findings(ValidationReport& report,
-                             const ValidationCodeRegistry& registry,
-                             const ValidatorOptions& options) {
-  bool assets_loaded = true;
-  const auto registry_root = registry_root_for(options);
-  const auto schema_root = schema_root_for(options, registry_root);
-
-  for (const auto& asset : required_rc2_spec_assets()) {
-    const auto asset_path = asset_path_for(asset, registry_root, schema_root);
-    try {
-      load_json_spec_asset(asset_path);
-    } catch (const nlohmann::json::exception& error) {
-      add_finding(report, make_finding(registry, invalid_code_for(asset.kind),
-                                       asset_path.string(), error.what()));
-      assets_loaded = false;
-    } catch (const std::exception& error) {
-      add_finding(report, make_finding(registry, unreadable_code_for(asset.kind),
-                                       asset_path.string(), error.what()));
-      assets_loaded = false;
-    }
-  }
-
-  if (!assets_loaded) {
-    mark_unreadable(report);
-  }
-
-  return assets_loaded;
 }
 
 bool add_input_findings(ValidationReport& report,
@@ -275,7 +212,9 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
     return report;
   }
 
-  if (!add_spec_asset_findings(report, registry, resolved_options)) {
+  const auto resolved_registry_root = registry_root_for(resolved_options);
+  if (!add_spec_asset_findings(report, registry, resolved_registry_root,
+                               schema_root_for(resolved_options, resolved_registry_root))) {
     return report;
   }
 

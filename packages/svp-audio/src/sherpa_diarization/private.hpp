@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -157,6 +158,14 @@ struct ExtractedSpeakerEmbedding {
   DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
 };
 
+// Word assignment cannot compare the words with the speakers' voices: the
+// extractor returned no usable voice for enough speech, or the audio cannot be
+// read. Diarization has then not run, as when a window fails.
+class WordVoiceError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 struct WordSpeakerEvidence {
   int32_t segment_speaker = -1;
   std::vector<float> embedding_similarity_by_speaker;
@@ -201,8 +210,12 @@ ExtractedSpeakerEmbedding extract_slices_embedding(
     const std::vector<float>& all_samples,
     std::size_t sample_base,
     const std::vector<DiarizationSampleRange>& slices);
+// The vector word assignment uses from an extractor run: empty when there was
+// too little speech. Throws WordVoiceError when the extractor failed.
+std::vector<float> word_assignment_vector(ExtractedSpeakerEmbedding extracted);
 // The embedding word assignment uses: bounded_embedding_slices with repeated
-// shared samples, or embedding_dim zeros when there is none.
+// shared samples, or embedding_dim zeros when there is too little speech.
+// Throws WordVoiceError when the extractor failed.
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,
@@ -223,6 +236,9 @@ std::vector<int32_t> decode_word_speaker_sequence(
 
 bool ends_utterance(const std::string& text);
 
+// Each word's speaker, by its segment and its voice. Empty when there is
+// nothing to compare: no words, or not more than one speaker. Throws
+// WordVoiceError.
 std::vector<std::string> assign_word_speakers_with_extractor(
     const SherpaDiarizationApi& api,
     const void* extractor,

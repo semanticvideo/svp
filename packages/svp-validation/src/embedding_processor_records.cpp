@@ -83,7 +83,7 @@ void add_unreadable_processor_records_finding(ValidationReport& report,
 
 void check_embedding_processor_record(const EmbeddingCategoryCheck& check,
                                       std::string_view processor_id,
-                                      svp::package::EmbeddingInputKind kind) {
+                                      std::span<const svp::package::EmbeddingInputKind> kinds) {
   const std::string id{processor_id};
   const auto& processors = check.layers.layer(kProcessorRecordsEntry, "id");
   const auto* record = processors.readable() ? processors.find(id) : nullptr;
@@ -105,7 +105,9 @@ void check_embedding_processor_record(const EmbeddingCategoryCheck& check,
     std::set<std::string> bundles;
     bool sets_known = true;
     for (const auto& row : check.records.rows) {
-      if (row.kind != kind) continue;
+      if (!row.kind.has_value() || std::find(kinds.begin(), kinds.end(), *row.kind) == kinds.end()) {
+        continue;
+      }
       const auto* set = check.records.find_set(row.set_id);
       if (set == nullptr) {
         sets_known = false;  // Record validation reports the unknown set.

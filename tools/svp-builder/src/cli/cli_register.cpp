@@ -121,7 +121,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   tool_option(*build, "--sherpa-lib", build_opts.sherpa_lib_path,
               RuntimeTool::sherpa_onnx);
   build->add_flag("--allow-fallback-diarization", build_opts.allow_fallback_diarization,
-                  "Proceed without diarization if sherpa-onnx is not available. "
+                  "Proceed without diarization if it cannot run. "
                   "Speaker data will be fabricated fallback, not real. NOT RECOMMENDED.");
   build->add_flag("--force-single-speaker", build_opts.force_single_speaker,
                   "Skip Sherpa diarization entirely and emit one speaker segment. "
@@ -169,7 +169,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   tool_option(*build_batch, "--sherpa-lib", batch_opts.sherpa_lib_path,
               RuntimeTool::sherpa_onnx);
   build_batch->add_flag("--allow-fallback-diarization", batch_opts.allow_fallback_diarization,
-                        "Proceed without diarization if sherpa-onnx is not available. "
+                        "Proceed without diarization if it cannot run. "
                         "Speaker data will be fabricated fallback, not real. NOT RECOMMENDED.");
   build_batch->add_flag("--force-single-speaker", batch_opts.force_single_speaker,
                         "Skip Sherpa diarization entirely and emit one speaker segment");
@@ -264,7 +264,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   ic_create->add_flag("--core-only-diagnostic", opts.ic_core_only,
       "Emit core-only SVPI without running semantic pipeline (diagnostic mode)");
   ic_create->add_flag("--allow-fallback-diarization", opts.ic_allow_fallback,
-      "Allow fallback diarization when sherpa-onnx is unavailable");
+      "Allow fallback diarization when diarization cannot run");
   ic_create->add_flag("--force-single-speaker", opts.ic_force_single,
       "Force single-speaker diarization");
   ic_create->add_flag("--serial", opts.ic_serial_pipeline,
@@ -373,7 +373,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   cb_create_batch->add_flag("--core-only-diagnostic", opts.cb_core_only,
       "Emit core-only SVPI without running semantic pipeline (diagnostic mode)");
   cb_create_batch->add_flag("--allow-fallback-diarization", opts.cb_allow_fallback,
-      "Allow fallback diarization when sherpa-onnx is unavailable");
+      "Allow fallback diarization when diarization cannot run");
   cb_create_batch->add_flag("--force-single-speaker", opts.cb_force_single,
       "Force single-speaker diarization");
   cb_create_batch->add_flag("--serial", opts.cb_serial_pipeline,

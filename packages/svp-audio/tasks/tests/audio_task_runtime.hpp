@@ -29,7 +29,8 @@ namespace svp::audio::tasks::test {
 class TaskRuntime {
  public:
   TaskRuntime(const std::filesystem::path& model_cache, const std::filesystem::path& scratch,
-              bool record_start_failures) {
+              bool record_start_failures)
+      : records_start_failures_(record_start_failures) {
     register_audio_tasks(
         registry_, AudioTaskEnvironment{
                        .model_cache_root = model_cache,
@@ -49,6 +50,10 @@ class TaskRuntime {
                            },
                        .record_start_failures = record_start_failures});
   }
+
+  // Whether a window that cannot be mapped is recorded as not mapped, as on
+  // the coordinator, or fails its task, as on a worker.
+  [[nodiscard]] bool records_start_failures() const noexcept { return records_start_failures_; }
 
   // Runs `spec` with `wav` as its input; returns its output payloads.
   std::pair<svp::exec::TaskResult, std::vector<std::vector<std::byte>>> run(
@@ -72,6 +77,7 @@ class TaskRuntime {
   }
 
  private:
+  bool records_start_failures_;
   svp::exec::TaskTypeRegistry registry_;
   std::mutex mutex_;
   std::map<std::string, std::vector<std::byte>> stored_;
@@ -94,7 +100,7 @@ inline svp::exec::TaskModelRef fake_ref(const std::string& model_id) {
 
 // Maps a diarization run's windows as diarize.window tasks on `runtime`, last
 // window first. Windows `map_here` picks are left to the caller, as when a
-// task cannot deliver. Counts the tasks in `tasks_run`.
+// task cannot deliver. Counts the windows tasks mapped in `tasks_run`.
 inline svp::audio::DiarizationWindowDispatch dispatch_windows_as_tasks(
     TaskRuntime& runtime, std::size_t& tasks_run,
     std::function<bool(std::size_t)> map_here = [](std::size_t) { return false; }) {
@@ -117,10 +123,11 @@ inline svp::audio::DiarizationWindowDispatch dispatch_windows_as_tasks(
                                  (result.error ? result.error->message : std::string()));
       }
       maps[window] = read_diarize_window_output(spec, result.outputs, payloads);
-      if (!maps[window].has_value()) {
+      if (maps[window].has_value()) {
+        ++tasks_run;
+      } else if (!runtime.records_start_failures()) {
         throw std::runtime_error("a worker-side window must map or fail the task");
       }
-      ++tasks_run;
     }
     return maps;
   };

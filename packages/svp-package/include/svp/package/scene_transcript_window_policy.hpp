@@ -32,6 +32,12 @@
 
 namespace svp::package {
 
+// Names the rule above that assigns words to a scene, in the scene unit's
+// processor record and the build's embedding identity. A changed rule takes a
+// new name.
+inline constexpr std::string_view kSceneTranscriptWindowPolicyId =
+    "owning_word_start_in_half_open_scene_interval";
+
 struct SceneInterval {
   std::string id;
   std::int64_t start_us = 0;

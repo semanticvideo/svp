@@ -42,7 +42,8 @@ enum class DiarizationEmbeddingStatus {
   embedded,
   // Too little speech nobody else overlaps to measure a voice.
   below_minimum,
-  // Enough samples were fed but the extractor gave no usable vector.
+  // Enough samples were fed but the extractor gave no usable vector. A failure
+  // of the window (DiarizationWindowFailure), so no map holds it.
   extractor_failed,
 };
 
@@ -88,7 +89,8 @@ struct DiarizationWindowMap {
 
 // Where a window's map could not be made: the blocker run_sherpa_diarization
 // records for it (a pipeline that does not create, a piece sherpa-onnx
-// returns nothing for, a WAV read error).
+// returns nothing for, a voice the extractor returns no vector for, a WAV
+// read error).
 struct DiarizationWindowFailure {
   std::string blocker;
 };
@@ -118,8 +120,8 @@ struct DiarizationWindowOutcome {
 // The settings a window map runs with; run_sherpa_diarization's own.
 struct DiarizationWindowSettings {
   svp::models::SherpaThreadCounts threads;
-  // Whether observations carry embeddings: run_sherpa_diarization computes
-  // them only when its speaker embedding extractor was created.
+  // Whether observations carry embeddings. run_sherpa_diarization always needs
+  // them: without its speaker embedding extractor it does not run.
   bool compute_embeddings = true;
 };
 

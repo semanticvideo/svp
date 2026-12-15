@@ -25,6 +25,11 @@ namespace svp::vision {
 // RC2 §16.2.2 input kind of a scene's visual embedding.
 inline constexpr std::string_view kSceneVisualInputKind = "scene_visual";
 
+// Names the aggregate above in the scene unit's processor record and the
+// build's embedding identity. A changed aggregate takes a new name.
+inline constexpr std::string_view kSceneVisualAggregationPolicyId =
+    "equal_weight_shot_keyframe_sum_l2_normalized";
+
 // One member shot's designated keyframe vector.
 struct SceneMemberKeyframe {
   std::string shot_id;

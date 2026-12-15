@@ -1,5 +1,6 @@
 #include "embedding_index_validation.hpp"
 
+#include "blake3_digest.hpp"
 #include "digest_hex.hpp"
 #include "embedding_finding_aggregator.hpp"
 #include "embedding_vector_reader.hpp"
@@ -10,7 +11,6 @@
 #include "svp/package/vector_index_table.hpp"
 #include "vec0_storage_tables.hpp"
 
-#include <blake3.h>
 #include <sqlite3.h>
 
 #include <array>
@@ -32,12 +32,6 @@ constexpr std::string_view kEmbeddingObjectType = "embedding";
 constexpr std::string_view kChunkObjectType = "transcript_chunk";
 constexpr std::string_view kEmbeddingBlockType = "embedding";
 constexpr std::string_view kIndexSqliteEntry = "index/index.sqlite";
-
-// The WHERE clause selecting embedding and chunk locator rows.
-std::string locator_types_clause() {
-  return "WHERE object_type IN ('" + std::string{kEmbeddingObjectType} + "', '" +
-         std::string{kChunkObjectType} + "')";
-}
 
 std::string table_path(std::string_view table) {
   return entry_report_path(kIndexSqliteEntry) + "#" + std::string{table};
@@ -87,6 +81,7 @@ struct ObjectRow {
 };
 
 struct BlockRow {
+  std::optional<std::string> block_type;
   std::optional<std::string> block_file;
   std::vector<std::optional<std::int64_t>> integers;
   std::optional<std::string> payload_blake3;
@@ -104,6 +99,13 @@ struct VectorRow {
   std::optional<std::int64_t> end_us;
 
   bool operator==(const VectorRow&) const = default;
+};
+
+// A stored vector as its size and digest: holding the bytes of every row would
+// cost memory in proportion to what the table claims to hold.
+struct VectorBlob {
+  std::size_t size = 0;
+  std::array<std::uint8_t, 32> digest{};
 };
 
 class IndexComparison {
@@ -161,10 +163,12 @@ class IndexComparison {
                   std::move(subject));
   }
 
-  // Whether a locator row of `object_type` has authoritative records to be
-  // compared with: embedding rows only when the embedding index was read.
-  [[nodiscard]] bool comparable(const std::optional<std::string>& object_type) const {
-    return records_.rows_readable || object_type != kEmbeddingObjectType;
+  // Whether a locator row of `object_type` must belong to a record compared
+  // here: chunk rows always, embedding rows only when the embedding index was
+  // read, and rows of other layers never.
+  [[nodiscard]] bool needs_record(const std::optional<std::string>& object_type) const {
+    return object_type == kChunkObjectType ||
+           (records_.rows_readable && object_type == kEmbeddingObjectType);
   }
 
   template <typename Check>
@@ -179,41 +183,52 @@ class IndexComparison {
     }
   }
 
+  // IDs are unique within a package (RC2 §8), but nothing makes them so in a
+  // table whose declaration leaves out the primary key. Each comparison
+  // therefore keeps every row of an ID it expects, whatever type the row
+  // claims, and accepts exactly one. Rows of other layers have IDs of their own
+  // and are left alone.
   void compare_objects() {
-    std::map<std::string, ObjectRow> actual;
+    std::map<std::string, std::vector<ObjectRow>> actual;
     auto statement = prepare(database_,
-                             "SELECT object_id, object_type, start_us, end_us, json_path FROM objects " +
-                                 locator_types_clause());
+                             "SELECT object_id, object_type, start_us, end_us, json_path "
+                             "FROM objects");
     while (step(database_, *statement)) {
-      actual[column_text(*statement, 0).value_or("")] =
-          ObjectRow{column_text(*statement, 1), column_integer(*statement, 2),
-                    column_integer(*statement, 3), column_text(*statement, 4)};
+      keep_locator_row(actual, column_text(*statement, 0).value_or(""),
+                       ObjectRow{column_text(*statement, 1), column_integer(*statement, 2),
+                                 column_integer(*statement, 3), column_text(*statement, 4)});
     }
     for (const auto& [id, expected] : expected_objects_) {
       const auto found = actual.find(id);
       if (found == actual.end()) {
         mismatch("objects", "required objects row is missing", id);
-      } else if (found->second != expected) {
-        mismatch("objects", "objects row differs from its record", id);
+      } else if (found->second.size() != 1 || found->second.front() != expected) {
+        mismatch("objects", "objects rows differ from the record", id);
       }
     }
-    for (const auto& [id, row] : actual) {
-      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id) &&
-          comparable(row.object_type)) {
+    for (const auto& [id, rows] : actual) {
+      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id)) {
         mismatch("objects", "objects row has no embedding or chunk record", id);
       }
+    }
+  }
+
+  void keep_locator_row(std::map<std::string, std::vector<ObjectRow>>& rows, std::string id,
+                        ObjectRow row) const {
+    if (expected_objects_.contains(id) || needs_record(row.object_type)) {
+      rows[std::move(id)].push_back(std::move(row));
     }
   }
 
   void compare_spans() {
     std::map<std::string, std::vector<ObjectRow>> actual;
     auto statement = prepare(database_,
-                             "SELECT object_id, object_type, start_us, end_us FROM temporal_spans " +
-                                 locator_types_clause());
+                             "SELECT object_id, object_type, start_us, end_us "
+                             "FROM temporal_spans");
     while (step(database_, *statement)) {
-      actual[column_text(*statement, 0).value_or("")].push_back(
-          ObjectRow{column_text(*statement, 1), column_integer(*statement, 2),
-                    column_integer(*statement, 3), std::nullopt});
+      keep_locator_row(actual, column_text(*statement, 0).value_or(""),
+                       ObjectRow{column_text(*statement, 1), column_integer(*statement, 2),
+                                 column_integer(*statement, 3), std::nullopt});
     }
     for (const auto& [id, expected] : expected_objects_) {
       auto span = expected;
@@ -226,8 +241,7 @@ class IndexComparison {
       }
     }
     for (const auto& [id, rows] : actual) {
-      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id) &&
-          comparable(rows.front().object_type)) {
+      if (!expected_objects_.contains(id) && !unchecked_ids_.contains(id)) {
         mismatch("temporal_spans", "temporal_spans row has no embedding or chunk record", id);
       }
     }
@@ -248,6 +262,7 @@ class IndexComparison {
       // Embedding blocks are non-frame blocks: the header's start_frame
       // sentinel has no SQLite INTEGER value, so both frame columns are NULL.
       expected[row.id] = BlockRow{
+          .block_type = std::string{kEmbeddingBlockType},
           .block_file = std::string{svp::package::kEmbeddingBlocksPath},
           .integers = {static_cast<std::int64_t>(header.offset),
                        static_cast<std::int64_t>(header.header_size + header.compressed_size),
@@ -262,34 +277,38 @@ class IndexComparison {
       };
     }
 
-    std::map<std::string, BlockRow> actual;
+    std::map<std::string, std::vector<BlockRow>> actual;
     auto statement = prepare(
         database_,
         "SELECT block_id, block_file, block_offset, block_length, payload_offset, "
         "uncompressed_size, compressed_size, extent_0, extent_1, extent_2, dtype, start_frame, "
-        "frame_count, start_us, end_us, payload_blake3, header_blake3, block_blake3 "
-        "FROM binary_blocks WHERE block_type = '" +
-            std::string{kEmbeddingBlockType} + "'");
+        "frame_count, start_us, end_us, payload_blake3, header_blake3, block_blake3, block_type "
+        "FROM binary_blocks");
     while (step(database_, *statement)) {
-      BlockRow row{.block_file = column_text(*statement, 1)};
+      auto id = column_text(*statement, 0).value_or("");
+      BlockRow row{.block_type = column_text(*statement, 18),
+                   .block_file = column_text(*statement, 1)};
+      if (row.block_type != kEmbeddingBlockType && !expected.contains(id)) {
+        continue;
+      }
       for (int column = 2; column <= 14; ++column) {
         row.integers.push_back(column_integer(*statement, column));
       }
       row.payload_blake3 = column_text(*statement, 15);
       row.header_blake3 = column_text(*statement, 16);
       row.block_blake3 = column_text(*statement, 17);
-      actual[column_text(*statement, 0).value_or("")] = std::move(row);
+      actual[std::move(id)].push_back(std::move(row));
     }
     for (const auto& [id, row] : expected) {
       const auto found = actual.find(id);
       if (found == actual.end()) {
         mismatch("binary_blocks", "required binary_blocks row is missing", id);
-      } else if (found->second != row) {
-        mismatch("binary_blocks", "binary_blocks row differs from its verified block and record",
+      } else if (found->second.size() != 1 || found->second.front() != row) {
+        mismatch("binary_blocks", "binary_blocks rows differ from the verified block and record",
                  id);
       }
     }
-    for (const auto& [id, row] : actual) {
+    for (const auto& [id, rows] : actual) {
       if (!expected.contains(id) && !unchecked.contains(id)) {
         mismatch("binary_blocks", "embedding binary_blocks row has no embedding record", id);
       }
@@ -315,7 +334,7 @@ class IndexComparison {
       return;
     }
 
-    std::map<std::int64_t, std::pair<VectorRow, std::vector<std::byte>>> actual;
+    std::map<std::int64_t, std::pair<VectorRow, VectorBlob>> actual;
     auto statement = prepare(database_, "SELECT rowid, embedding, object_id, object_type, "
                                         "embedding_set_id, start_us, end_us FROM " + table);
     while (step(database_, *statement)) {
@@ -325,7 +344,7 @@ class IndexComparison {
           VectorRow{column_text(*statement, 2), column_text(*statement, 3),
                     column_text(*statement, 4), column_integer(*statement, 5),
                     column_integer(*statement, 6)},
-          std::vector<std::byte>(blob, blob + (blob == nullptr ? 0 : size))};
+          VectorBlob{.size = size, .digest = blake3_of({blob, size})}};
     }
 
     // RC2 §17.5: the rowid is the 1-based position of the record among the
@@ -347,12 +366,7 @@ class IndexComparison {
       }
       if (record.vector_digest.has_value()) {
         const auto& blob = found->second.second;
-        std::array<std::uint8_t, 32> digest{};
-        blake3_hasher hasher;
-        blake3_hasher_init(&hasher);
-        blake3_hasher_update(&hasher, blob.data(), blob.size());
-        blake3_hasher_finalize(&hasher, digest.data(), digest.size());
-        if (blob.size() != dimension * kFloat32Bytes || digest != *record.vector_digest) {
+        if (blob.size != dimension * kFloat32Bytes || blob.digest != *record.vector_digest) {
           mismatch(table, "vector_index embedding differs from the decoded block vector",
                    record.id);
         }

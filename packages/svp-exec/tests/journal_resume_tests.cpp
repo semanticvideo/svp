@@ -183,6 +183,50 @@ void test_tampered_artifact_demoted() {
   expect(journal.task_state("task.b") == TaskState::committed, "demoted task recommits");
 }
 
+// a <- b <- c <- e and a <- d, all committed. Only b is damaged: c and e were
+// made from it and are demoted with it, though e depends on it only through c.
+void test_dependents_of_a_damaged_task_are_demoted() {
+  JournalFixture fixture(kSuite);
+  const std::string damaged = "output of b";
+  {
+    RecoveryJournal journal = fixture.create();
+    journal.record_task(task_record("task.a"));
+    journal.record_task(task_record("task.b", {"task.a"}));
+    journal.record_task(task_record("task.c", {"task.b"}));
+    journal.record_task(task_record("task.d", {"task.a"}));
+    journal.record_task(task_record("task.e", {"task.c"}));
+    run_and_commit(journal, "task.a", {bytes_artifact("artifact_a", "output of a")});
+    run_and_commit(journal, "task.b", {bytes_artifact("artifact_b", damaged)});
+    run_and_commit(journal, "task.c", {bytes_artifact("artifact_c", "output of c")});
+    run_and_commit(journal, "task.d", {bytes_artifact("artifact_d", "output of d")});
+    run_and_commit(journal, "task.e", {bytes_artifact("artifact_e", "output of e")});
+  }
+  const JournalLayout layout = journal_layout_for(fixture.output_path);
+  fs::remove(layout.completed / blake3_hex(blake3_digest(damaged)));
+
+  RecoveryJournal journal = RecoveryJournal::open(fixture.output_path);
+  const ResumeReport report = journal.resume(fixture.sources());
+
+  expect(report.demoted.size() == 3, "the damaged task and the two made from it are demoted");
+  expect(report.demoted[0].task_id == "task.b" &&
+             report.demoted[0].reason == DemotionReason::artifact_missing,
+         "the damaged task is reported as damaged");
+  for (const auto& [index, task_id] : {std::pair{1, "task.c"}, std::pair{2, "task.e"}}) {
+    expect(report.demoted[index].task_id == task_id && report.demoted[index].artifact_id.empty() &&
+               report.demoted[index].reason == DemotionReason::dependency_demoted,
+           std::string(task_id) + " is reported as depending on it");
+  }
+  expect_state(report, "task.a", TaskState::committed);
+  expect_state(report, "task.b", TaskState::ready);
+  expect_state(report, "task.c", TaskState::planned);
+  expect_state(report, "task.d", TaskState::committed);
+  expect_state(report, "task.e", TaskState::planned);
+  expect_equal(JournalDatabase(layout.database)
+                   .value("SELECT group_concat(artifact_id) FROM "
+                          "(SELECT artifact_id FROM artifact ORDER BY artifact_id)"),
+               "artifact_a,artifact_d", "only the kept tasks' outputs stay recorded");
+}
+
 void test_source_mismatch_rejected() {
   JournalFixture fixture(kSuite);
   { RecoveryJournal journal = fixture.create(); }
@@ -273,6 +317,8 @@ int main() {
   return run_tests(kSuite, {
                                {"resume_after_crash", test_resume_after_crash},
                                {"tampered_artifact_demoted", test_tampered_artifact_demoted},
+                               {"dependents_of_a_damaged_task_are_demoted",
+                                test_dependents_of_a_damaged_task_are_demoted},
                                {"source_mismatch_rejected", test_source_mismatch_rejected},
                                {"fingerprint_source", test_fingerprint_source},
                                {"fingerprint_source_reports_hashed_bytes",

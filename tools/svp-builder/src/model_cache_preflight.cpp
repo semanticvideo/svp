@@ -1,5 +1,7 @@
 #include "svp/builder/model_cache_preflight.hpp"
 
+#include "model_lock_file.hpp"
+
 #include "svp/models/model_lock.hpp"
 #include "svp/models/verification.hpp"
 
@@ -35,7 +37,7 @@ bool schedules_model_backed_work(
 
 void verify_authoritative_model_cache(
     const std::filesystem::path& model_cache_dir) {
-  const std::filesystem::path lock_path = model_cache_dir / "model-lock.json";
+  const std::filesystem::path lock_path = model_cache_dir / kModelLockFileName;
   std::error_code error;
   if (!std::filesystem::is_regular_file(lock_path, error)) {
     throw_preflight_failure(

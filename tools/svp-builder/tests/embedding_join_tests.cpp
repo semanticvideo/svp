@@ -7,16 +7,23 @@
 #include "embedding_coverage_switches.hpp"
 #include "embedding_model_hashes.hpp"
 #include "embedding_required_sources.hpp"
+#include "engine/embedding_build_identity.hpp"
 #include "engine/produced_embeddings_codec.hpp"
 #include "fake_embedding_generator.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "package_embedding_stage.hpp"
 #include "staging_entry_snapshot.hpp"
 
+#include "svp/models/reference_model_set.hpp"
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_coverage_category.hpp"
 #include "svp/package/embedding_input_kind.hpp"
+#include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/package/scene_transcript_window_policy.hpp"
+#include "svp/package/transcript_chunk_policy.hpp"
 #include "svp/package/vision_lane_stages.hpp"
+#include "svp/validation/runtime_resources.hpp"
+#include "svp/vision/scene_visual_embedding.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -365,6 +372,44 @@ void test_model_hash_records_match_committed_sets() {
   fs::remove_all(cache);
 }
 
+// A journal is refused once any embedding is made another way: the build
+// identity names every preprocessing contract of the reference model set and
+// every rule that chooses what is embedded.
+void test_build_identity_names_every_embedding_policy() {
+  const fs::path cache = make_staging();
+  const nlohmann::json policies =
+      engine::describe_embedding_build_identity(cache).at("policies");
+  std::set<std::string> named;
+  for (const auto& [policy, id] : policies.items()) {
+    require(!id.get<std::string>().empty(), policy + " names its version");
+    named.insert(id.get<std::string>());
+  }
+  const svp::models::ReferenceModelSet models =
+      svp::models::load_reference_model_set(svp::validation::reference_model_set_path(
+          svp::validation::resolve_default_runtime_resource_paths()));
+  std::size_t contracts = 0;
+  for (const svp::models::ReferenceModel& model : models.models) {
+    for (const svp::models::EmbeddingContract& contract : model.embedding_contracts) {
+      ++contracts;
+      require(named.contains(contract.preprocessing_id),
+              "the build identity names " + contract.preprocessing_id);
+    }
+  }
+  require(contracts > 0, "the reference model set holds embedding contracts");
+  using CropEvidence = svp::package::EntityCropEvidenceKind;
+  for (const std::string_view id :
+       {std::string_view(svp::package::kTranscriptChunkPolicyId),
+        std::string_view(svp::package::kSceneTranscriptWindowPolicyId),
+        std::string_view(svp::vision::kSceneVisualAggregationPolicyId),
+        std::string_view(svp::package::kEntityPrimaryCropSelectionPolicyId),
+        std::string_view(
+            svp::package::entity_crop_sampling_policy_id(CropEvidence::spatial_region)),
+        std::string_view(svp::package::entity_crop_sampling_policy_id(CropEvidence::text_region))}) {
+    require(named.contains(std::string(id)), "the build identity names " + std::string(id));
+  }
+  fs::remove_all(cache);
+}
+
 // The default, real producer with no embedding models in the cache produces
 // no vectors, and the join fails with the coverage gap.
 void test_real_producer_without_models_fails_at_join() {
@@ -466,6 +511,7 @@ int main() {
   test_failed_join_leaves_nothing();
   test_zero_input_join_is_covered();
   test_model_hash_records_match_committed_sets();
+  test_build_identity_names_every_embedding_policy();
   test_real_producer_without_models_fails_at_join();
   test_snapshot_restore_replaces_only_changed_files();
   test_snapshot_refuses_unreadable_entry();

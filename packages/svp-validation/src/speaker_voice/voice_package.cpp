@@ -94,7 +94,8 @@ VoicePackage::VoicePackage(EmbeddingSourceLayers& layers)
                  voice_processors_.size() == 1 ? &voice_processors_.front()->value : nullptr) {
   const auto transcript =
       read_json_from_package(layers.package_path(), std::string{kTranscriptEntry});
-  if (transcript.has_value()) {
+  transcript_readable_ = transcript.has_value();
+  if (transcript_readable_) {
     transcript_completed_ = json_string_field(transcript.value, "asr_status") ==
                             svp::package::kTranscriptCompletedAsrStatus;
     if (const auto* diarization = object_field(transcript.value, "diarization")) {

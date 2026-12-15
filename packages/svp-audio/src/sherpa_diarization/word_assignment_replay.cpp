@@ -1,9 +1,12 @@
 #include "private.hpp"
+#include "window_map.hpp"
 
-#include <cstring>
 #include <filesystem>
+#include <stdexcept>
 
 namespace svp::audio {
+
+using namespace sherpa_diarization_internal;
 
 std::vector<std::string> replay_word_speaker_assignments(
     const std::filesystem::path& wav_path,
@@ -16,43 +19,34 @@ std::vector<std::string> replay_word_speaker_assignments(
     return {};
   }
 
-  const sherpa_diarization_internal::SherpaDiarizationApi& api =
-      sherpa_diarization_internal::get_api();
-  if (!api.lib_handle || !api.emb_create) {
-    return {};
+  const SherpaDiarizationApi& api = get_api();
+  if (!api.lib_handle || !embedding_api_available(api)) {
+    throw std::runtime_error("sherpa-onnx embedding extractor C API not available");
   }
-
-  const std::filesystem::path embedding_model =
-      model_dir / "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
-  if (!std::filesystem::exists(embedding_model)) {
-    return {};
+  const DiarizationModelFiles files = diarization_model_files(model_dir);
+  if (!std::filesystem::exists(files.embedding)) {
+    throw std::runtime_error("embedding model not found: " + files.embedding);
   }
+  const PcmS16MonoWavInfo wav_info = read_pcm_s16le_mono_wav_info(wav_path);
 
-  sherpa_diarization_internal::PcmS16MonoWavInfo wav_info;
-  try {
-    wav_info = sherpa_diarization_internal::read_pcm_s16le_mono_wav_info(wav_path);
-  } catch (...) {
-    return {};
+  const SherpaOnnxSpeakerEmbeddingExtractorConfig config =
+      diarization_extractor_config(files, threads);
+  struct ExtractorOwner {
+    const SherpaDiarizationApi& api;
+    const void* extractor;
+    ~ExtractorOwner() {
+      if (extractor) api.emb_destroy(extractor);
+    }
+  } owner{api, api.emb_create(&config)};
+  if (!owner.extractor) {
+    throw std::runtime_error("sherpa-onnx failed to create speaker embedding extractor");
   }
-
-  const std::string emb_path = embedding_model.string();
-  sherpa_diarization_internal::SherpaOnnxSpeakerEmbeddingExtractorConfig
-      emb_config;
-  std::memset(&emb_config, 0, sizeof(emb_config));
-  emb_config.model = emb_path.c_str();
-  emb_config.num_threads = threads.embedding;
-  emb_config.debug = 0;
-  emb_config.provider = "cpu";
-
-  const void* extractor = api.emb_create(&emb_config);
-  if (!extractor) return {};
-
-  const int32_t embedding_dim = api.emb_dim(extractor);
-  std::vector<std::string> assignments =
-      sherpa_diarization_internal::assign_word_speakers_with_extractor(
-          api, extractor, embedding_dim, wav_info, words, diar_result);
-  api.emb_destroy(extractor);
-  return assignments;
+  const int32_t embedding_dim = api.emb_dim(owner.extractor);
+  if (embedding_dim <= 0) {
+    throw std::runtime_error("sherpa-onnx speaker embedding extractor has no output dimension");
+  }
+  return assign_word_speakers_with_extractor(api, owner.extractor, embedding_dim, wav_info, words,
+                                             diar_result);
 }
 
 }  // namespace svp::audio

@@ -18,13 +18,6 @@ namespace svp::audio {
 [[nodiscard]] std::size_t diarization_chunk_count(
     const std::filesystem::path& wav_path);
 
-struct ClusterMergeDecision {
-  int32_t cluster_a = 0;
-  int32_t cluster_b = 0;
-  float cosine_similarity = 0.0f;
-  bool merged = false;
-};
-
 // Names the rules that decide the final speakers, in the build identity
 // --resume compares and in reconciliation_method, which `svp diarize` prints.
 // No package file holds it. Changes whenever the rules do: one voice per
@@ -55,8 +48,6 @@ struct SherpaDiarizationResult {
   int32_t final_speaker_count = 0;
   std::vector<SherpaDiarizationSegment> segments;
   std::vector<SherpaDiarizationSegment> preliminary_segments;
-  std::vector<std::vector<float>> pairwise_similarity_matrix;
-  std::vector<ClusterMergeDecision> merge_decisions;
   std::string reconciliation_method;
   std::vector<std::string> blockers;
   std::vector<std::vector<float>> cluster_centroids;
@@ -88,6 +79,9 @@ struct SherpaDiarizationResult {
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result);
 
+// Gives `words` their speakers again from a finished diarization. Empty when
+// there are no words or not more than one speaker. Throws std::runtime_error
+// when the words cannot be compared with the speakers' voices.
 [[nodiscard]] std::vector<std::string> replay_word_speaker_assignments(
     const std::filesystem::path& wav_path,
     const std::filesystem::path& model_dir,

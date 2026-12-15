@@ -287,8 +287,9 @@ void SchedulerRun::commit(const LeaseRecord& lease, AttemptOutput output) {
 
 void SchedulerRun::mark_ready_dependents(std::size_t completed_task) {
   for (const std::size_t ready : ready_set_.complete(completed_task)) {
-    // A resumed dependent may already be committed while a dependency that
-    // resume demoted ran again; it stays committed.
+    // `resumed` may hold a task whose dependency it does not hold; that task
+    // stays committed when the dependency runs. A journal's resume never hands
+    // over such a set: it demotes a demoted task's dependents too.
     if (tasks_[ready].phase == TaskPhase::waiting) {
       tasks_[ready].phase = TaskPhase::ready;
       ready_queue_.insert(ready);

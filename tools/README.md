@@ -128,7 +128,7 @@ Common options:
 | `--sherpa-lib <path>` | sherpa-onnx C API library for diarization |
 | `--stop-after <stage>` | Diagnostic partial-stage stop after `media-ingest`, `audio`, `vision-plan`, `foundation-color`, `foundation-ocr`, or `package` |
 | `--ocr-performance <profile>` | OCR profile: `serial`, `background`, `conservative`, or `fast` (default: `background`) |
-| `--allow-fallback-diarization` | Allow explicit fallback when sherpa-onnx is unavailable |
+| `--allow-fallback-diarization` | When diarization cannot run, because sherpa-onnx, its model, or the model's voice extractor is missing or fails, build anyway with one fabricated speaker that the package marks as a fallback. Without it the build fails |
 | `--force-single-speaker` | Intentionally skip diarization and declare one speaker. The speaker's voice embedding still needs sherpa-onnx and the diarization model; add `--voice-embeddings=off` to build without them |
 | `--transcript-chunk-embeddings=<on\|off>` | Transcript chunk records and their embeddings (default `on`). `off` builds without them and records in the package that they were omitted by request. On the same commands as `--voice-embeddings`. See [Embeddings](../README.md#embeddings) |
 | `--scene-embeddings=<on\|off>` | Scene transcript and scene visual embeddings (default `on`); otherwise as `--transcript-chunk-embeddings` |

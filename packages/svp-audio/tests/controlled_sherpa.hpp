@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,8 @@ class ControlledSherpa {
   // False makes the extractor fail to load, or return no vector.
   bool extractor_loads = true;
   bool extractor_returns = true;
+  // A level whose samples, anywhere in a run, leave that run without a vector.
+  std::optional<std::int16_t> extractor_fails_on;
   // The speaker numbers diarization call `call` (from 0) gives its `speakers`
   // people, by order of first appearance: a permutation of 0 to speakers - 1,
   // as sherpa-onnx numbers the speakers of each call in no particular order.

@@ -142,7 +142,9 @@ case-insensitive media extension.
 
 ## svp-blocks
 
-SVPB binary block header parsing, validation, and hash verification.
+SVPB binary block header parsing, validation, and hash verification, and
+payload decompression: a whole payload (`block_payload.hpp`), or parts of one in
+bounded memory (`block_payload_reader.hpp`).
 
 ## svp-query
 
@@ -175,4 +177,17 @@ SVPI validation currently enforces:
 `embedding_validation.cpp` runs the embedding checks. Each category has its own
 `*_embedding_validation.cpp`, `embedding_coverage_validation.cpp` compares the
 rows with the sources each package requires, and
-`embedding_processor_records.cpp` checks the chunk and crop processor records.
+`embedding_processor_records.cpp` checks the chunk, crop, and scene processor
+records. `embedding_record_validation.cpp` decodes a row's vector only when the
+row has a block slot of its own and the dimension of its set's contract, and
+`embedding_vector_reader.cpp` streams those vectors one at a time, so a small
+hostile block cannot make the validator hold more than its rows could need.
+
+`block_index_record.hpp` in `svp-package` compares a block index record with the
+header of its block. The index writer uses it for every layer, and here
+`spatial_block_record_validation.cpp` uses it for depth and mask records and
+`embedding_record_validation.cpp` for embedding rows.
+
+`spec_assets.cpp` lists every registry and schema the validators read. A missing
+one makes the report unreadable, not the package invalid, for an SVP, a
+semantic SVPI, and a semantic SVPI embedded in a media file alike.

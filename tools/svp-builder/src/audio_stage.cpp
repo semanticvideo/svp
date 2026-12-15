@@ -144,11 +144,18 @@ std::optional<AudioStageExit> run_voice_embedding(
       *voice_embeddings = voice_embedding_result(std::move(run));
     }
   } catch (const svp::audio::SpeakerVoiceEmbeddingError& error) {
+    // Leaving the vectors out is no way around an extractor diarization needs.
+    const bool diarization_needs_the_cause =
+        inputs.observations != nullptr &&
+        dynamic_cast<const svp::audio::VoiceExtractorError*>(&error) != nullptr;
     return AudioStageExit{
         .exit_code = kBuildFailedExitCode,
         .reason = std::string("speaker voice embedding failed: ") + error.what() +
-                  "; build with " + std::string(svp::package::kVoiceEmbeddingsSwitch.flag) +
-                  "=off to leave voice vectors out"};
+                  (diarization_needs_the_cause
+                       ? std::string()
+                       : "; build with " +
+                             std::string(svp::package::kVoiceEmbeddingsSwitch.flag) +
+                             "=off to leave voice vectors out")};
   }
   return std::nullopt;
 }

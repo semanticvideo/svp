@@ -2,6 +2,7 @@
 
 #include "index_record_fields.hpp"
 #include "svp/blocks/block_payload.hpp"
+#include "svp/package/block_index_record.hpp"
 
 #include <stdexcept>
 
@@ -48,18 +49,11 @@ const svp::blocks::BlockHeaderV1& VerifiedBlockStream::header_for(const nlohmann
     fail_index_record(name, "references no block at offset " + std::to_string(block_offset));
   }
   const svp::blocks::BlockHeaderV1& header = found->second;
-  const bool locators_match =
-      require_record_count(record, "block_length", name) ==
-          header.header_size + header.compressed_size &&
-      require_record_count(record, "payload_offset", name) == header.offset + header.header_size &&
-      require_record_count(record, "uncompressed_size", name) == header.uncompressed_size &&
-      require_record_count(record, "compressed_size", name) == header.compressed_size;
-  if (!locators_match) {
+  const BlockRecordAgreement agreement = compare_block_record(record, header);
+  if (!agreement.locators) {
     fail_index_record(name, "has block locators that differ from its block header");
   }
-  if (require_record_string(record, "payload_blake3", name) !=
-          lower_hex_digest(header.payload_blake3) ||
-      require_record_string(record, "block_blake3", name) != lower_hex_digest(header.header_blake3)) {
+  if (!agreement.digests) {
     fail_index_record(name, "has block digests that differ from its block header");
   }
   return header;

@@ -7,7 +7,7 @@
 // ERR_EMBEDDING_RECORD_INVALID. Blocks the traversal already rejected keep
 // their own block finding.
 
-#include "embedding_block_evidence.hpp"
+#include "block_stream_evidence.hpp"
 #include "embedding_records.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/report.hpp"
@@ -16,7 +16,7 @@ namespace svp::validation {
 
 void add_unreferenced_embedding_block_findings(ValidationReport& report,
                                                const ValidationCodeRegistry& registry,
-                                               const EmbeddingBlockEvidence& blocks,
+                                               const BlockStreamEvidence& blocks,
                                                const EmbeddingRecordSet& records);
 
 }  // namespace svp::validation

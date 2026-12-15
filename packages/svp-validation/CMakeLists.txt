@@ -24,6 +24,7 @@ add_library(svp-validation
   src/speaker_embedding_validation.cpp
   src/speaker_voice/exclusive_speech.cpp
   src/speaker_voice/observation_check.cpp
+  src/speaker_voice/diarization_status_check.cpp
   src/speaker_voice/omission_check.cpp
   src/speaker_voice/packaged_wav_extent.cpp
   src/speaker_voice/processor_check.cpp
@@ -73,14 +74,18 @@ add_library(svp-validation
   src/equivalence/sqlite_column_rules.cpp
   src/index_validation.cpp
   src/json_schema_subset.cpp
+  src/json_text_encoding.cpp
   src/loudness_record_validation.cpp
+  src/spatial_block_record_validation.cpp
   src/spectrum_record_validation.cpp
   src/ocr_color_spec.cpp
   src/ocr_color_index_consistency.cpp
   src/record_file_reader.cpp
   src/report.cpp
   src/report_json.cpp
+  src/resource_availability.cpp
   src/runtime_resources.cpp
+  src/spec_asset_validation.cpp
   src/spec_assets.cpp
   src/sqlite_index_access.cpp
   src/temporary_path.cpp
@@ -190,10 +195,17 @@ if(BUILD_TESTING)
   target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
   add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
 
-  foreach(embedding_test IN ITEMS record coverage index)
-    set(embedding_test_target svp-embedding-${embedding_test}-validation-tests)
+  add_executable(svp-report-json-tests tests/report_json_tests.cpp)
+  target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-report-json-tests PRIVATE svp::validation)
+  add_test(NAME svp-report-json-tests COMMAND svp-report-json-tests)
+
+  # The tests of records and blocks, on packages the shared fixture builds.
+  foreach(record_test IN ITEMS
+      embedding_record embedding_coverage embedding_index spatial_block_record)
+    string(REPLACE "_" "-" embedding_test_target svp-${record_test}-validation-tests)
     add_executable(${embedding_test_target}
-      tests/embedding_${embedding_test}_validation_tests.cpp
+      tests/${record_test}_validation_tests.cpp
       tests/embedding_test_package.cpp
     )
     target_compile_features(${embedding_test_target} PRIVATE cxx_std_20)
@@ -208,6 +220,7 @@ if(BUILD_TESTING)
       svp::validation
       svp::blocks
       svp::exec
+      svp::models
       svp::package
       SQLite::SQLite3
     )
@@ -263,6 +276,7 @@ if(BUILD_TESTING)
 
   target_link_libraries(svp-runtime-resource-tests PRIVATE
     svp::core
+    svp::package
     svp::validation
   )
 

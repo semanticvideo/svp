@@ -52,6 +52,11 @@ inline constexpr std::string_view kTextObservationsEntry = "text/text_observatio
 inline constexpr std::string_view kFramesEntry = "timeline/frames.jsonl";
 inline constexpr std::string_view kProcessorsEntry = "provenance/processors.jsonl";
 
+// Names the winner rule above in the crop unit's processor record and the
+// build's embedding identity. A changed rule takes a new name.
+inline constexpr std::string_view kEntityPrimaryCropSelectionPolicyId =
+    "largest_clamped_area_earliest_frame_smallest_evidence_id";
+
 enum class EntityCropEvidenceKind { spatial_region, text_region };
 
 // The row's source_evidence_kind value.

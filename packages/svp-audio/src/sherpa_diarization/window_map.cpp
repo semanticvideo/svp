@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace svp::audio {
 
@@ -151,14 +152,23 @@ DiarizationWindowOutcome map_diarization_window(
     for (std::size_t index = 0; index < speakers.size(); ++index) {
       DiarizationPieceSpeaker speaker;
       speaker.segments = speakers[index];
-      if (extractor && embedding_dim > 0) {
+      if (extractor) {
         speaker.voice = embed_observation(api, extractor, embedding_dim, window_samples,
                                           win.process_start, clean_speech(speakers, index));
+        DiarizationEmbeddingStatus measured = speaker.voice.status;
         if (speaker.voice.sample_ranges.empty()) {
-          speaker.overlapped_voice =
+          DiarizationObservationVoice overlapped =
               embed_observation(api, extractor, embedding_dim, window_samples, win.process_start,
-                                speakers[index])
-                  .embedding;
+                                speakers[index]);
+          measured = overlapped.status;
+          speaker.overlapped_voice = std::move(overlapped.embedding);
+        }
+        if (measured == DiarizationEmbeddingStatus::extractor_failed) {
+          outcome.failure = DiarizationWindowFailure{
+              "sherpa-onnx speaker embedding extractor returned no usable voice for enough speech "
+              "at window " +
+              std::to_string(wi) + "; speakers cannot be told apart"};
+          return outcome;
         }
       }
       piece.speakers.push_back(std::move(speaker));
@@ -251,7 +261,6 @@ DiarizationWindowOutcome run_diarization_window_map(const std::filesystem::path&
     if (!extractor) {
       return failed("sherpa-onnx failed to create speaker embedding extractor");
     }
-    embedding_dim = api.emb_dim(extractor);
   }
   struct ExtractorOwner {
     const SherpaDiarizationApi& api;
@@ -260,6 +269,12 @@ DiarizationWindowOutcome run_diarization_window_map(const std::filesystem::path&
       if (extractor) api.emb_destroy(extractor);
     }
   } owner{api, extractor};
+  if (extractor) {
+    embedding_dim = api.emb_dim(extractor);
+    if (embedding_dim <= 0) {
+      return failed("sherpa-onnx speaker embedding extractor has no output dimension");
+    }
+  }
 
   const SherpaOnnxOfflineSpeakerDiarizationConfig config =
       diarization_pipeline_config(files, settings.threads);

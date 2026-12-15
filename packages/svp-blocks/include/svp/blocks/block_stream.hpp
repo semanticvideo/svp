@@ -82,6 +82,12 @@ struct ParseOptions {
 struct ParseResult {
   std::vector<BlockHeaderV1> blocks;
   std::vector<BlockStreamIssue> issues;
+  // Where the sequence of blocks stopped being certain; absent when the stream
+  // was followed to its end. A block ends where its compressed_size says, which
+  // is confirmed by its own two digests or by the digest of the header found
+  // there. After a block with neither, or after the traversal stopped, blocks
+  // may start at offsets `blocks` does not hold.
+  std::optional<std::uint64_t> sequence_lost_at;
 };
 
 using ReadExact = std::function<bool(std::byte* output,

@@ -1,5 +1,6 @@
 #include "paired_video_builder.hpp"
 
+#include "../model_lock_file.hpp"
 #include "../workers/coordinator_context.hpp"
 #include "../workers/silence_watch.hpp"
 #include "../workers/worker_reach.hpp"
@@ -34,7 +35,6 @@ namespace {
 
 using namespace svp::exec::worker;
 
-constexpr std::string_view kModelLockFileName = "model-lock.json";
 
 // The source's BLAKE3, hashed once per file version for the whole batch:
 // a busy Mac asks again every backoff, and a video may go to several Macs.

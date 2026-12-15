@@ -852,17 +852,23 @@ if(BUILD_TESTING)
   # Decodes a generated clip; skips without ffmpeg (tests/real_media_fixture.hpp).
   set_tests_properties(svp-complete-package-embedding-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
-  foreach(voice_test producer replay source validation)
+  foreach(voice_test diarization_failure producer replay source transcribe_stage validation)
     string(REPLACE "_" "-" voice_test_name ${voice_test})
     set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
     add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)
     target_link_libraries(${voice_test_target} PRIVATE svp-speaker-voice-test-support)
     add_test(NAME ${voice_test_target} COMMAND ${voice_test_target})
   endforeach()
-  target_include_directories(svp-speaker-voice-producer-tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tasks/tests
+  foreach(voice_task_test diarization-failure producer transcribe-stage)
+    target_include_directories(svp-speaker-voice-${voice_task_test}-tests PRIVATE
+      ${CMAKE_SOURCE_DIR}/packages/svp-audio/tasks/tests
+    )
+    target_link_libraries(svp-speaker-voice-${voice_task_test}-tests PRIVATE svp::audio_tasks)
+  endforeach()
+  target_include_directories(svp-speaker-voice-transcribe-stage-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
   )
-  target_link_libraries(svp-speaker-voice-producer-tests PRIVATE svp::audio_tasks)
+  target_link_libraries(svp-speaker-voice-transcribe-stage-tests PRIVATE svp::builder)
 
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp

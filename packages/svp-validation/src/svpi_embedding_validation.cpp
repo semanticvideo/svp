@@ -121,7 +121,7 @@ void add_svpi_embedding_findings(ValidationReport& report,
   }
   const std::filesystem::path sidecar = embedded_copy ? embedded_copy->path() : package_path;
 
-  const EmbeddingBlockEvidence blocks =
+  const BlockStreamEvidence blocks =
       add_embedding_block_stream_findings(report, registry, sidecar, layout);
   EmbeddingSourceLayers layers{sidecar, layout};
   const EmbeddingRecordSet records = add_embedding_findings(

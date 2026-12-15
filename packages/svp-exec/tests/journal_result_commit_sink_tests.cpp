@@ -160,18 +160,19 @@ void test_resume_skips_committed_tasks() {
                       "resumed journal");
 }
 
-void test_resume_reruns_a_demoted_dependency_only() {
+void test_resume_reruns_a_demoted_dependency_and_its_dependents() {
   JournalFixture fixture(kSuite);
   const TaskGraph graph = make_toy_graph(two_lane_toy_tasks(kTasksPerLane));
   ToyRuntime runtime;
   const std::string dependency = "task.toy.a_000";
   const std::string dependent = "task.toy.b_000";
+  const std::string unrelated = "task.toy.a_001";
   fs::path dependency_blob;
   {
     RecoveryJournal journal = fixture.create_for_session(kToyBuildSession);
     record_task_graph(journal, graph);
     JournalResultCommitSink sink(journal);
-    for (const std::string& task_id : {dependency, dependent}) {
+    for (const std::string& task_id : {dependency, dependent, unrelated}) {
       const TaskSpec& spec = graph.node(*graph.find(task_id)).spec;
       sink.commit(spec, computed_result(runtime, spec));
     }
@@ -183,10 +184,14 @@ void test_resume_reruns_a_demoted_dependency_only() {
 
   RecoveryJournal journal = fixture.open();
   const SchedulerResumeState state = resume_scheduler_state(journal, graph, fixture.sources());
-  expect(state.report.demoted.size() == 1 && state.report.demoted.front().task_id == dependency,
-         "the damaged dependency is demoted");
-  expect(state.committed.size() == 1 && state.committed.front().result.task_id == dependent,
-         "its intact dependent stays committed");
+  expect(state.report.demoted.size() == 2 && state.report.demoted[0].task_id == dependency &&
+             state.report.demoted[0].reason != DemotionReason::dependency_demoted,
+         "the damaged dependency is demoted as damaged");
+  expect(state.report.demoted[1].task_id == dependent &&
+             state.report.demoted[1].reason == DemotionReason::dependency_demoted,
+         "its intact dependent is demoted because of it");
+  expect(state.committed.size() == 1 && state.committed.front().result.task_id == unrelated,
+         "a task that does not depend on it stays committed");
 
   InProcessExecutor executor(runtime.registry, runtime.store, {.threads = 2});
   JournalResultCommitSink sink(journal);
@@ -195,7 +200,8 @@ void test_resume_reruns_a_demoted_dependency_only() {
                    "resumed run");
   const std::set<std::string> leased = leased_tasks(log);
   expect(leased.contains(dependency), "the demoted dependency runs again");
-  expect(!leased.contains(dependent), "the committed dependent is not re-run");
+  expect(leased.contains(dependent), "its dependent runs again");
+  expect(!leased.contains(unrelated), "the unrelated task does not");
   expect(load_committed_results(journal, graph).size() == graph.size(), "all tasks committed");
 }
 
@@ -268,8 +274,8 @@ int main() {
                         test_sink_commits_verified_results_to_the_journal},
                        {"sink failure fails the build", test_sink_failure_fails_the_build},
                        {"resume skips committed tasks", test_resume_skips_committed_tasks},
-                       {"resume reruns a demoted dependency only",
-                        test_resume_reruns_a_demoted_dependency_only},
+                       {"resume reruns a demoted dependency and its dependents",
+                        test_resume_reruns_a_demoted_dependency_and_its_dependents},
                        {"resume rejects a different graph", test_resume_rejects_a_different_graph},
                        {"scheduler rejects invalid resumed results",
                         test_scheduler_rejects_invalid_resumed_results},

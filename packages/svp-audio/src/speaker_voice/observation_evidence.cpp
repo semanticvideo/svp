@@ -42,7 +42,7 @@ bool is_embedded(const DiarizationVoiceObservation& observation, const std::stri
     case DiarizationEmbeddingStatus::embedded: return true;
     case DiarizationEmbeddingStatus::below_minimum: return false;
     case DiarizationEmbeddingStatus::extractor_failed:
-      throw SpeakerVoiceEmbeddingError("the voice extractor failed on observation " + id);
+      throw VoiceExtractorError("the voice extractor failed on observation " + id);
     case DiarizationEmbeddingStatus::not_computed: break;
   }
   throw SpeakerVoiceEmbeddingError("diarization computed no embedding for observation " + id);

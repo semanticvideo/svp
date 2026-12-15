@@ -45,6 +45,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -102,10 +103,36 @@ std::vector<nlohmann::json> one_word() {
   return {{{"id", "word_000001"}, {"text", "hello"}, {"start_us", 100'000}, {"end_us", 200'000}}};
 }
 
-// The scene processor record listing `empty_windows`.
-nlohmann::json scene_processor(const std::vector<std::string>& empty_windows) {
+// What the scene processor record identifies besides its own list (RC2
+// §18.1), for the scene rows committed in `staging`.
+nlohmann::json scene_processor_identity(const fs::path& staging) {
+  std::set<std::string> models;
+  std::set<std::string> bundles;
+  for (const auto& row : vt::read_jsonl(staging / std::string(svp::package::kEmbeddingIndexPath))) {
+    const auto kind = svp::package::parse_embedding_input_kind(row.at("input_kind").get<std::string>());
+    if (kind == Kind::scene_transcript_window || kind == Kind::scene_visual) {
+      models.insert(row.at("model_id").get<std::string>());
+      bundles.insert(row.at("model_bundle_id").get<std::string>());
+    }
+  }
   return {{"id", svp::package::kSceneEmbeddingProcessorId},
-          {std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}, empty_windows}};
+          {"version", "1"},
+          {"runtime", "onnxruntime"},
+          {"execution_provider", "cpu"},
+          {"input_refs", {svp::package::kSceneRecordsEntry}},
+          {"output_refs", {svp::package::kEmbeddingIndexPath}},
+          {"task_ids", {"task.embedding.package"}},
+          {"parameters", nlohmann::json::object()},
+          {"model_refs", models},
+          {"model_bundle_ids", bundles}};
+}
+
+// The scene processor record listing `empty_windows`.
+nlohmann::json scene_processor(const fs::path& staging,
+                               const std::vector<std::string>& empty_windows) {
+  nlohmann::json record = scene_processor_identity(staging);
+  record[std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}] = empty_windows;
+  return record;
 }
 
 void write_processors(const fs::path& staging, const std::vector<nlohmann::json>& records) {
@@ -130,7 +157,7 @@ std::function<void(const fs::path&)> scene_layers(
     }
     vt::write_jsonl(staging / "timeline" / "scenes.jsonl", scenes);
     write_transcript(staging, asr_status, words);
-    write_processors(staging, {scene_processor(empty_windows)});
+    write_processors(staging, {scene_processor(staging, empty_windows)});
     fs::remove(staging / svp::package::kTranscriptChunksPath);
   };
 }
@@ -579,12 +606,14 @@ void test_empty_windows_are_recorded() {
                           svp::validation::kCodeEmbeddingRecordInvalid, record_path),
           "an empty window the record leaves out is a finding");
 
-  const nlohmann::json another_shape{{"id", svp::package::kSceneEmbeddingProcessorId},
-                                     {"silent_scenes", {kSceneId}}};
-  for (const std::vector<nlohmann::json>& records :
-       {std::vector<nlohmann::json>{}, std::vector<nlohmann::json>{another_shape}}) {
+  for (const bool recorded : {false, true}) {
     vt::PackageSpec other = silent_package({});
-    other.edit_after_index = [&records](const fs::path& staging) {
+    other.edit_after_index = [recorded](const fs::path& staging) {
+      std::vector<nlohmann::json> records;
+      if (recorded) {
+        records.push_back(scene_processor_identity(staging));
+        records.back()["silent_scenes"] = {kSceneId};
+      }
       write_processors(staging, records);
     };
     require_no_findings(scene_findings("scene-window-other-shape", other),
@@ -599,7 +628,7 @@ void test_empty_windows_are_recorded() {
 
   vt::PackageSpec malformed = silent_package({});
   malformed.edit_after_index = [](const fs::path& staging) {
-    nlohmann::json record = scene_processor({});
+    nlohmann::json record = scene_processor(staging, {});
     record[std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}] = kSceneId;
     write_processors(staging, {record});
   };
