@@ -19,11 +19,6 @@ namespace package_export {
 [[nodiscard]] bool validation_passed(
     const svp::validation::ValidationReport& report) noexcept;
 
-// True when the validator could not load its own registries or schemas, so
-// the report says nothing about the package.
-[[nodiscard]] bool validation_resources_unavailable(
-    const svp::validation::ValidationReport& report) noexcept;
-
 // True when an Embedded SVPI Transport envelope declares a profile version
 // this build does not implement.
 [[nodiscard]] bool embedded_profile_unsupported(

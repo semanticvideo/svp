@@ -189,4 +189,5 @@ header of its block. The index writer uses it for every layer, and here
 `embedding_record_validation.cpp` for embedding rows.
 
 `spec_assets.cpp` lists every registry and schema the validators read. A missing
-one makes the report unreadable, not the package invalid.
+one makes the report unreadable, not the package invalid, for an SVP, a
+semantic SVPI, and a semantic SVPI embedded in a media file alike.

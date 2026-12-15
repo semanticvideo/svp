@@ -1,5 +1,9 @@
+#include "iso_bmff_test_container.hpp"
+
 #include "svp/core/executable_path.hpp"
+#include "svp/package/embedded_svpi.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/validation/embedded_svpi_transport_validator.hpp"
 #include "svp/validation/report.hpp"
 #include "svp/validation/runtime_resources.hpp"
 #include "svp/validation/svpi_validator.hpp"
@@ -285,6 +289,12 @@ std::set<std::string> spec_files_named_in_sources() {
   return named;
 }
 
+bool blames_embedded_sidecar(const svp::validation::ValidationReport& report) {
+  return std::any_of(report.errors.begin(), report.errors.end(), [](const auto& finding) {
+    return finding.code == svp::validation::kCodeIsoBmffEmbeddedSvpiInvalid;
+  });
+}
+
 bool has_error(const svp::validation::ValidationReport& report, std::string_view code,
                const std::filesystem::path& path) {
   return std::any_of(report.errors.begin(), report.errors.end(), [&](const auto& finding) {
@@ -292,8 +302,8 @@ bool has_error(const svp::validation::ValidationReport& report, std::string_view
   });
 }
 
-// An incomplete installation is named as such for a package and a sidecar
-// alike, never reported as a defect of the package.
+// An incomplete installation is named as such for a package, a sidecar and a
+// sidecar embedded in a media file alike, never reported as a defect of them.
 void test_every_file_the_validator_reads_is_required() {
   using namespace svp::validation;
   TemporaryDirectory temporary("svp-runtime-required-files");
@@ -301,6 +311,10 @@ void test_every_file_the_validator_reads_is_required() {
   const auto executable = copy_test_executable(temporary.path() / "prefix" / "bin" / "tool");
   const auto sidecar = temporary.path() / "fixture.svpi";
   std::filesystem::copy_file(SVP_VALID_FIXTURE, sidecar);
+  const auto media = temporary.path() / "media.mp4";
+  const auto embedded = temporary.path() / "embedded.mp4";
+  test::write_test_container(media);
+  CHECK(svp::package::embed_svpi_in_iso_bmff(media, sidecar, embedded).success);
   copy_runtime_resources(root);
   const auto codes = root / "registries" / "validation-codes.json";
 
@@ -318,8 +332,11 @@ void test_every_file_the_validator_reads_is_required() {
                                                    : kTempCodeRegistryUnreadable;
     for (const auto& report :
          {validate_package(SVP_VALID_FIXTURE, {.validation_codes_path = codes}),
-          validate_svpi_package(sidecar, {.validation_codes_path = codes})}) {
-      if (report.status != ValidationStatus::unreadable || !has_error(report, code, missing)) {
+          validate_svpi_package(sidecar, {.validation_codes_path = codes}),
+          validate_embedded_svpi_transport(embedded, {.validation_codes_path = codes})}) {
+      if (report.status != ValidationStatus::unreadable ||
+          report.core_status != ValidationStatus::unreadable ||
+          !has_error(report, code, missing) || blames_embedded_sidecar(report)) {
         std::cerr << name << " is read but not required\n";
         CHECK(false);
       }

@@ -83,6 +83,7 @@ add_library(svp-validation
   src/record_file_reader.cpp
   src/report.cpp
   src/report_json.cpp
+  src/resource_availability.cpp
   src/runtime_resources.cpp
   src/spec_asset_validation.cpp
   src/spec_assets.cpp
@@ -275,6 +276,7 @@ if(BUILD_TESTING)
 
   target_link_libraries(svp-runtime-resource-tests PRIVATE
     svp::core
+    svp::package
     svp::validation
   )
 

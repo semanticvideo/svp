@@ -4,6 +4,7 @@
 #include "svp/package/embedded_svpi.hpp"
 #include "svp/package/embedded_svpi_transport_profile.hpp"
 #include "svp/validation/code_registry.hpp"
+#include "svp/validation/resource_availability.hpp"
 #include "svp/validation/runtime_resources.hpp"
 #include "svp/validation/svpi_validator.hpp"
 
@@ -197,6 +198,13 @@ ValidationReport validate_embedded_svpi_transport(
   report.embedding_transport.embedded_package_status =
       to_string(embedded_report.status);
   merge_findings(report, embedded_report);
+  // An incomplete installation says nothing about the embedded SVPI. One that
+  // is unreadable because of its own bytes makes the container invalid.
+  if (validation_resources_unavailable(embedded_report)) {
+    report.status = ValidationStatus::unreadable;
+    report.core_status = ValidationStatus::unreadable;
+    return report;
+  }
   if (embedded_report.core_status == ValidationStatus::invalid ||
       embedded_report.status == ValidationStatus::unreadable) {
     add_finding(report, make_finding(
