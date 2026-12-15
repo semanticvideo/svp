@@ -42,7 +42,14 @@ add_library(svp-package
   src/embedding_coverage_category.cpp
   src/embedding_input_kind.cpp
   src/embedding_record_id.cpp
+  src/embedding_reference_writer.cpp
   src/embedding_vector_validity.cpp
+  # One coverage category's owning-reference application each.
+  src/transcript_chunk_embedding_references.cpp
+  src/scene_embedding_references.cpp
+  src/entity_primary_crop_embedding_references.cpp
+  src/speaker_voice_embedding_references.cpp
+  src/entity_primary_crop_policy.cpp
   src/entity_writer.cpp
   src/relationship_provenance_writer.cpp
   src/relationship_type_policy.cpp
@@ -170,6 +177,15 @@ if(BUILD_TESTING)
   target_link_libraries(svp-embedding-coverage-category-tests PRIVATE svp::package)
   add_test(NAME svp-embedding-coverage-category-tests
            COMMAND svp-embedding-coverage-category-tests)
+
+  add_executable(svp-embedding-reference-writer-tests
+    tests/embedding_reference_writer_tests.cpp
+  )
+  target_compile_features(svp-embedding-reference-writer-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-embedding-reference-writer-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-embedding-reference-writer-tests PRIVATE svp::package)
+  add_test(NAME svp-embedding-reference-writer-tests
+           COMMAND svp-embedding-reference-writer-tests)
 
   add_executable(svp-transcript-chunk-policy-tests
     tests/transcript_chunk_policy_tests.cpp

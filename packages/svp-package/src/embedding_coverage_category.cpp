@@ -1,5 +1,10 @@
 #include "svp/package/embedding_coverage_category.hpp"
 
+#include "entity_primary_crop_embedding_activation.hpp"
+#include "scene_embedding_activation.hpp"
+#include "speaker_voice_embedding_activation.hpp"
+#include "transcript_chunk_embedding_activation.hpp"
+
 #include <array>
 #include <stdexcept>
 
@@ -18,23 +23,25 @@ constexpr std::array kEntityPrimaryCropKinds{Kind::entity_primary_crop};
 constexpr std::array kSpeakerVoiceKinds{Kind::speaker_voice, Kind::speaker_voice_observation};
 
 // Active: the vision lane's text observation and shot keyframe producer.
-// Every other category becomes active when its producer lands.
+// Every other category reads its flag from its own activation file and
+// becomes active there when its producer lands.
 const std::array kCategories{
     EmbeddingCoverageCategoryInfo{Category::transcript_chunk, "transcript_chunk",
                                   kTranscriptChunkKinds, kTranscriptChunkEmbeddingsSwitch,
-                                  false},
+                                  detail::kTranscriptChunkEmbeddingsActive},
     EmbeddingCoverageCategoryInfo{Category::visible_text, "visible_text", kVisibleTextKinds,
                                   std::nullopt, true},
     EmbeddingCoverageCategoryInfo{Category::shot_keyframe, "shot_keyframe", kShotKeyframeKinds,
                                   std::nullopt, true},
     EmbeddingCoverageCategoryInfo{Category::scene_text, "scene_text", kSceneTextKinds,
-                                  kSceneEmbeddingsSwitch, false},
+                                  kSceneEmbeddingsSwitch, detail::kSceneEmbeddingsActive},
     EmbeddingCoverageCategoryInfo{Category::scene_visual, "scene_visual", kSceneVisualKinds,
-                                  kSceneEmbeddingsSwitch, false},
+                                  kSceneEmbeddingsSwitch, detail::kSceneEmbeddingsActive},
     EmbeddingCoverageCategoryInfo{Category::entity_primary_crop, "entity_primary_crop",
-                                  kEntityPrimaryCropKinds, kEntityCropEmbeddingsSwitch, false},
+                                  kEntityPrimaryCropKinds, kEntityCropEmbeddingsSwitch,
+                                  detail::kEntityPrimaryCropEmbeddingsActive},
     EmbeddingCoverageCategoryInfo{Category::speaker_voice, "speaker_voice", kSpeakerVoiceKinds,
-                                  kVoiceEmbeddingsSwitch, false},
+                                  kVoiceEmbeddingsSwitch, detail::kSpeakerVoiceEmbeddingsActive},
 };
 
 }  // namespace

@@ -51,7 +51,10 @@ struct EmbeddingCoverageCategoryInfo {
   std::span<const EmbeddingInputKind> input_kinds;
   // nullopt for a category no switch can omit.
   std::optional<EmbeddingCoverageSwitch> omission_switch;
-  // This version builds the category (its producer has landed).
+  // This version builds the category (its producer has landed). A category
+  // that a Wave 2 producer delivers reads this from its own activation file
+  // under packages/svp-package/src (for example
+  // transcript_chunk_embedding_activation.hpp).
   bool active = false;
 };
 
