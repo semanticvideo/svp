@@ -133,4 +133,8 @@ RuntimeResourcePaths resolve_validation_resource_paths(
   return paths;
 }
 
+std::filesystem::path reference_model_set_path(const RuntimeResourcePaths& resources) {
+  return resources.registry_root_path / std::string{kReferenceModelSetAsset};
+}
+
 }  // namespace svp::validation
