@@ -164,6 +164,22 @@ struct SpeakerObservation {
   int32_t observation_id = 0;
   float first_start_sec = 0.0f;
   std::vector<float> embedding;
+  // Where the observation came from and what its embedding was fed
+  // (DiarizationVoiceObservation).
+  DiarizationVoiceObservation::SourceUnit source_unit =
+      DiarizationVoiceObservation::SourceUnit::window_observation;
+  std::size_t window_index = 0;
+  std::size_t observation_ordinal = 0;
+  std::vector<DiarizationSampleRange> embedding_sample_ranges;
+  DiarizationEmbeddingStatus embedding_status = DiarizationEmbeddingStatus::not_computed;
+};
+
+// One bounded speaker embedding and exactly what it was fed.
+struct BoundedSpeakerEmbedding {
+  // L2-normalized when status is embedded; empty otherwise.
+  std::vector<float> embedding;
+  std::vector<DiarizationSampleRange> fed_ranges;
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
 };
 
 struct WordSpeakerEvidence {
@@ -184,6 +200,18 @@ std::vector<float> read_pcm_s16le_mono_wav_range(
 float cosine_similarity(const std::vector<float>& a, const std::vector<float>& b);
 void normalize_embedding(std::vector<float>& v);
 bool has_embedding_signal(const std::vector<float>& embedding);
+// The bounded extraction: the speaker's segments as samples (truncated from
+// seconds), slices shorter than kMinSpeakerEmbeddingSamples skipped, at most
+// kMaxSpeakerEmbeddingSamples concatenated, no sample fed twice.
+BoundedSpeakerEmbedding measure_bounded_speaker_embedding(
+    const SherpaDiarizationApi& api,
+    const void* extractor,
+    int32_t embedding_dim,
+    const std::vector<float>& all_samples,
+    std::size_t sample_base,
+    const std::vector<SherpaDiarizationSegment>& speaker_segments);
+// measure_bounded_speaker_embedding's vector, or embedding_dim zeros when it
+// has none.
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,

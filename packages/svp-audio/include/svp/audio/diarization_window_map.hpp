@@ -31,6 +31,27 @@
 
 namespace svp::audio {
 
+// How a diarization observation's bounded embedding came out (RC2 §16.2.8,
+// voice observation rule 4).
+enum class DiarizationEmbeddingStatus {
+  // No extractor ran for it: embeddings were not computed, or this speaker
+  // continues an earlier observation.
+  not_computed,
+  embedded,
+  // Fewer samples were fed than the voice minimum.
+  below_minimum,
+  // Enough samples were fed but the extractor gave no usable vector.
+  extractor_failed,
+};
+
+// [start, end) analysis-WAV samples.
+struct DiarizationSampleRange {
+  std::int64_t start = 0;
+  std::int64_t end = 0;
+
+  bool operator==(const DiarizationSampleRange&) const = default;
+};
+
 // A window-local speaker within one 5 s feed piece of a window.
 struct DiarizationPieceSpeaker {
   // sherpa-onnx's speaker label within the piece.
@@ -48,6 +69,10 @@ struct DiarizationPieceSpeaker {
   // empty when embeddings are not computed or this speaker continues an
   // earlier observation.
   std::vector<float> embedding;
+  // The exact analysis-WAV samples the extractor was fed for `embedding`,
+  // ascending and neither overlapping nor touching; empty when none were.
+  std::vector<DiarizationSampleRange> embedding_sample_ranges;
+  DiarizationEmbeddingStatus embedding_status = DiarizationEmbeddingStatus::not_computed;
 };
 
 // One feed piece: its speakers in ascending local label order.
