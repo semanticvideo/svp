@@ -7,6 +7,7 @@
 #include "svp/vision/frame_catalog.hpp"
 #include "svp/vision/ocr_frame_batch_reduction.hpp"
 #include "svp/vision/ocr_generation.hpp"
+#include "vision_embedding_commit.hpp"
 #include "vision_lane_files.hpp"
 #include "vision_lane_placeholders.hpp"
 
@@ -276,7 +277,9 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
     const SpatialProgressCallback& on_progress) {
   VisionTextEmbeddingStageResult result;
   svp::vision::EmbeddingGenerationResult embeddings;
-  if (settings.model_runtime_available) {
+  const bool inference_available =
+      settings.model_runtime_available || static_cast<bool>(settings.embedding_generator);
+  if (inference_available) {
     svp::vision::EmbeddingGenerationOptions emb_opts;
     emb_opts.model_cache_root = settings.model_cache_root;
     emb_opts.threads = settings.thread_plan.text_embedding;
@@ -291,32 +294,36 @@ VisionTextEmbeddingStageResult run_vision_text_embedding_stage(
       };
     }
     try {
-      embeddings = svp::vision::generate_embedding_blocks(emb_opts, settings.staging_dir);
+      embeddings = settings.embedding_generator
+                       ? settings.embedding_generator(emb_opts, settings.staging_dir)
+                       : svp::vision::generate_embeddings(emb_opts, settings.staging_dir);
     } catch (const svp::vision::DispatchedWorkError&) {
       throw;
     } catch (const std::exception& e) {
       embeddings.blocker = std::string("Embedding generation error: ") + e.what();
       embeddings.onnx_runtime_available = settings.model_runtime_available;
     }
-    result.embedding_sets_written = embeddings.embedding_sets_written;
-    result.embeddings_index_written = embeddings.embeddings_index_written;
-    result.embeddings_blocks_written = embeddings.embeddings_blocks_written;
+  }
+
+  if (inference_available) {
     result.embedding_generation_run = embeddings.embedding_generation_run;
     result.embedding_model_available = embeddings.embedding_model_available;
     result.embedding_generation_detail =
         svp::vision::embedding_generation_result_to_json(embeddings);
-  }
-
-  if (!embeddings.embeddings_blocks_written) {
-    detail::write_embedding_placeholder_files(settings.staging_dir);
-    result.embedding_sets_written = true;
-    result.embeddings_index_written = true;
-    result.embeddings_blocks_written = true;
+  } else {
+    embeddings.blocker = detail::kNoModelRuntimeBlocker;
   }
   result.processor = embeddings.processor_provenance.is_object()
                          ? embeddings.processor_provenance
-                         : detail::make_embedding_placeholder_processor();
+                         : detail::make_embedding_not_run_processor();
+  result.produced = std::move(embeddings);
   return result;
+}
+
+EmbeddingCommitSummary commit_package_embeddings(
+    const std::filesystem::path& staging_dir,
+    const svp::vision::EmbeddingGenerationResult& produced) {
+  return detail::commit_produced_embeddings(staging_dir, produced);
 }
 
 VisionLaneOutcome combine_vision_lane_results(
@@ -346,9 +353,6 @@ VisionLaneOutcome combine_vision_lane_results(
   summary.depth_frame_input_available = depth.depth_frame_input_available;
   summary.depth_generation_detail = depth.depth_generation_detail;
 
-  summary.embedding_sets_written = embeddings.embedding_sets_written;
-  summary.embeddings_index_written = embeddings.embeddings_index_written;
-  summary.embeddings_blocks_written = embeddings.embeddings_blocks_written;
   summary.embedding_generation_run = embeddings.embedding_generation_run;
   summary.embedding_model_available = embeddings.embedding_model_available;
   summary.embedding_generation_detail = embeddings.embedding_generation_detail;

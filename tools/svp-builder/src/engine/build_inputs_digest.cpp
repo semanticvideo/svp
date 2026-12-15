@@ -1,5 +1,7 @@
 #include "engine/build_inputs_digest.hpp"
 
+#include "engine/embedding_build_identity.hpp"
+
 #include "svp/core/version.hpp"
 #include "svp/exec/blake3_digest.hpp"
 
@@ -20,6 +22,7 @@ nlohmann::json describe_build_inputs(const BuildPipelineOptions& options,
        {{"stop_after", std::string(build_stage_name(options.stop_after))},
         {"ocr_performance_profile", options.performance.ocr_performance_profile},
         {"visual_tracking_quality", options.visual_tracking_quality},
+        {"capability_switches", capability_switches_to_json(options.capability_switches)},
         {"force_single_speaker", options.force_single_speaker},
         {"allow_fallback_diarization", options.allow_fallback_diarization},
         {"serial_pipeline", options.serial_pipeline},
@@ -29,6 +32,7 @@ nlohmann::json describe_build_inputs(const BuildPipelineOptions& options,
         {"ffprobe", options.ffprobe_path},
         {"sherpa_lib", options.sherpa_lib_path}}},
       {"thread_plan", svp::models::thread_plan_to_json(thread_plan)},
+      {"embedding_identity", describe_embedding_build_identity(options.model_cache_dir)},
   };
   // The published artifact. interlace create builds its package at a
   // temporary staging path, which therefore stays out of the digest.

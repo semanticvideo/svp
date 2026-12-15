@@ -1,8 +1,7 @@
 #include "private.hpp"
-#include "chunk_embedding_pass.hpp"
+#include "observation_fold.hpp"
+#include "speaker_grouping.hpp"
 #include "window_map.hpp"
-#include "fragmented_speaker_fallback.hpp"
-#include "speaker_count_estimator.hpp"
 
 #include "svp/core/memory_diagnostics.hpp"
 
@@ -10,37 +9,13 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
-#include <iterator>
 #include <optional>
-#include <map>
-#include <set>
 #include <stdexcept>
 
 namespace svp::audio {
 
 using namespace sherpa_diarization_internal;
 namespace {
-
-struct ChunkSpeakerEvidence {
-  int32_t local_speaker = -1;
-  float first_start_sec = 0.0f;
-  float last_end_sec = 0.0f;
-  std::vector<float> embedding;
-};
-
-bool segments_overlap(
-    const std::vector<SherpaDiarizationSegment>& left,
-    const std::vector<SherpaDiarizationSegment>& right) {
-  for (const auto& left_segment : left) {
-    for (const auto& right_segment : right) {
-      if (left_segment.start_sec < right_segment.end_sec &&
-          right_segment.start_sec < left_segment.end_sec) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 
 std::size_t chunk_count_for_sample_count(std::size_t sample_count) {
   std::size_t total_chunks = 0;
@@ -53,6 +28,24 @@ std::size_t chunk_count_for_sample_count(std::size_t sample_count) {
         static_cast<std::size_t>(kMaxDiarizationChunkSamples);
   }
   return total_chunks;
+}
+
+// The observations, each with the final speaker it was grouped into.
+std::vector<DiarizationVoiceObservation> voice_observations_of(
+    const std::vector<SpeakerObservation>& observations,
+    const std::vector<int32_t>& final_speakers) {
+  std::vector<DiarizationVoiceObservation> voice;
+  voice.reserve(observations.size());
+  for (std::size_t index = 0; index < observations.size(); ++index) {
+    const SpeakerObservation& observation = observations[index];
+    voice.push_back({.window_index = observation.window_index,
+                     .observation_ordinal = observation.observation_ordinal,
+                     .sampled_ranges = observation.voice.sample_ranges,
+                     .status = observation.voice.status,
+                     .embedding = observation.voice.embedding,
+                     .final_tracks = {final_speakers[index]}});
+  }
+  return voice;
 }
 
 }  // namespace
@@ -121,41 +114,37 @@ SherpaDiarizationResult run_sherpa_diarization(
   const SherpaOnnxOfflineSpeakerDiarizationConfig config =
       diarization_pipeline_config(model_files, threads);
 
-  const bool embedding_api = embedding_api_available(api);
-
+  // Speakers are told apart by voice alone, so diarization cannot run without
+  // the extractor.
+  if (!embedding_api_available(api)) {
+    result.blockers.push_back(
+        "sherpa-onnx embedding extractor C API not available; speakers cannot be told apart");
+    return result;
+  }
   const SherpaOnnxSpeakerEmbeddingExtractorConfig emb_config =
       diarization_extractor_config(model_files, threads);
-
-  if (!embedding_api) {
+  const void* extractor = api.emb_create(&emb_config);
+  if (!extractor) {
     result.blockers.push_back(
-        "sherpa-onnx embedding extractor C API not available; using window-local speakers");
+        "sherpa-onnx failed to create speaker embedding extractor; speakers cannot be told apart");
+    return result;
   }
-
-  const void* extractor = nullptr;
-  int32_t embedding_dim = 0;
-  if (embedding_api) {
-    extractor = api.emb_create(&emb_config);
-    if (extractor) {
-      embedding_dim = api.emb_dim(extractor);
-    } else {
-      result.blockers.push_back(
-          "sherpa-onnx failed to create speaker embedding extractor; using window-local speakers");
-    }
-  }
+  const int32_t embedding_dim = api.emb_dim(extractor);
   auto destroy_extractor = [&]() {
     if (extractor) {
       api.emb_destroy(extractor);
       extractor = nullptr;
     }
   };
+  if (embedding_dim <= 0) {
+    result.blockers.push_back(
+        "sherpa-onnx speaker embedding extractor has no output dimension; speakers cannot be told "
+        "apart");
+    destroy_extractor();
+    return result;
+  }
 
-  std::vector<SherpaDiarizationSegment> preliminary_segments;
-  std::vector<SherpaDiarizationSegment> raw_chunk_segments;
-  std::vector<SpeakerObservation> speaker_observations;
-  std::set<std::pair<int32_t, int32_t>> cannot_link_observations;
-  std::vector<SpeakerObservation> raw_chunk_speaker_observations;
-  std::set<std::pair<int32_t, int32_t>> raw_chunk_cannot_link_observations;
-  int32_t preliminary_speakers = 0;
+  FoldedObservations folded;
 
   const auto windows = build_diarization_windows(wav_info.sample_count);
   const std::size_t total_chunks =
@@ -180,8 +169,7 @@ SherpaDiarizationResult run_sherpa_diarization(
               .wav_path = wav_path,
               .sample_count = wav_info.sample_count,
               .window_count = windows.size(),
-              .settings = {.threads = threads,
-                           .compute_embeddings = extractor != nullptr && embedding_dim > 0}},
+              .settings = {.threads = threads, .compute_embeddings = true}},
           on_progress);
     } catch (...) {
       destroy_extractor();
@@ -211,7 +199,7 @@ SherpaDiarizationResult run_sherpa_diarization(
         {"accepted_end", std::to_string(win.accepted_end)},
         {"process_start", std::to_string(win.process_start)},
         {"process_end", std::to_string(win.process_end)},
-        {"speaker_observation_count", std::to_string(speaker_observations.size())}
+        {"speaker_observation_count", std::to_string(folded.observations.size())}
     });
 
     DiarizationWindowOutcome window_outcome;
@@ -232,144 +220,19 @@ SherpaDiarizationResult run_sherpa_diarization(
       continue;
     }
 
-    int32_t window_speaker_groups = 0;
-    // Global observation ID of each window-local observation, in the order
-    // the window started them.
-    std::vector<int32_t> window_observation_ids;
-    std::set<int32_t> traced_observation_ids;
-    for (const DiarizationWindowPiece& piece : window_map.pieces) {
-      std::map<int32_t, std::vector<SherpaDiarizationSegment>> chunk_speakers;
-      for (const DiarizationPieceSpeaker& speaker : piece.speakers) {
-        chunk_speakers[speaker.local_speaker] = speaker.segments;
-      }
-      if (chunk_speakers.size() != piece.speakers.size()) {
-        throw std::invalid_argument("diarization window " + std::to_string(wi) +
-                                    " repeats a local speaker within a piece");
-      }
-
-      std::vector<ChunkSpeakerEvidence> chunk_speaker_evidence;
-      chunk_speaker_evidence.reserve(chunk_speakers.size());
-      for (const auto& [local_speaker, segments] : chunk_speakers) {
-        const float first_start_sec = segments.front().start_sec;
-        const float last_end_sec = segments.back().end_sec;
-        chunk_speaker_evidence.push_back(
-            {local_speaker, first_start_sec, last_end_sec,
-             {}});
-      }
-
-      std::vector<int32_t> chunk_observation_ids;
-      chunk_observation_ids.reserve(chunk_speaker_evidence.size());
-      for (std::size_t evidence_index = 0;
-           evidence_index < chunk_speaker_evidence.size(); ++evidence_index) {
-        const DiarizationPieceSpeaker& speaker = piece.speakers[evidence_index];
-        const auto& evidence = chunk_speaker_evidence[evidence_index];
-        int32_t global_speaker = -1;
-        if (speaker.starts_observation) {
-          if (speaker.window_observation != window_observation_ids.size()) {
-            throw std::invalid_argument("diarization window " + std::to_string(wi) +
-                                        " starts its observations out of order");
-          }
-          global_speaker = static_cast<int32_t>(speaker_observations.size());
-          speaker_observations.push_back(
-              {global_speaker, evidence.first_start_sec, speaker.embedding});
-          window_observation_ids.push_back(global_speaker);
-          ++window_speaker_groups;
-        } else {
-          if (speaker.window_observation >= window_observation_ids.size()) {
-            throw std::invalid_argument("diarization window " + std::to_string(wi) +
-                                        " continues an observation it never started");
-          }
-          global_speaker = window_observation_ids[speaker.window_observation];
-        }
-        chunk_observation_ids.push_back(global_speaker);
-      }
-      std::vector<int32_t> raw_chunk_observation_ids;
-      raw_chunk_observation_ids.reserve(chunk_speaker_evidence.size());
-      for (const auto& evidence : chunk_speaker_evidence) {
-        const int32_t observation_id =
-            static_cast<int32_t>(raw_chunk_speaker_observations.size());
-        raw_chunk_speaker_observations.push_back(
-            {observation_id, evidence.first_start_sec, {}});
-        raw_chunk_observation_ids.push_back(observation_id);
-      }
-      for (std::size_t left = 0;
-           left < raw_chunk_observation_ids.size(); ++left) {
-        for (std::size_t right = left + 1;
-             right < raw_chunk_observation_ids.size(); ++right) {
-          const auto& left_segments =
-              std::next(chunk_speakers.begin(), left)->second;
-          const auto& right_segments =
-              std::next(chunk_speakers.begin(), right)->second;
-          if (segments_overlap(left_segments, right_segments)) {
-            raw_chunk_cannot_link_observations.insert(
-                std::minmax(raw_chunk_observation_ids[left],
-                            raw_chunk_observation_ids[right]));
-          }
-        }
-      }
-      std::size_t evidence_index = 0;
-      for (const auto& [local_speaker, segments] : chunk_speakers) {
-        const int32_t global_speaker =
-            chunk_observation_ids[evidence_index];
-        const auto& evidence = chunk_speaker_evidence[evidence_index];
-        float speech_sec = 0.0f;
-        for (const auto& segment : segments) {
-          speech_sec += std::max(0.0f, segment.end_sec - segment.start_sec);
-        }
-        if (traced_observation_ids.insert(global_speaker).second) {
-          svp::core::trace_memory_event("diarization.speaker_observation.new", {
-              {"window_index", std::to_string(wi)},
-              {"local_speaker", std::to_string(local_speaker)},
-              {"observation_id", std::to_string(global_speaker)},
-              {"first_start_sec", std::to_string(evidence.first_start_sec)},
-              {"last_end_sec", std::to_string(evidence.last_end_sec)},
-              {"speech_sec", std::to_string(speech_sec)},
-              {"embedding_signal",
-               has_embedding_signal(speaker_observations[
-                   static_cast<std::size_t>(global_speaker)].embedding)
-                   ? "true" : "false"}
-          });
-        }
-
-        for (SherpaDiarizationSegment seg : segments) {
-          SherpaDiarizationSegment raw_segment = seg;
-          raw_segment.speaker_id =
-              raw_chunk_observation_ids[evidence_index];
-          raw_chunk_segments.push_back(raw_segment);
-          seg.speaker_id = global_speaker;
-          preliminary_segments.push_back(seg);
-        }
-
-        svp::core::check_memory_limit("diarization.window.speaker", {
-            {"window_index", std::to_string(wi)},
-            {"local_speaker", std::to_string(local_speaker)},
-            {"global_speaker", std::to_string(global_speaker)}
-        });
-        ++evidence_index;
-      }
-      for (std::size_t i = 0; i < chunk_observation_ids.size(); ++i) {
-        for (std::size_t j = i + 1; j < chunk_observation_ids.size(); ++j) {
-          cannot_link_observations.insert(
-              std::minmax(chunk_observation_ids[i], chunk_observation_ids[j]));
-        }
-      }
-    }
-
-    svp::core::check_memory_limit("diarization.window.process_done", {
-        {"window_index", std::to_string(wi)},
-        {"window_speakers", std::to_string(window_speaker_groups)}
-    });
-
-    preliminary_speakers += window_speaker_groups;
-
+    const std::size_t earlier_observations = folded.observations.size();
+    fold_window(window_map, embedding_dim, folded);
     svp::core::trace_memory_event("diarization.window.end", {
         {"window_index", std::to_string(wi)},
-        {"window_speakers", std::to_string(window_speaker_groups)},
-        {"speaker_observation_count", std::to_string(speaker_observations.size())},
-        {"preliminary_segments", std::to_string(preliminary_segments.size())}
+        {"window_observations",
+         std::to_string(folded.observations.size() - earlier_observations)},
+        {"speaker_observation_count", std::to_string(folded.observations.size())},
+        {"preliminary_segments", std::to_string(folded.segments.size())}
     });
   }
 
+  const std::vector<SpeakerObservation>& speaker_observations = folded.observations;
+  std::vector<SherpaDiarizationSegment>& preliminary_segments = folded.segments;
   std::sort(preliminary_segments.begin(), preliminary_segments.end(),
             [](const SherpaDiarizationSegment& a,
                const SherpaDiarizationSegment& b) {
@@ -377,15 +240,8 @@ SherpaDiarizationResult run_sherpa_diarization(
               if (a.end_sec != b.end_sec) return a.end_sec < b.end_sec;
               return a.speaker_id < b.speaker_id;
             });
-  std::sort(raw_chunk_segments.begin(), raw_chunk_segments.end(),
-            [](const SherpaDiarizationSegment& a,
-               const SherpaDiarizationSegment& b) {
-              if (a.start_sec != b.start_sec) return a.start_sec < b.start_sec;
-              if (a.end_sec != b.end_sec) return a.end_sec < b.end_sec;
-              return a.speaker_id < b.speaker_id;
-            });
 
-  result.preliminary_cluster_count = preliminary_speakers;
+  result.preliminary_cluster_count = static_cast<int32_t>(speaker_observations.size());
   result.preliminary_segments = preliminary_segments;
 
   if (preliminary_segments.empty()) {
@@ -399,82 +255,15 @@ SherpaDiarizationResult run_sherpa_diarization(
     return result;
   }
 
-  const std::map<int32_t, int32_t> observation_to_final =
-      cluster_speaker_observations(speaker_observations,
-                                   cannot_link_observations);
+  const std::vector<int32_t> final_speakers =
+      group_speaker_observations(speaker_observations, folded.overlapping);
   result.segments.reserve(preliminary_segments.size());
   for (SherpaDiarizationSegment seg : preliminary_segments) {
-    auto mapped = observation_to_final.find(seg.speaker_id);
-    if (mapped != observation_to_final.end()) {
-      seg.speaker_id = mapped->second;
-    }
+    seg.speaker_id = final_speakers[static_cast<std::size_t>(seg.speaker_id)];
     result.segments.push_back(seg);
   }
-  std::set<int32_t> final_speakers;
-  for (const auto& [observation_id, final_speaker] : observation_to_final) {
-    (void)observation_id;
-    final_speakers.insert(final_speaker);
-  }
   result.final_speaker_count =
-      static_cast<int32_t>(final_speakers.empty()
-                               ? speaker_observations.size()
-                               : final_speakers.size());
-  stitch_dominant_non_overlapping_tracks(
-      result.segments, result.final_speaker_count, speaker_observations.size());
-  const auto current_speaker_embeddings = build_reconciled_speaker_embeddings(
-      speaker_observations, preliminary_segments, result.segments,
-      result.final_speaker_count);
-  collapse_fragmented_secondary_tracks(
-      result.segments, result.final_speaker_count, speaker_observations.size(),
-      current_speaker_embeddings);
-  collapse_single_dominant_track(result.segments, result.final_speaker_count);
-
-  SpeakerCountEstimate spectral_count;
-  bool used_fragmented_spectral_fallback = false;
-  if (extractor && embedding_dim > 0 &&
-      has_fragmented_speaker_shape(
-          result.segments, result.final_speaker_count,
-          speaker_observations.size())) {
-    populate_chunk_speaker_embeddings(
-        api, extractor, embedding_dim, wav_info,
-        raw_chunk_speaker_observations, raw_chunk_segments);
-    spectral_count = estimate_speaker_count(
-        raw_chunk_speaker_observations,
-        raw_chunk_cannot_link_observations);
-    svp::core::trace_memory_event("diarization.spectral_count_estimate", {
-        {"observation_count",
-         std::to_string(raw_chunk_speaker_observations.size())},
-        {"speaker_count", std::to_string(spectral_count.speaker_count)},
-        {"selected_eigengap",
-         std::to_string(spectral_count.selected_eigengap)},
-        {"assignments_respect_cannot_link",
-         spectral_count.assignments_respect_cannot_link ? "true" : "false"}
-    });
-  }
-  if (should_use_fragmented_speaker_fallback(
-          result.segments, result.final_speaker_count,
-          speaker_observations.size(), spectral_count)) {
-    result.segments.clear();
-    result.segments.reserve(raw_chunk_segments.size());
-    for (SherpaDiarizationSegment segment : raw_chunk_segments) {
-      const auto mapped =
-          spectral_count.observation_to_speaker.find(segment.speaker_id);
-      if (mapped != spectral_count.observation_to_speaker.end()) {
-        segment.speaker_id = mapped->second;
-      }
-      result.segments.push_back(segment);
-    }
-    preliminary_segments = raw_chunk_segments;
-    speaker_observations = raw_chunk_speaker_observations;
-    result.final_speaker_count =
-        static_cast<int32_t>(spectral_count.speaker_count);
-    used_fragmented_spectral_fallback = true;
-    svp::core::trace_memory_event("diarization.fragmented_spectral_fallback", {
-        {"final_speaker_count",
-         std::to_string(result.final_speaker_count)},
-        {"observation_count", std::to_string(speaker_observations.size())}
-    });
-  }
+      *std::max_element(final_speakers.begin(), final_speakers.end()) + 1;
 
   result.final_speaker_fingerprints.assign(
       static_cast<std::size_t>(std::max(0, result.final_speaker_count)),
@@ -493,7 +282,7 @@ SherpaDiarizationResult run_sherpa_diarization(
       continue;
     }
     const std::vector<float>& embedding =
-        speaker_observations[static_cast<std::size_t>(observation_id)].embedding;
+        speaker_observations[static_cast<std::size_t>(observation_id)].voice.embedding;
     if (!has_embedding_signal(embedding)) continue;
 
     std::vector<float>& prototype =
@@ -531,7 +320,7 @@ SherpaDiarizationResult run_sherpa_diarization(
       continue;
     }
     const std::vector<float>& embedding =
-        speaker_observations[static_cast<std::size_t>(observation_id)].embedding;
+        speaker_observations[static_cast<std::size_t>(observation_id)].voice.embedding;
     if (!has_embedding_signal(embedding)) continue;
     for (int32_t speaker = 0; speaker < result.final_speaker_count; ++speaker) {
       const std::vector<float>& prototype =
@@ -542,21 +331,25 @@ SherpaDiarizationResult run_sherpa_diarization(
     }
   }
 
-  if (extractor && embedding_dim > 0 && !words.empty()) {
-    result.word_speaker_assignments =
-        assign_word_speakers_with_extractor(
-            api, extractor, embedding_dim, wav_info, words, result);
+  result.voice_observations =
+      voice_observations_of(speaker_observations, final_speakers);
+
+  if (!words.empty()) {
+    try {
+      result.word_speaker_assignments =
+          assign_word_speakers_with_extractor(
+              api, extractor, embedding_dim, wav_info, words, result);
+    } catch (const WordVoiceError& error) {
+      destroy_extractor();
+      SherpaDiarizationResult not_run;
+      not_run.blockers.push_back(error.what());
+      return not_run;
+    }
   }
   destroy_extractor();
 
-  result.reconciliation_method =
-      "windowed_sherpa_5min_5s_feed_overlap_2s; "
-      "bounded_10s_speaker_observations_global_gap_or_floor_reconciliation; "
-      "dominant_and_fragmented_secondary_track_policy";
-  if (used_fragmented_spectral_fallback) {
-    result.reconciliation_method +=
-        "; gated_chunk_spectral_fragment_reconciliation";
-  }
+  result.reconciliation_method = "windowed_sherpa_5min_5s_feed_overlap_2s; ";
+  result.reconciliation_method += kSpeakerGroupingPolicy;
 
   result.ran = true;
   complete_progress();

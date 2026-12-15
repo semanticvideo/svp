@@ -1,0 +1,26 @@
+{
+  "schema_version": "svp-embedding-coverage-1",
+  "categories": {
+    "transcript_chunk": {
+      "state": "enabled"
+    },
+    "visible_text": {
+      "state": "enabled"
+    },
+    "shot_keyframe": {
+      "state": "enabled"
+    },
+    "scene_text": {
+      "state": "enabled"
+    },
+    "scene_visual": {
+      "state": "enabled"
+    },
+    "entity_primary_crop": {
+      "state": "enabled"
+    },
+    "speaker_voice": {
+      "state": "enabled"
+    }
+  }
+}

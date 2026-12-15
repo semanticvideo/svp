@@ -18,6 +18,8 @@
 #include "svp/audio/tasks/asr_chunk_batch.hpp"
 #include "engine/distributed_vision_work.hpp"
 #include "engine/local_load_executor.hpp"
+#include "engine/local_slot_memory.hpp"
+#include "engine/memory_admitting_executor.hpp"
 #include "engine/ocr_batch_observer.hpp"
 #include "engine/ocr_execution_policy.hpp"
 #include "engine/build_task_graph.hpp"
@@ -32,6 +34,7 @@
 #include "engine/stage_tasks.hpp"
 #include "engine/staging_capture_check.hpp"
 #include "engine/whole_stage_scheduler_policy.hpp"
+#include "package_final_stages.hpp"
 #include "progress_stage_scope.hpp"
 #include "runtime_tools_json.hpp"
 #include "source_fingerprint_progress.hpp"
@@ -85,9 +88,11 @@ constexpr const char* kPrimarySourceId = "source_000";
 
 // The journal's source fingerprint, hashed as the source_fingerprint stage
 // (source_fingerprint_progress.hpp). A build may run from a probe JSON whose
-// source file is absent (stages that read the source then degrade as they
-// always have); such a source is fingerprinted as zero bytes, with no stage,
-// so a resume still refuses a journal once the file appears or changes.
+// source file is absent. The color stage, and so a package build, fails
+// without the file; a build stopped after another stage completes only if that
+// stage can do without it. Such a source is fingerprinted as zero bytes, with
+// no stage, so a resume still refuses a journal once the file appears or
+// changes.
 svp::exec::SourceFingerprintRecord fingerprint_build_source(
     const std::filesystem::path& source_path, BuildProgressSink& sink,
     const svp::exec::CancellationToken& cancellation) {
@@ -220,6 +225,9 @@ struct PlannedSplitExecution {
   // --distributed only: where this Mac's own slots report what they run
   // (DistributedFleet::local_load).
   std::shared_ptr<LocalTaskLoad> local_load;
+  // --distributed only: the memory record all of this Mac's task slots share
+  // (DistributedFleet::free_memory_for_slots).
+  std::shared_ptr<engine::LocalSlotMemory> slot_memory;
 };
 
 DistributedTrackingWork distributed_tracking_work(const engine::TrackingWorkPlan& tracking) {
@@ -323,6 +331,10 @@ PlannedSplitExecution plan_split_execution(
     }
     execution.measure_in_stage = fleet.measure_in_stage;
     execution.local_load = fleet.local_load;
+    if (fleet.free_memory_for_slots) {
+      execution.slot_memory =
+          std::make_shared<engine::LocalSlotMemory>(fleet.free_memory_for_slots);
+    }
     execution.tracking_workers = fleet.tracking_workers;
     execution.coordinator_tracking_slots =
         std::max<std::size_t>(1, fleet.coordinator_tracking_slots);
@@ -363,10 +375,19 @@ void report_resume(const engine::StartedJournal& started, std::size_t task_count
     std::cerr << " (" << join_task_ids(started.committed) << ")";
   }
   std::cerr << "\n";
+  std::string dependents;
   for (const svp::exec::DemotedTask& demoted : started.resume_report->demoted) {
+    if (demoted.reason == svp::exec::DemotionReason::dependency_demoted) {
+      dependents += (dependents.empty() ? "" : ", ") + demoted.task_id;
+      continue;
+    }
     std::cerr << "svp-builder: task " << demoted.task_id
               << " will run again: its journaled output failed verification ("
               << svp::exec::demotion_reason_name(demoted.reason) << ")\n";
+  }
+  if (!dependents.empty()) {
+    std::cerr << "svp-builder: the stages that come after it will run again too: " << dependents
+              << "\n";
   }
 }
 
@@ -574,6 +595,8 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
           .pp_ocr_sessions = pp_ocr_sessions,
           .setup = {.build_session_id = build_session_id,
                     .source = ocr_batches->work.source,
+                    .source_width = plan.primary_video_stream.width,
+                    .source_height = plan.primary_video_stream.height,
                     .ffmpeg_build = ocr_batches->work.ffmpeg_build,
                     .model_refs = ocr_execution.dispatched_model_refs,
                     .capacity = ocr_execution.dispatched_capacity,
@@ -582,6 +605,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
                     .local_load = ocr_execution.local_load,
+                    .slot_memory = ocr_execution.slot_memory,
                     .participation = participation}});
     }
     // --distributed: the audio transcription stage hands its ASR chunks and
@@ -605,9 +629,14 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
                     .local_load = ocr_execution.local_load,
+                    .slot_memory = ocr_execution.slot_memory,
                     .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
+    // What the worker supply threw, when that is why the build failed. A write
+    // stage that waits for the supply runs alone, after every other stage has
+    // committed, so no other failure can precede it.
+    std::exception_ptr supply_failure;
     PackageDraft package_draft(journal_session.journal_root());
     const engine::StageTaskEnvironment environment{
         .options = effective_options,
@@ -629,7 +658,14 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         .track_window_runtimes = std::make_shared<svp::vision::tasks::TrackWindowRuntimePool>(),
         .tracking_progress = tracking_progress ? &*tracking_progress : nullptr,
         .await_worker_supply = [&] {
-          if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+          if (ocr_execution.supply.valid()) {
+            try {
+              ocr_execution.supply.get();
+            } catch (...) {
+              supply_failure = std::current_exception();
+              throw;
+            }
+          }
           svp::exec::throw_if_cancelled(cancellation, "package publication");
         }};
     engine::register_stage_task_types(registry, tasks, environment, outputs, stage_exits);
@@ -687,6 +723,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     svp::exec::TaskTypeExcludingExecutor stages_only(executor, subtask_types);
     std::optional<svp::exec::InProcessExecutor> ocr_executor;
     std::optional<svp::exec::TaskTypeRestrictedExecutor> ocr_only;
+    std::optional<engine::MemoryAdmittingExecutor> ocr_admitted;
     std::optional<engine::LoadReportingExecutor> ocr_reported;
     std::vector<svp::exec::Executor*> executors{&stages_only};
     if (ocr_batches != nullptr) {
@@ -698,8 +735,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                .runtime_id = {}});
       ocr_only.emplace(*ocr_executor, frame_batch_types);
       executors.push_back(&*ocr_only);
+      if (ocr_execution.slot_memory) {
+        // Every batch has the estimate its slots were sized for.
+        ocr_admitted.emplace(*ocr_only, ocr_execution.slot_memory, std::nullopt);
+        executors.back() = &*ocr_admitted;
+      }
       if (ocr_execution.local_load) {
-        ocr_reported.emplace(*ocr_only, ocr_execution.local_load);
+        ocr_reported.emplace(*executors.back(), ocr_execution.local_load);
         executors.back() = &*ocr_reported;
       }
       executors.insert(executors.end(), ocr_execution.workers.begin(),
@@ -707,6 +749,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     }
     std::optional<svp::exec::InProcessExecutor> window_executor;
     std::optional<svp::exec::TaskTypeRestrictedExecutor> windows_only;
+    std::optional<engine::MemoryAdmittingExecutor> windows_admitted;
     std::optional<engine::LoadReportingExecutor> windows_reported;
     if (tracking_windows != nullptr) {
       window_executor.emplace(registry, outputs,
@@ -715,8 +758,10 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                   .threads = ocr_execution.coordinator_tracking_slots,
                                   .worker_session_id = "ws_" + build_session_id + "_tracking",
                                   .runtime_id = {},
-                                  // In-process slots are sized before the build
-                                  // and have no per-lease memory check. Keep the
+                                  // In-process slots are sized before the build,
+                                  // and their leases are checked against memory
+                                  // only while an oversized task runs here
+                                  // (local_slot_memory.hpp). Keep the
                                   // coordinator's existing vision lane budget.
                                   .available = [&results, deps = engine::tracking_stage_dependencies(tasks)] {
                                     return std::all_of(deps.begin(), deps.end(),
@@ -726,8 +771,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                   }});
       windows_only.emplace(*window_executor, window_types);
       executors.push_back(&*windows_only);
+      if (ocr_execution.slot_memory) {
+        // The slots were sized for the build's largest window.
+        windows_admitted.emplace(*windows_only, ocr_execution.slot_memory, std::nullopt);
+        executors.back() = &*windows_admitted;
+      }
       if (ocr_execution.local_load) {
-        windows_reported.emplace(*windows_only, ocr_execution.local_load);
+        windows_reported.emplace(*executors.back(), ocr_execution.local_load);
         executors.back() = &*windows_reported;
       }
       executors.insert(executors.end(), ocr_execution.tracking_workers.begin(),
@@ -773,8 +823,24 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const svp::exec::BuildOutcome outcome =
         svp::exec::Scheduler(scheduler_policy, clock)
             .run(graph, executors, commit_sink, cancellation, observer, started.committed);
-    // Also covers stop-after and resumed builds without a publication lease.
-    if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+    bool cancelled =
+        outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested();
+    if (ocr_execution.supply.valid()) {
+      if (outcome.status == svp::exec::BuildStatus::succeeded && !cancelled) {
+        // Also covers stop-after and resumed builds without a publication lease.
+        try {
+          ocr_execution.supply.get();
+          cancelled = cancellation.requested();
+        } catch (...) {
+          supply_failure = std::current_exception();
+        }
+      } else {
+        // The build is already over: stop its pending copies the way Ctrl-C
+        // does, and report why it ended, not what stopping them did.
+        cancellation.request();
+        ocr_execution.supply.wait();
+      }
+    }
     if (ocr_observer && effective_options.distributed && !effective_options.quiet) {
       std::cerr << ocr_observer->summary();
     }
@@ -782,22 +848,37 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       std::cerr << tracking_progress->summary();
     }
 
-    if (outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested()) {
+    if (cancelled) {
       started.journal.set_build_session_status(build_session_id,
                                                svp::exec::BuildSessionStatus::interrupted);
       started.journal.close();
       return cancelled_result();
     }
-    if (outcome.status == svp::exec::BuildStatus::failed) {
-      started.journal.set_build_session_status(build_session_id,
-                                               svp::exec::BuildSessionStatus::failed);
-      started.journal.close();
+    if (supply_failure || outcome.status == svp::exec::BuildStatus::failed) {
+      // Why the build failed is what it reports, even when the journal cannot
+      // record that it did.
+      try {
+        started.journal.set_build_session_status(build_session_id,
+                                                 svp::exec::BuildSessionStatus::failed);
+        started.journal.close();
+      } catch (const std::exception& error) {
+        std::cerr << "svp-builder: warning: cannot mark the recovery journal failed: "
+                  << error.what() << "\n";
+      }
+      if (supply_failure) {
+        // In its own words, not as the failure of the task that waited for it.
+        std::rethrow_exception(supply_failure);
+      }
       const std::string message =
           outcome.failure ? outcome.failure->message : std::string("build failed");
       if (const std::optional<int> exit_code = stage_exits.exit_code()) {
-        // A stage that asked for an exit status already printed its
-        // diagnosis; the message (task and reason) is for callers such as
-        // interlace create, which report the failure themselves.
+        // Say here, once every stage has ended, why one asked for an exit
+        // status: what it printed while others ran may be lost, because they
+        // silence stderr around noisy libraries (noise_suppression.hpp). An
+        // SVPI build's caller reports the message (task and reason) itself.
+        if (!effective_options.svpi) {
+          std::cerr << "svp-builder: " << message << "\n";
+        }
         return with_plan({.exit_code = *exit_code,
                           .failure = BuildPipelineFailure::processing,
                           .error_message = message});
@@ -867,7 +948,11 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
 
     const bool write_foundation_json =
         should_write_builder_foundation_json(options, stage_plan, package_result);
-    if (write_foundation_json) {
+    if (stage_plan.run_package_skeleton && package_result.publication_refused) {
+      // A refused draft leaves the destination untouched, its foundation
+      // JSON included: the failing report stays in the kept journal and in
+      // staging (provenance/validation.json).
+    } else if (write_foundation_json) {
       write_json_file(package_result.json_output_path, output);
       emit_artifact_written(context,
                             stage_plan.run_package_skeleton
@@ -902,6 +987,15 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       journal_note = engine::kept_journal_note(*unpublished, journal_session.journal_root());
       std::cerr << "svp-builder: " << journal_note << "\n";
     }
+    if (stage_plan.run_package_skeleton && package_result.publication_refused) {
+      // The draft failed validation: nothing was published, and the build
+      // ends with the validator's exit code like a failed final validation.
+      svp::core::check_memory_limit("builder.run.complete.draft_validator_failed");
+      finished.exit_code = package_result.validator_exit_code;
+      finished.error_message = journal_note;
+      finished.validation_errors = package_validation_errors(package_result);
+      return with_plan(std::move(finished));
+    }
     if (stage_plan.run_package_skeleton && !package_result.package_written) {
       // A package that was never written is a failed build, whatever the
       // earlier stages reported; never let it fall through to success.
@@ -917,6 +1011,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       svp::core::check_memory_limit("builder.run.complete.validator_failed");
       finished.exit_code = package_result.validator_exit_code;
       finished.error_message = journal_note;
+      finished.validation_errors = package_validation_errors(package_result);
       return with_plan(std::move(finished));
     }
     svp::core::check_memory_limit("builder.run.complete");

@@ -38,6 +38,7 @@
 #include "svp/vision/evidence_crop.hpp"
 #include "svp/vision/tasks/depth_frame_batch_spec.hpp"
 #include "svp/vision/tasks/dispatched_vision_tasks.hpp"
+#include "svp/vision/tasks/embed_entity_crop_batch_spec.hpp"
 #include "svp/vision/tasks/embed_keyframe_batch_spec.hpp"
 #include "svp/vision/tasks/embed_text_batch_spec.hpp"
 #include "svp/vision/tasks/ffmpeg_build_identity.hpp"
@@ -59,6 +60,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -549,7 +551,13 @@ std::vector<vision::KeyframeEmbeddingItem> keyframe_items(const Fixture& fixture
 
 std::vector<exec::TaskNode> text_nodes(Fixture& fixture,
                                        const std::vector<vision::TextEmbeddingItem>& items) {
+  std::vector<std::size_t> tokens;
+  for (const vision::TextEmbeddingItem& item : items) {
+    tokens.push_back(vision::text_embedding_input_token_bound(
+        item.text, vision::TextEmbeddingRole::search_document));
+  }
   const tasks::EmbedTextBatchTaskInputs inputs{
+      .producer = std::string(vision::kTextObservationInputKind),
       .build_session_id = "bs_dispatched_test",
       .depends_on = {},
       .model_ref = tasks::cached_model_ref(fixture.model_cache, svp::models::kNomicEmbedTextV15ModelId),
@@ -557,7 +565,7 @@ std::vector<exec::TaskNode> text_nodes(Fixture& fixture,
       .embedding_dim = kEmbeddingDim,
       .batch_policy = test_policy()};
   return make_nodes(items.size(), [&](const tasks::ItemBatch& batch) {
-    return exec::TaskNode{.spec = tasks::make_embed_text_batch_task_spec(inputs, items, batch),
+    return exec::TaskNode{.spec = tasks::make_embed_text_batch_task_spec(inputs, items, tokens, batch),
                           .order_key = tasks::embed_text_batch_order_key(batch)};
   });
 }
@@ -612,6 +620,115 @@ void test_keyframe_tasks(Fixture& fixture) {
   std::cout << "embed.keyframe_batch: direct == in-process == loopback\n";
 }
 
+// Entity crops of two overlapping windows of the clip and of its OCR sample
+// times, the jobs of one decode apart in the list.
+std::vector<vision::EntityCropJob> entity_crop_jobs(const Fixture& fixture) {
+  constexpr std::int64_t kSampleIntervalUs = 250'000;
+  constexpr std::size_t kWindowOutputs = 10;
+  constexpr int kBoxStep = 12;
+  std::vector<vision::EntityCropJob> jobs;
+  const auto add = [&](auto decode) {
+    const int shift = static_cast<int>(jobs.size()) * kBoxStep;
+    jobs.push_back({.decode = std::move(decode),
+                    .raster_width = fixture.raster.width,
+                    .raster_height = fixture.raster.height,
+                    .x0 = shift, .y0 = shift / 2,
+                    .x1 = fixture.raster.width - shift, .y1 = fixture.raster.height - shift / 2});
+  };
+  std::vector<std::vector<std::int64_t>> windows(2);
+  for (std::size_t window = 0; window < windows.size(); ++window) {
+    for (std::size_t output = 0; output < kWindowOutputs; ++output) {
+      windows[window].push_back(static_cast<std::int64_t>(window * 4 + output) * kSampleIntervalUs);
+    }
+  }
+  for (const std::size_t output : {std::size_t{7}, std::size_t{0}, std::size_t{4}}) {
+    for (std::size_t window = 0; window < windows.size(); ++window) {
+      add(vision::EntityCropWindowReplay{window, windows[window], output});
+    }
+    add(vision::EntityCropSampleSeek{tasks::ocr_calibration_timestamps_us().at(1)});
+  }
+  return jobs;
+}
+
+// The crops' vectors are the same bytes embedded in the join's own way, one
+// job at a time, and by tasks cut for fleets of different sizes, here and in
+// a worker process; and a crop the dispatcher could not embed is embedded by
+// the join itself.
+void test_entity_crop_tasks(Fixture& fixture) {
+  const svp::models::OnnxSession loaded =
+      load_session(fixture, svp::models::kNomicEmbedVisionV15ModelId);
+  const vision::EntityCropSession session = [&loaded] { return &loaded; };
+  const std::vector<vision::EntityCropJob> jobs = entity_crop_jobs(fixture);
+  std::mutex inference;
+  const vision::EntityCropEmbeddingRequest request{
+      .frames = vision::ffmpeg_entity_crop_frame_source(fixture.clip, fixture.ffmpeg),
+      .embedding_dim = kEmbeddingDim,
+      .execution = {.decode = {.parallel_groups = 4,
+                               .can_start_parallel_group = {},
+                               .can_start_decode = {}},
+                    .inference = inference,
+                    .check_continue = {},
+                    .model_unavailable = {}},
+      .dispatcher = {},
+      .model = dispatched_model(svp::models::kNomicEmbedVisionV15ModelId)};
+  const vision::EntityCropVectors direct = vision::embed_entity_crops(session, jobs, request);
+  for (std::size_t index = 0; index < jobs.size(); ++index) {
+    require(direct[index].has_value() &&
+                vision::embed_entity_crops(session, {jobs[index]}, request).front() ==
+                    direct[index],
+            "crop " + std::to_string(index) + " embedded alone equals its batched vector");
+  }
+
+  const tasks::EmbedEntityCropBatchTaskInputs inputs{
+      .build_session_id = "bs_dispatched_test",
+      .depends_on = {},
+      .source = fixture.source,
+      .source_width = fixture.raster.width,
+      .source_height = fixture.raster.height,
+      .model_ref =
+          tasks::cached_model_ref(fixture.model_cache, svp::models::kNomicEmbedVisionV15ModelId),
+      .model = onnx_parameters(svp::models::kNomicEmbedVisionV15ModelId),
+      .embedding_dim = kEmbeddingDim,
+      .ffmpeg_build = fixture.ffmpeg_build,
+      .batch_policy = test_policy()};
+  const auto by_tasks = [&](std::size_t fleet_slots) {
+    const tasks::EntityCropBatchPlan plan =
+        tasks::plan_entity_crop_batches(jobs, inputs.batch_policy, fleet_slots, kEmbeddingDim);
+    std::vector<exec::TaskNode> nodes;
+    for (const tasks::ItemBatch& batch : plan.batches) {
+      nodes.push_back({.spec = tasks::make_embed_entity_crop_batch_task_spec(inputs, jobs, plan,
+                                                                             batch),
+                       .order_key = tasks::embed_entity_crop_batch_order_key(batch)});
+    }
+    const auto ordered = run_both<std::optional<std::vector<float>>>(
+        fixture, nodes, "embed.entity_crop_batch", tasks::read_embed_entity_crop_batch_output);
+    vision::EntityCropVectors vectors(jobs.size());
+    for (std::size_t position = 0; position < plan.order.size(); ++position) {
+      vectors[plan.order[position]] = ordered[position];
+    }
+    return vectors;
+  };
+  for (const std::size_t fleet_slots : {std::size_t{1}, std::size_t{8}}) {
+    require(by_tasks(fleet_slots) == direct, "entity crop tasks differ from the join's own work");
+  }
+
+  vision::EntityCropEmbeddingRequest dispatched = request;
+  dispatched.dispatcher = [&](const std::vector<vision::EntityCropJob>&,
+                              const vision::DispatchedModel& model, std::uint32_t) {
+    require(model == request.model, "the join passes its vision model settings");
+    vision::EntityCropVectors vectors = direct;
+    for (std::size_t index = 0; index < vectors.size(); index += 2) vectors[index].reset();
+    return std::optional(std::move(vectors));
+  };
+  require(vision::embed_entity_crops(session, jobs, dispatched) == direct,
+          "crops the dispatcher could not embed are embedded by the join itself");
+  const vision::EntityCropVectors without_model =
+      vision::embed_entity_crops([] { return nullptr; }, jobs, request);
+  require(without_model == vision::EntityCropVectors(jobs.size()),
+          "without a model no crop gets a vector");
+  std::cout << "embed.entity_crop_batch: direct == in-process == loopback\n";
+}
+
 std::map<std::string, std::vector<std::byte>> run_embedding_stage(
     Fixture& fixture, vision::TextEmbeddingDispatcher text,
     vision::KeyframeEmbeddingDispatcher keyframes) {
@@ -619,14 +736,25 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
   fs::create_directories(staging.path / "text");
   fs::create_directories(staging.path / "timeline");
   {
+    // Each observation's region spans its own sample interval, so rows keep
+    // distinct times.
+    constexpr std::int64_t kRegionSpanUs = 40000;
     std::ofstream out(staging.path / "text" / "text_observations.jsonl");
+    std::ofstream regions(staging.path / "text" / "text_regions.jsonl");
+    std::int64_t start_us = 0;
     for (const auto& item : text_items()) {
       out << nlohmann::json{{"text_observation_id", item.id},
-                            {"text_region_id", "region_" + item.id},
+                            {"text_region_id", "text_region_" + item.id},
                             {"raw_text", item.text},
                             {"normalized_text", item.text}}
                  .dump()
           << "\n";
+      regions << nlohmann::json{{"text_region_id", "text_region_" + item.id},
+                                {"start_us", start_us},
+                                {"end_us", start_us + kRegionSpanUs}}
+                     .dump()
+              << "\n";
+      start_us += kRegionSpanUs;
     }
   }
   {
@@ -657,24 +785,48 @@ std::map<std::string, std::vector<std::byte>> run_embedding_stage(
   options.text_dispatcher = std::move(text);
   options.keyframe_dispatcher = std::move(keyframes);
   const vision::EmbeddingGenerationResult result =
-      vision::generate_embedding_blocks(options, staging.path);
-  require(result.embeddings_blocks_written,
-          "the embedding stage writes blocks (" + result.blocker + ")");
-  auto files = snapshot(staging.path / "embeddings");
-  const std::string provenance = result.processor_provenance.dump();
-  files["processor"] = std::vector<std::byte>(reinterpret_cast<const std::byte*>(provenance.data()),
-                                              reinterpret_cast<const std::byte*>(provenance.data()) +
-                                                  provenance.size());
+      vision::generate_embeddings(options, staging.path);
+  require(result.embedding_generation_run,
+          "the embedding stage produces vectors (" + result.blocker + ")");
+  // Everything the package writer would store: sets, rows and vector bytes.
+  std::map<std::string, std::vector<std::byte>> files;
+  const auto bytes_of = [](const std::string& text) {
+    return std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),
+                                  reinterpret_cast<const std::byte*>(text.data()) + text.size());
+  };
+  for (const vision::ProducedEmbeddingSet& set : result.sets) {
+    files["set:" + set.id] = bytes_of(set.model_id + "|" + set.model_bundle_id + "|" +
+                                      set.model_blake3 + "|" + set.model_file_blake3 + "|" +
+                                      set.preprocessing_id + "|" +
+                                      std::to_string(set.dimension));
+  }
+  for (const vision::ProducedEmbedding& embedding : result.embeddings) {
+    std::vector<std::byte> record =
+        bytes_of(embedding.set_id + "|" + embedding.input_kind + "|" + embedding.input_ref + "|" +
+                 std::to_string(embedding.source_order) + "|" +
+                 std::to_string(embedding.start_us) + "|" + std::to_string(embedding.end_us) +
+                 "|" + std::to_string(embedding.sample_time_us) + "|" +
+                 embedding.source_frame_ref + "|");
+    const auto* vector_bytes = reinterpret_cast<const std::byte*>(embedding.vector.data());
+    record.insert(record.end(), vector_bytes,
+                  vector_bytes + embedding.vector.size() * sizeof(float));
+    files["embedding:" + embedding.input_kind + ":" + embedding.source_id] = std::move(record);
+  }
+  files["processor"] = bytes_of(result.processor_provenance.dump());
   return files;
 }
 
 void test_embedding_stage(Fixture& fixture) {
   const auto local = run_embedding_stage(fixture, {}, {});
   const vision::TextEmbeddingDispatcher text_tasks =
-      [&](const std::vector<vision::TextEmbeddingItem>& items, const vision::DispatchedModel& model,
+      [&](const vision::TextEmbeddingDispatch& dispatch, const vision::DispatchedModel& model,
           std::uint32_t dim, const Progress&) -> std::optional<std::vector<vision::TextEmbeddingOutcome>> {
     require(model == dispatched_model(svp::models::kNomicEmbedTextV15ModelId) && dim == kEmbeddingDim,
             "the stage passes its text model settings");
+    require(dispatch.producer == vision::kTextObservationInputKind &&
+                dispatch.longest_input_tokens.size() == dispatch.items.size(),
+            "the stage names its producer and each item's token count");
+    const std::vector<vision::TextEmbeddingItem>& items = dispatch.items;
     exec::InProcessExecutor executor(coordinator_registry(fixture), *fixture.artifacts,
                                      {.executor_id = "in-process", .threads = 2});
     const auto nodes = text_nodes(fixture, items);
@@ -705,13 +857,13 @@ void test_embedding_stage(Fixture& fixture) {
     return outcomes;
   };
   require(run_embedding_stage(fixture, text_tasks, keyframe_tasks) == local,
-          "embeddings from tasks write the same staging as the stage alone");
+          "embeddings from tasks produce the same output as the stage alone");
 
   // Every other item failed: the stage redoes those itself.
   const vision::TextEmbeddingDispatcher text_half_failed =
-      [&](const std::vector<vision::TextEmbeddingItem>& items, const vision::DispatchedModel& model,
+      [&](const vision::TextEmbeddingDispatch& dispatch, const vision::DispatchedModel& model,
           std::uint32_t dim, const Progress& progress) {
-        auto outcomes = text_tasks(items, model, dim, progress);
+        auto outcomes = text_tasks(dispatch, model, dim, progress);
         for (std::size_t index = 0; index < outcomes->size(); index += 2) {
           (*outcomes)[index] = {.vector = {}, .error = "worker failure"};
         }
@@ -741,9 +893,11 @@ void test_embedding_stage(Fixture& fixture) {
   try {
     (void)run_embedding_stage(
         fixture,
-        [](const auto& items, const auto&, std::uint32_t, const Progress&) {
+        [](const vision::TextEmbeddingDispatch& dispatch, const auto&, std::uint32_t,
+           const Progress&) {
           // One outcome short: the stage cannot use it.
-          return std::optional(std::vector<vision::TextEmbeddingOutcome>(items.size() - 1));
+          return std::optional(
+              std::vector<vision::TextEmbeddingOutcome>(dispatch.items.size() - 1));
         },
         {});
   } catch (const vision::DispatchedWorkError&) {
@@ -896,6 +1050,7 @@ int run(const fs::path& worker) {
   if (!only) test_crop_stage(fixture);
   if (wanted("embed.text_batch")) test_text_tasks(fixture);
   if (wanted("embed.keyframe_batch")) test_keyframe_tasks(fixture);
+  if (wanted("embed.entity_crop_batch")) test_entity_crop_tasks(fixture);
   if (!only) test_embedding_stage(fixture);
   if (wanted("depth.frame_batch")) test_depth(fixture);
   return 0;

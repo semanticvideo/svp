@@ -7,18 +7,21 @@
 // (build_diarization_windows: 300 s accepted ranges, each processed with 2 s
 // of context on both sides) and, for each window, creates a fresh sherpa-onnx
 // diarization pipeline, feeds it the window in 5 s pieces, clips each piece's
-// segments to the window's accepted range, groups them into window-local
-// speakers, and computes one bounded speaker embedding per window-local
-// observation. Nothing in that work reads another window: a window's map is
-// a pure function of its samples, the two models, and the thread counts.
+// segments to the window's accepted range, and measures the voice of every
+// speaker of every piece on the speech nobody else overlaps. sherpa-onnx
+// numbers each piece's speakers afresh, so nothing links one piece's speakers
+// to another's here. Nothing in that work reads another window: a window's
+// map is a pure function of its samples, the two models, and the thread
+// counts.
 //
 // Everything global stays in run_sherpa_diarization (the fold): observation
-// IDs, cannot-link constraints, clustering, track collapse, fingerprints, and
-// word assignment. It folds the windows' maps in window order, so a map
+// IDs, which speakers overlap, grouping by voice, fingerprints, and word
+// assignment. It folds the windows' maps in window order, so a map
 // computed here or anywhere else gives the same result.
 
 #include "svp/audio/audio_dispatch_error.hpp"
 #include "svp/audio/sherpa_diarization_segment.hpp"
+#include "svp/audio/voice_selection/voice_sample_range.hpp"
 #include "svp/models/thread_plan.hpp"
 
 #include <cstddef>
@@ -31,26 +34,49 @@
 
 namespace svp::audio {
 
-// A window-local speaker within one 5 s feed piece of a window.
-struct DiarizationPieceSpeaker {
-  // sherpa-onnx's speaker label within the piece.
-  int32_t local_speaker = 0;
-  // Its segments in the piece, clipped to the window's accepted range,
-  // sorted by start (speaker_id is local_speaker).
-  std::vector<SherpaDiarizationSegment> segments;
-  // The window-local observation it belongs to, numbered from 0 in the
-  // order the window first sees them.
-  std::size_t window_observation = 0;
-  // True when this speaker starts that observation (it then carries the
-  // observation's embedding).
-  bool starts_observation = false;
-  // The observation's bounded embedding (compute_bounded_speaker_embedding);
-  // empty when embeddings are not computed or this speaker continues an
-  // earlier observation.
+// How a diarization observation's voice embedding came out (RC2 §16.2.8,
+// voice observation rule 4).
+enum class DiarizationEmbeddingStatus {
+  // Embeddings were not computed.
+  not_computed,
+  embedded,
+  // Too little speech nobody else overlaps to measure a voice.
+  below_minimum,
+  // Enough samples were fed but the extractor gave no usable vector. A failure
+  // of the window (DiarizationWindowFailure), so no map holds it.
+  extractor_failed,
+};
+
+// [start, end) analysis-WAV samples.
+using DiarizationSampleRange = voice_selection::SampleRange;
+
+// The voice evidence of an observation (RC2 §16.2.8, voice observation
+// records): what its record says the extractor was fed, and the result.
+struct DiarizationObservationVoice {
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
+  // The exact samples, ascending and neither overlapping nor touching; empty
+  // when none were fed.
+  std::vector<DiarizationSampleRange> sample_ranges;
+  // L2-normalized; set only when status is embedded.
   std::vector<float> embedding;
 };
 
-// One feed piece: its speakers in ascending local label order.
+// A speaker of one 5 s feed piece of a window: one observation.
+struct DiarizationPieceSpeaker {
+  // Its segments in the piece, clipped to the window's accepted range, in
+  // time order (speaker_id is its place in the piece). Never empty.
+  std::vector<SherpaDiarizationSegment> segments;
+  // Its voice, measured on the speech nobody else in the piece overlaps.
+  DiarizationObservationVoice voice;
+  // Set only when `voice` was fed nothing because somebody always talks over
+  // this speaker: what can be heard of them anyway, L2-normalized. It holds
+  // other voices too, so it only decides which speaker the observation is
+  // closest to. It never makes a speaker and no record carries it.
+  std::vector<float> overlapped_voice;
+};
+
+// One feed piece: its speakers in the order of their segments' times, which
+// no sherpa-onnx speaker number affects.
 struct DiarizationWindowPiece {
   std::vector<DiarizationPieceSpeaker> speakers;
 };
@@ -63,7 +89,8 @@ struct DiarizationWindowMap {
 
 // Where a window's map could not be made: the blocker run_sherpa_diarization
 // records for it (a pipeline that does not create, a piece sherpa-onnx
-// returns nothing for, a WAV read error).
+// returns nothing for, a voice the extractor returns no vector for, a WAV
+// read error).
 struct DiarizationWindowFailure {
   std::string blocker;
 };
@@ -93,8 +120,8 @@ struct DiarizationWindowOutcome {
 // The settings a window map runs with; run_sherpa_diarization's own.
 struct DiarizationWindowSettings {
   svp::models::SherpaThreadCounts threads;
-  // Whether observations carry embeddings: run_sherpa_diarization computes
-  // them only when its speaker embedding extractor was created.
+  // Whether observations carry embeddings. run_sherpa_diarization always needs
+  // them: without its speaker embedding extractor it does not run.
   bool compute_embeddings = true;
 };
 

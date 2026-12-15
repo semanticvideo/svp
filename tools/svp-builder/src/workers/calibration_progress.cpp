@@ -1,5 +1,7 @@
 #include "calibration_progress.hpp"
 
+#include "build_ended_message.hpp"
+
 #include <utility>
 
 namespace svp::builder::workers {
@@ -71,7 +73,8 @@ void WorkerCalibrationProgress::close_if_done_locked() {
   } catch (...) {
   }
   if (cancelled) {
-    close_locked(make_stage_failed(ProgressStageId::worker_calibration, "cancelled; " + summary));
+    close_locked(make_stage_failed(ProgressStageId::worker_calibration,
+                                   std::string(kBuildEndedBeforeReady) + "; " + summary));
   } else if (ready_count_ == 0) {
     close_locked(make_stage_failed(ProgressStageId::worker_calibration, summary));
   } else {

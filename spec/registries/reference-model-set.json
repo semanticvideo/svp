@@ -93,6 +93,32 @@
           "blake3": "blake3:f9c14d81d0dc3d1708ac4ce2e5d7e912c4574d2e4604090d4ad8228ea26ffacf"
         }
       ],
+      "embedding_contracts": [
+        {
+          "preprocessing_id": "sherpa_eres2net_pcm16k_v1",
+          "modality": "voice",
+          "model_file_role": "embedding",
+          "input": {
+            "sample_rate_hz": 16000,
+            "channels": 1,
+            "sample_format": "float32",
+            "feature_front_end": "extractor_internal",
+            "readiness_floor_samples": 80,
+            "minimum_content_samples": 1360
+          },
+          "postprocessing": {
+            "steps": [
+              "l2_normalize"
+            ]
+          },
+          "output": {
+            "dimension": 512,
+            "dtype": "float32",
+            "normalization": "l2"
+          },
+          "basis": "The pinned 3D-Speaker ERes2Net base extractor takes 16 kHz mono float PCM through its own feature front end and returns 512 values. Measured on the pinned file: it reports ready at 80 samples, and below 1,360 samples it returns one identical non-content vector for any input, which a finite and nonzero check cannot detect, so a voice selection policy must never accept fewer than minimum_content_samples."
+        }
+      ],
       "required_for": [
         "speakers",
         "speaker_segments"
@@ -157,6 +183,55 @@
           "blake3": "blake3:570d03695eaeff5b0476ad8f8a2046351bb9397d4c11456d519fbe707103b3fc"
         }
       ],
+      "embedding_contracts": [
+        {
+          "preprocessing_id": "nomic_text_v1_5_search_v1",
+          "modality": "text",
+          "model_file_role": "model",
+          "input": {
+            "tokenizer": "bert_wordpiece",
+            "vocabulary_file_role": "tokenizer_vocab",
+            "clean_text": true,
+            "lowercase": true,
+            "strip_accents": true,
+            "split_cjk_characters": true,
+            "max_input_chars_per_word": 100,
+            "word_length_unit": "unicode_character",
+            "continuing_subword_prefix": "##",
+            "unknown_token": "[UNK]",
+            "special_token_ids": {
+              "cls": 101,
+              "sep": 102,
+              "pad": 0,
+              "unk": 100
+            },
+            "token_type_ids": "all_zero",
+            "document_prefix": "search_document: ",
+            "query_prefix": "search_query: ",
+            "prefix_token_count": 4,
+            "special_token_count": 2,
+            "max_sequence_tokens": 8192,
+            "trained_positions": 2048,
+            "overflow": "contiguous_segments_token_count_weighted"
+          },
+          "postprocessing": {
+            "steps": [
+              "attention_mask_mean_pooling",
+              "layer_norm_no_affine",
+              "l2_normalize"
+            ],
+            "mean_pool_mask_floor": 1e-09,
+            "layer_norm_eps": 1e-05,
+            "l2_eps": 1e-12
+          },
+          "output": {
+            "dimension": 768,
+            "dtype": "float32",
+            "normalization": "l2"
+          },
+          "basis": "Verified against the upstream nomic-ai/nomic-embed-text-v1.5 tokenizer and PyTorch model at ac6fcd7 by packages/svp-vision/tests/fixtures/text_embedding_parity/manifest.json: BertNormalizer (clean text, lowercase, accent stripping, CJK splitting), WordPiece with words over 100 characters mapped to [UNK], each prefix 4 tokens plus [CLS] and [SEP], usable sequence 8,192 tokens including specials (trained positions 2,048), and the recipe's pooling floor, layer-norm epsilon and L2 epsilon. Overflow segments hold 8,192 - 4 - 2 content tokens each."
+        }
+      ],
       "required_for": [
         "text_embeddings"
       ]
@@ -184,6 +259,86 @@
           "path": "NOTICE",
           "role": "notice",
           "blake3": "blake3:c73023570c3c5928acea9f7deb45a16206790343c0b4c41238824ab47b85f28d"
+        }
+      ],
+      "embedding_contracts": [
+        {
+          "preprocessing_id": "nomic_vision_v1_5_frame_stretch_v1",
+          "modality": "vision",
+          "model_file_role": "model",
+          "input": {
+            "color_space": "srgb8",
+            "input_width_px": 224,
+            "input_height_px": 224,
+            "resize": "stretch",
+            "interpolation": "bilinear",
+            "rescale_divisor": 255,
+            "channel_mean": [
+              0.48145466,
+              0.4578275,
+              0.40821073
+            ],
+            "channel_std": [
+              0.26862954,
+              0.26130258,
+              0.27577711
+            ],
+            "layout": "nchw"
+          },
+          "postprocessing": {
+            "steps": [
+              "class_token",
+              "l2_normalize"
+            ]
+          },
+          "output": {
+            "dimension": 768,
+            "dtype": "float32",
+            "normalization": "l2"
+          },
+          "basis": "The shot keyframe path in packages/svp-vision: the whole canonical sRGB frame resized to the model's 224x224 input without preserving aspect ratio (OpenCV bilinear), rescaled to [0, 1], normalized with the CLIP channel mean and standard deviation recorded here, and the class-token row of last_hidden_state taken and L2-normalized."
+        },
+        {
+          "preprocessing_id": "nomic_vision_v1_5_crop_fit_v1",
+          "modality": "vision",
+          "model_file_role": "model",
+          "input": {
+            "color_space": "srgb8",
+            "input_width_px": 224,
+            "input_height_px": 224,
+            "resize": "aspect_preserving_fit",
+            "interpolation": "bilinear",
+            "rescale_divisor": 255,
+            "channel_mean": [
+              0.48145466,
+              0.4578275,
+              0.40821073
+            ],
+            "channel_std": [
+              0.26862954,
+              0.26130258,
+              0.27577711
+            ],
+            "placement": "centered_floor_offset",
+            "fill_rgb": [
+              123,
+              117,
+              104
+            ],
+            "layout": "nchw"
+          },
+          "postprocessing": {
+            "steps": [
+              "class_token",
+              "l2_normalize"
+            ]
+          },
+          "output": {
+            "dimension": 768,
+            "dtype": "float32",
+            "normalization": "l2"
+          },
+          "basis": "Entity primary crops (SVP RC2 Section 16.2.7) keep their aspect ratio: the longer side is resized to 224 with OpenCV bilinear interpolation and the crop is centered on the 224x224 input. fill_rgb is the channel mean (0.48145466, 0.4578275, 0.40821073) times 255, rounded to 8-bit sRGB, so filled pixels normalize to approximately zero. Normalization and postprocessing match the keyframe contract."
         }
       ],
       "required_for": [

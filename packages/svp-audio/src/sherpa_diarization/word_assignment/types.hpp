@@ -35,6 +35,11 @@ inline constexpr float kFingerprintShortContraryMinMargin =
 inline constexpr std::size_t kSelectiveWordLocalBoundaryRadiusWords = 4;
 inline constexpr std::int64_t kSelectiveWordLocalBoundaryRadiusUs = 1500000;
 inline constexpr float kMultiSpeakerStrongSegmentOverlapLock = 0.60f;
+// Whether a word with that much of it in one speaker's segments goes back to
+// that speaker at the end (strong_segment_lock.cpp).
+[[nodiscard]] constexpr bool strong_segments_keep_words(std::int64_t speaker_count) {
+  return speaker_count > 2;
+}
 
 struct VoiceFingerprint {
   std::vector<float> prototype;
@@ -53,6 +58,9 @@ struct AssignmentState {
   std::vector<std::vector<float>> word_embedding_similarities;
   std::vector<bool> word_local_required;
   std::vector<bool> group_decision_supported;
+  // Words that keep their segment's speaker (keep_segment_speakers). No later
+  // step gives them another one.
+  std::vector<bool> segment_speaker_kept;
   bool similar_voice_fingerprints = false;
   int32_t dominant_speaker = -1;
 };
@@ -61,6 +69,8 @@ std::string speaker_id_for_index(int32_t speaker_index);
 int32_t speaker_index_from_id(const std::string& speaker_id,
                               int32_t speaker_count);
 
+// The voice in [start_us, end_us) of `samples`; empty when that is too little
+// speech to measure. Throws WordVoiceError when the extractor failed.
 std::vector<float> compute_embedding_for_sample_range(
     const SherpaDiarizationApi& api,
     const void* extractor,
@@ -101,6 +111,17 @@ void assign_group_by_embedding(
     const void* extractor,
     int32_t embedding_dim,
     const std::vector<float>& samples,
+    const std::vector<AsrWord>& words,
+    const SherpaDiarizationResult& diar_result,
+    AssignmentState& state,
+    std::size_t first_word,
+    std::size_t last_word);
+
+// For a group whose voice cannot separate two speakers (a margin under
+// kUtteranceEmbeddingMinMargin): every word of it that lies in a segment keeps
+// that segment's speaker. A single word is less of the same sound, so its own
+// voice never overrides that. Words outside every segment are left alone.
+void keep_segment_speakers(
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result,
     AssignmentState& state,

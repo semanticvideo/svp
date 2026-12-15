@@ -1,6 +1,7 @@
 #include "equivalence/block_payload_rules.hpp"
 
 #include "equivalence/equivalence_profile.hpp"
+#include "equivalence/finite_vector_rule.hpp"
 #include "equivalence/mask_metrics.hpp"
 #include "equivalence/payload_metrics.hpp"
 
@@ -153,6 +154,24 @@ void compare_masks(const BlockPairContext& context,
 }
 
 }  // namespace
+
+bool add_non_finite_embedding_finding(const BlockPairContext& context,
+                                      const svp::blocks::BlockHeaderV1& header,
+                                      std::span<const std::byte> left,
+                                      std::span<const std::byte> right,
+                                      EquivalenceLedger& ledger) {
+  if (static_cast<BlockType>(header.block_type) != BlockType::embedding ||
+      header.dtype != static_cast<std::uint32_t>(DType::float32)) {
+    return false;
+  }
+  auto finding = non_finite_vector_finding(decode_float32_le(left), decode_float32_le(right));
+  if (!finding) {
+    return false;
+  }
+  finding->layer = "embedding_block";
+  add_block_finding(context, ledger, std::move(*finding));
+  return true;
+}
 
 void compare_decoded_block_payloads(const BlockPairContext& context,
                                     const svp::blocks::BlockHeaderV1& header,

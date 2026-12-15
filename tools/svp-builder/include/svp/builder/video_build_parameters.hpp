@@ -11,13 +11,16 @@
 // `capture`: the capture metadata the sending Mac read from the source as
 // given, as provenance/capture.json (a document with no sources when it has
 // none). The package records it instead of reading the copy, whose container
-// may not keep every camera tag. Version 2 added `capture`.
+// may not keep every camera tag. Version 2 added `capture`; version 3 added
+// the `capability_switches` parameter (capability_switches.hpp).
 //
 // Parameters carry the build options that shape the package, each from a
 // closed set; no message carries a path, a command, or an environment
 // variable (plan §4.3):
 //
-//   {"allow_fallback_diarization":bool, "compute_full_blake3":bool,
+//   {"allow_fallback_diarization":bool,
+//    "capability_switches":{"<switch>":"on"|"off", ...},
+//    "compute_full_blake3":bool,
 //    "core_only_diagnostic":bool, "distributed":bool,
 //    "ffmpeg_build":"b3:<hex>"|"", "force_single_speaker":bool,
 //    "ocr_performance_profile":"serial"|"background"|"conservative"|"fast",
@@ -40,6 +43,7 @@
 // larger than a result frame carries). With `run_report`, the build's run
 // report JSON follows as a second output.
 
+#include "svp/builder/capability_switches.hpp"
 #include "svp/exec/task_spec.hpp"
 #include "svp/vision/inference_performance.hpp"
 
@@ -55,7 +59,7 @@ namespace svp::builder::batch {
 // Equal to svp::exec::worker::kCoordinatingTaskType (local_load.hpp), which
 // the worker agent counts for a Mac that coordinates a video.
 inline constexpr std::string_view kVideoBuildTaskType = "video.build";
-inline constexpr std::uint64_t kVideoBuildTaskTypeVersion = 2;
+inline constexpr std::uint64_t kVideoBuildTaskTypeVersion = 3;
 inline constexpr std::string_view kVideoBuildSourceInput = "source";
 inline constexpr std::string_view kVideoBuildModelLockInput = "model_lock";
 inline constexpr std::string_view kVideoBuildCaptureInput = "capture";
@@ -93,6 +97,7 @@ struct VideoBuildParameters {
   std::string source_name;
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality;
+  svp::builder::CapabilitySwitches capability_switches;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
   bool serial_pipeline = false;

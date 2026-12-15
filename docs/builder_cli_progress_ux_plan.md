@@ -78,9 +78,9 @@ vision_plan
 color
 ocr
 depth
-embeddings
 timeline
 entities
+embeddings
 relationships
 index
 package_write
@@ -99,8 +99,14 @@ Not every command must emit every stage. Stage order should be stable for the
 current command. Some stages are determinate and can report a fraction or count;
 others are indeterminate and should report start/completion only.
 
+`embeddings` commits the package's required embeddings after both lanes have
+finished and fails the build when a required source has no vector; `index`
+fails the build when the index cannot be written.
+
 For `.svp`, `package_write` creates the private draft, the first `validate`
-checks it, and `validation_report` stages the report. `repackage` reuses the
+checks it, and `validation_report` stages the report. A draft that fails that
+validation is never published: the destination keeps what it held and the
+build ends with the validator's exit code. `repackage` reuses the
 draft when available and publishes the final archive atomically before the
 second `validate` checks the published result. If resume restores validation
 without a live draft, `repackage` writes from verified staging.

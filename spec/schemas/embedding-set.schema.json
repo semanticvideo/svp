@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/embedding-set.schema.json",
+  "title": "embedding-set",
+  "description": "embeddings/embedding_sets.json (SVP RC2 Section 16.1). preprocessing_id MUST name a contract of model_id in the reference model set, and dimension, dtype and normalization MUST equal that contract's output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sets"
+  ],
+  "properties": {
+    "sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "modality",
+          "model_id",
+          "model_bundle_id",
+          "model_blake3",
+          "model_file_blake3",
+          "preprocessing_id",
+          "dimension",
+          "dtype",
+          "normalized",
+          "normalization"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^embedset_[a-z0-9_]+$"
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "text",
+              "vision",
+              "voice"
+            ]
+          },
+          "model_id": {
+            "type": "string",
+            "pattern": "^model_[a-z0-9_]+$"
+          },
+          "model_bundle_id": {
+            "type": "string",
+            "pattern": "^model_[a-z0-9_]+@.+$"
+          },
+          "model_blake3": {
+            "description": "Bundle digest, 64 lowercase hexadecimal characters.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "model_file_blake3": {
+            "description": "Digest of the bundle file the contract runs, 64 lowercase hexadecimal characters.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "preprocessing_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+_v[0-9]+$"
+          },
+          "dimension": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "dtype": {
+            "type": "string",
+            "enum": [
+              "float32"
+            ]
+          },
+          "normalized": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "normalization": {
+            "type": "string",
+            "enum": [
+              "l2"
+            ]
+          },
+          "source_slug": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "sets": [
+        {
+          "id": "embedset_voice_eres2net_base_v1",
+          "modality": "voice",
+          "model_id": "model_sherpa_onnx_diarization",
+          "model_bundle_id": "model_sherpa_onnx_diarization@9403a69-asset-198893098+blake3_6f318eafdbe9",
+          "model_blake3": "6f318eafdbe9232bedc9847473cc088bce3aed31670ee2ba298c988c15691b7f",
+          "model_file_blake3": "ca14b5dc7e2fbdb08961405811b2a4be0da0dc323494013d145fb8b826d22b2b",
+          "preprocessing_id": "sherpa_eres2net_pcm16k_v1",
+          "dimension": 512,
+          "dtype": "float32",
+          "normalized": true,
+          "normalization": "l2"
+        }
+      ]
+    }
+  ]
+}

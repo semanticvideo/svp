@@ -1,0 +1,27 @@
+{
+  "id": "speaker_0001",
+  "display_name": "Speaker 1",
+  "embedding_ref": "embed_voice_speaker_0001",
+  "total_speech_us": 2814400000,
+  "confidence": 0.91,
+  "processor_id": "proc_sherpa_diar_0001",
+  "diarization_status": "ran",
+  "voice_embedding": {
+    "selection_policy_id": "bounded_final_speaker_pcm_v1",
+    "evidence_kind": "diarization_segments",
+    "source_audio_ref": "media/audio/analysis_mono_16k.wav",
+    "eligible_sample_count": 2140800,
+    "selected_sample_count": 160000,
+    "selected_sample_ranges": [
+      [
+        1345920,
+        1425920
+      ],
+      [
+        6912000,
+        6992000
+      ]
+    ],
+    "processor_id": "proc_voice_embedding_0001"
+  }
+}

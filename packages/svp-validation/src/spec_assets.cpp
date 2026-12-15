@@ -9,10 +9,11 @@
 namespace svp::validation {
 namespace {
 
-constexpr std::array<SpecAsset, 16> kRequiredRc2SpecAssets{{
+constexpr std::array<SpecAsset, 23> kRequiredRc2SpecAssets{{
     {"color-buckets.json", SpecAssetKind::registry},
     {"color-spaces.json", SpecAssetKind::registry},
     {"ocr-observation-types.json", SpecAssetKind::registry},
+    {kReferenceModelSetAsset, SpecAssetKind::registry},
     {"index-manifest.schema.json", SpecAssetKind::schema},
     {"text-region.schema.json", SpecAssetKind::schema},
     {"text-observation.schema.json", SpecAssetKind::schema},
@@ -26,6 +27,12 @@ constexpr std::array<SpecAsset, 16> kRequiredRc2SpecAssets{{
     {"spectrum-observation.schema.json", SpecAssetKind::schema},
     {"spectrum-summary.schema.json", SpecAssetKind::schema},
     {"capture.schema.json", SpecAssetKind::schema},
+    {"embedding-set.schema.json", SpecAssetKind::schema},
+    {"embedding-index-record.schema.json", SpecAssetKind::schema},
+    {"embedding-coverage.schema.json", SpecAssetKind::schema},
+    {"transcript-chunk-record.schema.json", SpecAssetKind::schema},
+    {"speaker.schema.json", SpecAssetKind::schema},
+    {"speaker-voice-observation.schema.json", SpecAssetKind::schema},
 }};
 
 }  // namespace

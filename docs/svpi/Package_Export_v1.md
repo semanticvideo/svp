@@ -431,8 +431,10 @@ are exported by the same rules.
 | `manifest.json` | `layers/manifest.json` + `export.json` `manifest` | Format, versions, section states, timebase. |
 | `media_binding.json` | `layers/media_binding.json` + `export.json` `media_binding` | SVPI only. Media identity, streams, `duration_us`. |
 | `transcript/words.jsonl` | records | Word `text`, `start_us`, `end_us`, `speaker_id`, `confidence`, as declared. |
-| `transcript/speakers.jsonl` | records | Speakers as declared. |
+| `transcript/chunks.jsonl` | records | Transcript chunks: `first_word_id`, `last_word_id`, `word_count`, `start_us`, `end_us`, and the `embedding_ref` of the chunk's text vector, as declared. The chunk text is not stored; it is rebuilt from the words. Absent when transcript chunk embeddings were omitted by request. |
+| `transcript/speakers.jsonl` | records | Speakers as declared, including any `voice_embedding` object (status, evidence, and selected sample ranges) and `embedding_ref`. The ID `speaker_unknown` holds words no speaker could be assigned to; it never has a voice vector. |
 | `transcript/speaker_segments.jsonl` | records | `speaker_id`, `start_us`, `end_us`. |
+| `transcript/speaker_voice_observations.jsonl` | records | Diarization voice observations: associated `speaker_ids`, the sampled ranges, `status`, and `embedding_ref`, as declared. An observation fed no audio has no `start_us` or `end_us`. Empty when voice observations do not apply: microphone streams, a declared single speaker, the diarization fallback, or a blocked transcript. Absent when voice embeddings were omitted by request. |
 | `transcript/transcript.json` | document | Transcript summary as declared. |
 | `text/text_regions.jsonl` | records | Region boxes and `start_us` / `end_us`. |
 | `text/text_observations.jsonl` | records + `svp_export` | `source_frame_ids` resolved to frame `pts_us` (the sample times the observation was seen at); `evidence_crop_refs` resolved to crop image files. |
@@ -442,6 +444,7 @@ are exported by the same rules.
 | `timeline/frames.jsonl` | records | Frame `id`, `frame_index`, `pts_us`. The lookup source for frame references. |
 | `timeline/shots.jsonl`, `timeline/scenes.jsonl` | records (+ `svp_export` for shots) | |
 | `provenance/processors.jsonl` | records | Processor provenance as declared, including any sampling schedule a processor declares (for example an OCR detector's `temporal_sampling` with `sampled_timestamps_us`, `max_sample_gap_us`, and coverage notes). The export copies it; it does not summarize or check it. |
+| `provenance/embedding_coverage.json` | document | Each embedding category as `enabled` or `omitted_by_request` with the build switch that requested it. Copied as declared. |
 | `provenance/interlace_events.jsonl`, `provenance/validation.json` | records / document | As declared. `provenance/validation.json` is the report stored by the producer, not the export's own validation run (that is in `export.json` `validation`). |
 | `spatial/depth.blocks.svpdz` | block table + decoded payloads | Section 6. |
 | `embeddings/embeddings.blocks.svpez` | block table + decoded payloads | Section 6. |

@@ -10,7 +10,9 @@
 #include "svp/vision/tasks/ocr_crop_batch_parameters.hpp"
 #include "svp/vision/tasks/ocr_crop_batch_spec.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_spec.hpp"
+#include "svp/vision/text_embedding_work.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace svp::builder::calibration {
@@ -112,22 +114,42 @@ CapacityWorkload crop_workload(const DispatchedCalibrationSetup& setup,
   });
 }
 
+// The text calibration items: the OCR calibration lines, embedded as text
+// observations are, with each line's input token bound (no tokenizer is
+// loaded here) for the memory estimate.
+struct TextCalibrationItems {
+  std::vector<svp::vision::TextEmbeddingItem> items;
+  std::vector<std::size_t> longest_input_tokens;
+};
+
+TextCalibrationItems text_calibration_items() {
+  TextCalibrationItems calibration;
+  for (const tasks::OcrCalibrationTextLine& line : tasks::ocr_calibration_text_lines()) {
+    calibration.items.push_back(
+        {.id = "calibration_line_" + std::to_string(calibration.items.size()), .text = line.text});
+    calibration.longest_input_tokens.push_back(svp::vision::text_embedding_input_token_bound(
+        line.text, svp::vision::TextEmbeddingRole::search_document));
+  }
+  return calibration;
+}
+
 CapacityWorkload text_workload(const DispatchedCalibrationSetup& setup) {
   const DistributedOnnxWork& work =
       onnx_work(setup.vision.text_embeddings, tasks::kEmbedTextBatchTaskType);
-  std::vector<svp::vision::TextEmbeddingItem> items;
-  for (const tasks::OcrCalibrationTextLine& line : tasks::ocr_calibration_text_lines()) {
-    items.push_back({.id = "calibration_line_" + std::to_string(items.size()), .text = line.text});
-  }
-  const tasks::EmbedTextBatchTaskInputs task_inputs{.build_session_id = kCalibrationSession,
-                                                    .depends_on = {},
-                                                    .model_ref = work.model_ref,
-                                                    .model = onnx_parameters(work),
-                                                    .embedding_dim = setup.vision.embedding_dim,
-                                                    .batch_policy = unmeasured_policy()};
-  return workload(tasks::kEmbedTextBatchTaskType, items, [&](const tasks::ItemBatch& batch) {
-    return tasks::make_embed_text_batch_task_spec(task_inputs, items, batch);
-  });
+  const TextCalibrationItems calibration = text_calibration_items();
+  const tasks::EmbedTextBatchTaskInputs task_inputs{
+      .producer = std::string(svp::vision::kTextObservationInputKind),
+      .build_session_id = kCalibrationSession,
+      .depends_on = {},
+      .model_ref = work.model_ref,
+      .model = onnx_parameters(work),
+      .embedding_dim = setup.vision.embedding_dim,
+      .batch_policy = unmeasured_policy()};
+  return workload(tasks::kEmbedTextBatchTaskType, calibration.items,
+                  [&](const tasks::ItemBatch& batch) {
+                    return tasks::make_embed_text_batch_task_spec(
+                        task_inputs, calibration.items, calibration.longest_input_tokens, batch);
+                  });
 }
 
 CapacityWorkload keyframe_workload(const DispatchedCalibrationSetup& setup,
@@ -206,7 +228,11 @@ std::vector<std::string> dispatched_task_types(const DistributedVisionWork& visi
 
 std::uint64_t dispatched_task_peak_rss_mb(std::string_view task_type) {
   if (task_type == tasks::kOcrCropBatchTaskType) return tasks::kOcrCropBatchEstimatedPeakRssMb;
-  if (task_type == tasks::kEmbedTextBatchTaskType) return tasks::kEmbedTextBatchEstimatedPeakRssMb;
+  if (task_type == tasks::kEmbedTextBatchTaskType) {
+    const std::vector<std::size_t> tokens = text_calibration_items().longest_input_tokens;
+    return tasks::embed_text_batch_estimated_peak_mb(
+        tokens.empty() ? 0 : *std::max_element(tokens.begin(), tokens.end()));
+  }
   if (task_type == tasks::kEmbedKeyframeBatchTaskType) {
     return tasks::kEmbedKeyframeBatchEstimatedPeakRssMb;
   }

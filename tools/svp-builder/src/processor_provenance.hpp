@@ -10,7 +10,8 @@
 // The package entities stage, which runs after every lane, composes
 // processors.jsonl from every fragment plus the vision records, then removes
 // the fragments. No stage can drop another stage's records, and the result
-// does not depend on which task finished first.
+// does not depend on which task finished first. The package embedding join,
+// which runs after that, adds its own records to the composed file.
 //
 // A --stop-after build has no entities stage; its fragment stays in staging.
 
@@ -24,6 +25,8 @@
 
 namespace svp::builder {
 
+inline constexpr std::string_view kProcessorsJsonl = "provenance/processors.jsonl";
+
 // Staging directory of the per-stage fragments (a staging scope prefix).
 inline constexpr std::string_view kStageProcessorFragmentDir =
     "provenance/stage_processors/";
@@ -34,6 +37,9 @@ inline constexpr std::string_view kColor = "color";
 inline constexpr std::string_view kFoundationOcr = "foundation_ocr";
 inline constexpr std::string_view kAudioExtract = "audio_extract";
 inline constexpr std::string_view kAudioTranscribe = "audio_transcribe";
+// The voice processor record (RC2 §16.2.8), written by audio transcription
+// in every mode whenever voice embedding runs.
+inline constexpr std::string_view kVoiceEmbedding = "voice_embedding";
 }  // namespace processor_fragment
 
 // "provenance/stage_processors/<stage>.jsonl", relative to staging.
@@ -66,5 +72,12 @@ struct ProcessorRecordMerge {
 ProcessorRecordMerge compose_processor_provenance(
     const std::filesystem::path& staging_dir,
     const std::vector<nlohmann::json>& lane_records);
+
+// Adds `records` to the composed provenance/processors.jsonl, sorted by id;
+// a record replaces an earlier one with its id. No records leaves the file
+// untouched; a missing file is started. Throws when the file cannot be read
+// or written.
+void add_processor_records(const std::filesystem::path& staging_dir,
+                           const std::vector<nlohmann::json>& records);
 
 }  // namespace svp::builder

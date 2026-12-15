@@ -76,6 +76,20 @@ svp::exec::TaskSpec make_asr_chunk_batch_task_spec(const AsrChunkBatchTaskInputs
   });
 }
 
+nlohmann::json asr_chunk_outcome_record(std::uint64_t ordinal,
+                                        const svp::audio::AsrChunkOutcome& outcome) {
+  nlohmann::json words = nlohmann::json::array();
+  for (const svp::audio::AsrWord& word : outcome.words) {
+    words.push_back(nlohmann::json::array({word.text, word.start_us, word.end_us, word.confidence,
+                                           word.chunk_ordinal, word.timing_source}));
+  }
+  return {{"alignment_status", outcome.alignment_status},
+          {"decoded_word_count", outcome.decoded_word_count},
+          {"ordinal", ordinal},
+          {"words", std::move(words)},
+          {"words_dropped_at_chunk_end", outcome.words_dropped_at_chunk_end}};
+}
+
 std::vector<std::optional<svp::audio::AsrChunkOutcome>> read_asr_chunk_batch_output(
     const svp::exec::TaskSpec& spec, const std::vector<svp::exec::ArtifactRef>& outputs,
     const std::vector<std::vector<std::byte>>& payloads) {
@@ -104,6 +118,8 @@ std::vector<std::optional<svp::audio::AsrChunkOutcome>> read_asr_chunk_batch_out
     outcome.ran = true;
     outcome.alignment_status = record.at("alignment_status").get<std::string>();
     outcome.decoded_word_count = record.at("decoded_word_count").get<std::size_t>();
+    outcome.words_dropped_at_chunk_end =
+        record.at("words_dropped_at_chunk_end").get<std::size_t>();
     for (const nlohmann::json& word : record.at("words")) {
       if (!word.is_array() || word.size() != 6) {
         throw std::invalid_argument(where + " has a malformed word");

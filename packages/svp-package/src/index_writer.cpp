@@ -1,7 +1,12 @@
 #include "svp/package/index_writer.hpp"
+#include "embedding_index_rows.hpp"
 #include "package_measure.hpp"
+#include "spatial_block_rows.hpp"
+#include "staged_jsonl_reader.hpp"
+#include "svp/package/binary_blocks_manifest.hpp"
 #include "svp/package/index_logical_rows.hpp"
 #include "svp/package/relationship_type_policy.hpp"
+#include "svp/package/vector_index_table.hpp"
 #include "svp/core/memory_diagnostics.hpp"
 
 #include <blake3.h>
@@ -12,9 +17,11 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -83,15 +90,6 @@ const std::vector<std::string> kIndexTables = {
     "  start_us INTEGER,"
     "  end_us INTEGER,"
     "  text TEXT"
-    ")",
-
-    "CREATE TABLE vector_index ("
-    "  embedding BLOB,"
-    "  object_id TEXT,"
-    "  object_type TEXT,"
-    "  embedding_set_id TEXT,"
-    "  start_us INTEGER,"
-    "  end_us INTEGER"
     ")",
 
     "CREATE TABLE binary_blocks ("
@@ -278,6 +276,18 @@ std::string blake3_hex_for_string(const std::string& data) {
   return "blake3:" + stream.str();
 }
 
+// RC2 §17.6: the BLAKE3 of the canonical block manifest, built in memory from
+// the committed block index records.
+std::string binary_blocks_manifest_blake3(const std::filesystem::path& staging_dir) {
+  std::vector<nlohmann::json> records;
+  for (const std::string_view path : kBlockIndexRecordPaths) {
+    auto file_records = read_staged_jsonl(staging_dir / path);
+    records.insert(records.end(), std::make_move_iterator(file_records.begin()),
+                   std::make_move_iterator(file_records.end()));
+  }
+  return blake3_hex_for_string(canonical_binary_blocks_manifest(records));
+}
+
 void bind_json_string(sqlite3_stmt* stmt, int col, const nlohmann::json& val, const std::string& key) {
   const auto it = val.find(key);
   if (it != val.end() && !it->is_null()) {
@@ -326,6 +336,7 @@ bool write_index_foundation(
       std::cerr << "failed to configure staging SQLite index: " << sqlite3_errmsg(db.get()) << '\n';
       return false;
     }
+    register_vector_index_module(*db);
     svp::core::check_memory_limit("index.sqlite.opened", {
         {"sqlite_path", sqlite_path.string()}
     });
@@ -340,6 +351,11 @@ bool write_index_foundation(
         if (err) sqlite3_free(err);
         return false;
       }
+    }
+    if (sqlite3_exec(db.get(), vector_index_create_sql().c_str(), nullptr, nullptr, nullptr) !=
+        SQLITE_OK) {
+      std::cerr << "failed to create vector table: " << sqlite3_errmsg(db.get()) << "\n";
+      return false;
     }
 
     // Insert svp_meta entries
@@ -737,38 +753,19 @@ bool write_index_foundation(
       }
     }
 
-    // Load and insert embedding index records into vector_index
+    // Searchable embedding rows: chunk and embedding locators, block lookup
+    // and vectors. Every row is required, so a failure fails the index.
     timing.mark("relationships_insert");
-    const auto embedding_index_records = read_jsonl(staging_dir / "embeddings" / "embeddings.index.jsonl");
-    timing.mark("embedding_index_read");
-    if (!embedding_index_records.empty()) {
-      const std::string insert_vec_sql =
-          "INSERT INTO vector_index (embedding, object_id, object_type, "
-          "embedding_set_id, start_us, end_us) VALUES (?, ?, ?, ?, ?, ?)";
-      sqlite3_stmt* stmt = nullptr;
-      if (sqlite3_prepare_v2(db.get(), insert_vec_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-        std::unique_ptr<sqlite3_stmt, StatementDeleter> stmt_guard{stmt};
-        for (const auto& emb : embedding_index_records) {
-          const auto emb_id = emb.value("id", "");
-          if (emb_id.empty()) continue;
-
-          // embedding BLOB is NULL — actual vectors live in the binary block stream;
-          // the regular table stores metadata only (sqlite-vec is not linked).
-          sqlite3_bind_null(stmt, 1);
-
-          // object_id comes from input_ref (the source observation ID)
-          bind_json_string(stmt, 2, emb, "input_ref");
-          // object_type comes from input_kind (e.g. "text_observation")
-          bind_json_string(stmt, 3, emb, "input_kind");
-          bind_json_string(stmt, 4, emb, "embedding_set_id");
-          bind_json_int(stmt, 5, emb, "start_us");
-          bind_json_int(stmt, 6, emb, "end_us");
-
-          sqlite3_step(stmt);
-          sqlite3_reset(stmt);
-        }
-      }
-    }
+    const EmbeddingIndexRowCounts embedding_rows = write_embedding_index_rows(*db, staging_dir);
+    // The depth and mask blocks complete the binary_blocks lookup table, so
+    // it holds the same block set as the canonical block manifest.
+    const std::size_t spatial_block_rows = write_spatial_block_rows(*db, staging_dir);
+    svp::core::check_memory_limit("index.embedding_rows.complete", {
+        {"chunk_rows", std::to_string(embedding_rows.chunk_rows)},
+        {"embedding_rows", std::to_string(embedding_rows.embedding_rows)},
+        {"vector_rows", std::to_string(embedding_rows.vector_rows)},
+        {"spatial_block_rows", std::to_string(spatial_block_rows)}
+    });
 
     timing.mark("embedding_index_insert");
 
@@ -813,7 +810,7 @@ bool write_index_foundation(
     const std::string sqlite_file_blake3 = blake3_hex_for_file(sqlite_path);
     const std::string manifest_content = manifest_json.dump(2) + "\n";
     const std::string manifest_blake3 = blake3_hex_for_string(manifest_content);
-    const std::string binary_blocks_manifest_blake3 = blake3_hex_for_file(staging_dir / "binary_blocks_manifest.json");
+    const std::string block_manifest_blake3 = binary_blocks_manifest_blake3(staging_dir);
     const std::string embedding_sets_blake3 = blake3_hex_for_file(staging_dir / "embeddings" / "embedding_sets.json");
 
     timing.mark("file_hashes");
@@ -830,7 +827,7 @@ bool write_index_foundation(
         {"row_count", stream.row_count},
         {"created_from", {
             {"manifest_blake3", manifest_blake3},
-            {"binary_blocks_manifest_blake3", binary_blocks_manifest_blake3},
+            {"binary_blocks_manifest_blake3", block_manifest_blake3},
             {"embedding_sets_blake3", embedding_sets_blake3}
         }}
     };

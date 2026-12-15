@@ -66,6 +66,9 @@ void assign_group_by_embedding(
   }
 
   const float margin = best_similarity - second_similarity;
+  if (margin < kUtteranceEmbeddingMinMargin) {
+    keep_segment_speakers(words, diar_result, state, first_word, last_word);
+  }
   int32_t selected_speaker = -1;
   bool selected_from_segment_evidence = false;
   if (local_evidence_speaker >= 0 &&
@@ -111,6 +114,7 @@ void assign_group_by_embedding(
        margin >= kFingerprintUpdateMinMargin) &&
       margin >= kSelectiveWordLocalUnstableGroupMargin;
   for (std::size_t i = first_word; i <= last_word; ++i) {
+    if (state.segment_speaker_kept[i]) continue;
     state.assignments[i] = speaker_id;
     if (group_decision_is_supported) {
       state.group_decision_supported[i] = true;

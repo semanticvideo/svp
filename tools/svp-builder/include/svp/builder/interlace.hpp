@@ -31,6 +31,7 @@ struct InterlaceCreateOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  CapabilitySwitches capability_switches;
   bool compute_full_blake3 = true;
   bool compute_chunk_proof = true;
   bool core_only_diagnostic = false;
@@ -53,6 +54,12 @@ struct InterlaceCreateOptions {
   // a whole-video job builds with the batch Mac's plan). Empty: resolved from
   // this host, as always.
   std::optional<svp::models::ThreadPlan> thread_plan;
+  // BuildPipelineOptions::embedding_generator: a test seam no command-line
+  // route sets.
+  EmbeddingGenerator embedding_generator;
+  // BuildPipelineOptions::draft_verdict: a test seam no command-line route
+  // sets.
+  DraftPublicationVerdict draft_verdict;
 };
 
 struct InterlaceCreateResult {
@@ -64,6 +71,9 @@ struct InterlaceCreateResult {
   std::string binding_state;
   // The written SVPI passed strict validation.
   bool validator_passed = false;
+  // The errors a refused SVPI failed strict validation with: its own, or
+  // those of the package draft its sections come from.
+  std::vector<svp::validation::ValidationFinding> validation_errors;
   // The runtime thread plan the package build ran with.
   std::optional<svp::models::ThreadPlanResolution> thread_plan;
   // Why the package build did not complete, when it did not.

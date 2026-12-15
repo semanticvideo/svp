@@ -9,6 +9,9 @@
 #include "svp/validation/code_registry.hpp"
 #include "svp/validation/runtime_resources.hpp"
 
+#include "spec_asset_validation.hpp"
+#include "svpi_embedding_validation.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <exception>
@@ -494,6 +497,27 @@ ValidationReport validate_svpi_package(
   add_svpi_forbidden_media_findings(report, registry, layout);
   add_svpi_provenance_findings(report, registry, layout);
   add_svpi_index_findings(report, registry, probe.path, layout);
+
+  const auto registry_root = registry_root_for(resolved_options);
+  const auto schema_root = schema_root_for(resolved_options, registry_root);
+  // Only a semantic sidecar's checks read the registries and schemas.
+  if (is_semantic_svpi(layout) &&
+      !add_spec_asset_findings(report, registry, registry_root, schema_root)) {
+    return report;
+  }
+  try {
+    add_svpi_embedding_findings(report, registry, probe.path, layout, registry_root, schema_root);
+  } catch (const nlohmann::json::exception& error) {
+    add_finding(report, make_finding(registry, kTempCodeRegistryInvalid,
+                                     registry_root.string(), error.what()));
+    mark_unreadable(report);
+    return report;
+  } catch (const std::exception& error) {
+    add_finding(report, make_finding(registry, kTempCodeRegistryUnreadable,
+                                     registry_root.string(), error.what()));
+    mark_unreadable(report);
+    return report;
+  }
 
   recompute_status(report);
   return report;

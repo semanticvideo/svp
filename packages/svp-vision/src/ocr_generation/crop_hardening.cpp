@@ -5,6 +5,7 @@
 #include "svp/vision/dispatched_work.hpp"
 #include "svp/vision/evidence_crop.hpp"
 #include "svp/vision/evidence_crop_work.hpp"
+#include "svp/vision/parallel_group_memory.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -12,11 +13,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-
-#ifdef __APPLE__
-#include <dispatch/dispatch.h>
-#include <sys/sysctl.h>
-#endif
 
 namespace svp::vision::ocr_generation_internal {
 namespace {
@@ -121,23 +117,11 @@ struct DispatchedCrops {
   std::unique_ptr<EvidenceCropScratch> local_images;
 };
 
-bool can_start_parallel_crop_group() {
-#ifdef __APPLE__
-  // Stop starting extra groups if the kernel begins reclaiming memory.
-  int pressure = 0;
-  std::size_t pressure_size = sizeof(pressure);
-  return ::sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &pressure_size,
-                         nullptr, 0) != 0 || pressure <= DISPATCH_MEMORYPRESSURE_NORMAL;
-#else
-  return true;
-#endif
-}
-
 std::size_t local_crop_lanes(const PpOcrOptions& options) {
   // CPU recognition runs can share the session's already configured pools.
   // Reserve their helper threads and let each remaining CPU host a group
   // caller. Keep other execution providers on a single caller.
-  if (options.execution_provider != "cpu" || !can_start_parallel_crop_group()) return 1;
+  if (options.execution_provider != "cpu" || !memory_allows_parallel_group()) return 1;
   const auto host = svp::models::detect_host_cpu_topology();
   const auto helpers = [&host](int threads) {
     if (threads == svp::models::kRuntimeChoosesThreadCount) {
@@ -186,7 +170,7 @@ std::optional<DispatchedCrops> dispatch_evidence_crops(
           crop_options.ffmpeg_path, crop_options.source_media_path, roi_session, roi_options,
           jobs, scratch_parent, {.parallel_groups = local_crop_lanes(roi_options),
                                  .on_progress = report,
-                                 .can_start_parallel_group = can_start_parallel_crop_group,
+                                 .can_start_parallel_group = memory_allows_parallel_group,
                                  .retained_images = dispatched.local_images.get()});
     } catch (const std::exception&) {
       // Scratch or local pool setup failed. Preserve the ordered in-place

@@ -1,5 +1,6 @@
 #include "batch_coordinators_cli.hpp"
 #include "cli_context.hpp"
+#include "cli_build_options.hpp"
 #include "cli_run_telemetry.hpp"
 #include "distributed_cli.hpp"
 
@@ -80,14 +81,7 @@ int run_build_batch_command(const BuildBatchCliOptions& options, CLI::App* subco
   batch.out_dir = options.out_dir;
   batch.parameters = coordinators->parameters;
   batch.parameters.output_format = *format;
-  batch.parameters.performance = options.performance;
-  batch.parameters.visual_tracking_quality = options.visual_tracking_quality;
-  batch.parameters.allow_fallback_diarization = options.allow_fallback_diarization;
-  batch.parameters.force_single_speaker = options.force_single_speaker;
-  batch.parameters.serial_pipeline = options.serial_pipeline;
-  batch.parameters.distributed = options.distributed;
-  batch.parameters.require_workers = options.require_workers;
-  batch.parameters.run_report = options.run_report;
+  apply_build_batch_parameters(options, batch.parameters);
   batch.staging_dir = options.staging_dir;
   batch.model_cache_dir = options.model_cache_dir;
   batch.ffprobe_path = options.ffprobe_path;

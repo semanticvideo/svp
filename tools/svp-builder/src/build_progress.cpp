@@ -108,16 +108,9 @@ void print_build_progress(const BuildPipelineContext& context,
     std::cout << "Vision/OCR/color task plan only; no observations were generated.\n";
   }
   if (context.options.stop_after == BuildStage::foundation_color) {
-    const bool real_run =
-        context.output.at("foundation_color_staging").at("manifest").value(
-            "real_media_frame_decoding_run", false);
     std::cout << "Staged foundation color observations under: "
               << context.staging_dir << "\n";
-    if (real_run) {
-      std::cout << "Real media frames were decoded for the color staging artifact.\n";
-    } else {
-      std::cout << "No real media frames were decoded; synthetic fallback was used.\n";
-    }
+    std::cout << "Real media frames were decoded for the color staging artifact.\n";
   }
   if (context.stage_plan.run_foundation_ocr) {
     const bool ocr_detection_run =
@@ -155,7 +148,7 @@ void print_build_progress(const BuildPipelineContext& context,
     std::cout << "Processor provenance records written: "
               << context.output.at("package_relationships_provenance").at("processors_written")
               << "\n";
-    std::cout << "Spatial/embedding placeholders written: "
+    std::cout << "Spatial placeholders written: "
               << context.output.at("spatial_embedding_placeholders").at("depth_index_written")
               << " depth index, "
               << context.output.at("spatial_embedding_placeholders").at("depth_blocks_written")
@@ -163,11 +156,7 @@ void print_build_progress(const BuildPipelineContext& context,
               << context.output.at("spatial_embedding_placeholders").value("depth_placeholder_written", false)
               << " depth placeholder, "
               << context.output.at("spatial_embedding_placeholders").at("masks_blocks_written")
-              << " masks blocks, "
-              << context.output.at("spatial_embedding_placeholders").at("embedding_sets_written")
-              << " embedding sets, "
-              << context.output.at("spatial_embedding_placeholders").at("embeddings_blocks_written")
-              << " embeddings blocks\n";
+              << " masks blocks\n";
     std::cout << "Depth generation run: "
               << context.output.at("spatial_embedding_placeholders").at("depth_generation_run")
               << "\n";

@@ -154,6 +154,22 @@ minimum valid SVPI = valid SVP core - embedded primary media + media binding
 
 A valid SVPI may have no rich observations yet only when the SVP-compatible core records honestly represent the missing observations through section state, absence, blocker, or not-generated records. Such a sidecar is still useful as a binding artifact, extraction target, searchable catalog entry, or future enrichment target, but it cannot answer semantic queries beyond its stored core records.
 
+Once a sidecar carries observations, RC2 decides which embeddings it needs. An SVPI is semantic when any observation section (`transcript/`, `timeline/`, `text/`, `colors/`, `entities/`, `spatial/`, `relationships/`, or `embeddings/`) contains a file, whatever its manifest says about that section. The required embedding coverage rules of SVP RC2 (Section 16.2) apply to a semantic SVPI exactly as they apply to a full `.svp`: every source its sections hold for a required category needs its vector. A section state never excuses a missing one. A category left out on purpose is recorded in `provenance/embedding_coverage.json`, as RC2 Section 16.2.4 defines, and stays recorded when the sidecar is extracted or rewritten. A core-only SVPI, whose observation sections contain no files, has nothing to embed and needs no embeddings.
+
+A semantic SVPI carries the files that establish the coverage of every category it does not record as omitted, even when they hold nothing to embed. Without one of them, a validator cannot tell an empty category from a missing one, and reports `ERR_EMBEDDING_REQUIRED_COVERAGE_MISSING`:
+
+| Category | Files that establish its coverage |
+| --- | --- |
+| `transcript_chunk` | `transcript/transcript.json`, `transcript/words.jsonl`, `transcript/chunks.jsonl` |
+| `visible_text` | `text/text_observations.jsonl` |
+| `shot_keyframe` | `timeline/shots.jsonl` |
+| `scene_text` | `transcript/transcript.json`, `transcript/words.jsonl`, `timeline/scenes.jsonl` |
+| `scene_visual` | `timeline/scenes.jsonl`, `timeline/shots.jsonl` |
+| `entity_primary_crop` | `entities/entities.jsonl` |
+| `speaker_voice` | `transcript/transcript.json`, `transcript/words.jsonl`, `transcript/speakers.jsonl`, `transcript/speaker_voice_observations.jsonl` |
+
+A file is needed while any category that lists it is not recorded as omitted. `visible_text` and `shot_keyframe` cannot be omitted (RC2 Section 16.2.4), so their files are always needed. Each JSONL file in the table may hold zero records when the source has none of what it lists, such as a completed transcript with no words or a video with no visible text. `transcript/transcript.json` is a document that states whether the transcript completed. A missing `transcript/speaker_voice_observations.jsonl` is reported only when the sidecar has speakers. The table covers coverage only: a sidecar also carries the records its embeddings refer to, such as `timeline/frames.jsonl`, `spatial/regions.jsonl`, and `text/text_regions.jsonl`.
+
 ## 6. Relationship To `.svpsig`
 
 `.svpi` and `.svpsig` are different artifact types.
@@ -216,9 +232,12 @@ media_binding.json
 media_binding/
   chunks_blake3.jsonl
 transcript/
+  transcript.json
   words.jsonl
+  chunks.jsonl
   speakers.jsonl
   speaker_segments.jsonl
+  speaker_voice_observations.jsonl
 timeline/
   frames.jsonl
   shots.jsonl
@@ -246,6 +265,7 @@ relationships/
   relationships.jsonl
   relationship_provenance.json
 embeddings/
+  embedding_sets.json
   embeddings.index.jsonl
   embeddings.blocks.svpez
 index/
@@ -254,6 +274,7 @@ index/
 provenance/
   processors.jsonl
   model_hashes.jsonl
+  embedding_coverage.json
   interlace_events.jsonl
   validation.json
 extensions/
@@ -389,6 +410,8 @@ The following section states are defined for v0.1:
 
 `omitted`: The section was intentionally omitted from this sidecar.
 
+A section state describes the files the sidecar holds. It does not change what the other sections require. In particular, `not_generated` or `omitted` on `embeddings` does not permit a semantic SVPI (Section 5) to lack the embeddings RC2 requires for its records: a writer can derive the state from the files it finds, so the state would hide missing coverage instead of explaining it. The only record of an intentional omission is `provenance/embedding_coverage.json`. A semantic SVPI always carries `embeddings/embedding_sets.json`, `embeddings/embeddings.index.jsonl`, and `embeddings/embeddings.blocks.svpez`. When its records require no vectors, those files may be empty (an empty set list, an index with no rows, and a zero-length block stream), as RC2 Section 16.2.3 rule 4 permits. `not_generated` on `embeddings` is therefore accurate only for a core-only SVPI.
+
 For text and color observations, if a tool attempted the stage and produced no records, the tool SHOULD write the same absence records used by SVP RC2, such as `text/text_absence.json` and `colors/color_absence.json`.
 
 A recombination tool targeting SVP v1.0 RC2 MUST ensure that the resulting `.svp` satisfies RC2 package requirements. If required text or color records are missing, the recombination tool MUST either generate valid records, generate valid absence records, or fail recombination.
@@ -457,7 +480,7 @@ The following JSON is illustrative. Hash values are examples, not real media has
       "path": "relationships/"
     },
     "embeddings": {
-      "state": "not_generated",
+      "state": "present",
       "path": "embeddings/"
     },
     "index": {
@@ -476,6 +499,8 @@ The following JSON is illustrative. Hash values are examples, not real media has
   "extensions": []
 }
 ```
+
+The `embeddings` section is `present` because this sidecar carries transcript, timeline, and text records, whose required categories need vectors.
 
 ## 10. Media Binding
 
@@ -907,6 +932,10 @@ Structure validation MUST check:
 17. Observation records conform to declared SVP-compatible schemas when validators for those sections are available.
 18. Index manifest matches index file and declared media binding.
 19. Unknown required extensions are reported as unsupported.
+20. For a semantic SVPI (Section 5), the embedding checks SVP RC2 requires of a full package (RC2 Sections 16.2 and 23.6): the embedding block stream, the embedding sets and index records, every reference to and from them, and the required coverage that `provenance/embedding_coverage.json` does not record as omitted.
+21. For a semantic SVPI, that `index/index.sqlite` contains every table RC2 Section 17 requires and that its embedding rows agree with the embedding records and vectors.
+
+Whether an SVPI is semantic is decided from the files its sections hold, not from the manifest, so a manifest that omits or misstates `sections` does not skip these checks. An SVPI embedded in a media container gets the same checks.
 
 ### 13.2 Binding Validation
 
@@ -1421,6 +1450,8 @@ The exact minimum file set MAY expand when the declared `svp_compatibility.targe
 
 A minimum sidecar may have no successful transcript, OCR, color, entity, spatial, relationship, or embedding observations only if the corresponding SVP core records honestly declare the section state as not generated, absent, blocked, or unavailable according to the target compatibility profile. It MUST still include a valid index database and index manifest. The index may contain zero semantic observation rows, but it must be present so readers can rely on SVPI v0.1 as a searchable sidecar format.
 
+A core-only sidecar, with no files in any observation section, is valid without embeddings. This allowance ends with the first file in an observation section: from then on the sidecar is semantic (Section 5), it MUST carry the embeddings files and every embedding its records require (Section 9.2), and a `not_generated` state on `embeddings` does not replace them. A deliberate omission is recorded in `provenance/embedding_coverage.json` (Section 5).
+
 Such a sidecar can be:
 
 ```text
@@ -1555,7 +1586,7 @@ A conforming SVPI v0.1 writer SHOULD:
 11. Preserve provenance for every observation.
 12. Avoid embedding primary media under `media/original/`.
 13. Declare section states accurately.
-14. Include absence or blocker records whenever required observations were attempted, unavailable, or intentionally not generated.
+14. Include absence or blocker records whenever required observations were attempted, unavailable, or intentionally not generated, and the embeddings RC2 requires for every section it carries.
 15. Write `index/index.sqlite` and `index/index_manifest.json` for every conforming SVPI.
 16. Keep the index rebuildable from authoritative JSON, JSONL, and block records.
 17. Add validation output when validation is run.

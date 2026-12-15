@@ -4,8 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <map>
-#include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -15,35 +14,19 @@ inline constexpr int32_t kDiarizationSampleRate = 16000;
 inline constexpr int32_t kMaxDiarizationChunkSamples = kDiarizationSampleRate * 5;
 inline constexpr std::int64_t kUtteranceGapThresholdUs = 750000;
 inline constexpr std::int64_t kUtterancePaddingUs = 150000;
-inline constexpr float kSameSpeakerSimilarityThreshold = 0.60f;
-inline constexpr float kGlobalSpeakerObservationMinGap = 0.10f;
-inline constexpr float kGlobalSpeakerObservationFloorSimilarity = 0.14f;
-inline constexpr int32_t kDominantStitchMinFinalSpeakers = 8;
-inline constexpr std::size_t kDominantStitchMinObservations = 8;
-inline constexpr float kDominantStitchCombinedSpeechShare = 0.70f;
-inline constexpr float kDominantStitchMinTrackSpeechShare = 0.15f;
-inline constexpr float kDominantStitchMaxOverlapShare = 0.01f;
-inline constexpr int32_t kFragmentedSecondaryMinFinalSpeakers = 5;
-inline constexpr std::size_t kFragmentedSecondaryMinObservations = 8;
-inline constexpr float kFragmentedSecondaryDominantMinShare = 0.75f;
-inline constexpr float kFragmentedSecondaryDominantMaxShare = 0.90f;
-inline constexpr float kFragmentedSecondaryMinMinorityShare = 0.08f;
-inline constexpr float kFragmentedSecondaryMaxSingleMinorityShare = 0.15f;
-// Collapsing many tracks into one secondary speaker overrides Sherpa's local
-// cluster identities. Require stronger voice agreement than ordinary
-// same-speaker attribution between the two tracks carrying the most minority
-// speech before applying that destructive reconciliation.
-inline constexpr float kFragmentedSecondaryStrongVoiceSimilarity = 0.80f;
-inline constexpr float kSingleDominantCollapseSpeechShare = 0.95f;
 inline constexpr float kSherpaLocalClusteringThreshold = 0.90f;
 inline constexpr int64_t kDiarizationWindowSamples =
     static_cast<int64_t>(kDiarizationSampleRate) * 300;
 inline constexpr int64_t kDiarizationWindowOverlapSamples =
     static_cast<int64_t>(kDiarizationSampleRate) * 2;
 inline constexpr float kMinClippedSegmentDuration = 0.1f;
-inline constexpr float kLocalSpeakerAssignmentMaxGapSec = 5.0f;
 inline constexpr int32_t kMaxSpeakerEmbeddingSamples = kDiarizationSampleRate * 10;
 inline constexpr int32_t kMinSpeakerEmbeddingSamples = kDiarizationSampleRate / 10;
+
+// An embedding whose norm, or squared norm, does not exceed this is a zero
+// vector: it has no direction to compare or normalize. It only guards those
+// divisions and says nothing about how much speech the extractor was fed.
+inline constexpr float kZeroEmbeddingNorm = 1e-12f;
 
 struct SherpaOnnxOfflineSpeakerDiarizationSegment {
   float start;
@@ -155,15 +138,32 @@ struct DiarizationWindowRange {
   std::size_t process_end;
 };
 
-struct LocalSpeakerAssignment {
-  int32_t global_speaker = -1;
+// One speaker of one feed piece, identified by its place in the recording's
+// observations.
+struct SpeakerObservation {
+  float first_start_sec = 0.0f;
   float last_end_sec = 0.0f;
+  // The window it is in and its ordinal there (DiarizationVoiceObservation).
+  std::size_t window_index = 0;
+  std::size_t observation_ordinal = 0;
+  // DiarizationPieceSpeaker's.
+  DiarizationObservationVoice voice;
+  std::vector<float> overlapped_voice;
 };
 
-struct SpeakerObservation {
-  int32_t observation_id = 0;
-  float first_start_sec = 0.0f;
-  std::vector<float> embedding;
+// One extractor run.
+struct ExtractedSpeakerEmbedding {
+  // L2-normalized; empty when the extractor returned nothing.
+  std::vector<float> vector;
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
+};
+
+// Word assignment cannot compare the words with the speakers' voices: the
+// extractor returned no usable voice for enough speech, or the audio cannot be
+// read. Diarization has then not run, as when a window fails.
+class WordVoiceError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
 };
 
 struct WordSpeakerEvidence {
@@ -184,6 +184,38 @@ std::vector<float> read_pcm_s16le_mono_wav_range(
 float cosine_similarity(const std::vector<float>& a, const std::vector<float>& b);
 void normalize_embedding(std::vector<float>& v);
 bool has_embedding_signal(const std::vector<float>& embedding);
+// The samples diarization embeds a speaker from: each segment truncated from
+// seconds to samples, clamped to [sample_base, sample_base + sample_count),
+// slices shorter than kMinSpeakerEmbeddingSamples skipped, and the total
+// capped at kMaxSpeakerEmbeddingSamples.
+enum class SharedSamples {
+  // Overlapping segments repeat the samples they share. Word assignment is
+  // tuned on this input.
+  repeated,
+  // No sample is taken twice: a slice starts no earlier than the previous one
+  // ended. An observation's voice is measured from exact, distinct samples.
+  once,
+};
+std::vector<DiarizationSampleRange> bounded_embedding_slices(
+    std::size_t sample_base,
+    std::size_t sample_count,
+    const std::vector<SherpaDiarizationSegment>& speaker_segments,
+    SharedSamples shared);
+// Runs the extractor once over the concatenated slices of `all_samples`,
+// whose first sample is `sample_base`.
+ExtractedSpeakerEmbedding extract_slices_embedding(
+    const SherpaDiarizationApi& api,
+    const void* extractor,
+    int32_t embedding_dim,
+    const std::vector<float>& all_samples,
+    std::size_t sample_base,
+    const std::vector<DiarizationSampleRange>& slices);
+// The vector word assignment uses from an extractor run: empty when there was
+// too little speech. Throws WordVoiceError when the extractor failed.
+std::vector<float> word_assignment_vector(ExtractedSpeakerEmbedding extracted);
+// The embedding word assignment uses: bounded_embedding_slices with repeated
+// shared samples, or embedding_dim zeros when there is too little speech.
+// Throws WordVoiceError when the extractor failed.
 std::vector<float> compute_bounded_speaker_embedding(
     const SherpaDiarizationApi& api,
     const void* extractor,
@@ -197,26 +229,6 @@ bool clip_segment_to_range(SherpaDiarizationSegment& seg,
                            float accepted_start_sec,
                            float accepted_end_sec);
 
-std::map<int32_t, int32_t> cluster_speaker_observations(
-    const std::vector<SpeakerObservation>& observations,
-    const std::set<std::pair<int32_t, int32_t>>& cannot_link_observations);
-std::vector<std::vector<float>> build_reconciled_speaker_embeddings(
-    const std::vector<SpeakerObservation>& observations,
-    const std::vector<SherpaDiarizationSegment>& preliminary_segments,
-    const std::vector<SherpaDiarizationSegment>& reconciled_segments,
-    int32_t final_speaker_count);
-void stitch_dominant_non_overlapping_tracks(
-    std::vector<SherpaDiarizationSegment>& segments,
-    int32_t& final_speaker_count,
-    std::size_t observation_count);
-void collapse_fragmented_secondary_tracks(
-    std::vector<SherpaDiarizationSegment>& segments,
-    int32_t& final_speaker_count,
-    std::size_t observation_count,
-    const std::vector<std::vector<float>>& final_speaker_embeddings = {});
-void collapse_single_dominant_track(std::vector<SherpaDiarizationSegment>& segments,
-                                    int32_t& final_speaker_count);
-
 std::vector<int32_t> decode_word_speaker_sequence(
     const std::vector<AsrWord>& words,
     int32_t speaker_count,
@@ -224,6 +236,9 @@ std::vector<int32_t> decode_word_speaker_sequence(
 
 bool ends_utterance(const std::string& text);
 
+// Each word's speaker, by its segment and its voice. Empty when there is
+// nothing to compare: no words, or not more than one speaker. Throws
+// WordVoiceError.
 std::vector<std::string> assign_word_speakers_with_extractor(
     const SherpaDiarizationApi& api,
     const void* extractor,

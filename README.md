@@ -90,7 +90,7 @@ Current real builder output may include these layer families:
 | Text/OCR | `text_regions.jsonl`, `text_observations.jsonl`, `numeric_values.jsonl`, `evidence_crops.jsonl`, `text_absence.json` |
 | Color | `color_observations.jsonl`, `color_summary.json`, `color_absence.json` |
 | Timeline | `frames.jsonl`, `shots.jsonl`, `scenes.jsonl` |
-| Spatial/depth/embeddings | depth blocks, embedding indexes, source-derived text embeddings |
+| Spatial/depth/embeddings | depth blocks, and embeddings of transcript chunks, visible text, shot keyframes, scenes, entity crops, and speaker voices with their index |
 | Relationships | `relationships/relationships.jsonl` plus relationship processor provenance |
 | Index | SQLite/index manifest outputs |
 | Provenance | processor records, stored validation output, and the source's capture metadata (camera and its serial number, lens, recording time, timecode, location) when it carries any |
@@ -600,6 +600,41 @@ foundation-ocr
 package
 ```
 
+### Embeddings
+
+By default a build writes every embedding RC2 requires. Four switches leave
+one out on purpose; each takes `on` (the default) or `off`:
+
+| Embeddings | Switch |
+| --- | --- |
+| Transcript chunks: overlapping stretches of the transcript | `--transcript-chunk-embeddings` |
+| Visible text read by OCR | none |
+| Shot keyframes | none |
+| Scenes: the words spoken in each scene, and the look of its shots | `--scene-embeddings` |
+| Entity crops: one picture of each tracked or text-derived entity | `--entity-crop-embeddings` |
+| Speaker voices | `--voice-embeddings` |
+
+`build`, `build-batch`, `interlace create`, and `interlace create-batch` accept
+the switches. A category turned off is recorded in
+`provenance/embedding_coverage.json` as omitted by request, so the package
+still validates. With `--transcript-chunk-embeddings=off` the package has no
+`transcript/chunks.jsonl` either. Anything else that keeps a required
+embedding from being written, such as a missing model, fails the build.
+
+### Speaker voice embeddings
+
+By default a build writes one voice embedding for each speaker who talks long
+enough, and one for each person diarization hears in each few seconds of audio,
+measured where nobody else talks over them. They come from the diarization
+model's voice extractor, so they need sherpa-onnx and that model even with
+`--force-single-speaker`, which skips only diarization. A speaker with too
+little clear speech is recorded as `insufficient_speech` instead. If voice
+embedding fails, the build fails.
+
+`--voice-embeddings=off` builds without them: each speaker, and the package's
+embedding coverage record, then say they were omitted by request. The
+fabricated speaker of `--allow-fallback-diarization` never gets one.
+
 ### Interrupted builds: `--resume` and `--fresh`
 
 Every `build` and `interlace create` keeps a recovery journal next to its
@@ -631,9 +666,10 @@ loss), a stage fails, or its output fails to publish, the journal stays:
 
 - `--resume` continues the build. It first verifies that the source media
   still matches and that every journaled stage output is intact, then runs only
-  the stages that had not finished. The result is the same package an
-  uninterrupted build makes. Resume with the same options as the original
-  build; a journal recorded for other inputs or options is refused.
+  the stages that had not finished. A stage whose journaled output is damaged
+  runs again, and so does every stage that comes after it. The package is the
+  same one an uninterrupted build makes. Resume with the same options as the
+  original build; a journal recorded for other inputs or options is refused.
 - `--fresh` deletes the journal and starts over.
 - With neither flag, the builder does not reuse or delete an existing journal.
   It stops and asks for `--resume` or `--fresh`, so an interrupted build's work
@@ -681,8 +717,8 @@ svp-builder build "$SVP_VIDEO_PATH" \
   that cannot take part, is sent its own copy. The default, 0, uses every
   paired worker; without `--distributed` it changes nothing. See
   [Worker Fleet Setup](docs/macos/Worker_Fleet_Setup.md#one-link-many-workers).
-- Spread work: OCR frame batches, OCR evidence crops, text and keyframe
-  embeddings, depth, visual tracking windows, ASR chunks, diarization
+- Spread work: OCR frame batches, OCR evidence crops, text, keyframe and
+  entity crop embeddings, depth, visual tracking windows, ASR chunks, diarization
   windows, and the pieces of a `--max-resolution` resize. Workers receive the
   source media (for a resize, only the pieces they encode) and models they
   need and verify them by BLAKE3 before use. Workers join as their required
@@ -819,6 +855,9 @@ svp-builder interlace extract \
 ```
 
 That command writes both the embedded source media and a matching `.svpi`.
+Both are written only if the `.svpi` passes strict validation; otherwise the
+command lists the validation errors, exits 1, and leaves any existing media
+file and `.svpi` at those paths unchanged.
 
 Recombine source media plus SVPI into a full `.svp`:
 
@@ -847,9 +886,10 @@ svp-builder build \
 ```
 
 The same command accepts `--output-format svp` (the default) and
-`--output-format svpi`. An SVPI or embedded SVPI build exits 1 if the SVPI it
-wrote fails strict validation ("the SVPI failed strict validation"), keeping
-the recovery journal. `--quiet` applies to every output format: with
+`--output-format svpi`. An SVPI or embedded SVPI build exits 1 if its SVPI, or
+the package its sections come from, fails strict validation. It lists the
+validation errors, leaves the destination unchanged, and keeps the recovery
+journal. `--quiet` applies to every output format: with
 `--progress json`, standard error holds only JSON progress lines and errors
 by default. Developers can opt in to [timing logs](tools/README.md#progress-output---progress)
 with `SVP_MEASURE=1`.
@@ -984,7 +1024,8 @@ runtime paths include:
 - PP-OCRv6 detector/recognizer ONNX bundles for visible text.
 - RF-DETR Nano FP32 ONNX weights for visual entity proposals.
 - Depth and embedding model bundles.
-- sherpa-onnx diarization model files for speaker diarization.
+- sherpa-onnx diarization model files for speaker diarization and speaker voice
+  embeddings.
 
 Model identity should be proven through manifests and hashes before a model is
 trusted. Missing models should produce honest absence/blocker records rather

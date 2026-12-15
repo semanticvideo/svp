@@ -11,6 +11,15 @@ add_library(svp-vision
   src/depth_generation.cpp
   src/embedding_generation.cpp
   src/embedding_generation/shot_keyframe_embedding.cpp
+  src/embedding_generation/scene_text_input.cpp
+  src/embedding_generation/scene_visual_embedding.cpp
+  src/embedding_generation/entity_crop_input.cpp
+  src/embedding_generation/entity_crop_frame_source.cpp
+  src/embedding_generation/entity_crop_cut.cpp
+  src/embedding_generation/entity_crop_decode_groups.cpp
+  src/embedding_generation/entity_crop_embedding_work.cpp
+  src/embedding_generation/entity_crop_batch.cpp
+  src/embedding_generation/entity_crop_lanes.cpp
   src/evidence_crop.cpp
   src/evidence_crop_batch.cpp
   src/evidence_crop_work.cpp
@@ -38,13 +47,17 @@ add_library(svp-vision
   src/ocr_recognition_reuse.cpp
   src/ocr_sample_plan.cpp
   src/ocr_temporal_sampling.cpp
+  src/parallel_group_memory.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
   src/pp_ocr/recognition.cpp
   src/pp_ocr.cpp
   src/real_frame_color_sampling.cpp
   src/scene_segmentation.cpp
+  src/bert_text_normalizer.cpp
+  src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
+  src/utf8_code_points.cpp
   src/visual_entity_pipeline.cpp
   src/visual_entity_depth_proposals.cpp
   src/visual_entity_depth_schedule.cpp
@@ -60,6 +73,7 @@ add_library(svp-vision
   src/visual_entity_window_assembler.cpp
   src/visual_entity_window_codec.cpp
   src/visual_entity_window_fold.cpp
+  src/visual_entity_window_ownership.cpp
   src/vision_embedding_input.cpp
   src/mask_writer.cpp
   src/mask_stream_writer.cpp
@@ -386,8 +400,18 @@ if(BUILD_TESTING)
       svp::vision
   )
 
+  target_compile_definitions(svp-vision-foundation-color-staging-tests
+    PRIVATE
+      SVP_COLOR_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/vfr_irregular_pts.mp4"
+  )
+
   add_test(NAME svp-vision-foundation-color-staging-tests
            COMMAND svp-vision-foundation-color-staging-tests)
+  # The checks that decode the fixture clip; skips without ffmpeg.
+  add_test(NAME svp-vision-foundation-color-staging-real-media-tests
+           COMMAND svp-vision-foundation-color-staging-tests --real-media)
+  set_tests_properties(svp-vision-foundation-color-staging-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-vision-real-frame-color-sampling-tests
     tests/real_frame_color_sampling_tests.cpp
@@ -454,24 +478,6 @@ if(BUILD_TESTING)
 
   add_test(NAME svp-vision-depth-generation-boundary-tests
            COMMAND svp-vision-depth-generation-boundary-tests)
-
-  add_executable(svp-vision-embedding-generation-smoke-test
-    tests/embedding_generation_smoke_test.cpp
-  )
-
-  target_compile_features(svp-vision-embedding-generation-smoke-test PRIVATE
-    cxx_std_20
-  )
-
-  target_link_libraries(svp-vision-embedding-generation-smoke-test
-    PRIVATE
-      svp::vision
-  )
-
-  add_test(NAME svp-vision-embedding-generation-smoke-test
-           COMMAND svp-vision-embedding-generation-smoke-test)
-  set_tests_properties(svp-vision-embedding-generation-smoke-test PROPERTIES
-    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   add_executable(svp-vision-shot-keyframe-embedding-tests
     tests/shot_keyframe_embedding_tests.cpp
@@ -642,6 +648,74 @@ if(BUILD_TESTING)
 
   add_test(NAME svp-vision-pp-ocr-recognition-tests
            COMMAND svp-vision-pp-ocr-recognition-tests)
+
+  add_executable(svp-vision-text-embedding-transform-tests
+    tests/text_embedding_transform_tests.cpp
+  )
+
+  target_compile_features(svp-vision-text-embedding-transform-tests PRIVATE
+    cxx_std_20
+  )
+
+  target_include_directories(svp-vision-text-embedding-transform-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+
+  target_link_libraries(svp-vision-text-embedding-transform-tests
+    PRIVATE
+      svp::vision
+  )
+
+  add_test(NAME svp-vision-text-embedding-transform-tests
+           COMMAND svp-vision-text-embedding-transform-tests
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+
+  add_executable(svp-vision-text-tokenizer-tests
+    tests/text_tokenizer_tests.cpp
+  )
+
+  target_compile_features(svp-vision-text-tokenizer-tests PRIVATE
+    cxx_std_20
+  )
+
+  target_include_directories(svp-vision-text-tokenizer-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+
+  target_link_libraries(svp-vision-text-tokenizer-tests
+    PRIVATE
+      svp::vision
+  )
+
+  add_test(NAME svp-vision-text-tokenizer-tests
+           COMMAND svp-vision-text-tokenizer-tests
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+
+  # Reference parity of the text contract on the Wave 0 fixture. Needs the
+  # model cache; skips without the pinned text bundle. Links svp::package for
+  # the stored-vector check the package writer applies.
+  add_executable(svp-vision-text-embedding-parity-tests
+    tests/text_embedding_parity_tests.cpp
+  )
+
+  target_compile_features(svp-vision-text-embedding-parity-tests PRIVATE
+    cxx_std_20
+  )
+
+  target_link_libraries(svp-vision-text-embedding-parity-tests
+    PRIVATE
+      svp::vision
+      svp::package
+  )
+
+  add_test(NAME svp-vision-text-embedding-parity-tests
+           COMMAND svp-vision-text-embedding-parity-tests
+                   ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/text_embedding_parity
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json
+                   ${CMAKE_SOURCE_DIR}/spec/registries/equivalence-profile.json)
+
+  set_tests_properties(svp-vision-text-embedding-parity-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 endif()
 
 # ocr.frame_batch registration for the task engine (links svp::exec).

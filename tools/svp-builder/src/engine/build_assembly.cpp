@@ -82,6 +82,10 @@ std::optional<std::string> unfinished_publication(
     }
     return std::nullopt;
   }
+  if (package_result.publication_refused) {
+    return "the package failed strict validation before publication, so nothing was "
+           "published";
+  }
   if (!package_result.package_written) {
     return "the package was not written";
   }
@@ -97,6 +101,16 @@ std::string kept_journal_note(const std::string& reason,
          " (RC2 section 20.5.1); the next build of this output needs --resume (continues "
          "from the journal without rerunning completed stages) or --fresh (discards it "
          "and rebuilds)";
+}
+
+std::optional<std::string> svpi_refusal_reason(bool semantic_content,
+                                               const PackageSkeletonStageResult& package) {
+  if (!semantic_content || package.draft_validator_passes) {
+    return std::nullopt;
+  }
+  return package.publication_refused
+             ? "the package failed strict validation before publication"
+             : "the package draft was never validated, so its sections were not published";
 }
 
 }  // namespace svp::builder::engine

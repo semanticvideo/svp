@@ -1,6 +1,9 @@
 #include "engine/stage_task_plan.hpp"
 
 #include "capture_provenance.hpp"
+#include "embedding_categories/embedding_category_producers.hpp"
+#include "embedding_coverage_record.hpp"
+#include "embedding_model_hashes.hpp"
 #include "processor_provenance.hpp"
 
 #include "svp/exec/cache_key.hpp"
@@ -11,14 +14,13 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace svp::builder::engine {
 namespace {
 
 // The reducer lane all whole-stage tasks share; ordinals are graph positions.
 constexpr std::string_view kStageOrderLane = "pipeline";
-
-constexpr std::string_view kProcessorsJsonl = "provenance/processors.jsonl";
 
 // A lane stage writes its processor records to its own fragment
 // (processor_provenance.hpp), never to processors.jsonl itself.
@@ -43,21 +45,36 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
       return {{"media/audio/", records_of(fragment::kAudioExtract)}};
     case StageTaskKind::audio_transcribe:
       if (microphone_stream_mode) {
-        return {{"transcript/", records_of(fragment::kAudioTranscribe)}};
+        return {{"transcript/", records_of(fragment::kAudioTranscribe),
+                 records_of(fragment::kVoiceEmbedding)}};
       }
-      return {{"transcript/"}};
+      return {{"transcript/", records_of(fragment::kVoiceEmbedding)}};
     case StageTaskKind::depth:
       return {{"spatial/depth."}};
     case StageTaskKind::ocr:
       return {{"text/"}};
     case StageTaskKind::text_embeddings:
-      return {{"embeddings/"}};
+      // Infers only; its vectors are a task state for the embedding join.
+      return {};
     case StageTaskKind::tracking:
       return {{"spatial/masks.", "spatial/regions.", "entities/"}};
     case StageTaskKind::entities:
       // Composes processors.jsonl from the fragments and removes them.
       return {{std::string(kProcessorsJsonl), std::string(kStageProcessorFragmentDir),
                "timeline/frames.jsonl", "entities/"}};
+    case StageTaskKind::embeddings: {
+      StagingScope scope{{"embeddings/", std::string(kModelHashesPath),
+                          std::string(kEmbeddingCoverageRecordPath),
+                          // The producer units' processor records.
+                          std::string(kProcessorsJsonl)}};
+      // The owner records the join's producer units rewrite with references.
+      for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
+        for (const std::string_view entry : producer.owner_entries) {
+          scope.prefixes.emplace_back(entry);
+        }
+      }
+      return scope;
+    }
     case StageTaskKind::relationships:
       return {{"relationships/", "provenance/"}};
     case StageTaskKind::index:
@@ -104,14 +121,17 @@ void plan_package_lanes(const StageTaskPlanInputs& inputs,
     deps[K::canonical_frames] = {K::color, K::audio_transcribe};
   }
 
-  const std::vector<K> final_stages{K::entities, K::relationships, K::index,
-                                    K::validation, K::package_write};
+  const std::vector<K> final_stages{K::entities,      K::embeddings, K::relationships,
+                                    K::index,         K::validation, K::package_write};
   order.insert(order.end(), final_stages.begin(), final_stages.end());
   // The join reads every lane's results (states and staging files).
   deps[K::entities] = {K::color, K::audio_transcribe, K::canonical_frames, K::depth,
                        K::ocr, K::text_embeddings, K::tracking};
-  deps[K::relationships] = {K::entities};
-  deps[K::index] = {K::entities, K::relationships};
+  // Downstream of both lanes: the embedding join reads the vectors the vision
+  // lane inferred and the finalized sources, and changes neither lane.
+  deps[K::embeddings] = {K::entities, K::text_embeddings};
+  deps[K::relationships] = {K::entities, K::embeddings};
+  deps[K::index] = {K::entities, K::embeddings, K::relationships};
   deps[K::validation] = {K::entities, K::index};
   deps[K::package_write] = {K::entities, K::validation};
 
@@ -180,6 +200,7 @@ std::string_view stage_task_id(StageTaskKind kind) noexcept {
     case StageTaskKind::text_embeddings: return "task.embedding.text.vstream_000";
     case StageTaskKind::tracking: return "task.tracking.vstream_000";
     case StageTaskKind::entities: return "task.entities.package";
+    case StageTaskKind::embeddings: return "task.embedding.package";
     case StageTaskKind::relationships: return "task.relationships.package";
     case StageTaskKind::index: return "task.index.package";
     case StageTaskKind::validation: return "task.validation.package";
@@ -204,6 +225,7 @@ std::string_view stage_task_type(StageTaskKind kind) noexcept {
     case StageTaskKind::text_embeddings: return "embedding.text";
     case StageTaskKind::tracking: return "tracking.visual_entities";
     case StageTaskKind::entities: return "package.entities";
+    case StageTaskKind::embeddings: return "package.embeddings";
     case StageTaskKind::relationships: return "package.relationships";
     case StageTaskKind::index: return "package.index";
     case StageTaskKind::validation: return "package.validation";
@@ -264,7 +286,7 @@ svp::exec::TaskGraph make_stage_task_graph(const std::vector<PlannedStageTask>& 
     spec.build_session_id = build_session_id;
     spec.task_id = std::string(stage_task_id(task.kind));
     spec.task_type = std::string(stage_task_type(task.kind));
-    spec.task_type_version = kStageTaskTypeVersion;
+    spec.task_type_version = stage_task_type_version(task.kind);
     for (const StageTaskKind dependency : task.depends_on) {
       spec.depends_on.emplace_back(stage_task_id(dependency));
     }

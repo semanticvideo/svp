@@ -1,6 +1,32 @@
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(whisper CONFIG QUIET)
 
+# Speaker voice sample selection and voice observation evidence policy
+# (RC2 Section 16.2.8). Pure and model-independent: no model loading, WAV
+# access or inference, so the voice producer and the validator share one
+# implementation without the validator linking the audio runtime.
+add_library(svp-audio-voice-selection
+  src/voice_selection/speaker_voice_selection.cpp
+  src/voice_selection/voice_evidence_kind.cpp
+  src/voice_selection/voice_observation_evidence.cpp
+  src/voice_selection/voice_observation_id.cpp
+  src/voice_selection/voice_sample_range.cpp
+)
+
+add_library(svp::audio_voice_selection ALIAS svp-audio-voice-selection)
+
+target_include_directories(svp-audio-voice-selection
+  PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_compile_features(svp-audio-voice-selection PUBLIC cxx_std_20)
+
+target_link_libraries(svp-audio-voice-selection
+  PUBLIC
+    svp::core
+)
+
 if(TARGET whisper::whisper)
   set(SVP_AUDIO_WHISPER_CPP_AVAILABLE TRUE)
   set(SVP_AUDIO_WHISPER_CPP_TARGET whisper::whisper)
@@ -31,12 +57,13 @@ add_library(svp-audio
   src/sherpa_diarization/api.cpp
   src/sherpa_diarization/asr_word_assignment.cpp
   src/sherpa_diarization/embeddings.cpp
-  src/sherpa_diarization/reconciliation.cpp
+  src/sherpa_diarization/observation_embedding.cpp
+  src/sherpa_diarization/observation_fold.cpp
+  src/sherpa_diarization/piece_speakers.cpp
   src/sherpa_diarization/runner.cpp
   src/sherpa_diarization/sequence_decoder.cpp
-  src/sherpa_diarization/speaker_count_estimator.cpp
-  src/sherpa_diarization/fragmented_speaker_fallback.cpp
-  src/sherpa_diarization/chunk_embedding_pass.cpp
+  src/sherpa_diarization/speaker_grouping.cpp
+  src/sherpa_diarization/voice_clusters.cpp
   src/sherpa_diarization/wav_reader.cpp
   src/sherpa_diarization/windowing.cpp
   src/sherpa_diarization/window_map.cpp
@@ -56,6 +83,15 @@ add_library(svp-audio
   src/sherpa_diarization/word_assignment/speaker_fingerprints.cpp
   src/sherpa_diarization/word_assignment/speaker_ids.cpp
   src/sherpa_diarization/word_assignment/strong_segment_lock.cpp
+  src/sherpa_diarization/word_assignment/undecided_voice.cpp
+  src/speaker_voice/observation_evidence.cpp
+  src/speaker_voice/speaker_evidence.cpp
+  src/speaker_voice/staged_records.cpp
+  src/speaker_voice/voice_extractor.cpp
+  src/speaker_voice/voice_provenance.cpp
+  src/speaker_voice/voice_sources.cpp
+  src/speaker_voice_embedding.cpp
+  src/speaker_voice_omission.cpp
   src/spectrum_analyzer.cpp
   src/sherpa_diarization/word_assignment/word_local_boundary_marking.cpp
   src/sherpa_diarization/word_assignment_replay.cpp
@@ -64,6 +100,7 @@ add_library(svp-audio
   src/transcript_writer.cpp
   src/transcript_writer/speaker_assignment.cpp
   src/transcript_writer/speaker_records.cpp
+  src/transcript_writer/speaker_voice_observation_records.cpp
   src/transcript_writer/status_strings.cpp
   src/transcript_writer/transcript_metadata.cpp
   src/transcript_writer/word_records.cpp
@@ -85,6 +122,7 @@ target_include_directories(svp-audio
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
@@ -101,6 +139,7 @@ target_link_libraries(svp-audio
     svp::media
     svp::models
   PRIVATE
+    svp::audio_voice_selection
     svp::exec
 )
 
@@ -112,14 +151,11 @@ if(BUILD_TESTING)
     tests/asr_slice_workspace_tests.cpp
     tests/audio_stage_tests.cpp
     tests/diarization_boundary_tests.cpp
-    tests/diarization_reconciliation_tests.cpp
-    tests/fragmented_speaker_fallback_tests.cpp
     tests/microphone_transcript_tests.cpp
     tests/punctuated_segment_island_tests.cpp
     tests/audio_transcript_tests.cpp
     tests/real_diarization_fixture_tests.cpp
     tests/sequence_decoder_assignment_tests.cpp
-    tests/speaker_count_estimator_tests.cpp
     tests/spectrum_analyzer_tests.cpp
     tests/strong_segment_lock_tests.cpp
     tests/transcript_record_tests.cpp
@@ -143,6 +179,72 @@ if(BUILD_TESTING)
   )
 
   add_test(NAME svp-audio-tests COMMAND svp-audio-tests)
+
+  add_executable(svp-audio-voice-selection-tests tests/voice_selection_tests.cpp)
+  target_compile_features(svp-audio-voice-selection-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-voice-selection-tests PRIVATE -UNDEBUG)
+  target_link_libraries(svp-audio-voice-selection-tests PRIVATE svp::audio_voice_selection)
+  add_test(NAME svp-audio-voice-selection-tests COMMAND svp-audio-voice-selection-tests)
+
+  add_executable(svp-audio-observation-embedding-tests
+    tests/observation_embedding_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-observation-embedding-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-observation-embedding-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-observation-embedding-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-observation-embedding-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-observation-embedding-tests
+    COMMAND svp-audio-observation-embedding-tests)
+
+  add_executable(svp-audio-speaker-grouping-tests tests/speaker_grouping_tests.cpp)
+  target_compile_features(svp-audio-speaker-grouping-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-speaker-grouping-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-speaker-grouping-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-speaker-grouping-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-speaker-grouping-tests COMMAND svp-audio-speaker-grouping-tests)
+
+  add_executable(svp-audio-diarization-speakers-tests
+    tests/diarization_speakers_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-diarization-speakers-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-diarization-speakers-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-diarization-speakers-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-diarization-speakers-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-diarization-speakers-tests
+    COMMAND svp-audio-diarization-speakers-tests)
+
+  add_executable(svp-audio-undecided-voice-tests
+    tests/undecided_voice_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-undecided-voice-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-undecided-voice-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-undecided-voice-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-undecided-voice-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-undecided-voice-tests COMMAND svp-audio-undecided-voice-tests)
+
+  add_executable(svp-audio-kept-segment-speaker-tests
+    tests/kept_segment_speaker_tests.cpp
+    tests/controlled_sherpa.cpp
+  )
+  target_compile_features(svp-audio-kept-segment-speaker-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-kept-segment-speaker-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-audio-kept-segment-speaker-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-audio-kept-segment-speaker-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-kept-segment-speaker-tests
+    COMMAND svp-audio-kept-segment-speaker-tests)
 
   # Exits with a whisper.cpp model still cached; passes only if process
   # teardown is clean (see the file header).

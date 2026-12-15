@@ -17,35 +17,6 @@
 namespace svp::vision {
 namespace {
 
-std::optional<std::filesystem::path> find_model_bundle_dir(
-    const std::filesystem::path& cache_root,
-    const std::string& model_id) {
-  if (cache_root.empty() || !std::filesystem::exists(cache_root)) {
-    return std::nullopt;
-  }
-
-  const std::filesystem::path model_dir = cache_root / model_id;
-  if (std::filesystem::exists(model_dir / "model.svpmodel.json")) {
-    return model_dir;
-  }
-
-  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
-    if (!entry.is_directory()) continue;
-    const auto candidate = entry.path() / "model.svpmodel.json";
-    if (std::filesystem::exists(candidate)) {
-      try {
-        auto manifest = svp::models::load_model_bundle_manifest(candidate);
-        if (manifest.model_id == model_id) {
-          return entry.path();
-        }
-      } catch (...) {
-      }
-    }
-  }
-
-  return std::nullopt;
-}
-
 nlohmann::json make_depth_processor_provenance(
     const std::string& model_id,
     const std::string& model_bundle_id,
@@ -151,7 +122,7 @@ DepthInferenceRuntime load_depth_inference_runtime(
   const auto cache_root = model_cache_root.empty()
       ? svp::models::model_cache_root()
       : model_cache_root;
-  const auto bundle_dir = find_model_bundle_dir(cache_root, model_id);
+  const auto bundle_dir = svp::models::find_model_bundle_dir(cache_root, model_id);
   if (!bundle_dir) {
     runtime.blocker = "Depth model bundle not found in cache: " + model_id;
     return runtime;
@@ -358,7 +329,7 @@ DepthGenerationResult generate_depth_blocks(
       ? svp::models::model_cache_root()
       : options.model_cache_root;
 
-  auto bundle_dir = find_model_bundle_dir(cache_root, options.model_id);
+  auto bundle_dir = svp::models::find_model_bundle_dir(cache_root, options.model_id);
   if (!bundle_dir.has_value()) {
     result.blocker = "Depth model bundle not found in cache: " + options.model_id;
     result.processor_provenance = make_depth_processor_provenance(

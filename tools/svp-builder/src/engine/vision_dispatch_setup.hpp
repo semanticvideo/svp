@@ -2,18 +2,22 @@
 
 // What a --distributed build needs to run the per-item work of its vision
 // stages as tasks (plan §4.2, M4; svp/vision/dispatched_work.hpp): evidence
-// crops (ocr.crop_batch), text and shot-keyframe embeddings
-// (embed.text_batch, embed.keyframe_batch), and depth (depth.frame_batch).
+// crops (ocr.crop_batch), text, shot-keyframe, and entity crop embeddings
+// (embed.text_batch, embed.keyframe_batch, embed.entity_crop_batch), and
+// depth (depth.frame_batch).
 //
 // Unlike OCR frame batches, these items are only known once the stage that
 // owns them runs (observations come out of OCR reconciliation, shots out of
-// the color stage, canonical frames out of their decode), so each stage
+// the color stage, canonical frames out of their decode, entity crops once
+// both lanes have joined), so each stage
 // plans its tasks when it reaches that work and runs them to completion
 // before it goes on (vision_work_dispatch.hpp). The stage timeline is
 // unchanged: the work stays inside its stage.
 //
 // A build that is not --distributed has no setup, and its stages never
 // dispatch anything.
+
+#include "engine/local_slot_memory.hpp"
 
 #include "svp/builder/build_participation.hpp"
 #include "svp/builder/distributed_execution.hpp"
@@ -38,6 +42,10 @@ struct VisionDispatchSetup {
   // The build's source (role kOcrFrameBatchSourceRole), resolvable by every
   // executor.
   svp::exec::ArtifactRef source;
+  // The stored frame size of its primary video stream. Tasks whose decoders
+  // are counted in their memory estimate need it.
+  int source_width = 0;
+  int source_height = 0;
   // ffmpeg_build_identity() of this Mac's ffmpeg.
   std::string ffmpeg_build;
   // Every model bundle the workers were given; a stage whose model is not
@@ -57,6 +65,9 @@ struct VisionDispatchSetup {
   // Where this Mac's slots report the tasks they run (M6); null when nothing
   // reads them.
   std::shared_ptr<LocalTaskLoad> local_load;
+  // The build's one memory record of this Mac's slots, shared by every stage
+  // that runs tasks on them; null when none are checked.
+  std::shared_ptr<LocalSlotMemory> slot_memory;
   // Where every attempt is recorded for the run report's `workers`
   // (build_participation.hpp); null when no report was asked for.
   std::shared_ptr<BuildParticipation> participation;

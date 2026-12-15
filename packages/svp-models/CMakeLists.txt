@@ -161,6 +161,21 @@ if(BUILD_TESTING)
   add_test(NAME svp-models-model-lock-tests
            COMMAND svp-models-model-lock-tests)
 
+  add_executable(svp-models-reference-model-set-tests
+    tests/reference_model_set_tests.cpp
+  )
+
+  target_compile_features(svp-models-reference-model-set-tests PRIVATE cxx_std_20)
+
+  target_link_libraries(svp-models-reference-model-set-tests
+    PRIVATE
+      svp::models
+  )
+
+  add_test(NAME svp-models-reference-model-set-tests
+           COMMAND svp-models-reference-model-set-tests
+                   ${CMAKE_SOURCE_DIR}/spec/registries/reference-model-set.json)
+
   add_executable(svp-models-thread-plan-tests
     tests/thread_plan_tests.cpp
   )

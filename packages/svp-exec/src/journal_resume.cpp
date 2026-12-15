@@ -137,6 +137,32 @@ void demote_task(detail::SqliteDatabase& database, const std::string& task_id) {
       .run();
 }
 
+// The tasks that depend on `task_ids`, directly or through others, without
+// `task_ids` themselves.
+std::set<std::string> tasks_depending_on(const detail::SqliteDatabase& database,
+                                         const std::set<std::string>& task_ids) {
+  std::map<std::string, std::vector<std::string>> dependents;
+  detail::SqliteStatement query =
+      database.prepare("SELECT depends_on_task_id, task_id FROM task_dependency");
+  while (query.step()) {
+    dependents[query.text(0)].push_back(query.text(1));
+  }
+  std::set<std::string> found;
+  std::vector<std::string> pending(task_ids.begin(), task_ids.end());
+  while (!pending.empty()) {
+    const std::string task_id = std::move(pending.back());
+    pending.pop_back();
+    for (const std::string& dependent : dependents[task_id]) {
+      if (!task_ids.contains(dependent) && found.insert(dependent).second) {
+        pending.push_back(dependent);
+      }
+    }
+  }
+  return found;
+}
+
+// Demotes every committed task whose recorded outputs fail verification, and
+// every committed task that depends on one.
 std::vector<DemotedTask> verify_committed_tasks(detail::SqliteDatabase& database,
                                                 const JournalLayout& layout) {
   std::vector<std::pair<std::string, bool>> committed;  // task_id, has output
@@ -150,6 +176,7 @@ std::vector<DemotedTask> verify_committed_tasks(detail::SqliteDatabase& database
   }
   ArtifactVerifier verifier(layout);
   std::vector<DemotedTask> demoted;
+  std::set<std::string> failed;
   for (const auto& [task_id, has_output] : committed) {
     std::optional<DemotedTask> failure;
     if (!has_output) {
@@ -168,9 +195,18 @@ std::vector<DemotedTask> verify_committed_tasks(detail::SqliteDatabase& database
       }
     }
     if (failure) {
-      demote_task(database, task_id);
+      failed.insert(task_id);
       demoted.push_back(std::move(*failure));
     }
+  }
+  const std::set<std::string> dependents = tasks_depending_on(database, failed);
+  for (const auto& [task_id, has_output] : committed) {
+    if (dependents.contains(task_id)) {
+      demoted.push_back({.task_id = task_id, .reason = DemotionReason::dependency_demoted});
+    }
+  }
+  for (const DemotedTask& task : demoted) {
+    demote_task(database, task.task_id);
   }
   return demoted;
 }

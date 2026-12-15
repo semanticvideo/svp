@@ -1,0 +1,27 @@
+{
+  "categories": {
+    "transcript_chunk": {
+      "state": "enabled"
+    },
+    "visible_text": {
+      "state": "enabled"
+    },
+    "shot_keyframe": {
+      "state": "enabled"
+    },
+    "scene_text": {
+      "state": "omitted_by_request",
+      "switch": "--scene-embeddings"
+    },
+    "scene_visual": {
+      "state": "omitted_by_request",
+      "switch": "--scene-embeddings"
+    },
+    "entity_primary_crop": {
+      "state": "enabled"
+    },
+    "speaker_voice": {
+      "state": "enabled"
+    }
+  }
+}

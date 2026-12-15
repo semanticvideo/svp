@@ -2,7 +2,8 @@
 
 // How the per-item work of a dispatched vision stage (evidence crops, text
 // and keyframe embeddings, depth frames; svp/vision/dispatched_work.hpp) is
-// cut into tasks (plan §4.4 "dynamic balancing").
+// cut into tasks (plan §4.4 "dynamic balancing"). Entity crops follow the
+// same limits, cut where one decode ends (entity_crop_batch_plan.hpp).
 //
 // Batch size only changes how work is scheduled, never the output: every
 // task returns one record per item and the stage consumes the records in

@@ -1,0 +1,33 @@
+{
+  "id": "embed_entity_000084",
+  "embedding_set_id": "embedset_vision_crop_nomic_v15",
+  "input_kind": "entity_primary_crop",
+  "input_ref": "entity_000084",
+  "model_id": "model_nomic_embed_vision_v1_5",
+  "model_bundle_id": "model_nomic_embed_vision_v1_5@e3a725b-fp32+blake3_64e002913ea3",
+  "model_blake3": "64e002913ea338ca2efa5e8c807bf59f37a467273bb9cd01f708cb778bd52694",
+  "dim": 768,
+  "normalization": "l2",
+  "block_file": "embeddings/embeddings.blocks.svpez",
+  "block_offset": 3218,
+  "block_length": 3218,
+  "payload_offset": 3378,
+  "uncompressed_size": 3072,
+  "compressed_size": 3058,
+  "vector_index": 0,
+  "dimension": 768,
+  "dtype": "float32",
+  "payload_blake3": "1f0c3a5e7b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+  "block_blake3": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d",
+  "sample_time_us": 341133333,
+  "source_frame_ref": "frame_00010234",
+  "source_evidence_kind": "spatial_region",
+  "source_evidence_ref": "region_000084_00010234",
+  "crop_box_px": [
+    264,
+    66,
+    478,
+    332
+  ],
+  "sampling_policy_id": "visual_entity_window_sampling_v1"
+}

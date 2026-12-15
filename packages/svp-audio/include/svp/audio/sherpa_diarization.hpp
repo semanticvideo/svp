@@ -18,11 +18,28 @@ namespace svp::audio {
 [[nodiscard]] std::size_t diarization_chunk_count(
     const std::filesystem::path& wav_path);
 
-struct ClusterMergeDecision {
-  int32_t cluster_a = 0;
-  int32_t cluster_b = 0;
-  float cosine_similarity = 0.0f;
-  bool merged = false;
+// Names the rules that decide the final speakers, in the build identity
+// --resume compares and in reconciliation_method, which `svp diarize` prints.
+// No package file holds it. Changes whenever the rules do: one voice per
+// speaker per 5 s piece from speech nobody else overlaps, joined by match
+// relative to each voice's own match.
+inline constexpr std::string_view kSpeakerGroupingPolicy =
+    "per_piece_clean_voice_relative_match_v1";
+
+// One diarization voice observation (RC2 §16.2.8, voice observation
+// records): one speaker of one 5 s feed piece.
+struct DiarizationVoiceObservation {
+  // The window and the observation's ordinal in it.
+  std::size_t window_index = 0;
+  std::size_t observation_ordinal = 0;
+  // The exact samples fed to the extractor (DiarizationObservationVoice).
+  std::vector<DiarizationSampleRange> sampled_ranges;
+  DiarizationEmbeddingStatus status = DiarizationEmbeddingStatus::not_computed;
+  // L2-normalized; set only when status is embedded.
+  std::vector<float> embedding;
+  // Every final track (`segments` speaker_id) the observation's segments
+  // resolve to, ascending.
+  std::vector<int32_t> final_tracks;
 };
 
 struct SherpaDiarizationResult {
@@ -31,8 +48,6 @@ struct SherpaDiarizationResult {
   int32_t final_speaker_count = 0;
   std::vector<SherpaDiarizationSegment> segments;
   std::vector<SherpaDiarizationSegment> preliminary_segments;
-  std::vector<std::vector<float>> pairwise_similarity_matrix;
-  std::vector<ClusterMergeDecision> merge_decisions;
   std::string reconciliation_method;
   std::vector<std::string> blockers;
   std::vector<std::vector<float>> cluster_centroids;
@@ -41,18 +56,9 @@ struct SherpaDiarizationResult {
   std::vector<std::vector<float>> final_speaker_fingerprints;
   std::vector<std::vector<float>> segment_fingerprint_similarities;
   std::vector<std::string> word_speaker_assignments;
+  // In source order: by window then ordinal.
+  std::vector<DiarizationVoiceObservation> voice_observations;
 };
-
-struct ReconciliationResult {
-  std::vector<ClusterMergeDecision> merge_decisions;
-  std::map<int32_t, int32_t> cluster_to_final;
-  int32_t final_speaker_count = 0;
-  std::string method_description;
-};
-
-[[nodiscard]] ReconciliationResult reconcile_clusters(
-    const std::vector<std::vector<float>>& similarity_matrix,
-    const std::vector<int32_t>& cluster_ids);
 
 // `threads` is the ThreadPlan sherpa entry; every sherpa-onnx session the
 // call creates uses it.
@@ -73,6 +79,9 @@ struct ReconciliationResult {
     const std::vector<AsrWord>& words,
     const SherpaDiarizationResult& diar_result);
 
+// Gives `words` their speakers again from a finished diarization. Empty when
+// there are no words or not more than one speaker. Throws std::runtime_error
+// when the words cannot be compared with the speakers' voices.
 [[nodiscard]] std::vector<std::string> replay_word_speaker_assignments(
     const std::filesystem::path& wav_path,
     const std::filesystem::path& model_dir,

@@ -38,6 +38,23 @@ creates the distributed window graph and preserves older schedules on resume.
 `evidence_crop_batch.cpp` shares decoding across same-timestamp crops and
 keeps results in input order. `ocr_generation/crop_hardening.cpp` selects
 local parallelism or the ordered path required by a finite crop budget.
+`embedding_generation.cpp` embeds text and images, and the files under
+`embedding_generation/` prepare each kind's input: `scene_text_input.cpp` and
+`scene_visual_embedding.cpp` for scenes, `shot_keyframe_embedding.cpp` for
+keyframes, and `entity_crop_*.cpp` for entity crops. There
+`entity_crop_embedding_work.cpp` embeds the crops, here or through a
+dispatcher, `entity_crop_batch.cpp` crops a batch with shared decodes,
+`entity_crop_decode_groups.cpp` finds the crops that share one,
+`entity_crop_frame_source.cpp` decodes the frames, stopping a window's replay
+after the last one needed, `entity_crop_lanes.cpp`
+chooses how many groups run at once where the embedding join decodes them
+itself, and `entity_crop_input.cpp` builds the model input. A dispatched task
+decodes one group at a time, and `tasks/src/source_decoder_memory.cpp`
+estimates what its decoder adds to the task's memory.
+`visual_entity_window_ownership.cpp` records and recovers which tracking
+window produced a region. `parallel_group_memory.cpp` owns the memory
+check that evidence crops and entity crops make before starting another
+parallel group.
 
 ## svp-models
 
@@ -105,6 +122,17 @@ directory. Successful publication removes the private directory.
 row on the rebuildable staging index. It closes SQLite before hashing the
 index file for the manifest.
 
+The embedding rules the builder and the validator share live here, so both
+derive the same sources. `embedding_coverage_category.cpp` lists the required
+categories and the switch that may omit each. `transcript_chunk_policy.cpp`
+and `entity_primary_crop_policy.cpp` choose the chunks and the crops, and
+`transcript_chunk_records.cpp` writes the chunk records.
+`embedding_processor_ids.hpp` names the chunk and crop processor records.
+`vision_embedding_commit.cpp` writes the sets, index rows, and blocks, and the
+`*_embedding_references.cpp` files set the references on the owning records.
+In the builder, `embedding_categories/` has one producer per unit and
+`package_embedding_stage.cpp` joins them.
+
 SVPI media policy lives in:
 
 ```text
@@ -120,7 +148,9 @@ case-insensitive media extension.
 
 ## svp-blocks
 
-SVPB binary block header parsing, validation, and hash verification.
+SVPB binary block header parsing, validation, and hash verification, and
+payload decompression: a whole payload (`block_payload.hpp`), or parts of one in
+bounded memory (`block_payload_reader.hpp`).
 
 ## svp-query
 
@@ -142,4 +172,28 @@ SVPI validation currently enforces:
 - `svpi.media_identity.v0.1` binding contract;
 - no `media/original/`;
 - no replayable source-derived audio/video/muxed media
-  derivatives.
+  derivatives;
+- for a semantic sidecar, one with a file in any observation section, the
+  embedding checks a full package gets: the embedding block stream, the
+  records and references, the coverage RC2 requires
+  (`provenance/embedding_coverage.json` records any omission), the required
+  SQLite index tables, and the embedding rows of the index. The files decide,
+  not the manifest's `sections`. A core-only sidecar needs no embeddings.
+
+`embedding_validation.cpp` runs the embedding checks. Each category has its own
+`*_embedding_validation.cpp`, `embedding_coverage_validation.cpp` compares the
+rows with the sources each package requires, and
+`embedding_processor_records.cpp` checks the chunk, crop, and scene processor
+records. `embedding_record_validation.cpp` decodes a row's vector only when the
+row has a block slot of its own and the dimension of its set's contract, and
+`embedding_vector_reader.cpp` streams those vectors one at a time, so a small
+hostile block cannot make the validator hold more than its rows could need.
+
+`block_index_record.hpp` in `svp-package` compares a block index record with the
+header of its block. The index writer uses it for every layer, and here
+`spatial_block_record_validation.cpp` uses it for depth and mask records and
+`embedding_record_validation.cpp` for embedding rows.
+
+`spec_assets.cpp` lists every registry and schema the validators read. A missing
+one makes the report unreadable, not the package invalid, for an SVP, a
+semantic SVPI, and a semantic SVPI embedded in a media file alike.

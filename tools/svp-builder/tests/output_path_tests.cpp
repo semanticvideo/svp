@@ -7,16 +7,27 @@
 //    non-zero exit status and must never print a success line.
 // 3. A build stopped by a failing stage writes no artifact and fails the same
 //    way, and its run report does not say it succeeded.
+// 4. A package draft the strict validator refuses is never published: the
+//    destination keeps what it held and the recovery journal is kept.
 //
-// argv[1] is the svp-builder executable, used for the command-line checks.
+// Synthetic media never yields a strictly valid package, so the checks of
+// output paths publish every draft (accepting_draft_verdict.hpp); the
+// refusal checks keep the strict validator's verdict.
+//
+// argv[1] is the svp-builder test host that publishes every draft and argv[2]
+// the one that keeps the strict verdict, used for the command-line checks.
 
+#include "accepting_draft_verdict.hpp"
+#include "fake_embedding_generator.hpp"
 #include "svp/builder/build_pipeline.hpp"
 #include "svp/builder/interlace.hpp"
+#include "svp/exec/journal_layout.hpp"
 #include "svp/package/output_directory.hpp"
 
 #include "builder_command_test_support.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "pipeline_input_fixture.hpp"
+#include "real_media_fixture.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -103,8 +114,9 @@ fs::path make_root() {
 
 struct PipelineInputs {
   fs::path media;
-  fs::path probe;
   fs::path model_cache;
+  // Only in the real-media run.
+  std::optional<svp::builder::test::RealMedia> real;
 };
 
 PipelineInputs write_pipeline_inputs(const fs::path& root) {
@@ -112,18 +124,27 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
   fs::create_directories(inputs);
   return {
       .media = svp::builder::test::write_mock_media_file(inputs),
-      .probe = svp::builder::test::write_minimal_probe_json(inputs),
       .model_cache =
-          svp::builder::test::write_valid_model_cache(inputs / "model-cache"),
+          svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
+      .real = std::nullopt,
   };
 }
 
+// Which verdict a package draft gets.
+enum class DraftVerdict { publish_every_draft, strict };
+
 svp::builder::BuildPipelineResult run_package_build(
-    const PipelineInputs& inputs, const fs::path& output_path) {
+    const PipelineInputs& inputs, const fs::path& output_path,
+    DraftVerdict verdict = DraftVerdict::publish_every_draft) {
   svp::builder::BuildPipelineOptions options;
-  options.source_path = inputs.media.string();
-  options.probe_json_path = inputs.probe.string();
-  options.ffmpeg_path = "/usr/bin/true";
+  // Synthetic media has no model bundles: deterministic inference.
+  options.embedding_generator = svp::builder::test::generate_fake_embeddings;
+  if (verdict == DraftVerdict::publish_every_draft) {
+    options.draft_verdict = svp::builder::test::accept_every_draft;
+  }
+  options.source_path = inputs.real->clip.string();
+  options.ffprobe_path = inputs.real->ffprobe.string();
+  options.ffmpeg_path = inputs.real->ffmpeg.string();
   options.output_path = output_path;
   options.model_cache_dir = inputs.model_cache;
   options.stop_after = svp::builder::BuildStage::package_skeleton;
@@ -236,13 +257,34 @@ void test_svpi_write_failure_fails_create(const fs::path& root,
   std::cout << "  test_svpi_write_failure_fails_create passed\n";
 }
 
+// A destination that already holds a file, and what it holds.
+std::string write_previous_output(const fs::path& output) {
+  fs::create_directories(output.parent_path());
+  const std::string previous = "previous output";
+  std::ofstream(output) << previous;
+  return previous;
+}
+
+void test_package_build_refuses_an_invalid_draft(
+    const fs::path& root, const PipelineInputs& inputs) {
+  const fs::path output = root / "package-refused" / "clip.svp";
+  const std::string previous = write_previous_output(output);
+  const auto result = run_package_build(inputs, output, DraftVerdict::strict);
+  assert(result.failure == svp::builder::BuildPipelineFailure::none);
+  assert(result.exit_code != 0);
+  assert(!result.validation_errors.empty());
+  assert(read_file(output) == previous);
+  assert(fs::is_directory(svp::exec::journal_layout_for(output).root));
+  std::cout << "  test_package_build_refuses_an_invalid_draft passed\n";
+}
+
 // --- command line -----------------------------------------------------------
 
 std::vector<std::string> build_args(const PipelineInputs& inputs,
                                     const fs::path& output) {
-  return {"build", inputs.media.string(),
-          "--probe-json", inputs.probe.string(),
-          "--ffmpeg", "/usr/bin/true",
+  return {"build", inputs.real->clip.string(),
+          "--ffprobe", inputs.real->ffprobe.string(),
+          "--ffmpeg", inputs.real->ffmpeg.string(),
           "--model-cache", inputs.model_cache.string(),
           "--force-single-speaker",
           "--progress", "none",
@@ -283,6 +325,22 @@ void test_cli_build_accepts_every_output_spelling(
     }
   }
   std::cout << "  test_cli_build_accepts_every_output_spelling passed\n";
+}
+
+void test_cli_build_refuses_an_invalid_draft(const fs::path& strict_builder,
+                                             const fs::path& root,
+                                             const PipelineInputs& inputs) {
+  const fs::path output = root / "cli-build-refused" / "clip.svp";
+  const std::string previous = write_previous_output(output);
+  auto args = build_args(inputs, output);
+  args.push_back("--overwrite");
+  const auto result = run_builder(strict_builder, args, root / "capture");
+  if (result.exit_code == 0 || printed_success(result) || read_file(output) != previous ||
+      !fs::is_directory(svp::exec::journal_layout_for(output).root)) {
+    fail("a refused draft must fail the build, keep the destination and keep the journal",
+         result);
+  }
+  std::cout << "  test_cli_build_refuses_an_invalid_draft passed\n";
 }
 
 void test_cli_build_write_failure_exits_nonzero_silently(
@@ -342,11 +400,10 @@ void test_cli_svpi_build_fails_when_a_stage_stops_it(
   const fs::path report_path = cwd / "report.json";
   const auto result = run_builder(
       builder,
-      {"build", inputs.media.string(),
+      {"build", inputs.real->clip.string(),
        "--output-format", "svpi",
-       "--probe-json", inputs.probe.string(),
-       "--ffprobe", "/usr/bin/true",
-       "--ffmpeg", "/usr/bin/true",
+       "--ffprobe", inputs.real->ffprobe.string(),
+       "--ffmpeg", inputs.real->ffmpeg.string(),
        "--model-cache", inputs.model_cache.string(),
        "--progress", "none",
        "--run-report", report_path.string(),
@@ -370,6 +427,43 @@ void test_cli_svpi_build_fails_when_a_stage_stops_it(
          result);
   }
   std::cout << "  test_cli_svpi_build_fails_when_a_stage_stops_it passed\n";
+}
+
+// The same stop in a package build: the reason is on stderr once, whatever
+// the stage's own lines did. An SVPI build reports it only in its own words.
+void test_cli_build_says_once_why_a_stage_stopped_it(
+    const fs::path& builder, const fs::path& root,
+    const PipelineInputs& inputs) {
+  // Every stage exit's error code (src/engine/stage_task_registry.hpp).
+  const std::string stage_exit_code = "stage_exit_status";
+  const auto occurrences = [](const std::string& text, const std::string& part) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos;
+         at = text.find(part, at + part.size())) {
+      ++count;
+    }
+    return count;
+  };
+  for (const std::string format : {"svp", "svpi"}) {
+    const fs::path cwd = root / ("cli-stage-stops-" + format);
+    ScopedCwd scoped(cwd);
+    const fs::path output = cwd / ("clip." + format);
+    const auto result = run_builder(
+        builder,
+        {"build", inputs.real->clip.string(),
+         "--output-format", format,
+         "--ffprobe", inputs.real->ffprobe.string(),
+         "--ffmpeg", inputs.real->ffmpeg.string(),
+         "--model-cache", inputs.model_cache.string(),
+         "--progress", "none",
+         "--out", output.string()},
+        root / "capture");
+    if (result.exit_code != svp::builder::kBuildFailedExitCode || fs::exists(output) ||
+        occurrences(result.err, stage_exit_code) != 1) {
+      fail("a build stopped by a stage must say why once", result);
+    }
+  }
+  std::cout << "  test_cli_build_says_once_why_a_stage_stopped_it passed\n";
 }
 
 void test_cli_run_report_accepts_bare_filename(const fs::path& builder,
@@ -406,25 +500,40 @@ void test_cli_run_report_write_failure_fails_command(
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::cerr << "usage: svp-builder-output-path-tests <svp-builder>\n";
+  const bool real_media = argc == 4 && argv[3] == svp::builder::test::kRealMediaFlag;
+  if (argc != 3 && !real_media) {
+    std::cerr << "usage: svp-builder-output-path-tests <publishing-builder> "
+                 "<strict-builder> ["
+              << svp::builder::test::kRealMediaFlag << "]\n";
     return 2;
   }
   const fs::path builder = fs::absolute(argv[1]);
+  const fs::path strict_builder = fs::absolute(argv[2]);
   const fs::path root = make_root();
-  const PipelineInputs inputs = write_pipeline_inputs(root);
+  PipelineInputs inputs = write_pipeline_inputs(root);
+  if (real_media) {
+    inputs.real = svp::builder::test::write_real_media(root / "inputs");
+    if (inputs.real) {
+      test_package_build_accepts_every_output_spelling(root, inputs);
+      test_package_write_failure_fails_the_build(root, inputs);
+      test_package_build_refuses_an_invalid_draft(root, inputs);
+      test_cli_build_accepts_every_output_spelling(builder, root, inputs);
+      test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+      test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
+      test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
+      test_cli_build_says_once_why_a_stage_stopped_it(builder, root, inputs);
+      std::cout << "All output path real-media tests passed.\n";
+    }
+    fs::remove_all(root);
+    return 0;
+  }
 
   std::cout << "Running output path tests...\n";
   test_parent_directory_policy_accepts_every_spelling(root);
-  test_package_build_accepts_every_output_spelling(root, inputs);
-  test_package_write_failure_fails_the_build(root, inputs);
   test_svpi_create_accepts_every_output_spelling(root, inputs);
   test_svpi_write_failure_fails_create(root, inputs);
-  test_cli_build_accepts_every_output_spelling(builder, root, inputs);
-  test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
   test_cli_svpi_accepts_every_output_spelling(builder, root, inputs);
   test_cli_svpi_write_failure_exits_nonzero_silently(builder, root, inputs);
-  test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
   test_cli_run_report_accepts_bare_filename(builder, root, inputs);
   test_cli_run_report_write_failure_fails_command(builder, root, inputs);
 

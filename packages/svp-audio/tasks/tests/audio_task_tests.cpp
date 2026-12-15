@@ -8,15 +8,15 @@
 // (SVP_MODEL_CACHE_DIR, else SVP_MODEL_CACHE_ROOT); diarization also needs
 // a loadable sherpa-onnx library. Otherwise they report a skip.
 
+#include "audio_task_runtime.hpp"
+
 #include "svp/audio/asr_execution_boundary.hpp"
 #include "svp/audio/diarization_boundary.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
 #include "svp/audio/tasks/asr_chunk_batch.hpp"
-#include "svp/audio/tasks/audio_task_environment.hpp"
 #include "svp/audio/tasks/diarize_window.hpp"
 #include "svp/audio/whisper_model.hpp"
 #include "svp/exec/blake3_digest.hpp"
-#include "svp/exec/source_fingerprint.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 
 #include <cstdint>
@@ -26,10 +26,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -37,6 +36,7 @@
 namespace {
 
 namespace tasks = svp::audio::tasks;
+using namespace svp::audio::tasks::test;
 
 void require(bool condition, const std::string& message) {
   if (!condition) {
@@ -128,70 +128,18 @@ std::filesystem::path long_speech_wav(const std::filesystem::path& directory, in
   return path;
 }
 
-// --- An in-process runtime for the task types ---------------------------------
-
-class TaskRuntime {
- public:
-  TaskRuntime(const std::filesystem::path& model_cache, const std::filesystem::path& scratch,
-              bool record_start_failures) {
-    tasks::register_audio_tasks(
-        registry_, tasks::AudioTaskEnvironment{
-                       .model_cache_root = model_cache,
-                       .model_cache_for = {},
-                       .scratch_dir = scratch,
-                       .write_output =
-                           [this](std::span<const std::byte> bytes, std::string media_type,
-                                  std::string role) {
-                             const std::scoped_lock lock(mutex_);
-                             svp::exec::ArtifactRef ref{.blake3 = svp::exec::blake3_digest(bytes),
-                                                        .bytes = bytes.size(),
-                                                        .media_type = std::move(media_type),
-                                                        .role = std::move(role)};
-                             stored_[svp::exec::blake3_hex(ref.blake3)] =
-                                 std::vector<std::byte>(bytes.begin(), bytes.end());
-                             return ref;
-                           },
-                       .record_start_failures = record_start_failures});
+void require_same_words(const std::vector<svp::audio::AsrWord>& expected,
+                        const std::vector<svp::audio::AsrWord>& actual, const std::string& what) {
+  require(expected.size() == actual.size(), what + ": word counts differ");
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    const auto& left = expected[index];
+    const auto& right = actual[index];
+    require(left.text == right.text && left.start_us == right.start_us &&
+                left.end_us == right.end_us && left.confidence == right.confidence &&
+                left.chunk_ordinal == right.chunk_ordinal &&
+                left.timing_source == right.timing_source,
+            what + ": word " + std::to_string(index) + " differs");
   }
-
-  // Runs `spec` with `wav` as its input; returns its output payloads.
-  std::pair<svp::exec::TaskResult, std::vector<std::vector<std::byte>>> run(
-      const svp::exec::TaskSpec& spec, const std::filesystem::path& wav) {
-    const svp::exec::TaskTypeDefinition* type = registry_.find(spec.task_type, spec.task_type_version);
-    require(type != nullptr, "task type not registered: " + spec.task_type);
-    require(!type->validate_parameters(spec.parameters), "parameters do not validate");
-    svp::exec::ResolvedInputs inputs;
-    inputs.emplace(std::string(tasks::kAudioTaskInput),
-                   svp::exec::ResolvedInput{.ref = spec.inputs.at(std::string(tasks::kAudioTaskInput)),
-                                            .path = wav});
-    const svp::exec::CancellationToken never;
-    svp::exec::TaskResult result = type->execute(spec, inputs, never);
-    std::vector<std::vector<std::byte>> payloads;
-    for (const svp::exec::ArtifactRef& output : result.outputs) {
-      payloads.push_back(stored_.at(svp::exec::blake3_hex(output.blake3)));
-    }
-    return {std::move(result), std::move(payloads)};
-  }
-
- private:
-  svp::exec::TaskTypeRegistry registry_;
-  std::mutex mutex_;
-  std::map<std::string, std::vector<std::byte>> stored_;
-};
-
-svp::exec::ArtifactRef audio_ref(const std::filesystem::path& wav) {
-  const svp::exec::SourceFingerprintRecord fingerprint = svp::exec::fingerprint_source("audio", wav);
-  return {.blake3 = fingerprint.blake3,
-          .bytes = fingerprint.size_bytes,
-          .media_type = std::string(tasks::kAudioTaskInputMediaType),
-          .role = std::string(tasks::kAudioTaskInputRole)};
-}
-
-svp::exec::TaskModelRef fake_ref(const std::string& model_id) {
-  const svp::exec::Blake3Digest digest = svp::exec::blake3_digest(std::string_view(model_id));
-  return {.model_id = model_id,
-          .model_bundle_id = model_id + "@test+blake3_" + svp::exec::blake3_hex(digest).substr(0, 12),
-          .bundle_blake3 = digest};
 }
 
 // --- Schema and partition tests -------------------------------------------------
@@ -276,6 +224,45 @@ void test_asr_chunk_batches_cover_every_chunk_and_scale_with_duration() {
   require(previous_tasks > 1, "four hours of audio must be more than one task");
 }
 
+void test_asr_chunk_outcomes_survive_the_task_output() {
+  const tasks::AsrChunkBatchTaskInputs inputs = asr_inputs(60'000'000, 1.0);
+  const svp::exec::TaskSpec spec =
+      tasks::make_asr_chunk_batch_task_spec(inputs, {.first = 1, .count = 2});
+  // Every field differs from its default and between the two chunks.
+  std::vector<svp::audio::AsrChunkOutcome> outcomes;
+  nlohmann::json records = nlohmann::json::array();
+  for (std::int64_t ordinal = 1; ordinal <= 2; ++ordinal) {
+    svp::audio::AsrChunkOutcome outcome;
+    outcome.ran = true;
+    outcome.words = {{"word", ordinal * 1000, ordinal * 2000, 0.5, ordinal, "source"}};
+    outcome.alignment_status = "status " + std::to_string(ordinal);
+    outcome.decoded_word_count = static_cast<std::size_t>(10 + ordinal);
+    outcome.words_dropped_at_chunk_end = static_cast<std::size_t>(20 + ordinal);
+    records.push_back(
+        tasks::asr_chunk_outcome_record(static_cast<std::uint64_t>(ordinal), outcome));
+    outcomes.push_back(std::move(outcome));
+  }
+  const std::vector<std::uint8_t> cbor =
+      nlohmann::json::to_cbor(nlohmann::json{{"chunks", std::move(records)}});
+  const std::span<const std::byte> bytes = std::as_bytes(std::span(cbor));
+  const svp::exec::ArtifactRef output{.blake3 = svp::exec::blake3_digest(bytes),
+                                      .bytes = bytes.size(),
+                                      .media_type = std::string(tasks::kAsrChunkOutcomesMediaType),
+                                      .role = std::string(tasks::kAsrChunkOutcomesRole)};
+  const auto read = tasks::read_asr_chunk_batch_output(
+      spec, {output}, {std::vector<std::byte>(bytes.begin(), bytes.end())});
+  require(read.size() == outcomes.size(), "one outcome per chunk is read back");
+  for (std::size_t index = 0; index < outcomes.size(); ++index) {
+    require(read[index] && read[index]->ran, "a chunk that ran is read back as run");
+    require_same_words(outcomes[index].words, read[index]->words, "task output");
+    require(read[index]->alignment_status == outcomes[index].alignment_status &&
+                read[index]->decoded_word_count == outcomes[index].decoded_word_count &&
+                read[index]->words_dropped_at_chunk_end ==
+                    outcomes[index].words_dropped_at_chunk_end,
+            "a chunk's status and word counts survive the task output");
+  }
+}
+
 void test_diarize_window_parameters_round_trip_and_refuse_bad_values() {
   tasks::DiarizeWindowTaskInputs inputs;
   inputs.build_session_id = "bs_test";
@@ -310,20 +297,6 @@ void test_diarize_window_parameters_round_trip_and_refuse_bad_values() {
 }
 
 // --- Model tests ---------------------------------------------------------------
-
-void require_same_words(const std::vector<svp::audio::AsrWord>& expected,
-                        const std::vector<svp::audio::AsrWord>& actual, const std::string& what) {
-  require(expected.size() == actual.size(), what + ": word counts differ");
-  for (std::size_t index = 0; index < expected.size(); ++index) {
-    const auto& left = expected[index];
-    const auto& right = actual[index];
-    require(left.text == right.text && left.start_us == right.start_us &&
-                left.end_us == right.end_us && left.confidence == right.confidence &&
-                left.chunk_ordinal == right.chunk_ordinal &&
-                left.timing_source == right.timing_source,
-            what + ": word " + std::to_string(index) + " differs");
-  }
-}
 
 // The chunks of a long WAV run as asr.chunk_batch tasks in reverse order,
 // in batches of every size from one chunk up, after other audio has warmed
@@ -398,11 +371,14 @@ void test_dispatched_asr_chunks_fold_to_the_local_result() {
   require(dispatched.asr_status == local.asr_status, "ASR status differs");
   require(dispatched.alignment_status == local.alignment_status, "alignment status differs");
   require(dispatched.raw_word_count == local.raw_word_count, "raw word counts differ");
+  require(dispatched.words_dropped_at_chunk_end == local.words_dropped_at_chunk_end,
+          "dropped word counts differ");
   require(dispatched.blockers == local.blockers, "blockers differ");
   require_same_words(local.reconciled_words, dispatched.reconciled_words, "dispatched ASR");
   std::filesystem::remove_all(root);
   std::cout << "asr: " << plan.chunks.size() << " chunks, " << tasks_run << " tasks, "
-            << local.reconciled_words.size() << " words identical\n";
+            << local.reconciled_words.size() << " words and "
+            << local.words_dropped_at_chunk_end << " dropped identical\n";
 }
 
 void require_same_segments(const std::vector<svp::audio::SherpaDiarizationSegment>& left,
@@ -454,29 +430,9 @@ void test_dispatched_diarization_windows_fold_to_the_local_result() {
 
   std::filesystem::create_directories(root / "scratch");
   TaskRuntime runtime(*cache, root / "scratch", false);
-  const std::string library = *tasks::loaded_sherpa_library_identity();
   std::size_t windows_run = 0;
   const svp::audio::DiarizationWindowDispatch dispatch =
-      [&](const svp::audio::DiarizationWindowWork& work, const auto&)
-      -> std::optional<std::vector<std::optional<svp::audio::DiarizationWindowMap>>> {
-    tasks::DiarizeWindowTaskInputs inputs;
-    inputs.build_session_id = "bs_test";
-    inputs.audio = audio_ref(work.wav_path);
-    inputs.model_ref = fake_ref(svp::models::kSherpaOnnxDiarizationModelId);
-    inputs.work = work;
-    inputs.sherpa_library = library;
-    std::vector<std::optional<svp::audio::DiarizationWindowMap>> maps(work.window_count);
-    for (std::size_t window = work.window_count; window-- > 0;) {
-      const svp::exec::TaskSpec spec = tasks::make_diarize_window_task_spec(inputs, window);
-      auto [result, payloads] = runtime.run(spec, work.wav_path);
-      require(result.status == svp::exec::TaskStatus::succeeded,
-              "diarize.window failed: " + (result.error ? result.error->message : std::string()));
-      maps[window] = tasks::read_diarize_window_output(spec, result.outputs, payloads);
-      require(maps[window].has_value(), "a worker-side window must map or fail the task");
-      ++windows_run;
-    }
-    return maps;
-  };
+      dispatch_windows_as_tasks(runtime, windows_run);
   const svp::audio::SherpaDiarizationResult dispatched =
       svp::audio::run_sherpa_diarization(wav, model_dir, threads, words, {}, dispatch);
   require(windows_run >= 3, "the windows must run as tasks");
@@ -507,6 +463,7 @@ int main() {
   try {
     test_asr_chunk_batch_parameters_round_trip_and_refuse_bad_values();
     test_asr_chunk_batches_cover_every_chunk_and_scale_with_duration();
+    test_asr_chunk_outcomes_survive_the_task_output();
     test_diarize_window_parameters_round_trip_and_refuse_bad_values();
     test_dispatched_asr_chunks_fold_to_the_local_result();
     test_dispatched_diarization_windows_fold_to_the_local_result();

@@ -1,4 +1,5 @@
 #include "interlace_batch_internal.hpp"
+#include "interlace_batch_item_options.hpp"
 
 #include "svp/builder/embedded_svpi_transport.hpp"
 #include "svp/package/media_binding.hpp"
@@ -84,24 +85,8 @@ bool create_embedded_batch_artifact(
     std::string& blake3_state,
     const std::shared_ptr<BuildProgressSink>& progress_sink,
     bool overwrite_output) {
-  InterlaceCreateOptions create;
-  create.source_path = source_path.string();
-  create.staging_dir = staging_dir;
-  create.model_cache_dir = options.model_cache_dir;
-  create.ffprobe_path = options.ffprobe_path;
-  create.ffmpeg_path = options.ffmpeg_path;
-  create.sherpa_lib_path = options.sherpa_lib_path;
-  create.performance = options.performance;
-  create.visual_tracking_quality = options.visual_tracking_quality;
-  create.core_only_diagnostic = options.core_only_diagnostic;
-  create.allow_fallback_diarization = options.allow_fallback_diarization;
-  create.force_single_speaker = options.force_single_speaker;
-  create.serial_pipeline = options.serial_pipeline;
+  InterlaceCreateOptions create = embedded_batch_item_options(options, source_path, staging_dir);
   create.progress_sink = progress_sink;
-  // create-batch has no --resume or --fresh: each run builds every item from
-  // the start, replacing the journal a failed or interrupted run of the item
-  // kept, as build-batch does.
-  create.journal_mode = RecoveryJournalMode::fresh;
   if (options.make_distributed) create.distributed = options.make_distributed();
 
   EmbeddedTransportBuildOptions build;

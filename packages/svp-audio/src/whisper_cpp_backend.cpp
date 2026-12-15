@@ -1,5 +1,6 @@
 #include "svp/audio/whisper_cpp_backend.hpp"
 
+#include "svp/audio/asr_chunk_context.hpp"
 #include "svp/audio/ctc_forced_aligner.hpp"
 #include "svp/audio/phoneme_lexicon.hpp"
 #include "svp/audio/whisper_pcm_reader.hpp"
@@ -11,7 +12,6 @@
 #include <cctype>
 #include <cstddef>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -245,7 +245,7 @@ std::vector<AsrWord> collect_segment_words(
                              ? 0.0
                              : probability_sum /
                                    static_cast<double>(probability_count);
-    if (current.end_us > current.start_us) words.push_back(current);
+    words.push_back(current);
     current = AsrWord{};
     probability_sum = 0.0;
     probability_count = 0;
@@ -288,17 +288,22 @@ std::vector<AsrWord> collect_segment_words(
   return words;
 }
 
-void clamp_word_ends_to_next_onset(std::vector<AsrWord>& words) {
-  for (std::size_t index = 0; index + 1 < words.size(); ++index) {
-    words[index].end_us = std::min(words[index].end_us,
-                                   words[index + 1].start_us);
+// Gives the decoded words ordered, positive intervals. The decoder can time
+// several words at one instant, or a word before its predecessor: the words
+// were still spoken, so they are timed, not dropped.
+void order_decoded_words(std::vector<AsrWord>& words, std::int64_t chunk_start_us,
+                         std::int64_t chunk_end_us) {
+  std::vector<WordTimingEvidence> evidence;
+  evidence.reserve(words.size());
+  for (const AsrWord& word : words) {
+    evidence.push_back({.decoder = {word.start_us, word.end_us}});
   }
-  words.erase(
-      std::remove_if(words.begin(), words.end(),
-                     [](const AsrWord& word) {
-                       return word.end_us <= word.start_us;
-                     }),
-      words.end());
+  const std::vector<SpokenWordTiming> timings =
+      order_spoken_word_timings(evidence, chunk_start_us, chunk_end_us);
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    words[i].start_us = timings[i].interval.start_us;
+    words[i].end_us = timings[i].interval.end_us;
+  }
 }
 
 struct CachedPhonemeAligner {
@@ -324,7 +329,8 @@ std::int64_t seconds_to_chunk_us(double seconds, std::int64_t chunk_start_us,
 // Replaces whisper.cpp token-derived word starts with CTC forced-alignment
 // starts converted to the NLE packed-word convention. Whisper still owns
 // the transcript text; alignment only assigns times. Words the lexicon
-// cannot resolve, and any alignment failure, keep whisper timing.
+// cannot resolve, and any alignment failure, keep whisper timing, moved only
+// where it contradicts an aligned neighbour (order_spoken_word_timings).
 void apply_phoneme_alignment(WhisperInferenceResult& result,
                              const std::vector<float>& samples,
                              const std::filesystem::path& bundle_dir,
@@ -407,76 +413,33 @@ void apply_phoneme_alignment(WhisperInferenceResult& result,
   const std::vector<double> snapped = snap_word_starts_to_resumptions(
       spans, samples);
 
-  // Starts are decided for every word before any end is written: a word's
-  // end must clamp to its successor's final start, not to a stale decoder
-  // estimate that may sit seconds early after VAD silence removal.
-  std::vector<std::int64_t> final_starts(words.size());
-  std::vector<bool> aligned(words.size());
+  std::vector<WordTimingEvidence> evidence(words.size());
   for (std::size_t i = 0; i < words.size(); ++i) {
-    // A converted start is only meaningful between two aligned words;
-    // word zero has no left context and applies directly.
-    aligned[i] = has_span[i] && (i == 0 || has_span[i - 1]);
-    if (aligned[i]) {
-      final_starts[i] = seconds_to_chunk_us(converted[i], chunk_start_us,
-                                          chunk_end_us);
-      continue;
-    }
+    evidence[i].decoder = {words[i].start_us, words[i].end_us};
     // A word cannot straddle a real pause even without phone alignment:
     // pull its start out of the silence inside its own interval.
-    const std::int64_t snapped_start = seconds_to_chunk_us(
-        snapped[i], chunk_start_us, chunk_end_us);
-    final_starts[i] = words[i].start_us;
-    if (snapped_start > words[i].start_us &&
-        snapped_start < words[i].end_us) {
-      final_starts[i] = snapped_start;
+    evidence[i].resumed_start_us =
+        seconds_to_chunk_us(snapped[i], chunk_start_us, chunk_end_us);
+    // A converted start is only meaningful between two aligned words;
+    // word zero has no left context and applies directly.
+    if (has_span[i] && (i == 0 || has_span[i - 1])) {
+      evidence[i].aligned = WordInterval{
+          seconds_to_chunk_us(converted[i], chunk_start_us, chunk_end_us),
+          seconds_to_chunk_us(spans[i].end_seconds, chunk_start_us,
+                              chunk_end_us)};
     }
   }
+  const std::vector<SpokenWordTiming> timings =
+      order_spoken_word_timings(evidence, chunk_start_us, chunk_end_us);
 
   std::size_t applied = 0;
   for (std::size_t i = 0; i < words.size(); ++i) {
-    const std::int64_t next_start =
-        i + 1 < words.size() ? final_starts[i + 1] : chunk_end_us;
-    if (!aligned[i]) {
-      words[i].start_us = final_starts[i];
-      words[i].end_us = std::min(words[i].end_us, next_start);
-      continue;
-    }
-    const std::int64_t decoder_start = words[i].start_us;
-    const std::int64_t decoder_end = words[i].end_us;
-    const std::int64_t end_us = std::min(
-        seconds_to_chunk_us(spans[i].end_seconds, chunk_start_us,
-                            chunk_end_us),
-        next_start);
-    if (end_us > final_starts[i]) {
+    words[i].start_us = timings[i].interval.start_us;
+    words[i].end_us = timings[i].interval.end_us;
+    if (timings[i].aligned) {
       words[i].timing_source = "wav2vec2_espeak_ctc";
-      words[i].start_us = final_starts[i];
-      words[i].end_us = end_us;
       ++applied;
-      continue;
     }
-    // Conversion collapsed the interval; keep the decoder's timing so the
-    // word is not silently dropped downstream, still allowing the
-    // resumption snap to pull its start out of a silence inside it.
-    if (std::getenv("SVP_BOUNDARY_DEBUG") != nullptr) {
-      std::fprintf(stderr,
-                   "collapsed w=%zu '%s' conv_start=%.3f span_end=%.3f "
-                   "dec=[%.3f,%.3f] next=%.3f\n",
-                   i, words[i].text.c_str(), converted[i],
-                   spans[i].end_seconds,
-                   (decoder_start - chunk_start_us) / 1e6,
-                   (decoder_end - chunk_start_us) / 1e6,
-                   (next_start - chunk_start_us) / 1e6);
-    }
-    words[i].start_us = decoder_start;
-    words[i].end_us = decoder_end;
-    const std::int64_t snapped_start = seconds_to_chunk_us(
-        snapped[i], chunk_start_us, chunk_end_us);
-    if (snapped_start > words[i].start_us &&
-        snapped_start < words[i].end_us) {
-      words[i].start_us = snapped_start;
-    }
-    words[i].end_us = std::min(words[i].end_us, next_start);
-    words[i].timing_source = "whisper_cpp_dtw";
   }
   result.alignment_status =
       applied == words.size() ? "applied" : "applied_partial";
@@ -598,7 +561,9 @@ WhisperInferenceResult run_whisper_cpp_inference(
                             segment.words.end());
     result.segments.push_back(std::move(segment));
   }
-  clamp_word_ends_to_next_onset(result.all_words);
+  result.words_dropped_at_chunk_end =
+      drop_words_collapsed_at_chunk_end(result.all_words);
+  order_decoded_words(result.all_words, chunk_start_us, chunk_end_us);
   if (!aligner_bundle_dir.empty()) {
     try {
       apply_phoneme_alignment(result, samples, aligner_bundle_dir,

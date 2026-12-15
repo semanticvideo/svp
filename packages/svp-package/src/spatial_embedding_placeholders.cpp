@@ -112,6 +112,9 @@ SpatialEmbeddingPlaceholderSummary write_spatial_and_embedding_placeholders(
   }
   const VisionTextEmbeddingStageResult embeddings =
       run_vision_text_embedding_stage(settings, on_progress);
+  // This composite has no package embedding join, so it commits what the
+  // stage produced itself.
+  (void)commit_package_embeddings(staging_dir, embeddings.produced);
   if (depth_future.has_value()) {
     depth = depth_future->get();
   }
@@ -146,9 +149,6 @@ nlohmann::json spatial_embedding_placeholder_summary_to_json(
       {"depth_frame_input_available", summary.depth_frame_input_available != 0},
       {"masks_index_written", summary.masks_index_written != 0},
       {"masks_blocks_written", summary.masks_blocks_written != 0},
-      {"embedding_sets_written", summary.embedding_sets_written != 0},
-      {"embeddings_index_written", summary.embeddings_index_written != 0},
-      {"embeddings_blocks_written", summary.embeddings_blocks_written != 0},
       {"embedding_generation_run", summary.embedding_generation_run != 0},
       {"embedding_model_available", summary.embedding_model_available != 0},
       {"model_runtime_available", summary.model_runtime_available != 0},

@@ -1,10 +1,14 @@
 #pragma once
 
+#include "tiny_vision_model.hpp"
+
 #include "svp/models/hash.hpp"
+#include "svp/vision/embedding_generation.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,12 +25,15 @@ inline std::string file_digest(const std::filesystem::path& path) {
   return "blake3:" + svp::models::blake3_hex_for_file(path);
 }
 
+// `vocabulary`, when given, becomes the bundle's tokenizer vocabulary file.
 inline nlohmann::json write_valid_model_bundle(
     const std::filesystem::path& bundle_root,
     std::string_view model_id = "model_builder_preflight_test",
-    std::string_view model_version = "1.0") {
+    std::string_view model_version = "1.0",
+    std::string_view model_bytes = "synthetic model bytes\n",
+    const std::optional<std::string>& vocabulary = std::nullopt) {
   std::filesystem::create_directories(bundle_root);
-  write_text(bundle_root / "model.onnx", "synthetic model bytes\n");
+  write_text(bundle_root / "model.onnx", model_bytes);
   write_text(bundle_root / "LICENSE", "synthetic test license\n");
   write_text(bundle_root / "NOTICE", "synthetic test notice\n");
 
@@ -59,6 +66,13 @@ inline nlohmann::json write_valid_model_bundle(
       {"preprocessor_contract", nlohmann::json::object()},
       {"postprocessor_contract", nlohmann::json::object()},
   };
+
+  if (vocabulary.has_value()) {
+    write_text(bundle_root / "vocab.txt", *vocabulary);
+    manifest["files"].push_back({{"path", "vocab.txt"},
+                                 {"role", "tokenizer_vocab"},
+                                 {"blake3", file_digest(bundle_root / "vocab.txt")}});
+  }
 
   write_text(bundle_root / "model.svpmodel.json", manifest.dump(2) + "\n");
   const std::string digest =
@@ -97,6 +111,31 @@ inline std::filesystem::path write_valid_model_cache(
   const nlohmann::json manifest = write_valid_model_bundle(
       cache_root / "bundle", "model_builder_preflight_test", "1.0");
   write_model_lock(cache_root, {manifest});
+  return cache_root;
+}
+
+// write_valid_model_cache plus a bundle for each embedding model the
+// generator resolves by default (svp::vision::EmbeddingGenerationOptions), for
+// builds whose vision lane embeds with the test fake
+// (fake_embedding_generator.hpp), and a bundle for each of `more_model_ids`.
+// Only the vision bundle holds a model that runs (tiny_vision_model.hpp): the
+// embedding join crops and embeds entities with it.
+inline std::filesystem::path write_embedding_model_cache(
+    const std::filesystem::path& cache_root,
+    const std::vector<std::string>& more_model_ids = {}) {
+  const svp::vision::EmbeddingGenerationOptions generator;
+  const nlohmann::json preflight = write_valid_model_bundle(
+      cache_root / "bundle", "model_builder_preflight_test", "1.0");
+  const nlohmann::json text = write_valid_model_bundle(
+      cache_root / generator.text_model_id, generator.text_model_id, "1.0");
+  const nlohmann::json vision = write_valid_model_bundle(
+      cache_root / generator.vision_model_id, generator.vision_model_id, "1.0",
+      tiny_vision_model_bytes());
+  std::vector<nlohmann::json> manifests{preflight, text, vision};
+  for (const std::string& model_id : more_model_ids) {
+    manifests.push_back(write_valid_model_bundle(cache_root / model_id, model_id));
+  }
+  write_model_lock(cache_root, manifests);
   return cache_root;
 }
 

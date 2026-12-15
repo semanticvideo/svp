@@ -1,6 +1,7 @@
 find_package(CLI11 CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(libzip CONFIG REQUIRED)
+find_package(SQLite3 REQUIRED)
 
 add_library(svp-builder-lib
   src/audio_stage.cpp
@@ -8,6 +9,7 @@ add_library(svp-builder-lib
   src/build_frame_plan.cpp
   src/build_pipeline.cpp
   src/build_pipeline_io.cpp
+  src/capability_switches.cpp
   src/build_progress.cpp
   src/build_progress_catalog.cpp
   src/build_outputs.cpp
@@ -22,6 +24,21 @@ add_library(svp-builder-lib
   src/microphone_asr_stage.cpp
   src/build_interrupt.cpp
   src/model_cache_preflight.cpp
+  src/embedding_coverage_check.cpp
+  src/embedding_coverage_record.cpp
+  src/embedding_coverage_switches.cpp
+  src/embedding_categories/embedding_category_producers.cpp
+  src/embedding_categories/embedding_unit_runs.cpp
+  # One embedding join producer unit each.
+  src/embedding_categories/transcript_chunk_embedding_producer.cpp
+  src/embedding_categories/vision_lane_embedding_producer.cpp
+  src/embedding_categories/scene_embedding_producer.cpp
+  src/embedding_categories/entity_primary_crop_embedding_producer.cpp
+  src/embedding_categories/speaker_voice_embedding_producer.cpp
+  src/embedding_join_measure.cpp
+  src/embedding_model_hashes.cpp
+  src/embedding_required_sources.cpp
+  src/package_embedding_stage.cpp
   src/package_final_stages.cpp
   src/package_draft.cpp
   src/processor_provenance.cpp
@@ -46,6 +63,7 @@ add_library(svp-builder-lib
   src/engine/canonical_frames_codec.cpp
   src/engine/committed_stage_results.cpp
   src/engine/declined_lease_tally.cpp
+  src/engine/embedding_build_identity.cpp
   src/engine/dispatch_scratch.cpp
   src/engine/distributed_audio_work.cpp
   src/engine/distributed_vision_work.cpp
@@ -53,11 +71,13 @@ add_library(svp-builder-lib
   src/engine/ocr_batch_observer.cpp
   src/engine/ocr_execution_policy.cpp
   src/engine/ocr_frame_batch_plan.cpp
+  src/engine/produced_embeddings_codec.cpp
   src/engine/stage_output_access.cpp
   src/engine/stage_task_plan.cpp
   src/engine/stage_task_products.cpp
   src/engine/stage_task_registry.cpp
   src/engine/stage_tasks_audio.cpp
+  src/engine/stage_tasks_embeddings.cpp
   src/engine/stage_tasks_foundation.cpp
   src/engine/stage_tasks_package.cpp
   src/engine/stage_tasks_svpi.cpp
@@ -79,8 +99,12 @@ add_library(svp-builder-lib
   src/runtime_tools.cpp
   src/runtime_tools_json.cpp
   src/source_fingerprint_progress.cpp
+  src/validation_error_text.cpp
   src/vision_plan_stage.cpp
   src/interlace/interlace_create.cpp
+  src/interlace/interlace_pipeline_options.cpp
+  src/interlace/svpi_draft_directory.cpp
+  src/interlace/svpi_draft_publication.cpp
   src/interlace/svpi_publication.cpp
   src/interlace/svpi_strict_outcome.cpp
   src/interlace/interlace_validate.cpp
@@ -102,11 +126,13 @@ add_library(svp-builder-lib
   src/batch/existing_output_check.cpp
   src/batch/video_build_parameters.cpp
   src/batch/video_build_run.cpp
+  src/batch/video_build_run_options.cpp
   src/batch/video_placement.cpp
   src/interlace/interlace_batch_discovery.cpp
   src/interlace/interlace_batch_sidecar.cpp
   src/interlace/interlace_batch_output.cpp
   src/interlace/interlace_batch_embedded.cpp
+  src/interlace/interlace_batch_item_options.cpp
   src/interlace/interlace_batch_create.cpp
   src/interlace/interlace_batch_scan.cpp
   src/interlace/interlace_batch_validate.cpp
@@ -141,6 +167,7 @@ target_link_libraries(svp-builder-lib
     svp::media
     svp::vision
     svp::progress
+    svp::validation
   PRIVATE
     nlohmann_json::nlohmann_json
     svp::audio
@@ -149,15 +176,18 @@ target_link_libraries(svp-builder-lib
     svp::vision_tasks
     svp::models
     svp::package
-    svp::validation
     libzip::zip
 )
 
 add_dependencies(svp-builder-lib svp-runtime-resources)
 
-add_executable(svp-builder
-  src/main.cpp
+# The command line itself, shared by svp-builder and the builder test host
+# (tests/builder_test_host_main.cpp).
+add_library(svp-builder-cli OBJECT
+  src/cli/cli_main.cpp
   src/cli/cli_register.cpp
+  src/cli/capability_switch_options.cpp
+  src/cli/cli_build_options.cpp
   src/cli/cli_elapsed.cpp
   src/cli/cli_progress.cpp
   src/cli/cli_run_telemetry.cpp
@@ -178,13 +208,13 @@ add_executable(svp-builder
   src/cli/cli_runtime_tools.cpp
 )
 
-target_compile_features(svp-builder PRIVATE cxx_std_20)
+target_compile_features(svp-builder-cli PUBLIC cxx_std_20)
 
 # Worker pairing and the worker agent (plan §3.3, §6): `workers pair|list|
 # status|sync|unpair` and the launchd entry points `worker serve` /
 # `worker --serve-fd`. Apple-only, like the remote transport they use.
 if(APPLE)
-  target_sources(svp-builder PRIVATE
+  target_sources(svp-builder-cli PRIVATE
     src/batch/paired_video_builder.cpp
     src/batch/video_build_task.cpp
     src/workers/audio_calibration_runs.cpp
@@ -224,16 +254,16 @@ if(APPLE)
     src/workers/workers_query.cpp
     src/workers/workers_unpair.cpp
   )
-  target_link_libraries(svp-builder PRIVATE svp::exec_worker svp::exec_remote svp::exec
+  target_link_libraries(svp-builder-cli PUBLIC svp::exec_worker svp::exec_remote svp::exec
                                              svp::models svp::vision_tasks svp::audio_tasks)
 endif()
 
-target_include_directories(svp-builder PRIVATE
+target_include_directories(svp-builder-cli PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_link_libraries(svp-builder
-  PRIVATE
+target_link_libraries(svp-builder-cli
+  PUBLIC
     CLI11::CLI11
     svp::builder
     svp::audio
@@ -243,7 +273,27 @@ target_link_libraries(svp-builder
     svp::validation
 )
 
+add_executable(svp-builder src/main.cpp)
+target_link_libraries(svp-builder PRIVATE svp-builder-cli)
+
 if(BUILD_TESTING)
+  # svp-builder with deterministic embedding inference, for command-line tests
+  # over synthetic media that has no model bundles. svp-builder-test-host
+  # publishes every draft; svp-builder-strict-test-host keeps the strict
+  # validator's verdict (tests/builder_test_host_main.cpp).
+  foreach(host_target IN ITEMS svp-builder-test-host svp-builder-strict-test-host)
+    add_executable(${host_target}
+      tests/builder_test_host_main.cpp
+      tests/fake_embedding_generator.cpp
+    )
+    target_include_directories(${host_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(${host_target} PRIVATE svp-builder-cli nlohmann_json::nlohmann_json)
+  endforeach()
+  target_compile_definitions(svp-builder-test-host PRIVATE
+    SVP_BUILDER_TEST_HOST_ACCEPTS_EVERY_DRAFT=1)
+  target_compile_definitions(svp-builder-strict-test-host PRIVATE
+    SVP_BUILDER_TEST_HOST_ACCEPTS_EVERY_DRAFT=0)
+
   set(SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD
       "${CMAKE_CURRENT_BINARY_DIR}/runtime-resource-cwd")
   file(MAKE_DIRECTORY "${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD}")
@@ -259,8 +309,41 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-package-publication-tests COMMAND svp-builder-package-publication-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 
+  # A build's own failure while its workers are still being supplied. Skips in
+  # a build without the model runtime, which never prepares workers.
+  add_executable(svp-builder-distributed-build-failure-tests
+    tests/distributed_build_failure_tests.cpp
+    tests/fake_embedding_generator.cpp
+  )
+  target_include_directories(svp-builder-distributed-build-failure-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-exec/tests
+  )
+  target_compile_features(svp-builder-distributed-build-failure-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-distributed-build-failure-tests PRIVATE
+    svp::builder
+    svp::exec
+    svp::models
+    svp::validation
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-builder-distributed-build-failure-tests
+           COMMAND svp-builder-distributed-build-failure-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+  # Its checks that decode video: also skips without ffmpeg and ffprobe
+  # (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-distributed-build-failure-real-media-tests
+           COMMAND svp-builder-distributed-build-failure-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
+    tests/fake_embedding_generator.cpp
   )
 
   add_executable(svp-builder-frame-plan-tests
@@ -490,6 +573,72 @@ if(BUILD_TESTING)
     PASS_REGULAR_EXPRESSION "--max-resolution: Value 639 not in range"
     ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
 
+  add_executable(svp-builder-capability-switches-tests
+    tests/capability_switches_tests.cpp
+  )
+  target_include_directories(svp-builder-capability-switches-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-capability-switches-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-capability-switches-tests
+    PRIVATE
+      svp::builder
+      svp::exec
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-capability-switches-tests
+           COMMAND svp-builder-capability-switches-tests)
+  # Every capability switch through every adapter that hands build settings on.
+  add_executable(svp-builder-capability-switch-routes-tests
+    tests/capability_switch_routes_tests.cpp
+    src/cli/capability_switch_options.cpp
+    src/cli/cli_build_options.cpp
+  )
+  target_include_directories(svp-builder-capability-switch-routes-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-capability-switch-routes-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-capability-switch-routes-tests
+    PRIVATE
+      svp::builder
+      svp::package
+      svp::validation
+      CLI11::CLI11
+  )
+  if(APPLE)
+    # cli_context.hpp declares the worker commands' options.
+    target_link_libraries(svp-builder-capability-switch-routes-tests PRIVATE svp::exec_worker)
+  endif()
+  add_test(NAME svp-builder-capability-switch-routes-tests
+           COMMAND svp-builder-capability-switch-routes-tests)
+  # Every capability switch offered on every build command, and only on or off.
+  # Defaults and parsing are checked through the options themselves
+  # (capability_switch_routes_tests.cpp).
+  foreach(svp_switch_command IN ITEMS "build" "build-batch" "interlace;create"
+                                      "interlace;create-batch")
+    string(REPLACE ";" "-" svp_switch_test_name "${svp_switch_command}")
+    foreach(svp_switch IN ITEMS "transcript-chunk-embeddings" "scene-embeddings"
+                                "entity-crop-embeddings" "voice-embeddings")
+      add_test(NAME svp-builder-${svp_switch_test_name}-offers-${svp_switch}
+               COMMAND svp-builder ${svp_switch_command} --help)
+      set_tests_properties(svp-builder-${svp_switch_test_name}-offers-${svp_switch} PROPERTIES
+        PASS_REGULAR_EXPRESSION "--${svp_switch}"
+        ENVIRONMENT "SVP_MODEL_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing-model-cache")
+    endforeach()
+  endforeach()
+  # A value other than on or off stops at argument parsing, with CLI11's
+  # validation exit status (CLI::ExitCodes::ValidationError), for every switch.
+  set(svp_cli_validation_exit 105)
+  foreach(svp_switch IN ITEMS "transcript-chunk-embeddings" "scene-embeddings"
+                              "entity-crop-embeddings" "voice-embeddings")
+    add_test(NAME svp-builder-build-rejects-${svp_switch}-value
+             COMMAND ${CMAKE_COMMAND} -DEXPECT_EXIT=${svp_cli_validation_exit}
+                     -P ${svp_expect_command} --
+                     $<TARGET_FILE:svp-builder> build in.mp4 --out out.svp --${svp_switch} maybe)
+    set_tests_properties(svp-builder-build-rejects-${svp_switch}-value PROPERTIES
+      ENVIRONMENT "${svp_no_model_cache}")
+  endforeach()
+
   add_executable(svp-builder-batch-tests
     tests/batch_tests.cpp
   )
@@ -528,6 +677,18 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-dispatched-work-tests
            COMMAND svp-builder-dispatched-work-tests)
+
+  foreach(embedding_join_test IN ITEMS entity_crop_dispatch embedding_unit_runs)
+    string(REPLACE "_" "-" embedding_join_test_name ${embedding_join_test})
+    set(embedding_join_target svp-builder-${embedding_join_test_name}-tests)
+    add_executable(${embedding_join_target} tests/${embedding_join_test}_tests.cpp)
+    target_include_directories(${embedding_join_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(${embedding_join_target} PRIVATE cxx_std_20)
+    target_link_libraries(${embedding_join_target} PRIVATE
+      svp::builder svp::exec svp::models svp::package svp::vision svp::vision_tasks
+      nlohmann_json::nlohmann_json)
+    add_test(NAME ${embedding_join_target} COMMAND ${embedding_join_target})
+  endforeach()
 
   add_executable(svp-builder-asr-batch-plan-tests tests/asr_batch_plan_tests.cpp)
   target_include_directories(svp-builder-asr-batch-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -580,6 +741,156 @@ if(BUILD_TESTING)
   add_test(NAME svp-builder-tracking-window-plan-tests
            COMMAND svp-builder-tracking-window-plan-tests)
 
+  # When the OCR stage splits into frame batches (engine/ocr_frame_batch_plan).
+  add_executable(svp-builder-ocr-work-plan-tests tests/ocr_work_plan_tests.cpp)
+  target_include_directories(svp-builder-ocr-work-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-ocr-work-plan-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-ocr-work-plan-tests
+    PRIVATE
+      svp::builder
+      svp::models
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-ocr-work-plan-tests COMMAND svp-builder-ocr-work-plan-tests)
+
+  # The package embedding join: coverage categories, record, gaps, sources.
+  add_executable(svp-builder-embedding-join-tests
+    tests/embedding_join_tests.cpp
+    tests/fake_embedding_generator.cpp
+  )
+  target_include_directories(svp-builder-embedding-join-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-embedding-join-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-embedding-join-tests
+    PRIVATE
+      svp::builder
+      svp::package
+      nlohmann_json::nlohmann_json
+  )
+  add_test(NAME svp-builder-embedding-join-tests COMMAND svp-builder-embedding-join-tests)
+
+  # One test target per Wave 2 embedding area; each area adds its tests to
+  # its own file. They reach the builder, package, vision, audio and
+  # validation code of their categories, the validation test packages and the
+  # fake embedding producer.
+  foreach(embedding_area IN ITEMS
+      transcript-chunk        # A: transcript chunks
+      scene                   # B: scenes and shot coverage
+      entity-crop             # C: entity primary crops
+      svpi-equivalence        # D: SVPI embedding checks and equivalence pairing
+      speaker-voice           # E: #223 speaker voice
+      complete-package)       # Every category in one package, through the join
+    string(REPLACE "-" "_" embedding_area_file ${embedding_area})
+    set(embedding_area_target svp-${embedding_area}-embedding-tests)
+    add_executable(${embedding_area_target}
+      tests/embedding_categories/${embedding_area_file}_embedding_tests.cpp
+      tests/fake_embedding_generator.cpp
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
+    )
+    target_compile_features(${embedding_area_target} PRIVATE cxx_std_20)
+    target_compile_options(${embedding_area_target} PRIVATE -UNDEBUG)
+    target_include_directories(${embedding_area_target} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
+      ${CMAKE_SOURCE_DIR}/packages/svp-vision/src
+      ${CMAKE_SOURCE_DIR}/packages/svp-audio/src
+    )
+    target_compile_definitions(${embedding_area_target} PRIVATE
+      SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(${embedding_area_target} PRIVATE
+      svp::builder
+      svp::audio
+      svp::audio_voice_selection
+      svp::blocks
+      svp::exec
+      svp::models
+      svp::package
+      svp::validation
+      svp::vision
+      libzip::zip
+      SQLite::SQLite3
+      nlohmann_json::nlohmann_json
+    )
+    add_test(NAME ${embedding_area_target} COMMAND ${embedding_area_target})
+  endforeach()
+  target_link_libraries(svp-speaker-voice-embedding-tests PRIVATE svp::vision_tasks)
+  target_link_libraries(svp-complete-package-embedding-tests PRIVATE svp::vision_tasks)
+
+  # Speaker voice (E): the producer over a controlled sherpa-onnx, packages
+  # around its output, and the validator's checks of them.
+  add_library(svp-speaker-voice-test-support STATIC
+    tests/speaker_voice/voice_package_contents.cpp
+    tests/speaker_voice/voice_package_checks.cpp
+    tests/speaker_voice/voice_scenarios.cpp
+    tests/speaker_voice/voice_sidecar.cpp
+    tests/speaker_voice/voice_staging.cpp
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests/controlled_sherpa.cpp
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests/embedding_test_package.cpp
+  )
+  target_compile_features(svp-speaker-voice-test-support PUBLIC cxx_std_20)
+  target_include_directories(svp-speaker-voice-test-support PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/src
+    ${CMAKE_SOURCE_DIR}/packages/svp-audio/tests
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/src
+    ${CMAKE_SOURCE_DIR}/packages/svp-validation/tests
+  )
+  target_compile_definitions(svp-speaker-voice-test-support PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-speaker-voice-test-support PUBLIC
+    svp::audio
+    svp::audio_voice_selection
+    svp::blocks
+    svp::models
+    svp::package
+    svp::validation
+    svp::vision
+    SQLite::SQLite3
+    nlohmann_json::nlohmann_json
+  )
+  foreach(voice_sample_target svp-speaker-voice-embedding-tests
+                              svp-svpi-equivalence-embedding-tests
+                              svp-complete-package-embedding-tests)
+    target_link_libraries(${voice_sample_target} PRIVATE svp-speaker-voice-test-support)
+  endforeach()
+  # Decodes a generated clip; skips without ffmpeg (tests/real_media_fixture.hpp).
+  set_tests_properties(svp-complete-package-embedding-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+  foreach(voice_test diarization_failure producer replay source transcribe_stage validation)
+    string(REPLACE "_" "-" voice_test_name ${voice_test})
+    set(voice_test_target svp-speaker-voice-${voice_test_name}-tests)
+    add_executable(${voice_test_target} tests/speaker_voice/voice_${voice_test}_tests.cpp)
+    target_link_libraries(${voice_test_target} PRIVATE svp-speaker-voice-test-support)
+    add_test(NAME ${voice_test_target} COMMAND ${voice_test_target})
+  endforeach()
+  foreach(voice_task_test diarization-failure producer transcribe-stage)
+    target_include_directories(svp-speaker-voice-${voice_task_test}-tests PRIVATE
+      ${CMAKE_SOURCE_DIR}/packages/svp-audio/tasks/tests
+    )
+    target_link_libraries(svp-speaker-voice-${voice_task_test}-tests PRIVATE svp::audio_tasks)
+  endforeach()
+  target_include_directories(svp-speaker-voice-transcribe-stage-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_link_libraries(svp-speaker-voice-transcribe-stage-tests PRIVATE svp::builder)
+
+  add_executable(svp-builder-staging-scope-tests tests/staging_scope_tests.cpp)
+  target_include_directories(svp-builder-staging-scope-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-staging-scope-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-staging-scope-tests PRIVATE svp::builder)
+  add_test(NAME svp-builder-staging-scope-tests COMMAND svp-builder-staging-scope-tests)
+
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp
   )
@@ -591,7 +902,9 @@ if(BUILD_TESTING)
     PRIVATE
       svp::builder
       svp::exec
+      svp::package
       svp::vision
+      svp::vision_tasks
       nlohmann_json::nlohmann_json
   )
 
@@ -618,6 +931,7 @@ if(BUILD_TESTING)
 
   add_executable(svp-builder-output-path-tests
     tests/output_path_tests.cpp
+    tests/fake_embedding_generator.cpp
   )
 
   add_executable(svp-builder-progress-timeline-tests
@@ -687,6 +1001,7 @@ if(BUILD_TESTING)
   )
   target_compile_features(svp-builder-pipeline-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-pipeline-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-builder-pipeline-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_compile_features(svp-builder-model-cache-preflight-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-model-cache-preflight-tests PRIVATE -UNDEBUG)
   target_compile_features(svp-builder-progress-renderer-tests PRIVATE cxx_std_20)
@@ -715,6 +1030,7 @@ if(BUILD_TESTING)
     PRIVATE
       svp::builder
       svp::models
+      svp::validation
   )
 
   target_link_libraries(svp-builder-model-cache-preflight-tests
@@ -732,6 +1048,7 @@ if(BUILD_TESTING)
 
   target_compile_features(svp-builder-output-path-tests PRIVATE cxx_std_20)
   target_compile_options(svp-builder-output-path-tests PRIVATE -UNDEBUG)
+  target_include_directories(svp-builder-output-path-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(svp-builder-output-path-tests
     PRIVATE
       svp::builder
@@ -799,6 +1116,13 @@ if(BUILD_TESTING)
            COMMAND svp-builder-processor-provenance-tests)
   add_test(NAME svp-builder-pipeline-tests COMMAND svp-builder-pipeline-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  # The checks that decode video, as a test of their own: skips without ffmpeg
+  # and ffprobe (tests/real_media_fixture.hpp).
+  add_test(NAME svp-builder-pipeline-real-media-tests
+           COMMAND svp-builder-pipeline-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-pipeline-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-model-cache-preflight-tests
            COMMAND svp-builder-model-cache-preflight-tests)
   add_test(NAME svp-builder-help-without-model-cache COMMAND svp-builder --help)
@@ -929,8 +1253,16 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-builder-progress-renderer-tests COMMAND svp-builder-progress-renderer-tests)
   add_test(NAME svp-builder-output-path-tests
-           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder>
+           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-path-real-media-tests
+           COMMAND svp-builder-output-path-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-path-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-builder-progress-timeline-tests
            COMMAND svp-builder-progress-timeline-tests)
 
@@ -957,10 +1289,23 @@ if(BUILD_TESTING)
   add_test(NAME svp-transport-output-policy-tests
            COMMAND svp-transport-output-policy-tests)
   add_test(NAME svp-builder-output-format-tests
-           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder>
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-builder-output-format-real-media-tests
+           COMMAND svp-builder-output-format-tests $<TARGET_FILE:svp-builder-test-host>
+                   $<TARGET_FILE:svp-builder-strict-test-host>
+                   --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-output-format-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-tests COMMAND svp-interlace-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  add_test(NAME svp-interlace-real-media-tests
+           COMMAND svp-interlace-tests --real-media
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-interlace-real-media-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
   add_test(NAME svp-interlace-batch-tests COMMAND svp-interlace-batch-tests
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
 endif()

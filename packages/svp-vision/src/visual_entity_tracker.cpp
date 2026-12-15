@@ -7,6 +7,7 @@
 #include "visual_entity_motion_policy.hpp"
 #include "tracking_measurement.hpp"
 
+#include "svp/models/cache.hpp"
 #include "svp/models/manifest.hpp"
 #include "svp/models/runtime.hpp"
 #include "svp/models/verification.hpp"
@@ -556,35 +557,6 @@ bool is_degenerate_source(const std::vector<ColorRasterFrame>& frames) {
 }
 
 // ---------------------------------------------------------------------------
-// Model bundle finding (same pattern as depth_generation)
-// ---------------------------------------------------------------------------
-
-std::optional<std::filesystem::path> find_model_bundle_dir(
-    const std::filesystem::path& cache_root,
-    const std::string& model_id) {
-  if (cache_root.empty() || !std::filesystem::exists(cache_root)) {
-    return std::nullopt;
-  }
-  const std::filesystem::path model_dir = cache_root / model_id;
-  if (std::filesystem::exists(model_dir / "model.svpmodel.json")) {
-    return model_dir;
-  }
-  for (const auto& entry : std::filesystem::directory_iterator(cache_root)) {
-    if (!entry.is_directory()) continue;
-    const auto candidate = entry.path() / "model.svpmodel.json";
-    if (std::filesystem::exists(candidate)) {
-      try {
-        auto manifest = svp::models::load_model_bundle_manifest(candidate);
-        if (manifest.model_id == model_id) {
-          return entry.path();
-        }
-      } catch (...) {}
-    }
-  }
-  return std::nullopt;
-}
-
-// ---------------------------------------------------------------------------
 // ID generation
 // ---------------------------------------------------------------------------
 
@@ -622,7 +594,7 @@ VisualEntityEmbeddingRuntime load_visual_entity_embedding_runtime(
     return runtime;
   }
 
-  const auto model_dir = find_model_bundle_dir(model_cache_root, model_id);
+  const auto model_dir = svp::models::find_model_bundle_dir(model_cache_root, model_id);
   if (!model_dir) {
     runtime.limitations_note =
         "Visual embedding model not found in cache; embeddings not used. ";

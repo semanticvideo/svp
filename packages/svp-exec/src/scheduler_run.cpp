@@ -97,8 +97,11 @@ BuildOutcome SchedulerRun::execute() {
       outcome_.status = BuildStatus::succeeded;
       break;
     }
-    dispatch();
-    if (leases_.empty() && !any_executor_backing_off()) {
+    // One reading decides both: an executor dispatch() skipped as backing off
+    // must still be backing off when the build looks for a usable one.
+    const std::chrono::milliseconds now = clock_.now();
+    dispatch(now);
+    if (leases_.empty() && !any_executor_backing_off(now)) {
       // Work remains (not all complete) yet nothing could be leased, and no
       // executor is merely declining work for a moment.
       fail_build(BuildFailureKind::no_usable_executor, {},
@@ -130,13 +133,13 @@ std::chrono::milliseconds SchedulerRun::next_wait() const {
   return wait;
 }
 
-bool SchedulerRun::backing_off(std::size_t executor) const {
-  return executors_[executor].declined_until > clock_.now();
+bool SchedulerRun::backing_off(std::size_t executor, std::chrono::milliseconds now) const {
+  return executors_[executor].declined_until > now;
 }
 
-bool SchedulerRun::any_executor_backing_off() const {
+bool SchedulerRun::any_executor_backing_off(std::chrono::milliseconds now) const {
   for (std::size_t executor = 0; executor < executors_.size(); ++executor) {
-    if (!executors_[executor].quarantined && backing_off(executor)) {
+    if (!executors_[executor].quarantined && backing_off(executor, now)) {
       return true;
     }
   }
@@ -284,8 +287,9 @@ void SchedulerRun::commit(const LeaseRecord& lease, AttemptOutput output) {
 
 void SchedulerRun::mark_ready_dependents(std::size_t completed_task) {
   for (const std::size_t ready : ready_set_.complete(completed_task)) {
-    // A resumed dependent may already be committed while a dependency that
-    // resume demoted ran again; it stays committed.
+    // `resumed` may hold a task whose dependency it does not hold; that task
+    // stays committed when the dependency runs. A journal's resume never hands
+    // over such a set: it demotes a demoted task's dependents too.
     if (tasks_[ready].phase == TaskPhase::waiting) {
       tasks_[ready].phase = TaskPhase::ready;
       ready_queue_.insert(ready);

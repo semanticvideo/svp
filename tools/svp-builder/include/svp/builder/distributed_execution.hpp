@@ -67,7 +67,9 @@ struct DistributedOnnxWork {
 struct DistributedVisionWork {
   bool evidence_crops = false;
   std::optional<DistributedOnnxWork> text_embeddings;      // embed.text_batch
-  std::optional<DistributedOnnxWork> keyframe_embeddings;  // embed.keyframe_batch
+  // embed.keyframe_batch, and embed.entity_crop_batch, which runs the same
+  // model with the same settings.
+  std::optional<DistributedOnnxWork> keyframe_embeddings;
   std::optional<DistributedOnnxWork> depth;                // depth.frame_batch
   std::uint32_t embedding_dim = 0;
 };
@@ -112,7 +114,8 @@ struct DistributedOcrWork {
   // The build's thread plan; sent in HELLO, refused by workers when it is
   // not host-independent.
   svp::models::ThreadPlan thread_plan;
-  // The build's Ctrl-C / SIGTERM token; null when the caller has none.
+  // Requested by Ctrl-C / SIGTERM, and by a build that fails while `supply`
+  // is still running; null when the caller has none.
   const svp::exec::CancellationToken* cancellation = nullptr;
   // The vision stage work the build may also dispatch.
   DistributedVisionWork vision;
@@ -136,7 +139,16 @@ struct DispatchedTypeCapacity {
   std::size_t coordinator_slots = 0;
   double seconds_per_item = 0.0;
   std::optional<AsrBatchCosts> asr_costs = std::nullopt;
+  // The peak memory per task those slots were sized for. A task estimated
+  // above it is checked against this Mac's memory before it starts here
+  // (engine/local_slot_memory.hpp); unset, none is.
+  std::optional<std::uint64_t> calibrated_peak_rss_mb = std::nullopt;
 };
+
+// Why this Mac's slots decline a task that does not fit its memory now: the
+// code a worker's admission rejects a lease with for the same reason
+// (svp/exec/worker/admission.hpp kRejectInsufficientMemory).
+inline constexpr std::string_view kInsufficientMemoryDecline = "insufficient_memory";
 
 struct DispatchedWorkerCapacity {
   std::size_t slots = 0;
@@ -200,8 +212,9 @@ struct DistributedFleet {
   // Measured seconds one ocr.frame_batch sample takes on one of this Mac's
   // slots (batch sizing). Empty when not measured.
   std::optional<double> seconds_per_sample;
-  // The dispatched vision task types this Mac measured a capacity for, by
-  // type name; a type missing here is not dispatched.
+  // The dispatched vision task types this Mac has a capacity for, by type
+  // name: measured, or taken from a type that measures the same work
+  // (calibration/shared_capacity.hpp); a type missing here is not dispatched.
   std::map<std::string, DispatchedTypeCapacity, std::less<>> dispatched_capacity;
   // The workers' executors for those types; null when no worker is ready.
   std::shared_ptr<DispatchedWorkerExecutors> dispatched_workers;
@@ -232,6 +245,11 @@ struct DistributedFleet {
   // when nothing reads them. Held for as long as the build runs: while it
   // lives, this Mac also counts as coordinating a video.
   std::shared_ptr<LocalTaskLoad> local_load;
+  // Bytes this Mac can give its task slots now: its available memory less the
+  // reserve worker admission keeps (svp/exec/worker/admission.hpp), and none
+  // under memory pressure or when it cannot be read. Empty when this Mac's
+  // capacity was not measured; its slots then check no task.
+  std::function<std::uint64_t()> free_memory_for_slots;
   // The pipeline owns the asynchronous supply until publication or exit.
   // A local build and fleets with synchronous preparation leave it empty.
   std::shared_future<void> supply;

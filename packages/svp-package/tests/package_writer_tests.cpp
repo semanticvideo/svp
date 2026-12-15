@@ -1,6 +1,8 @@
+#include "svp/package/vector_index_table.hpp"
 #include "svp/package/package_writer.hpp"
 #include "svp/package/package_layout.hpp"
 #include "svp/package/package_probe.hpp"
+#include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/entity_writer.hpp"
 #include "svp/package/index_writer.hpp"
 #include "svp/package/relationship_provenance_writer.hpp"
@@ -17,7 +19,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <algorithm>
+#include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -371,13 +377,14 @@ void test_full_relationship_graph() {
     }.dump() << "\n";
   }
 
-  // Embedding index entry with input_ref to text_observation
+  // Embedding index entry of a text observation: its input_ref is the
+  // observation's text region (RC2 §16.2.2)
   {
     std::ofstream out(staging_dir / "embeddings" / "embeddings.index.jsonl");
     out << nlohmann::json{
       {"id", "embed_obs_001"},
       {"embedding_set_id", "embedset_text_nomic_v15"},
-      {"input_ref", "obs_001"},
+      {"input_ref", "tr_001"},
       {"input_kind", "text_observation"}
     }.dump() << "\n";
   }
@@ -403,7 +410,7 @@ void test_full_relationship_graph() {
   // 9. word_002 -> seg_001 (word_in_speaker_segment)
   // 10. color_001 -> frame_000001 (color_observation_of)
   // 11. depth_000001 -> frame_000001 (depth_for_frame)
-  // 12. embed_obs_001 -> obs_001 (embedding_source_is)
+  // 12. embed_obs_001 -> tr_001 (embedding_source_is)
   // 13. tr_001 -> seg_001 (visible_during_speech)
   // 14. tr_001 -> word_001 (visible_during_word_range)
   // 15. tr_001 -> word_002 (visible_during_word_range)
@@ -458,6 +465,172 @@ void test_full_relationship_graph() {
     assert(all_known_ids.count(tgt) > 0);
   }
 
+  std::filesystem::remove_all(root);
+}
+
+// The staged layers every embedding input kind resolves against, with one
+// record of each and base relationships between them.
+void write_embedding_source_layers(const std::filesystem::path& staging_dir) {
+  for (const char* dir : {"text", "transcript", "timeline", "entities", "provenance"}) {
+    std::filesystem::create_directories(staging_dir / dir);
+  }
+  const auto write = [&](const char* path, std::initializer_list<nlohmann::json> records) {
+    std::ofstream out(staging_dir / path);
+    for (const nlohmann::json& record : records) out << record.dump() << "\n";
+  };
+  write("timeline/frames.jsonl", {{{"id", "frame_000001"}, {"start_us", 0}, {"end_us", 33333}}});
+  write("timeline/shots.jsonl", {{{"id", "shot_000001"}, {"start_us", 0}, {"end_us", 9000}}});
+  write("timeline/scenes.jsonl", {{{"id", "scene_000001"}, {"start_us", 0}, {"end_us", 9000}}});
+  write("text/text_regions.jsonl",
+        {{{"text_region_id", "text_region_000001"}, {"start_us", 1000}, {"end_us", 5000},
+          {"shot_id", "shot_000001"}, {"scene_id", "scene_000001"}, {"confidence", 0.9}}});
+  write("text/text_observations.jsonl",
+        {{{"text_observation_id", "text_obs_000001"}, {"text_region_id", "text_region_000001"},
+          {"raw_text", "a"}, {"normalized_text", "a"}, {"confidence", 0.9}}});
+  write("transcript/words.jsonl",
+        {{{"id", "word_000001"}, {"text", "a"}, {"start_us", 1000}, {"end_us", 2000},
+          {"speaker_id", "speaker_0001"}, {"confidence", 0.9}},
+         {{"id", "word_000002"}, {"text", "b"}, {"start_us", 2000}, {"end_us", 3000},
+          {"speaker_id", "speaker_0001"}, {"confidence", 0.9}}});
+  write("transcript/speakers.jsonl", {{{"id", "speaker_0001"}}});
+  write("transcript/speaker_segments.jsonl",
+        {{{"id", "segment_000001"}, {"speaker_id", "speaker_0001"}, {"start_us", 0},
+          {"end_us", 5000}}});
+  write("transcript/chunks.jsonl", {{{"id", "chunk_000001_000002"}}});
+  write("transcript/speaker_voice_observations.jsonl", {{{"id", "voiceobs_w000001_0001"}}});
+  write("entities/entities.jsonl", {{{"id", "entity_000001"}}});
+  write("provenance/processors.jsonl", {{{"id", "processor_ocr_0001"}}});
+}
+
+struct EmbeddingRowFixture {
+  std::string kind;
+  std::string input_ref;
+  // Set for point kinds.
+  std::optional<std::int64_t> sample_time_us;
+};
+
+void write_embedding_rows(const std::filesystem::path& staging_dir,
+                          const std::vector<EmbeddingRowFixture>& rows) {
+  std::filesystem::create_directories(staging_dir / "embeddings");
+  std::ofstream out(staging_dir / "embeddings" / "embeddings.index.jsonl");
+  std::size_t ordinal = 0;
+  for (const EmbeddingRowFixture& row : rows) {
+    nlohmann::json record{{"id", "embed_row_" + std::to_string(++ordinal)},
+                          {"input_kind", row.kind},
+                          {"input_ref", row.input_ref}};
+    if (row.sample_time_us.has_value()) {
+      record["sample_time_us"] = *row.sample_time_us;
+      record["source_frame_ref"] = "frame_000001";
+    } else {
+      record["start_us"] = 1000;
+      record["end_us"] = 5000;
+    }
+    out << record.dump() << "\n";
+  }
+}
+
+// Checks that report what failed before aborting.
+void require(bool condition, const char* what) {
+  if (!condition) {
+    std::cerr << "check failed: " << what << "\n";
+    std::abort();
+  }
+}
+
+std::uint64_t relationship_ordinal(const std::string& id) {
+  const std::size_t digits = id.find_last_not_of("0123456789") + 1;
+  return std::stoull(id.substr(digits));
+}
+
+// Base relationship IDs do not depend on how many embedding rows exist:
+// embedding_source_is support edges are numbered after every base
+// relationship, and each registered input kind resolves to its own layer.
+void test_support_edges_follow_base_relationship_ids() {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / "svp-support-edge-order-test";
+  std::filesystem::remove_all(root);
+  const std::vector<EmbeddingRowFixture> resolvable{
+      {"transcript_chunk", "chunk_000001_000002", std::nullopt},
+      {"text_observation", "text_region_000001", std::nullopt},
+      {"shot_keyframe", "shot_000001", 1500},
+      {"scene_transcript_window", "scene_000001", std::nullopt},
+      {"scene_visual", "scene_000001", std::nullopt},
+      {"entity_primary_crop", "entity_000001", 2500},
+      {"speaker_voice", "speaker_0001", std::nullopt},
+      {"speaker_voice_observation", "voiceobs_w000001_0001", std::nullopt},
+  };
+  const std::vector<EmbeddingRowFixture> unresolvable{
+      // A ref of another layer, a missing record and an unregistered kind.
+      {"text_observation", "text_obs_000001", std::nullopt},
+      {"shot_keyframe", "shot_999999", 1500},
+      {"transcript", "word_000001", std::nullopt},
+  };
+
+  std::optional<std::map<std::string, nlohmann::json>> base_of_first_run;
+  for (const std::size_t row_count : {std::size_t{0}, std::size_t{1}, resolvable.size()}) {
+    const std::filesystem::path staging_dir = root / std::to_string(row_count);
+    write_embedding_source_layers(staging_dir);
+    std::vector<EmbeddingRowFixture> rows(resolvable.begin(),
+                                          resolvable.begin() + static_cast<long>(row_count));
+    rows.insert(rows.end(), unresolvable.begin(), unresolvable.end());
+    write_embedding_rows(staging_dir, rows);
+
+    const auto summary = svp::package::write_relationships_and_provenance(staging_dir);
+    require(summary.type_counts.embedding_source == row_count,
+            "every resolvable row gets one support edge");
+
+    // The writer reads the transcript chunk and voice observation layers to
+    // resolve support edges, so its processor record names them.
+    bool listed = false;
+    for (const nlohmann::json& processor :
+         read_jsonl_records(staging_dir / "provenance" / "processors.jsonl")) {
+      if (processor.at("id") != "processor_relationship_writer_0001") continue;
+      listed = true;
+      const nlohmann::json& inputs = processor.at("input_refs");
+      for (const char* layer :
+           {"transcript/chunks.jsonl", "transcript/speaker_voice_observations.jsonl"}) {
+        require(std::find(inputs.begin(), inputs.end(), layer) != inputs.end(),
+                "the relationship processor lists every layer it reads");
+      }
+    }
+    require(listed, "the relationship processor record is written");
+
+    std::map<std::string, nlohmann::json> base;
+    std::map<std::string, nlohmann::json> support_by_source;
+    std::uint64_t last_base = 0;
+    std::uint64_t first_support = UINT64_MAX;
+    for (const nlohmann::json& relationship :
+         read_jsonl_records(staging_dir / "relationships" / "relationships.jsonl")) {
+      const std::string id = relationship.at("id").get<std::string>();
+      if (relationship.at("type") == "embedding_source_is") {
+        first_support = std::min(first_support, relationship_ordinal(id));
+        support_by_source[relationship.at("source_id").get<std::string>()] = relationship;
+      } else {
+        last_base = std::max(last_base, relationship_ordinal(id));
+        base[id] = relationship;
+      }
+    }
+    require(!base.empty(), "the fixture has base relationships");
+    require(support_by_source.size() == row_count, "one support edge per resolvable row");
+    if (row_count > 0) {
+      require(first_support > last_base, "support edges are numbered after every base relationship");
+    }
+    if (base_of_first_run.has_value()) {
+      require(base == *base_of_first_run, "base relationships do not depend on embedding rows");
+    } else {
+      base_of_first_run = base;
+    }
+
+    for (std::size_t index = 0; index < row_count; ++index) {
+      const EmbeddingRowFixture& row = resolvable[index];
+      const nlohmann::json& edge = support_by_source.at("embed_row_" + std::to_string(index + 1));
+      require(edge.at("target_id") == row.input_ref, "a support edge targets its input_ref");
+      if (row.sample_time_us.has_value()) {
+        require(edge.at("start_us") == *row.sample_time_us, "a point kind starts at its sample");
+        require(edge.at("end_us") == *row.sample_time_us, "a point kind ends at its sample");
+      }
+    }
+  }
   std::filesystem::remove_all(root);
 }
 
@@ -878,7 +1051,7 @@ void test_write_index_foundation() {
   {
     std::ofstream out(staging_dir / "text" / "text_regions.jsonl");
     nlohmann::json reg = {
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"start_us", 0},
       {"end_us", 1000000},
       {"shot_id", "shot_000001"},
@@ -890,7 +1063,7 @@ void test_write_index_foundation() {
     std::ofstream out(staging_dir / "text" / "text_observations.jsonl");
     nlohmann::json obs = {
       {"text_observation_id", "obs_001"},
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"raw_text", "SVP"},
       {"normalized_text", "svp"},
       {"layout_class", "title"}
@@ -902,7 +1075,7 @@ void test_write_index_foundation() {
     nlohmann::json num = {
       {"numeric_value_id", "num_001"},
       {"text_observation_id", "obs_001"},
-      {"text_region_id", "region_001"},
+      {"text_region_id", "text_region_001"},
       {"numeric_value", "1.0"},
       {"raw_text", "1.0"},
       {"normalized_text", "1.0"}
@@ -910,64 +1083,33 @@ void test_write_index_foundation() {
     out << num.dump() << "\n";
   }
 
-  // Staging embedding artifacts
-  std::filesystem::create_directories(staging_dir / "embeddings");
+  // Staging embedding artifacts, committed through the embedding writer so
+  // the index resolves every row to its verified block.
   {
-    nlohmann::json sets_json = {
-        {"sets", nlohmann::json::array({
-            {
-                {"id", "embedset_text_nomic_v15"},
-                {"modality", "text"},
-                {"model_id", "model_nomic_embed_text_v1_5"},
-                {"model_blake3", "abc123"},
-                {"dimension", 768},
-                {"dtype", "float32"},
-                {"normalized", true},
-                {"source_slug", "nomic-ai/nomic-embed-text-v1.5"}
-            }
-        })}
-    };
-    std::ofstream out(staging_dir / "embeddings" / "embedding_sets.json");
-    out << sets_json.dump(2) << "\n";
-  }
-  {
-    std::ofstream out(staging_dir / "embeddings" / "embeddings.index.jsonl");
-    nlohmann::json emb1 = {
-        {"id", "embed_obs_001"},
-        {"embedding_set_id", "embedset_text_nomic_v15"},
-        {"input_ref", "region_001"},
-        {"input_kind", "text_observation"},
-        {"block_file", "embeddings/embeddings.blocks.svpez"},
-        {"block_offset", 0},
-        {"block_length", 3200},
-        {"payload_offset", 64},
-        {"uncompressed_size", 3072},
-        {"compressed_size", 3072},
-        {"vector_index", 0},
-        {"dimension", 768},
-        {"dtype", "float32"},
-        {"payload_blake3", "deadbeef"},
-        {"block_blake3", "cafebabe"}
-    };
-    nlohmann::json emb2 = {
-        {"id", "embed_obs_002"},
-        {"embedding_set_id", "embedset_text_nomic_v15"},
-        {"input_ref", "region_001"},
-        {"input_kind", "text_observation"},
-        {"block_file", "embeddings/embeddings.blocks.svpez"},
-        {"block_offset", 3200},
-        {"block_length", 3200},
-        {"payload_offset", 64},
-        {"uncompressed_size", 3072},
-        {"compressed_size", 3072},
-        {"vector_index", 1},
-        {"dimension", 768},
-        {"dtype", "float32"},
-        {"payload_blake3", "deadbee2"},
-        {"block_blake3", "cafebab2"}
-    };
-    out << emb1.dump() << "\n";
-    out << emb2.dump() << "\n";
+    svp::package::EmbeddingBlockWriter writer(staging_dir);
+    svp::package::EmbeddingSetDescriptor text_set;
+    text_set.id = "embedset_text_nomic_v15";
+    text_set.modality = "text";
+    text_set.model_id = "model_nomic_embed_text_v1_5";
+    text_set.model_bundle_id = "model_nomic_embed_text_v1_5@test";
+    text_set.model_blake3 = std::string(64, 'a');
+    text_set.model_file_blake3 = std::string(64, 'b');
+    text_set.dimension = 768;
+    writer.declare_set(text_set);
+    const std::vector<std::string> ids = {"embed_obs_001", "embed_obs_002"};
+    for (std::size_t slot = 0; slot < ids.size(); ++slot) {
+      svp::package::EmbeddingRow row;
+      row.id = ids[slot];
+      row.set_id = text_set.id;
+      row.input_kind = svp::package::EmbeddingInputKind::text_observation;
+      row.input_ref = "text_region_001";
+      row.source_order = slot;
+      row.time = svp::package::EmbeddingInterval{.start_us = 0, .end_us = 1000000};
+      std::vector<float> vector(text_set.dimension, 0.0F);
+      vector[slot] = 1.0F;
+      writer.add(row, vector);
+    }
+    (void)writer.commit();
   }
 
   nlohmann::json manifest = {
@@ -978,7 +1120,7 @@ void test_write_index_foundation() {
   const svp::package::RelationshipProvenanceWriteSummary relationship_summary =
       svp::package::write_relationships_and_provenance(staging_dir);
   // No timeline files: shot/scene/color-frame/depth-frame relationships skipped.
-  // Expected: obs_001->region_001, num_001->obs_001, 2x embedding_source (region_001 exists)
+  // Expected: obs_001->text_region_001, num_001->obs_001, 2x embedding_source (text_region_001 exists)
   assert(relationship_summary.relationships_written == 4);
 
   bool success = svp::package::write_index_foundation(staging_dir, manifest);
@@ -1012,6 +1154,8 @@ void test_write_index_foundation() {
     assert(sqlite3_open_v2(sqlite_path.string().c_str(), &raw_db,
                            SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
     assert(raw_db != nullptr);
+    // vector_index is a vec0 table: this connection needs sqlite-vec.
+    svp::package::register_vector_index_module(*raw_db);
 
     sqlite3_stmt* stmt = nullptr;
     assert(sqlite3_prepare_v2(raw_db,
@@ -1082,9 +1226,6 @@ void test_spatial_embedding_placeholders() {
   assert(!summary.depth_generation_run);
   assert(summary.masks_index_written);
   assert(summary.masks_blocks_written);
-  assert(summary.embedding_sets_written);
-  assert(summary.embeddings_index_written);
-  assert(summary.embeddings_blocks_written);
   assert(!summary.embedding_generation_run);
   assert(!summary.model_runtime_available);
   assert(summary.provenance_records_added == 2);
@@ -1121,7 +1262,7 @@ void test_spatial_embedding_placeholders() {
       found_spatial = true;
       assert(proc.value("status", "") == "not_run");
     }
-    if (id == "processor_embedding_placeholder_0001") {
+    if (id == "processor_embedding_not_run_0001") {
       found_embedding = true;
       assert(proc.value("status", "") == "not_run");
     }
@@ -1135,8 +1276,6 @@ void test_spatial_embedding_placeholders() {
   assert(summary_json["depth_blocks_written"] == false);
   assert(summary_json["depth_placeholder_written"] == true);
   assert(summary_json["masks_blocks_written"] == true);
-  assert(summary_json["embedding_sets_written"] == true);
-  assert(summary_json["embeddings_blocks_written"] == true);
 
   std::filesystem::remove_all(root);
 }
@@ -1225,6 +1364,21 @@ void test_package_skeleton_includes_placeholders_and_validation_report() {
   std::filesystem::remove_all(root);
 }
 
+// Two shots of one scene over a one-second source, sharing their middle frame.
+svp::vision::ColorFrameSamplingInput two_shot_sampling_input() {
+  const auto frame = [](std::string id, std::int64_t timestamp_us, bool keyframe) {
+    return svp::vision::ColorRasterFrame{
+        std::move(id), timestamp_us, 1, 1, keyframe, {{255, 128, 0}}};
+  };
+  return svp::vision::ColorFrameSamplingInput{
+      {frame("frame_000001", 0, true), frame("frame_000002", 500000, false),
+       frame("frame_000003", 1000000, true)},
+      {{"scene_000001", 0, 1000000, {"frame_000001", "frame_000002", "frame_000003"}}},
+      {{"shot_000001", 0, 500000, {"frame_000001", "frame_000002"}},
+       {"shot_000002", 500000, 1000000, {"frame_000002", "frame_000003"}}},
+  };
+}
+
 void test_timeline_writer() {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() / "svp-timeline-writer-test";
@@ -1241,13 +1395,15 @@ void test_timeline_writer() {
   plan.primary_video_stream.height = 1080;
   plan.primary_video_stream.rotation_degrees = 90;
   plan.primary_video_stream.pixel_aspect_ratio = {1, 1};
+  plan.primary_video_stream.timing.timebase = {1, 1000000};
+  plan.primary_video_stream.timing.duration_pts = 1000000;
   plan.canonical_raster.width = 360;
   plan.canonical_raster.height = 640;
   plan.canonical_raster.display.oriented_width = 1080;
   plan.canonical_raster.display.oriented_height = 1920;
 
-  svp::vision::FoundationColorStagingArtifact color_artifact =
-      svp::vision::build_foundation_color_staging_artifact();
+  svp::vision::FoundationColorStagingArtifact color_artifact;
+  color_artifact.sampling_input = two_shot_sampling_input();
 
   // Write timeline
   svp::package::TimelineWriteSummary summary =
@@ -2189,6 +2345,7 @@ int main() {
   test_writer_fails_on_rename_and_cleans_up_temp();
   test_write_relationships_and_provenance();
   test_full_relationship_graph();
+  test_support_edges_follow_base_relationship_ids();
   test_depth_index_alone_no_frame_ids();
   test_color_frame_target_skipped_without_timeline();
   test_text_region_shot_scene_skipped_without_timeline();

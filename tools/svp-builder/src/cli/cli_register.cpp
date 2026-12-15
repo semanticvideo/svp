@@ -1,4 +1,5 @@
 #include "cli_context.hpp"
+#include "capability_switch_options.hpp"
 #include "batch_coordinators_cli.hpp"
 #include "distributed_cli.hpp"
 #include "resize/resize_geometry.hpp"
@@ -107,6 +108,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*build, build_opts.performance);
   add_visual_tracking_quality_option(
       *build, build_opts.visual_tracking_quality);
+  add_capability_switch_options(*build, build_opts.capability_switches);
   add_max_resolution_option(*build, build_opts.max_resolution);
   build
       ->add_option("--coordinators", build_opts.coordinators,
@@ -119,7 +121,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   tool_option(*build, "--sherpa-lib", build_opts.sherpa_lib_path,
               RuntimeTool::sherpa_onnx);
   build->add_flag("--allow-fallback-diarization", build_opts.allow_fallback_diarization,
-                  "Proceed without diarization if sherpa-onnx is not available. "
+                  "Proceed without diarization if it cannot run. "
                   "Speaker data will be fabricated fallback, not real. NOT RECOMMENDED.");
   build->add_flag("--force-single-speaker", build_opts.force_single_speaker,
                   "Skip Sherpa diarization entirely and emit one speaker segment. "
@@ -163,10 +165,11 @@ void register_cli(CLI::App& app, CliContext& context) {
                           "Path to SVP model cache directory containing model bundles");
   add_pipeline_performance_options(*build_batch, batch_opts.performance);
   add_visual_tracking_quality_option(*build_batch, batch_opts.visual_tracking_quality);
+  add_capability_switch_options(*build_batch, batch_opts.capability_switches);
   tool_option(*build_batch, "--sherpa-lib", batch_opts.sherpa_lib_path,
               RuntimeTool::sherpa_onnx);
   build_batch->add_flag("--allow-fallback-diarization", batch_opts.allow_fallback_diarization,
-                        "Proceed without diarization if sherpa-onnx is not available. "
+                        "Proceed without diarization if it cannot run. "
                         "Speaker data will be fabricated fallback, not real. NOT RECOMMENDED.");
   build_batch->add_flag("--force-single-speaker", batch_opts.force_single_speaker,
                         "Skip Sherpa diarization entirely and emit one speaker segment");
@@ -255,12 +258,13 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*ic_create, opts.ic_performance);
   add_visual_tracking_quality_option(
       *ic_create, opts.ic_visual_tracking_quality);
+  add_capability_switch_options(*ic_create, opts.ic_capability_switches);
   add_max_resolution_option(*ic_create, opts.ic_max_resolution);
   ic_create->add_flag("--no-blake3", opts.ic_no_blake3, "Skip full-file BLAKE3 computation");
   ic_create->add_flag("--core-only-diagnostic", opts.ic_core_only,
       "Emit core-only SVPI without running semantic pipeline (diagnostic mode)");
   ic_create->add_flag("--allow-fallback-diarization", opts.ic_allow_fallback,
-      "Allow fallback diarization when sherpa-onnx is unavailable");
+      "Allow fallback diarization when diarization cannot run");
   ic_create->add_flag("--force-single-speaker", opts.ic_force_single,
       "Force single-speaker diarization");
   ic_create->add_flag("--serial", opts.ic_serial_pipeline,
@@ -349,6 +353,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   add_pipeline_performance_options(*cb_create_batch, opts.cb_performance);
   add_visual_tracking_quality_option(
       *cb_create_batch, opts.cb_visual_tracking_quality);
+  add_capability_switch_options(*cb_create_batch, opts.cb_capability_switches);
   cb_create_batch->add_option("--jobs", opts.cb_jobs,
       "Maximum number of media files to process concurrently")
       ->check(CLI::PositiveNumber);
@@ -368,7 +373,7 @@ void register_cli(CLI::App& app, CliContext& context) {
   cb_create_batch->add_flag("--core-only-diagnostic", opts.cb_core_only,
       "Emit core-only SVPI without running semantic pipeline (diagnostic mode)");
   cb_create_batch->add_flag("--allow-fallback-diarization", opts.cb_allow_fallback,
-      "Allow fallback diarization when sherpa-onnx is unavailable");
+      "Allow fallback diarization when diarization cannot run");
   cb_create_batch->add_flag("--force-single-speaker", opts.cb_force_single,
       "Force single-speaker diarization");
   cb_create_batch->add_flag("--serial", opts.cb_serial_pipeline,

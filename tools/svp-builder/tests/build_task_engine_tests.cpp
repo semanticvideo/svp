@@ -5,13 +5,16 @@
 
 #include "engine/build_assembly.hpp"
 #include "engine/canonical_frames_codec.hpp"
+#include "engine/committed_stage_results.hpp"
 #include "engine/frame_catalog_delta.hpp"
 #include "engine/stage_task_plan.hpp"
 #include "engine/stage_task_products.hpp"
+#include "engine/stage_tasks.hpp"
 #include "engine/staging_scope.hpp"
 #include "processor_provenance.hpp"
 
 #include "svp/exec/task_graph.hpp"
+#include "svp/validation/report_json.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -78,7 +81,7 @@ bool depends_on(const std::vector<PlannedStageTask>& tasks, StageTaskKind task,
 
 void test_package_plan_overlaps_lanes() {
   const auto tasks = plan_stage_tasks(package_inputs());
-  require(tasks.size() == 14, "package build plans 14 stage tasks");
+  require(tasks.size() == 15, "package build plans 15 stage tasks");
   require(tasks.front().kind == StageTaskKind::inventory, "inventory runs first");
   require(tasks.back().kind == StageTaskKind::package_write, "package write runs last");
   // Audio lane, depth beside OCR: three tasks can run at once.
@@ -153,11 +156,49 @@ void test_only_entities_composes_processors_jsonl() {
   }
 }
 
+// The package embedding join commits every embedding after both lanes have
+// joined and before relationships number their support edges; the upstream
+// embedding.text task only infers and stages nothing.
+void test_embedding_join_follows_lanes() {
+  for (const bool serial : {false, true}) {
+    StageTaskPlanInputs inputs = package_inputs();
+    inputs.serial_pipeline = serial;
+    const auto tasks = plan_stage_tasks(inputs);
+    const auto scope_of = [&](StageTaskKind kind) -> const StagingScope& {
+      return tasks[position(tasks, kind)].scope;
+    };
+    require(position(tasks, StageTaskKind::embeddings) < tasks.size(),
+            "the package plan has an embedding join");
+    require(depends_on(tasks, StageTaskKind::embeddings, StageTaskKind::entities) &&
+                depends_on(tasks, StageTaskKind::embeddings, StageTaskKind::text_embeddings),
+            "the join waits for the joined lanes and the vision producer");
+    require(depends_on(tasks, StageTaskKind::relationships, StageTaskKind::embeddings) &&
+                depends_on(tasks, StageTaskKind::index, StageTaskKind::embeddings),
+            "relationships and the index read the committed embeddings");
+    for (const PlannedStageTask& task : tasks) {
+      const bool join = task.kind == StageTaskKind::embeddings;
+      require(scope_covers(task.scope, "embeddings/embedding_sets.json") == join,
+              std::string(stage_task_id(task.kind)) + ": only the join stages embeddings/");
+      // Overlapping scopes are legal only along a dependency path.
+      require(!scope_covers(task.scope, "provenance/embedding_coverage.json") || join ||
+                  depends_on(tasks, task.kind, StageTaskKind::embeddings),
+              std::string(stage_task_id(task.kind)) + ": coverage is written by the join");
+    }
+    require(scope_covers(scope_of(StageTaskKind::embeddings),
+                         "provenance/embedding_coverage.json"),
+            "the join writes the coverage record");
+    require(scope_covers(scope_of(StageTaskKind::embeddings), "provenance/processors.jsonl"),
+            "the join adds its units' processor records");
+    require(scope_of(StageTaskKind::text_embeddings).prefixes.empty(),
+            "the vision producer stages nothing");
+  }
+}
+
 void test_svpi_and_stop_after_plans() {
   StageTaskPlanInputs inputs = package_inputs();
   inputs.svpi_publication = true;
   const auto svpi = plan_stage_tasks(inputs);
-  require(svpi.size() == 16 && svpi.back().kind == StageTaskKind::svpi_write,
+  require(svpi.size() == 17 && svpi.back().kind == StageTaskKind::svpi_write,
           "interlace create adds binding and SVPI write");
 
   StageTaskPlanInputs audio;
@@ -350,6 +391,53 @@ void test_journal_deleted_only_after_validated_publication() {
           "the kept-journal note names --resume and --fresh");
 }
 
+// Every outcome of the SVPI write's decision to publish semantic sections.
+void test_svpi_publishes_semantic_sections_only_from_a_valid_draft() {
+  svp::builder::PackageSkeletonStageResult package;
+  package.draft_validator_passes = true;
+  require(!svpi_refusal_reason(/*semantic_content=*/true, package),
+          "sections of a draft that passed strict validation are published");
+
+  package.draft_validator_passes = false;
+  const auto never_validated = svpi_refusal_reason(/*semantic_content=*/true, package);
+  require(never_validated.has_value(), "sections of a draft never validated are refused");
+  package.publication_refused = true;
+  const auto failed_validation = svpi_refusal_reason(/*semantic_content=*/true, package);
+  require(failed_validation.has_value(), "sections of a draft that failed validation are refused");
+  require(never_validated != failed_validation, "the two refusals are told apart");
+
+  require(!svpi_refusal_reason(/*semantic_content=*/false, package),
+          "a sidecar without semantic sections needs no package draft");
+}
+
+// A journal written before the SVPI write recorded its validation errors
+// still resumes.
+void test_svpi_result_without_validation_errors_is_read() {
+  nlohmann::json state = {{"success", false},
+                          {"validator_passed", false},
+                          {"error_message", "refused"},
+                          {"blake3_state", "verified"},
+                          {"binding_state", "bound"}};
+  const auto read_back = [&state] {
+    StageTaskProducts products;
+    products.states["svpi_result"] = json_state_bytes(state);
+    CommittedStageResults results;
+    results.record(std::string{stage_task_id(StageTaskKind::svpi_write)}, products);
+    return svpi_publication_result(results);
+  };
+  const auto older = read_back();
+  require(older.validation_errors.empty(), "a missing list of errors reads as an empty one");
+  require(older.error_message == "refused", "the older journal's other fields are read");
+
+  svp::validation::ValidationFinding finding;
+  finding.code = "ERR_EXAMPLE";
+  state["validation_errors"] = nlohmann::json::array({finding});
+  const auto current = read_back();
+  require(current.validation_errors.size() == 1 &&
+              current.validation_errors.front().code == finding.code,
+          "recorded errors are read back");
+}
+
 }  // namespace
 
 int main() {
@@ -357,6 +445,7 @@ int main() {
   test_serial_plan_is_one_chain();
   test_single_heavy_lane_runs_audio_first();
   test_only_entities_composes_processors_jsonl();
+  test_embedding_join_follows_lanes();
   test_svpi_and_stop_after_plans();
   test_graph_cache_keys_follow_build_inputs();
   test_staging_capture_and_restore();
@@ -364,6 +453,8 @@ int main() {
   test_frame_catalog_deltas_replay_in_any_order();
   test_canonical_frames_round_trip();
   test_journal_deleted_only_after_validated_publication();
+  test_svpi_publishes_semantic_sections_only_from_a_valid_draft();
+  test_svpi_result_without_validation_errors_is_read();
   if (g_failures != 0) {
     std::cerr << g_failures << " task engine check(s) failed\n";
     return 1;

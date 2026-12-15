@@ -35,6 +35,7 @@ if(BUILD_TESTING)
     tests/fixtures/semantic_package_fixture.cpp
     tests/fixtures/frame_connectivity_fixture.cpp
     tests/fixtures/spatial_pair_fixture.cpp
+    tests/fixtures/embedding_source_fixture.cpp
     tests/query_reader_tests.cpp
     tests/query_malformed_tests.cpp
     tests/relationship_query_tests.cpp
@@ -42,6 +43,7 @@ if(BUILD_TESTING)
     tests/traversal_error_tests.cpp
     tests/traversal_semantic_tests.cpp
     tests/traversal_time_window_tests.cpp
+    tests/traversal_embedding_source_tests.cpp
     tests/path_tests.cpp
     tests/context_tests.cpp
     tests/graph_health_tests.cpp

@@ -12,7 +12,7 @@
 
 #include <ctime>
 #include <filesystem>
-#include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace svp::builder {
@@ -103,10 +103,11 @@ void run_package_index_stage(BuildPipelineContext& context,
                              const nlohmann::json& manifest) {
   emit_stage_started(context, ProgressStageId::index);
   nlohmann::json manifest_json = manifest;
+  // The index is a required section (RC2 §17): a package without it is never
+  // drafted, validated or published.
   if (!svp::package::write_index_foundation(context.staging_dir, manifest_json)) {
-    std::cerr << "Warning: failed to write SQLite index foundation.\n";
-    emit_warning(context, ProgressStageId::index,
-                 "Failed to write SQLite index foundation.");
+    emit_stage_failed(context, ProgressStageId::index);
+    throw std::runtime_error("failed to write the SQLite index");
   }
   emit_stage_completed(context, ProgressStageId::index);
 }
@@ -133,9 +134,19 @@ PackageSkeletonStageResult run_package_validation_stage(
   emit_stage_completed(context, ProgressStageId::package_write);
 
   emit_stage_started(context, ProgressStageId::validate);
-  result.validation_report_json = svp::validation::validate_package(
-      draft.path(), svp::validation::ValidatorOptions{});
-  emit_stage_completed(context, ProgressStageId::validate);
+  const svp::validation::ValidationReport draft_report =
+      svp::validation::validate_package(draft.path(), svp::validation::ValidatorOptions{});
+  result.validation_report_json = draft_report;
+  const int strict_exit_code = svp::validation::exit_code(draft_report);
+  result.validator_exit_code = context.options.draft_verdict
+                                   ? context.options.draft_verdict(strict_exit_code)
+                                   : strict_exit_code;
+  result.draft_validator_passes = result.validator_exit_code == 0;
+  if (result.draft_validator_passes) {
+    emit_stage_completed(context, ProgressStageId::validate);
+  } else {
+    emit_stage_failed(context, ProgressStageId::validate);
+  }
 
   // Store the report in staging for the final package write.
   emit_stage_started(context, ProgressStageId::validation_report);
@@ -154,6 +165,15 @@ PackageSkeletonStageResult run_package_write_stage(
   }
   if (!result.validation_report_stored) {
     result.package_written = false;
+    return result;
+  }
+  // A draft that failed validation is never published: the destination
+  // keeps whatever it held, and the draft is discarded.
+  if (!result.draft_validator_passes) {
+    result.package_written = false;
+    result.publication_refused = true;
+    result.validator_passes = false;
+    draft.discard();
     return result;
   }
 
@@ -181,11 +201,19 @@ PackageSkeletonStageResult run_package_write_stage(
   return result;
 }
 
+std::vector<svp::validation::ValidationFinding> package_validation_errors(
+    const PackageSkeletonStageResult& result) {
+  return result.validation_report_json.value(
+      "errors", std::vector<svp::validation::ValidationFinding>{});
+}
+
 nlohmann::json package_stage_result_to_json(const PackageSkeletonStageResult& result) {
   return {{"package_written", result.package_written},
           {"validator_passes", result.validator_passes},
           {"validation_report_stored", result.validation_report_stored},
           {"validator_exit_code", result.validator_exit_code},
+          {"draft_validator_passes", result.draft_validator_passes},
+          {"publication_refused", result.publication_refused},
           {"validation_report", result.validation_report_json}};
 }
 
@@ -196,6 +224,8 @@ PackageSkeletonStageResult package_stage_result_from_json(
   result.validator_passes = value.at("validator_passes").get<bool>();
   result.validation_report_stored = value.at("validation_report_stored").get<bool>();
   result.validator_exit_code = value.at("validator_exit_code").get<int>();
+  result.draft_validator_passes = value.at("draft_validator_passes").get<bool>();
+  result.publication_refused = value.at("publication_refused").get<bool>();
   result.validation_report_json = value.at("validation_report");
   const BuildOutputPaths output_paths =
       resolve_package_skeleton_output_paths(options.output_path);

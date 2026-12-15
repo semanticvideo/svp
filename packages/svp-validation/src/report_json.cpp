@@ -1,5 +1,7 @@
 #include "svp/validation/report_json.hpp"
 
+#include "json_text_encoding.hpp"
+
 namespace svp::validation {
 
 void to_json(nlohmann::json& json, const ValidationFinding& finding) {
@@ -8,6 +10,16 @@ void to_json(nlohmann::json& json, const ValidationFinding& finding) {
       {"severity", to_string(finding.severity)},
       {"message", finding.message},
       {"path", finding.path},
+  };
+  make_text_valid_utf8(json);
+}
+
+void from_json(const nlohmann::json& json, ValidationFinding& finding) {
+  finding = ValidationFinding{
+      .code = json.at("code").get<std::string>(),
+      .severity = finding_severity_from_string(json.at("severity").get<std::string>()),
+      .message = json.at("message").get<std::string>(),
+      .path = json.at("path").get<std::string>(),
   };
 }
 
@@ -50,6 +62,7 @@ void to_json(nlohmann::json& json, const ValidationReport& report) {
         {"payload_hash_status", transport.payload_hash_status},
     };
   }
+  make_text_valid_utf8(json);
 }
 
 }  // namespace svp::validation

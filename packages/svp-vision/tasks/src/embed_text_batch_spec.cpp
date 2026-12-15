@@ -5,6 +5,7 @@
 #include "task_spec_assembly.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace svp::vision::tasks {
@@ -13,13 +14,30 @@ svp::exec::TaskOrderKey embed_text_batch_order_key(const ItemBatch& batch) {
   return detail::item_batch_order_key(kEmbedTextBatchLane, batch);
 }
 
+std::uint64_t embed_text_batch_estimated_peak_mb(std::size_t longest_input_tokens) {
+  if (longest_input_tokens <= kEmbedTextBatchBaseTokens) {
+    return kEmbedTextBatchBaseFootprintMb;
+  }
+  const auto tokens = static_cast<double>(longest_input_tokens);
+  return kEmbedTextBatchBaseFootprintMb +
+         static_cast<std::uint64_t>(
+             std::ceil(kEmbedTextBatchFootprintMbPerSquaredToken * tokens * tokens));
+}
+
 svp::exec::TaskSpec make_embed_text_batch_task_spec(const EmbedTextBatchTaskInputs& inputs,
                                                     const std::vector<TextEmbeddingItem>& items,
+                                                    const std::vector<std::size_t>& longest_input_tokens,
                                                     const ItemBatch& batch) {
   if (batch.count == 0 || batch.first >= items.size() ||
       batch.count > items.size() - batch.first) {
     throw std::invalid_argument("embed.text_batch batch is outside the items");
   }
+  if (longest_input_tokens.size() != items.size()) {
+    throw std::invalid_argument("embed.text_batch needs one token count per item");
+  }
+  const auto first = longest_input_tokens.begin() + static_cast<std::ptrdiff_t>(batch.first);
+  const std::size_t batch_longest_input =
+      *std::max_element(first, first + static_cast<std::ptrdiff_t>(batch.count));
   EmbedTextBatchParameters parameters;
   parameters.model = inputs.model;
   parameters.embedding_dim = inputs.embedding_dim;
@@ -31,13 +49,13 @@ svp::exec::TaskSpec make_embed_text_batch_task_spec(const EmbedTextBatchTaskInpu
       .depends_on = inputs.depends_on,
       .task_type = std::string(kEmbedTextBatchTaskType),
       .task_type_version = kEmbedTextBatchTaskTypeVersion,
-      .task_id = detail::item_batch_task_id(kEmbedTextBatchTaskType, batch),
+      .task_id = detail::item_batch_task_id(kEmbedTextBatchTaskType, inputs.producer, batch),
       .model_refs = {inputs.model_ref},
       .source = std::nullopt,
       .source_input_name = {},
       .parameters = embed_text_batch_parameters_to_json(parameters),
       .resources = svp::exec::TaskResources{
-          .est_peak_rss_mb = kEmbedTextBatchEstimatedPeakRssMb,
+          .est_peak_rss_mb = embed_text_batch_estimated_peak_mb(batch_longest_input),
           .est_cpu_threads =
               static_cast<std::uint64_t>(std::max(1, inputs.model.threads.intra_op)),
           .est_seconds = item_batch_estimated_seconds(inputs.batch_policy, batch.count)},

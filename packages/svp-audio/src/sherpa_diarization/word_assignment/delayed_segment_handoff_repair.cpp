@@ -35,6 +35,7 @@ void repair_delayed_segment_handoffs(
       }
     }
     if (first_word == words.size() ||
+        state.segment_speaker_kept[first_word] ||
         state.assignments[first_word] == segment_speaker_id) {
       continue;
     }
@@ -52,6 +53,8 @@ void repair_delayed_segment_handoffs(
         natural_switch = i;
         break;
       }
+      // Somebody else's kept word: they still talk, the handoff is not late.
+      if (state.segment_speaker_kept[i]) break;
       previous_end_us = words[i].end_us;
     }
     if (natural_switch == words.size()) continue;

@@ -1,0 +1,12 @@
+{
+  "id": "chunk_000001_000256",
+  "first_word_id": "word_000001",
+  "last_word_id": "word_000256",
+  "word_count": 0,
+  "start_us": 84120000,
+  "end_us": 171940000,
+  "start_sec": "84.120",
+  "end_sec": "171.940",
+  "chunk_policy_id": "transcript_word_window_v1",
+  "embedding_ref": "embed_chunk_000001_000256"
+}

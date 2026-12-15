@@ -1,12 +1,15 @@
 #pragma once
 
 // Vision stage work that a build may run as tasks (plan §4.2, M4): the
-// per-item work of evidence crops, text and keyframe embeddings, and depth.
+// per-item work of evidence crops, text, keyframe and entity crop embeddings,
+// and depth.
 //
 // Each of those stages keeps its own code for everything around the per-item
 // work (model checks, blockers, block writing, IDs, staged files), and runs
 // the per-item work through one function per item (evidence_crop_work.hpp,
-// text_embedding_work.hpp, keyframe_embedding_work.hpp, depth_frame_work.hpp).
+// text_embedding_work.hpp, keyframe_embedding_work.hpp, depth_frame_work.hpp),
+// or, for entity crops, per batch with shared decodes
+// (entity_crop_embedding_work.hpp).
 // A stage given a dispatcher hands that per-item work to it instead, in item
 // order, and then continues exactly as it would have:
 //

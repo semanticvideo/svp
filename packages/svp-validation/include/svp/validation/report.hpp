@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace svp::validation {
@@ -71,6 +72,8 @@ struct ValidationReport {
 };
 
 [[nodiscard]] const char* to_string(FindingSeverity severity) noexcept;
+// Throws std::runtime_error for a name to_string does not give.
+[[nodiscard]] FindingSeverity finding_severity_from_string(std::string_view severity);
 [[nodiscard]] const char* to_string(ValidationStatus status) noexcept;
 [[nodiscard]] const char* to_string(AuthenticityStatus status) noexcept;
 [[nodiscard]] int exit_code(const ValidationReport& report) noexcept;

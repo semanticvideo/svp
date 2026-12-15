@@ -77,6 +77,7 @@ struct BuildCliOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
@@ -103,6 +104,12 @@ struct BuildCliOptions {
   bool overwrite = false;
   // Filled by apply_cli_runtime_tools() after parsing.
   std::optional<svp::builder::RuntimeToolSelection> runtime_tools;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
+  svp::builder::EmbeddingGenerator embedding_generator;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::draft_verdict). Empty in svp-builder.
+  svp::builder::DraftPublicationVerdict draft_verdict;
 };
 
 // `svp-builder build-batch` (M6, batch/build_batch.hpp): many videos, each
@@ -118,6 +125,7 @@ struct BuildBatchCliOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
@@ -152,6 +160,7 @@ struct InterlaceCliOptions {
   svp::vision::InferencePerformanceOptions ic_performance;
   std::string ic_visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches ic_capability_switches;
   bool ic_no_blake3 = false;
   bool ic_core_only = false;
   bool ic_allow_fallback = false;
@@ -213,6 +222,7 @@ struct InterlaceCliOptions {
   svp::vision::InferencePerformanceOptions cb_performance;
   std::string cb_visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  svp::builder::CapabilitySwitches cb_capability_switches;
   int cb_jobs = 1;
   bool cb_recursive = false;
   bool cb_no_blake3 = false;
@@ -275,6 +285,13 @@ struct InterlaceCliOptions {
   CLI::App* vb_validate_batch_sub = nullptr;
   CLI::App* ci_complete_sub = nullptr;
   CLI::App* cib_complete_batch_sub = nullptr;
+
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::embedding_generator). Empty in svp-builder.
+  svp::builder::EmbeddingGenerator embedding_generator;
+  // Not a command-line option: set only by the builder test host
+  // (BuildPipelineOptions::draft_verdict). Empty in svp-builder.
+  svp::builder::DraftPublicationVerdict draft_verdict;
 };
 
 struct TransportCliOptions {

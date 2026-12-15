@@ -6,7 +6,6 @@
 #include "svp/validation/validator.hpp"
 
 #include <algorithm>
-#include <array>
 #include <map>
 #include <string>
 #include <string_view>
@@ -54,19 +53,6 @@ ValidationReport validate_for_export(const std::filesystem::path& path,
 
 bool validation_passed(const ValidationReport& report) noexcept {
   return svp::validation::exit_code(report) == 0;
-}
-
-bool validation_resources_unavailable(const ValidationReport& report) noexcept {
-  constexpr std::array<std::string_view, 4> kResourceCodes{
-      svp::validation::kTempCodeRegistryUnreadable,
-      svp::validation::kTempCodeRegistryInvalid,
-      svp::validation::kTempCodeSchemaUnreadable,
-      svp::validation::kTempCodeSchemaInvalid,
-  };
-  return report.status == svp::validation::ValidationStatus::unreadable &&
-         std::ranges::any_of(kResourceCodes, [&](std::string_view code) {
-           return has_code(report.errors, code);
-         });
 }
 
 bool embedded_profile_unsupported(const ValidationReport& report) noexcept {

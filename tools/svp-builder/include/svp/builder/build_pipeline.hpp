@@ -1,15 +1,19 @@
 #pragma once
 
 #include "svp/builder/build_progress.hpp"
+#include "svp/builder/capability_switches.hpp"
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/models/thread_plan.hpp"
 #include "svp/builder/runtime_tools.hpp"
 #include "svp/media/capture_metadata.hpp"
+#include "svp/validation/report.hpp"
+#include "svp/vision/embedding_generation.hpp"
 #include "svp/vision/inference_performance.hpp"
 #include "svp/vision/visual_tracking_quality.hpp"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -75,7 +79,19 @@ struct SvpiPublicationResult {
   std::string error_message;
   std::string blake3_state;
   std::string binding_state;
+  // InterlaceCreateResult::validation_errors.
+  std::vector<svp::validation::ValidationFinding> validation_errors;
 };
+
+// Embedding inference over a build's staging, with the signature of
+// svp::vision::generate_embeddings (BuildPipelineOptions::embedding_generator).
+using EmbeddingGenerator = std::function<svp::vision::EmbeddingGenerationResult(
+    const svp::vision::EmbeddingGenerationOptions&, const std::filesystem::path& staging_dir)>;
+
+// The publication verdict on a package draft, from the exit code the strict
+// validator gave it (BuildPipelineOptions::draft_verdict). Zero publishes the
+// draft; any other value refuses it and ends the build with that value.
+using DraftPublicationVerdict = std::function<int(int strict_validator_exit_code)>;
 
 struct BuildPipelineOptions {
   std::string source_path;
@@ -97,6 +113,7 @@ struct BuildPipelineOptions {
   svp::vision::InferencePerformanceOptions performance;
   std::string visual_tracking_quality{
       svp::vision::kDefaultVisualTrackingQualityName};
+  CapabilitySwitches capability_switches;
   std::string sherpa_lib_path;
   bool allow_fallback_diarization = false;
   bool force_single_speaker = false;
@@ -122,6 +139,21 @@ struct BuildPipelineOptions {
   // (distributed_execution.hpp). Null for a local build, which then loads no
   // pairing data and opens no socket.
   std::shared_ptr<DistributedExecution> distributed;
+  // Test seam, like probe_json_path and ffmpeg_path: replaces embedding
+  // inference (svp::vision::generate_embeddings) for builds over synthetic
+  // media without model bundles. Its vectors still pass through the package
+  // embedding join's coverage check, the embedding writer, the coverage
+  // record, the index and draft validation. No command-line route sets it;
+  // empty runs the real producers. Not part of the build inputs digest.
+  EmbeddingGenerator embedding_generator;
+  // Test seam, like embedding_generator: replaces only the verdict on the
+  // package draft, for builds over synthetic media whose drafts can never be
+  // strictly valid. The strict validator still runs and its report is still
+  // stored; publication, the recovery journal and the sidecar steps follow
+  // the replaced verdict. No command-line route sets it; empty publishes
+  // only a draft the strict validator accepts. Not part of the build inputs
+  // digest.
+  DraftPublicationVerdict draft_verdict;
 };
 
 enum class BuildPipelineFailure {
@@ -148,6 +180,9 @@ struct BuildPipelineResult {
   int exit_code = 0;
   BuildPipelineFailure failure = BuildPipelineFailure::none;
   std::string error_message;
+  // The errors the package, or its refused draft, failed strict validation
+  // with.
+  std::vector<svp::validation::ValidationFinding> validation_errors;
   // The plan every stage ran with; empty if the build failed before
   // resolving it.
   std::optional<svp::models::ThreadPlanResolution> thread_plan;

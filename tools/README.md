@@ -128,8 +128,12 @@ Common options:
 | `--sherpa-lib <path>` | sherpa-onnx C API library for diarization |
 | `--stop-after <stage>` | Diagnostic partial-stage stop after `media-ingest`, `audio`, `vision-plan`, `foundation-color`, `foundation-ocr`, or `package` |
 | `--ocr-performance <profile>` | OCR profile: `serial`, `background`, `conservative`, or `fast` (default: `background`) |
-| `--allow-fallback-diarization` | Allow explicit fallback when sherpa-onnx is unavailable |
-| `--force-single-speaker` | Intentionally skip diarization and declare one speaker |
+| `--allow-fallback-diarization` | When diarization cannot run, because sherpa-onnx, its model, or the model's voice extractor is missing or fails, build anyway with one fabricated speaker that the package marks as a fallback. Without it the build fails |
+| `--force-single-speaker` | Intentionally skip diarization and declare one speaker. The speaker's voice embedding still needs sherpa-onnx and the diarization model; add `--voice-embeddings=off` to build without them |
+| `--transcript-chunk-embeddings=<on\|off>` | Transcript chunk records and their embeddings (default `on`). `off` builds without them and records in the package that they were omitted by request. On the same commands as `--voice-embeddings`. See [Embeddings](../README.md#embeddings) |
+| `--scene-embeddings=<on\|off>` | Scene transcript and scene visual embeddings (default `on`); otherwise as `--transcript-chunk-embeddings` |
+| `--entity-crop-embeddings=<on\|off>` | Entity primary crop embeddings (default `on`); otherwise as `--transcript-chunk-embeddings` |
+| `--voice-embeddings=<on\|off>` | Speaker voice embeddings (default `on`). `off` builds without them and records in the package that they were omitted by request. Also on `build-batch`, `interlace create`, and `interlace create-batch`. See [Speaker voice embeddings](../README.md#speaker-voice-embeddings) |
 | `--max-resolution <n>` | Build from the video resized so its displayed short side is `n` (at least 640) when it is longer; the resized video is written beside the output and the package describes it, never the source. Also on `interlace create`. See [Build at a lower resolution](../README.md#build-at-a-lower-resolution---max-resolution) |
 | `--coordinators <macs\|all>` | While another `build --coordinators` on this Mac coordinates a video, hand this one to the first free listed Mac (or any paired Mac with `all`); it stays distributed over that Mac's workers and the output comes back to `--out`. See [One video at a time per coordinator](../README.md#one-video-at-a-time-per-coordinator-build---coordinators) |
 
@@ -172,7 +176,14 @@ plan, attempts and verified results. Each result line is followed immediately
 by its raw output payloads in the listed order and lengths. The terminal
 record includes commit counts. Inline windows use the distributed window
 codec and emit an `inline_window` receipt with the requested and decoded
-timestamps. Discard a capture if any receipt, ordinal, byte or digest is
+timestamps. The `embeddings` stage emits `embedding_join` lines with the
+seconds each phase took: `unit` per group of categories embedded together
+(with its first `category`, its vector count in `rows`, and the seconds its
+own work took, which can overlap another unit's), `producer` per category
+checked (with `category` and its vector count in `rows`; the seconds the join
+waited for and checked it), `writer` for committing every vector,
+`model_hashes` for the model hash records, and `coverage_record` for the
+coverage record. Discard a capture if any receipt, ordinal, byte or digest is
 missing. A `capture-*` file becomes visible only once its data is complete.
 
 Each JSON line is one event:
@@ -220,17 +231,18 @@ per task type measured), and not every build emits every stage.
 | `asr` | Speech recognition |
 | `diarization` | Speaker diarization |
 | `vision_plan` | Planning the vision stages' work |
-| `color` | Color observations |
+| `color` | Decoding the sampled frames and writing the frames, shots, scenes and color observations they show. When sampling reads no frame (ffmpeg missing, duration unknown, a video that does not decode, or one with no frame at or after any sampled time) the stage fails, with the cause, and so does the build: none of these is ever invented |
 | `ocr` | Text recognition on frames |
 | `ocr_evidence_crops` | Writing the image crops OCR evidence points to. Independent crops at the same timestamp share a decode, and progress counts crops |
 | `depth` | Depth observations |
-| `text_embeddings` | Preparing the embedding model and embedding recognized text and keyframes |
+| `text_embeddings` | Preparing the embedding models and embedding recognized text and shot keyframes. Writes nothing into the package; the vectors go to `embeddings` |
 | `visual_tracking` | Tracking objects across frames |
 | `entities` | Building entities |
-| `relationships` | Building relationships |
-| `index` | Writing the package index |
+| `embeddings` | Embedding the transcript's chunks, the scenes, and each entity's primary crop once both lanes have finished, then committing them with the visible text, shot keyframe, and speaker voice vectors the lanes prepared: every required source must have its vector, or the build fails (a missing model runtime, a failed decode and a missing vector all count; a category with no sources does not). Writes the embedding files, `provenance/model_hashes.jsonl` (one record per committed model bundle, taken from the cached bundle and the model lock) and `provenance/embedding_coverage.json`, sets the embedding references on their owning records, writes `transcript/chunks.jsonl` (one record per transcript chunk with the reference to its embedding; empty when the transcript has no words or is blocked, and not written when transcript chunk embeddings are off), and adds one processor record to `provenance/processors.jsonl` for each of the three kinds it embeds itself, unless that kind is off: `proc_transcript_chunk_embedding_0001`, `proc_scene_embedding_0001`, and `proc_entity_primary_crop_embedding_0001`. RC2 fixes no IDs for them, so the validator checks these records only when they are present. The scene record's `empty_transcript_window_scene_ids` lists the scenes in which a completed transcript has no words; it is left out when the transcript is blocked. RC2 requires provenance to record empty windows but does not fix how, so this ID and field are this builder's own: the validator compares the list with the transcript only when they are present. When the stage fails, it leaves none of its own files behind and puts the records it shares with earlier stages back as they were |
+| `relationships` | Building relationships. Links from each embedding to its source are numbered after every other relationship |
+| `index` | Writing the package index. A failed index fails the build |
 | `package_write` | Writing the private `.svp` draft before validation |
-| `validate` | Validating the package or SVPI written |
+| `validate` | Validating the package or SVPI written. A draft that fails validation is never published: an existing package or SVPI at the destination is left unchanged, and the build ends with the validator's exit code |
 | `validation_report` | Storing the validation report for the final package |
 | `repackage` | Adding the report and atomically publishing the `.svp`. A resume that already completed validation writes from verified staging |
 | `media_binding` | SVPI: binding the sidecar to its media, or checking that binding |
@@ -242,7 +254,7 @@ per task type measured), and not every build emits every stage.
 | `batch_scan` | `interlace` batch commands: finding the files to process |
 | `batch_item` | `interlace` batch commands: one file |
 | `identity` | `interlace complete-identity`: completing an SVPI's pending full-file BLAKE3 identity |
-| `embeddings`, `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
+| `timeline`, `visual_embeddings` | In the catalog, not emitted by this version |
 
 ### Run report (`--run-report`)
 
@@ -280,11 +292,11 @@ distributed, or has no paired worker, lists this Mac alone.
 | `this_mac` | `true` for the Mac that ran the command |
 | `pairing_id` | The worker's pairing id; null for this Mac |
 | `address` | Where this Mac reached the worker (`host:port`); null for this Mac and for a worker it never reached |
-| `outcome` | `used`: ready for the build's tasks (this Mac always is). `not_ready`: it could not be reached, refused the session, was not calibrated, or preparation was cancelled before it was tried. `cut_off`: supply stalled (see the stall limits above), or all its assigned executors were quarantined. `over_cap`: never prepared because ready workers filled `--max-workers` |
+| `outcome` | `used`: ready for the build's tasks (this Mac always is). `not_ready`: it could not be reached, refused the session, was not calibrated, or the build was cancelled or failed before it was ready. `cut_off`: supply stalled (see the stall limits above), or all its assigned executors were quarantined. `over_cap`: never prepared because ready workers filled `--max-workers` |
 | `outcome_detail` | For people, not for matching: what the build reported about it (a `used` worker's route, transfer, and calibration; why it was not ready or cut off); null when there is nothing |
 | `tasks_committed`, `tasks_by_type` | Tasks whose result the build kept from this Mac, in total and by task type (for example `ocr.frame_batch` or `asr.chunk_batch`; on this Mac also each whole stage's task). Tasks a `--resume` restored from the journal are not counted |
 | `failed_attempts` | Attempts that failed, expired, or ran past their deadline, including permanent failures that end the build |
-| `declined_leases` | Leases its admission turned away (for example, for memory or shared slots). A subsequent attempt can use the same worker after backoff |
+| `declined_leases` | Leases its admission turned away (for example, for memory or shared slots); on this Mac, tasks its slots put off for memory. A subsequent attempt can use the same Mac after backoff |
 | `busy_ms` | Time from lease to end, summed across attempts. An outstanding lease counts through the report snapshot |
 | `bytes_received` | Bytes this Mac sent the worker directly for the build: the runtime, model bundles, the source, and files the build's tasks read (capacity measurements are not counted) |
 | `bytes_relayed` | Source bytes the worker received from another worker through the source relay |
@@ -337,7 +349,9 @@ svp-builder interlace extract <package.svp> --out-dir <dir>
 ```
 
 Extracts both the embedded source media and a matching `.svpi` sidecar from a
-full `.svp` package.
+full `.svp` package. When the sidecar fails strict validation, neither file is
+written: the command lists the validation errors and leaves an existing media
+file and `.svpi` unchanged.
 
 ```
 svp-builder interlace recombine <source-media> <sidecar.svpi> --out <package.svp>
@@ -353,6 +367,10 @@ svp-builder interlace validate-batch <media-dir> [--recursive] [--json]
 svp-builder interlace complete-identity <sidecar.svpi> --media <source-media>
 svp-builder interlace complete-identity-batch <media-dir> [--recursive] [--json]
 ```
+
+`complete-identity` replaces the sidecar only with a rewrite that passes strict
+validation; otherwise it lists the validation errors and leaves the sidecar
+unchanged.
 
 Batch create skips already-valid bound sidecars by default. Use
 `--replace-mismatched` only when intentionally replacing sidecars that fail
@@ -489,10 +507,11 @@ a worker paired through its fleet; `--forget` removes this Mac's record.
 
 `pair`, `sync`, and `fleet pair` also measure capacity on this Mac and on the
 worker, for every kind of work a default distributed build sends: OCR, each
-kind of vision work (evidence crops, text and keyframe embeddings, depth),
-tracking windows at the default tracking quality, and ASR chunks and
-diarization windows (on a half-minute speech recording that ships with SVP in
-`share/svp/calibration`): a short synthetic slice runs at
+kind of vision work (evidence crops, text and keyframe embeddings, depth;
+entity crop embeddings run the keyframes' model the same way and use their
+measurement), tracking windows at the default tracking quality, and ASR
+chunks and diarization windows (on a half-minute speech recording that ships
+with SVP in `share/svp/calibration`): a short synthetic slice runs at
 1, 2, ... concurrent tasks until another slot adds less than 10% throughput
 (or memory and CPUs admit no more). The results are kept beside the pairings
 (`.../SVP/Calibration/`) and measured again whenever the runtime, macOS,
@@ -501,7 +520,8 @@ distributed build on the same runtime and conditions finds every record
 current and measures nothing (one at another tracking quality measures that
 quality once). A stage's summary on stderr names each worker that declined
 leases (for memory, memory pressure, or shared slots), how many, and the last
-reason, so work that stayed on this Mac is never unexplained.
+reason, so work that stayed on this Mac is never unexplained. It names this
+Mac's own slots too when they put tasks off for memory (below).
 
 Distributed builds:
 
@@ -512,9 +532,9 @@ svp-builder build <source> --out <out.svp> --distributed [--require-workers <n>]
 `--distributed` runs the OCR stage's frame batches and the visual tracking
 stage's windows (one task per tracking window) on this Mac and on every
 ready paired worker. It also spreads evidence crops, text embeddings,
-shot-keyframe embeddings, depth, ASR chunks, and diarization windows within
-their respective stages. This Mac folds tracking windows in order and writes
-the cross-window identities, IDs, masks, and entity files. Ready workers
+shot-keyframe embeddings, entity crop embeddings, depth, ASR chunks, and
+diarization windows within their respective stages. This Mac folds tracking
+windows in order and writes the cross-window identities, IDs, masks, and entity files. Ready workers
 can start tracking windows while the coordinator reads text. Local tracking
 windows follow the coordinator's vision-stage order, and serial builds or
 resumes with stage-ordered journals retain their earlier dependency order.
@@ -522,12 +542,30 @@ The coordinator reaches paired
 workers while the build runs, checks macOS and the thread plan, and supplies
 the runtime, model bundles, and source media they lack. In an uncapped fleet,
 a calibrated worker can take ASR, diarization, and text-embedding tasks with
-their own inputs while its video copy is in flight. Video tasks and all
+their own inputs while its video copy is in flight. Text-embedding tasks name
+the text embedding contract (`nomic_text_v1_5_search_v1`) and the producer of
+their texts, so a worker embeds under the same contract as this Mac and each
+producer's tasks keep their own IDs. Video tasks and all
 worker tasks under `--max-workers` wait for the worker's verified copy.
 Each Mac runs as many
 tasks of each kind at once as its calibration found worthwhile (tracking is
 measured on a short synthetic window with the build's tracking options, once
-per tracking quality). The scheduler prefers eligible idle Macs when
+per tracking quality). A text-embedding task can need more memory than
+calibration allowed for, when one of its texts is far longer than an ordinary
+transcript chunk. An entity crop task always does: besides the model the
+calibration ran, it decodes the source's frames, one window at a time, and its
+estimate grows with the frame size. This Mac starts such a task only when it
+fits beside the tasks its slots are running, and while one runs, starts other
+tasks only when they fit beside it, so ordinary tasks can wait in those cases. With nothing
+running on its slots this Mac starts any task, whatever it needs, so none
+waits forever. A task this Mac puts off can run on a worker instead; otherwise it
+is offered here again as tasks end, and may run after its stage's other tasks,
+whose slots on this Mac are about one fewer while it waits. When at least as
+many such tasks wait at the front of a stage's queue as it has free slots
+here, the stage's ordinary tasks wait too, until another stage's task ends; a
+stage with one slot then does nothing on this Mac in the meantime. Putting a
+task off uses none of its retries and changes no output. Builds without such a task are
+not affected. The scheduler prefers eligible idle Macs when
 assigning tasks, with the existing executor order resolving ties. The initial
 transcript batches follow this Mac's measured seconds per chunk and the
 existing byte limits. The planner compares smaller batches using each ready
@@ -564,7 +602,7 @@ across the workers (a worker that already holds the source, or whose
 supply fails, counts in full once its supply ends), and `total` is the source
 size times the number of workers. The stage completes once every worker's
 supply has ended, and fails when none was supplied or the build was
-cancelled. With `--max-workers` (below), the total counts the workers
+cancelled or failed. With `--max-workers` (below), the total counts the workers
 started: a worker that replaces one not ready adds its share when it starts
 (the total grows, so the percentage done can drop), and pairings never
 started are not counted. Until `n` workers have been supplied, the stage
@@ -585,7 +623,7 @@ count `"workers"`: `current` is the workers whose preparation has ended and
 `total` the workers that have reached this stage so far (the total grows as
 more workers are supplied, so the percentage done can drop). It completes once no worker
 will start any more and every worker counted has ended, saying how many are
-ready, and fails when none is or the build was cancelled. Like
+ready, and fails when none is or the build was cancelled or failed. Like
 `worker_supply`, it carries counts only.
 
 Before `worker_supply`, a distributed build reports a `worker_preparation`

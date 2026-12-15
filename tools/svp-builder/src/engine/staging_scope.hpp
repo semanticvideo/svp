@@ -47,11 +47,16 @@ struct StagedEntry {
 
 // Every regular file and directory under `staging_dir` (relative, generic
 // form, directories with a trailing '/'), sorted by path. Missing staging
-// directory: empty.
+// directory: empty. Other stages may create, rename and remove entries of
+// their own scopes meanwhile: one that is gone by the time it is looked at is
+// left out, and everything that stays is listed. Throws
+// std::filesystem::filesystem_error, naming the path, for any other error.
 [[nodiscard]] std::vector<std::string> list_staging_entries(
     const std::filesystem::path& staging_dir);
 
-// The entries inside `scope`, sorted by path, files with their bytes.
+// The entries inside `scope`, sorted by path, files with their bytes. Throws
+// std::runtime_error when a listed file cannot be read, also because it is
+// gone: nothing but its own task may change a scope while it is captured.
 [[nodiscard]] std::vector<StagedEntry> capture_staging_scope(
     const std::filesystem::path& staging_dir, const StagingScope& scope);
 
