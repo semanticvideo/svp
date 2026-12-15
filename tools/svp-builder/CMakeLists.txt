@@ -772,7 +772,9 @@ if(BUILD_TESTING)
     PRIVATE
       svp::builder
       svp::exec
+      svp::package
       svp::vision
+      svp::vision_tasks
       nlohmann_json::nlohmann_json
   )
 

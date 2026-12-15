@@ -112,8 +112,9 @@ SvpiPublicationResult svpi_publication_result(const CommittedStageResults& resul
       .error_message = state.at("error_message").get<std::string>(),
       .blake3_state = state.at("blake3_state").get<std::string>(),
       .binding_state = state.at("binding_state").get<std::string>(),
-      .validation_errors = state.at("validation_errors")
-                               .get<std::vector<svp::validation::ValidationFinding>>()};
+      // Journals written before this field existed resume as an empty list.
+      .validation_errors = state.value(
+          "validation_errors", std::vector<svp::validation::ValidationFinding>{})};
 }
 
 }  // namespace svp::builder::engine

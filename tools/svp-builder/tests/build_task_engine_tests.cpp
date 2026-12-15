@@ -5,13 +5,16 @@
 
 #include "engine/build_assembly.hpp"
 #include "engine/canonical_frames_codec.hpp"
+#include "engine/committed_stage_results.hpp"
 #include "engine/frame_catalog_delta.hpp"
 #include "engine/stage_task_plan.hpp"
 #include "engine/stage_task_products.hpp"
+#include "engine/stage_tasks.hpp"
 #include "engine/staging_scope.hpp"
 #include "processor_provenance.hpp"
 
 #include "svp/exec/task_graph.hpp"
+#include "svp/validation/report_json.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -405,6 +408,34 @@ void test_svpi_publishes_semantic_sections_only_from_a_valid_draft() {
           "a sidecar without semantic sections needs no package draft");
 }
 
+// A journal written before the SVPI write recorded its validation errors
+// still resumes.
+void test_svpi_result_without_validation_errors_is_read() {
+  nlohmann::json state = {{"success", false},
+                          {"validator_passed", false},
+                          {"error_message", "refused"},
+                          {"blake3_state", "verified"},
+                          {"binding_state", "bound"}};
+  const auto read_back = [&state] {
+    StageTaskProducts products;
+    products.states["svpi_result"] = json_state_bytes(state);
+    CommittedStageResults results;
+    results.record(std::string{stage_task_id(StageTaskKind::svpi_write)}, products);
+    return svpi_publication_result(results);
+  };
+  const auto older = read_back();
+  require(older.validation_errors.empty(), "a missing list of errors reads as an empty one");
+  require(older.error_message == "refused", "the older journal's other fields are read");
+
+  svp::validation::ValidationFinding finding;
+  finding.code = "ERR_EXAMPLE";
+  state["validation_errors"] = nlohmann::json::array({finding});
+  const auto current = read_back();
+  require(current.validation_errors.size() == 1 &&
+              current.validation_errors.front().code == finding.code,
+          "recorded errors are read back");
+}
+
 }  // namespace
 
 int main() {
@@ -421,6 +452,7 @@ int main() {
   test_canonical_frames_round_trip();
   test_journal_deleted_only_after_validated_publication();
   test_svpi_publishes_semantic_sections_only_from_a_valid_draft();
+  test_svpi_result_without_validation_errors_is_read();
   if (g_failures != 0) {
     std::cerr << g_failures << " task engine check(s) failed\n";
     return 1;
