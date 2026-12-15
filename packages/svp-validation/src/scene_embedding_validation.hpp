@@ -11,6 +11,12 @@
 //                 category unestablished, never empty. A row for a scene whose
 //                 window is empty, including one claimed through the scene's
 //                 text_embedding_ref, is a row without an expected source.
+//                 When the coverage record enables the category, the scene
+//                 processor record (svp/package/scene_embedding_provenance.hpp)
+//                 must list exactly the scenes whose recomputed window is
+//                 empty, in scene order; a missing record or list reads as
+//                 none. A package without a coverage record has only its
+//                 coverage gaps reported (RC2 §16.2.9).
 //   scene_visual  one scene_visual embedding per scene. Every scene's
 //                 shot_ids must be nonempty and name shots, and every member
 //                 shot must have a shot_keyframe row; otherwise the scene's

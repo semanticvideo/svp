@@ -15,12 +15,15 @@
 #include "fake_embedding_generator.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "package_embedding_stage.hpp"
+#include "processor_provenance.hpp"
 
+#include "svp/blocks/block_payload.hpp"
 #include "svp/models/cache.hpp"
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_record_id.hpp"
 #include "svp/package/embedding_reference_writer.hpp"
+#include "svp/package/scene_embedding_provenance.hpp"
 #include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/scene_transcript_window_policy.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
@@ -31,11 +34,15 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -62,6 +69,7 @@ constexpr std::string_view kSilentSceneId = "scene_000002";
 constexpr std::size_t kShotKeyframeRow = 1;
 constexpr std::string_view kSceneVisualPath = "/embeddings/embeddings.index.jsonl#scene_visual";
 constexpr std::string_view kSceneTextPath = "/embeddings/embeddings.index.jsonl#scene_text";
+constexpr std::string_view kProcessorsPath = "/provenance/processors.jsonl";
 constexpr std::string_view kCoveragePrefix = "/provenance/embedding_coverage.json#/categories/";
 
 std::string text_ref(std::string_view scene) {
@@ -93,15 +101,27 @@ std::vector<nlohmann::json> one_word() {
   return {{{"id", "word_000001"}, {"text", "hello"}, {"start_us", 100'000}, {"end_us", 200'000}}};
 }
 
-// Writes `scenes` and a completed transcript, then sets each scene's
+// The scene processor record listing `empty_windows`.
+nlohmann::json scene_processor(const std::vector<std::string>& empty_windows) {
+  return {{"id", svp::package::kSceneEmbeddingProcessorId},
+          {std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}, empty_windows}};
+}
+
+void write_processors(const fs::path& staging, const std::vector<nlohmann::json>& records) {
+  vt::write_jsonl(staging / "provenance" / "processors.jsonl", records);
+}
+
+// Writes `scenes`, a completed transcript and the scene processor record
+// listing `empty_windows`, then sets each scene's
 // references as `refs` lists them. The package has no chunk layer, because
 // scene_coverage() omits transcript chunks.
 std::function<void(const fs::path&)> scene_layers(
     std::vector<nlohmann::json> scenes, std::vector<nlohmann::json> words,
     std::map<std::string, std::map<std::string, std::string>> refs,
+    std::vector<std::string> empty_windows = {},
     std::string asr_status = std::string(svp::package::kTranscriptCompletedAsrStatus)) {
   return [scenes = std::move(scenes), words = std::move(words), refs = std::move(refs),
-          asr_status](const fs::path& staging) mutable {
+          empty_windows = std::move(empty_windows), asr_status](const fs::path& staging) mutable {
     for (nlohmann::json& scene : scenes) {
       if (const auto found = refs.find(scene.at("id").get<std::string>()); found != refs.end()) {
         for (const auto& [field, id] : found->second) scene[field] = id;
@@ -109,6 +129,7 @@ std::function<void(const fs::path&)> scene_layers(
     }
     vt::write_jsonl(staging / "timeline" / "scenes.jsonl", scenes);
     write_transcript(staging, asr_status, words);
+    write_processors(staging, {scene_processor(empty_windows)});
     fs::remove(staging / svp::package::kTranscriptChunksPath);
   };
 }
@@ -250,6 +271,30 @@ void test_scene_visual_aggregate() {
   require(!svp::vision::aggregate_scene_visual({}).has_value(), "no members, no vector");
 }
 
+// The sum runs in keyframe-time order with the shot ID as tie-breaker,
+// whatever order the members arrive in. `tiny` is below half of double's
+// spacing at 1, so adding it to x loses it, while adding it after x and
+// minus_x have cancelled keeps it: each order has its own exact result.
+void test_scene_visual_aggregate_order() {
+  const float tiny = std::ldexp(1.0F, -60);
+  const std::vector<float> x{1.0F, 0.0F};
+  const std::vector<float> minus_x{-1.0F, 0.0F};
+  const std::vector<float> y{tiny, 1.0F};
+  const std::vector<float> kept{tiny, 1.0F};
+  const std::vector<float> lost{0.0F, 1.0F};
+  const auto sum = [&](std::string y_id, std::int64_t y_time, std::string minus_x_id,
+                       std::int64_t minus_x_time) {
+    return svp::vision::aggregate_scene_visual(
+        {{.shot_id = std::move(y_id), .sample_time_us = y_time, .vector = y},
+         {.shot_id = std::move(minus_x_id), .sample_time_us = minus_x_time, .vector = minus_x},
+         {.shot_id = "shot_a", .sample_time_us = 1, .vector = x}});
+  };
+  require(sum("shot_b", 3, "shot_c", 2) == kept, "the latest keyframe is added last");
+  require(sum("shot_c", 2, "shot_b", 3) == lost, "an earlier keyframe is added before a later one");
+  require(sum("shot_c", 1, "shot_b", 1) == kept, "at one time the last shot ID is added last");
+  require(sum("shot_b", 1, "shot_c", 1) == lost, "at one time shots are added in ID order");
+}
+
 // ---------------------------------------------------------------------------
 // Validation
 
@@ -281,12 +326,13 @@ void test_empty_window_keeps_visual_coverage() {
   spec.coverage = scene_coverage();
   spec.edit_staging =
       scene_layers({spoken_scene()}, {}, {{std::string{kSceneId},
-                                           {{"visual_embedding_ref", visual_ref(kSceneId)}}}});
+                                           {{"visual_embedding_ref", visual_ref(kSceneId)}}}},
+                   {std::string{kSceneId}});
   require_no_findings(scene_findings("scene-silent", spec),
                       "a silent scene with only its visual row validates");
 
   spec.rows = vt::complete_rows();
-  spec.edit_staging = scene_layers({spoken_scene()}, {}, {});
+  spec.edit_staging = scene_layers({spoken_scene()}, {}, {}, {std::string{kSceneId}});
   const auto missing = scene_findings("scene-silent-missing", spec);
   require(vt::has_finding(missing, svp::validation::kCodeEmbeddingRequiredCoverageMissing,
                           kSceneVisualPath) &&
@@ -399,7 +445,7 @@ void test_blocked_transcript_is_not_empty() {
   spec.edit_staging = scene_layers(
       {spoken_scene()}, {}, {{std::string{kSceneId},
                               {{"visual_embedding_ref", visual_ref(kSceneId)}}}},
-      "blocked");
+      {}, "blocked");
   require(vt::has_finding(scene_findings("scene-blocked", spec),
                           svp::validation::kCodeEmbeddingRequiredCoverageMissing, kSceneTextPath),
           "scene text coverage is missing when the transcript is blocked");
@@ -432,7 +478,8 @@ void test_phantom_and_contradictory_scene_records() {
   refs[std::string{kSilentSceneId}] = {{"text_embedding_ref", text_ref(kSilentSceneId)},
                                        {"visual_embedding_ref", visual_ref(kSilentSceneId)}};
   claimed.coverage = scene_coverage();
-  claimed.edit_staging = scene_layers({spoken_scene(), silent}, one_word(), refs);
+  claimed.edit_staging =
+      scene_layers({spoken_scene(), silent}, one_word(), refs, {std::string{kSilentSceneId}});
   const auto contradictory = scene_findings("scene-empty-claim", claimed);
   require(vt::has_code(contradictory, svp::validation::kCodeEmbeddingUnresolvedReference),
           "a text row for an empty window has no expected source");
@@ -453,6 +500,97 @@ void test_phantom_and_contradictory_scene_records() {
                           svp::validation::kCodeEmbeddingRequiredCoverageMissing,
                           "/timeline/scenes.jsonl:1"),
           "a scene without shot membership is missing visual coverage");
+}
+
+// Sets vector_index of the row with `row_id` in the written index.
+std::function<void(const fs::path&)> with_vector_index(std::string row_id, std::int64_t value) {
+  return [row_id = std::move(row_id), value](const fs::path& staging) {
+    const fs::path index = staging / std::string(svp::package::kEmbeddingIndexPath);
+    auto rows = vt::read_jsonl(index);
+    for (nlohmann::json& row : rows) {
+      if (row.at("id") == row_id) row["vector_index"] = value;
+    }
+    vt::write_jsonl(index, rows);
+  };
+}
+
+// A vector_index outside its block is diagnosed on its own row and the
+// scene's aggregate is still checked against the vector the block holds: a
+// historical global ordinal, and an index whose byte offset wraps 64 bits
+// (2^54 - 1 slots of 768 float32 values) to the end of the payload.
+void test_vector_index_outside_its_block() {
+  static constexpr std::int64_t kHistoricalOrdinal = 1;
+  static constexpr std::int64_t kWrappingIndex = 18'014'398'509'481'983;
+  // Rows are indexed in input-kind order: the shot keyframe row is second and
+  // the scene's visual row last.
+  const std::string keyframe_path = "/embeddings/embeddings.index.jsonl:2";
+  const std::string visual_path = "/embeddings/embeddings.index.jsonl:4";
+  for (const std::int64_t value : {kHistoricalOrdinal, kWrappingIndex}) {
+    vt::PackageSpec spec = spoken_scene_package();
+    spec.edit_after_index = with_vector_index(
+        svp::package::embedding_record_id(Kind::shot_keyframe, vt::kShotId), value);
+    const auto correct = scene_findings("scene-keyframe-index", spec);
+    require(vt::has_finding(correct, svp::validation::kCodeEmbeddingRecordInvalid, keyframe_path) &&
+                !vt::has_finding(correct, svp::validation::kCodeEmbeddingRecordInvalid, visual_path),
+            "the keyframe's index is diagnosed and its vector still forms the aggregate");
+    spec.rows.back().vector = vt::unit_vector(vt::vision_set().dimension, 77);
+    require(vt::has_finding(scene_findings("scene-keyframe-index-wrong", spec),
+                            svp::validation::kCodeEmbeddingRecordInvalid, visual_path),
+            "a wrong aggregate is found through a keyframe with that index");
+
+    spec = spoken_scene_package();
+    spec.edit_after_index = with_vector_index(visual_ref(kSceneId), value);
+    require(vt::has_finding(scene_findings("scene-visual-index", spec),
+                            svp::validation::kCodeEmbeddingRecordInvalid, visual_path),
+            "the scene row's index is diagnosed");
+  }
+}
+
+// The scene processor record lists exactly the scenes whose recomputed window
+// is empty (RC2 §16.2.6 item 1).
+void test_empty_windows_are_recorded() {
+  const auto silent_package = [](std::vector<std::string> empty_windows) {
+    vt::PackageSpec spec;
+    spec.rows = vt::complete_rows();
+    spec.rows.push_back(scene_row(Kind::scene_visual, kSceneId, vt::shot_keyframe_row().vector, 0,
+                                  vt::kTextRegionEndUs));
+    spec.coverage = scene_coverage();
+    spec.edit_staging = scene_layers(
+        {spoken_scene()}, {}, {{std::string{kSceneId},
+                                {{"visual_embedding_ref", visual_ref(kSceneId)}}}},
+        std::move(empty_windows));
+    return spec;
+  };
+  const std::string record_path = std::string{kProcessorsPath} + ":1";
+  require(vt::has_finding(scene_findings("scene-window-unlisted", silent_package({})),
+                          svp::validation::kCodeEmbeddingRecordInvalid, record_path),
+          "an empty window the record leaves out is a finding");
+
+  vt::PackageSpec unrecorded = silent_package({});
+  unrecorded.edit_after_index = [](const fs::path& staging) { write_processors(staging, {}); };
+  require(vt::has_finding(scene_findings("scene-window-unrecorded", unrecorded),
+                          svp::validation::kCodeEmbeddingRecordInvalid, kProcessorsPath),
+          "an empty window without a scene processor record is a finding");
+  unrecorded.coverage.reset();
+  require(!vt::has_finding(scene_findings("scene-window-legacy", unrecorded),
+                           svp::validation::kCodeEmbeddingRecordInvalid, kProcessorsPath),
+          "a package without a coverage record has only its coverage gaps reported");
+
+  vt::PackageSpec spoken = spoken_scene_package();
+  spoken.edit_staging =
+      scene_layers({spoken_scene()}, one_word(), both_refs(), {std::string{kSceneId}});
+  require(vt::has_finding(scene_findings("scene-window-spoken", spoken),
+                          svp::validation::kCodeEmbeddingRecordInvalid, record_path),
+          "a window with words recorded as empty is a finding");
+
+  vt::PackageSpec blocked = silent_package({});
+  blocked.edit_staging = scene_layers(
+      {spoken_scene()}, {}, {{std::string{kSceneId},
+                              {{"visual_embedding_ref", visual_ref(kSceneId)}}}},
+      {std::string{kSceneId}}, "blocked");
+  require(vt::has_finding(scene_findings("scene-window-blocked", blocked),
+                          svp::validation::kCodeEmbeddingRecordInvalid, record_path),
+          "a blocked transcript cannot establish an empty window");
 }
 
 // A shot declares one keyframe, the designated frame at its own time.
@@ -558,10 +696,59 @@ std::vector<nlohmann::json> index_rows(const fs::path& staging, Kind kind) {
   return rows;
 }
 
+// The committed vector of an index row.
+std::vector<float> row_vector(const fs::path& staging, const nlohmann::json& row) {
+  std::ifstream blocks(staging / std::string(svp::package::kEmbeddingBlocksPath), std::ios::binary);
+  std::vector<std::byte> compressed(row.at("compressed_size").get<std::size_t>());
+  blocks.seekg(row.at("payload_offset").get<std::streamoff>());
+  blocks.read(reinterpret_cast<char*>(compressed.data()),
+              static_cast<std::streamsize>(compressed.size()));
+  const std::vector<std::byte> payload = svp::blocks::decompress_block_payload(
+      compressed.data(), compressed.size(), row.at("uncompressed_size").get<std::uint64_t>());
+  std::vector<float> vector(row.at("dimension").get<std::size_t>());
+  const std::size_t bytes = vector.size() * sizeof(float);
+  std::memcpy(vector.data(),
+              payload.data() + row.at("vector_index").get<std::size_t>() * bytes, bytes);
+  return vector;
+}
+
+svp::vision::ProducedEmbedding& keyframe_of(JoinFixture& fixture, std::string_view shot) {
+  auto& rows = fixture.vision_lane.embeddings;
+  const auto found = std::find_if(rows.begin(), rows.end(), [shot](const auto& row) {
+    return row.input_kind == "shot_keyframe" && row.input_ref == shot;
+  });
+  require(found != rows.end(), std::string(shot) + " has a keyframe");
+  return *found;
+}
+
+std::string file_bytes(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// The staged scene processor record; null when there is none.
+nlohmann::json staged_scene_processor(const fs::path& staging) {
+  for (const nlohmann::json& record :
+       vt::read_jsonl(staging / std::string(kProcessorsJsonl))) {
+    if (record.at("id") == svp::package::kSceneEmbeddingProcessorId) return record;
+  }
+  return nullptr;
+}
+
 // Every scene gets its visual vector and reference, aggregated from its
-// member keyframes, while empty windows get no text vector or reference.
+// member keyframes, while empty windows get no text vector or reference and
+// are listed in the scene processor record.
 void test_join_writes_scene_visuals_for_silent_scenes() {
   JoinFixture fixture;
+  const std::uint32_t dimension = fixture.vision_lane.sets.front().dimension;
+  const std::vector<float> first = vt::unit_vector(dimension, 61);
+  const std::vector<float> second = vt::unit_vector(dimension, 62);
+  const std::vector<float> third = vt::unit_vector(dimension, 63);
+  keyframe_of(fixture, "shot_000001").vector = first;
+  keyframe_of(fixture, "shot_000002").vector = second;
+  keyframe_of(fixture, "shot_000003").vector = third;
+  const nlohmann::json earlier{{"id", "proc_earlier_0001"}};
+  write_processors(fixture.staging, {earlier});
   const PackageEmbeddingStageResult result = fixture.run();
   const auto visuals = index_rows(fixture.staging, Kind::scene_visual);
   require(visuals.size() == 2 && index_rows(fixture.staging, Kind::scene_transcript_window).empty(),
@@ -579,26 +766,124 @@ void test_join_writes_scene_visuals_for_silent_scenes() {
   require(visuals[0].at("input_ref") == kSceneId && visuals[0].at("start_us") == 0 &&
               visuals[0].at("end_us") == 80'000,
           "the visual row carries its scene's interval");
+
+  double norm_squared = 0.0;
+  for (std::size_t index = 0; index < first.size(); ++index) {
+    const double sum = static_cast<double>(first[index]) + second[index];
+    norm_squared += sum * sum;
+  }
+  std::vector<float> aggregate(first.size());
+  for (std::size_t index = 0; index < first.size(); ++index) {
+    aggregate[index] = static_cast<float>(
+        (static_cast<double>(first[index]) + second[index]) / std::sqrt(norm_squared));
+  }
+  require(row_vector(fixture.staging, visuals[0]) == aggregate,
+          "a two-shot scene holds the normalized sum of both keyframes");
+  require(row_vector(fixture.staging, visuals[1]) == third, "a one-shot scene holds its keyframe");
+
+  const nlohmann::json record = staged_scene_processor(fixture.staging);
+  require(record.is_object() &&
+              record.at(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}) ==
+                  nlohmann::json({kSceneId, kSilentSceneId}),
+          "the scene processor record lists both empty windows");
+  require(record.at("model_refs") ==
+              nlohmann::json::array({svp::models::kNomicEmbedVisionV15ModelId}),
+          "without scene text only the vision model is named");
+  const auto records = vt::read_jsonl(fixture.staging / std::string(kProcessorsJsonl));
+  require(records.size() == 2 && std::count(records.begin(), records.end(), earlier) == 1,
+          "earlier processor records are kept");
 }
 
-// A single lost shot keyframe fails the join, which leaves no scene
-// references behind.
-void test_join_fails_on_a_lost_shot() {
+// A scene whose visual vector cannot be formed fails the join's scene_visual
+// coverage, though every shot has its keyframe, and leaves the scenes as they
+// were.
+void test_join_fails_without_a_scene_visual() {
+  struct Case {
+    const char* what;
+    std::function<void(JoinFixture&)> break_scene;
+  };
+  const auto with_shots = [](nlohmann::json shot_ids) {
+    return [shot_ids = std::move(shot_ids)](JoinFixture& fixture) {
+      const fs::path path = fixture.staging / "timeline" / "scenes.jsonl";
+      auto scenes = vt::read_jsonl(path);
+      scenes.at(0)["shot_ids"] = shot_ids;
+      vt::write_jsonl(path, scenes);
+    };
+  };
+  const std::vector<Case> cases{
+      {"no member shots", with_shots(nlohmann::json::array())},
+      {"a member shot without a keyframe",
+       with_shots(nlohmann::json::array({"shot_000001", "shot_000099"}))},
+      {"member keyframes in different sets",
+       [](JoinFixture& fixture) {
+         svp::vision::ProducedEmbeddingSet other = fixture.vision_lane.sets.back();
+         other.id += "_other";
+         keyframe_of(fixture, "shot_000002").set_id = other.id;
+         fixture.vision_lane.sets.push_back(other);
+       }},
+      {"member keyframes that cancel", [](JoinFixture& fixture) {
+         std::vector<float> opposite = keyframe_of(fixture, "shot_000001").vector;
+         for (float& value : opposite) value = -value;
+         keyframe_of(fixture, "shot_000002").vector = std::move(opposite);
+       }}};
+  for (const Case& test : cases) {
+    JoinFixture fixture;
+    test.break_scene(fixture);
+    const std::string before = file_bytes(fixture.staging / "timeline" / "scenes.jsonl");
+    std::optional<EmbeddingCoverageGap> gap;
+    std::string blocker;
+    try {
+      (void)fixture.run();
+    } catch (const EmbeddingCoverageError& error) {
+      gap = error.gap();
+      blocker = error.producer_blocker();
+    }
+    require(gap.has_value() && gap->category == Category::scene_visual &&
+                gap->missing_count == 1 && gap->first_missing == kSceneId && !blocker.empty(),
+            std::string("scene_visual coverage fails for ") + test.what);
+    require(file_bytes(fixture.staging / "timeline" / "scenes.jsonl") == before,
+            std::string("the scenes are unchanged after ") + test.what);
+  }
+}
+
+// A failure after every reference is applied, here processor records that
+// cannot be read in the join's last step, puts back each file the join shares
+// with earlier stages and removes the ones it started.
+void test_failed_join_restores_owner_records() {
   JoinFixture fixture;
-  auto& rows = fixture.vision_lane.embeddings;
-  rows.erase(std::find_if(rows.begin(), rows.end(), [](const auto& row) {
-    return row.input_kind == "shot_keyframe" && row.input_ref == "shot_000002";
-  }));
-  std::optional<EmbeddingCoverageGap> gap;
-  try {
-    (void)fixture.run();
-  } catch (const EmbeddingCoverageError& error) {
-    gap = error.gap();
-  }
-  require(gap.has_value() && gap->missing_count == 1, "one lost shot fails coverage");
-  for (const nlohmann::json& scene : vt::read_jsonl(fixture.staging / "timeline" / "scenes.jsonl")) {
-    require(!scene.contains("visual_embedding_ref"), "a failed join sets no scene reference");
-  }
+  const fs::path scenes = fixture.staging / "timeline" / "scenes.jsonl";
+  const fs::path chunks = fixture.staging / std::string(svp::package::kTranscriptChunksPath);
+  const fs::path processors = fixture.staging / std::string(kProcessorsJsonl);
+  fs::create_directories(processors.parent_path());
+  std::ofstream(processors) << "not a record\n";
+  const auto fails_in_last_step = [&] {
+    try {
+      (void)fixture.run();
+    } catch (const nlohmann::json::parse_error&) {
+      return true;
+    }
+    return false;
+  };
+  const std::string scenes_before = file_bytes(scenes);
+  const std::string processors_before = file_bytes(processors);
+  require(!fs::exists(chunks), "the join starts without chunk records");
+  require(fails_in_last_step(), "unreadable processor records fail the join");
+  require(file_bytes(scenes) == scenes_before && file_bytes(processors) == processors_before,
+          "the scene and processor records are as they were");
+  require(!fs::exists(chunks), "chunk records the join started are removed");
+  require(!fs::exists(fixture.staging / std::string(svp::package::kEmbeddingIndexPath)),
+          "no embeddings are left");
+
+  std::ofstream(chunks) << "earlier\n";
+  const std::string chunks_before = file_bytes(chunks);
+  require(fails_in_last_step() && file_bytes(chunks) == chunks_before,
+          "chunk records that existed get their content back");
+
+  write_processors(fixture.staging, {});
+  (void)fixture.run();
+  require(vt::read_jsonl(scenes).at(0).value("visual_embedding_ref", "") == visual_ref(kSceneId) &&
+              staged_scene_processor(fixture.staging).is_object(),
+          "a retry on the restored staging succeeds");
 }
 
 // A blocked transcript joins with no scene text rows, both categories still
@@ -613,6 +898,10 @@ void test_join_keeps_blocked_transcript_enabled() {
           "a blocked transcript leaves only the visual rows");
   require(result.coverage_record.at("categories").at("scene_text").at("state") == "enabled",
           "a blocked transcript is never recorded as an omission");
+  const nlohmann::json record = staged_scene_processor(fixture.staging);
+  require(record.is_object() &&
+              !record.contains(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}),
+          "a blocked transcript records no empty windows");
 }
 
 // A scene with words and no usable text model fails the join.
@@ -654,6 +943,13 @@ void test_join_embeds_spoken_scene(const fs::path& cache) {
   require(!scenes.at(1).contains("text_embedding_ref") &&
               scenes.at(1).value("visual_embedding_ref", "") == visual_ref(kSilentSceneId),
           "the silent scene names only its visual row");
+  const nlohmann::json record = staged_scene_processor(fixture.staging);
+  require(record.at(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField}) ==
+                  nlohmann::json::array({kSilentSceneId}) &&
+              record.at("model_refs") ==
+                  nlohmann::json::array({svp::models::kNomicEmbedTextV15ModelId,
+                                         svp::models::kNomicEmbedVisionV15ModelId}),
+          "the record lists the silent scene and names both models");
   std::cout << "spoken scene join: PASS\n";
 }
 
@@ -725,6 +1021,8 @@ void test_join_with_scene_embeddings_off() {
   }
   require(!index_rows(fixture.staging, Kind::shot_keyframe).empty(),
           "shot keyframes are still written");
+  require(staged_scene_processor(fixture.staging).is_null(),
+          "a unit that did not run has no processor record");
 }
 
 }  // namespace
@@ -732,6 +1030,7 @@ void test_join_with_scene_embeddings_off() {
 int main() {
   test_scene_window_policy();
   test_scene_visual_aggregate();
+  test_scene_visual_aggregate_order();
   test_categories_are_registered();
   test_both_scene_refs_resolve();
   test_empty_window_keeps_visual_coverage();
@@ -741,8 +1040,11 @@ int main() {
   test_blocked_transcript_is_not_empty();
   test_phantom_and_contradictory_scene_records();
   test_shot_keyframe_is_the_designated_frame();
+  test_vector_index_outside_its_block();
+  test_empty_windows_are_recorded();
   test_join_writes_scene_visuals_for_silent_scenes();
-  test_join_fails_on_a_lost_shot();
+  test_join_fails_without_a_scene_visual();
+  test_failed_join_restores_owner_records();
   test_join_keeps_blocked_transcript_enabled();
   test_join_fails_without_scene_text();
   test_join_with_scene_embeddings_off();

@@ -4,14 +4,18 @@
 #include "embedding_coverage_activation.hpp"
 #include "embedding_vector_reader.hpp"
 #include "svp/package/embedding_vector_validity.hpp"
+#include "svp/package/scene_embedding_provenance.hpp"
+#include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/scene_transcript_window_policy.hpp"
 #include "svp/vision/scene_visual_embedding.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -21,25 +25,24 @@ namespace {
 using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
 
-constexpr std::string_view kScenesEntry = "timeline/scenes.jsonl";
 constexpr std::string_view kShotsEntry = "timeline/shots.jsonl";
-constexpr std::uint64_t kFloat32Bytes = 4;
+constexpr std::string_view kProcessorsEntry = "provenance/processors.jsonl";
 
 ExpectedEmbeddingSources scene_visual_sources(EmbeddingCoverageContext& context) {
-  return every_source_record(context, kScenesEntry, EmbeddingInputKind::scene_visual);
+  return every_source_record(context, svp::package::kSceneRecordsEntry, EmbeddingInputKind::scene_visual);
 }
 
-// One text embedding per scene whose transcript window has observed text
-// (RC2 §16.2.6 item 1), by the builder's window policy.
-ExpectedEmbeddingSources scene_text_sources(EmbeddingCoverageContext& context) {
-  std::optional<std::string> cause;
+// Every scene's transcript window by the builder's window policy, or nullopt
+// with `cause` set when the packaged records cannot establish them.
+std::optional<std::vector<svp::package::SceneTranscriptWindow>> recomputed_windows(
+    EmbeddingCoverageContext& context, std::optional<std::string>& cause) {
   const auto words = completed_transcript_words(context, cause);
   if (!words.has_value()) {
-    return unestablished_embedding_sources(*cause);
+    return std::nullopt;
   }
-  const auto* scenes = required_source_layer(context, kScenesEntry, "id", cause);
+  const auto* scenes = required_source_layer(context, svp::package::kSceneRecordsEntry, "id", cause);
   if (scenes == nullptr) {
-    return unestablished_embedding_sources(*cause);
+    return std::nullopt;
   }
   std::vector<svp::package::SceneInterval> intervals;
   for (const auto& record : scenes->records) {
@@ -50,16 +53,25 @@ ExpectedEmbeddingSources scene_text_sources(EmbeddingCoverageContext& context) {
       intervals.push_back({.id = *id, .start_us = *start, .end_us = *end});
     }
   }
-  std::vector<svp::package::SceneTranscriptWindow> windows;
   try {
-    windows = svp::package::plan_scene_transcript_windows(
+    return svp::package::plan_scene_transcript_windows(
         svp::package::kTranscriptCompletedAsrStatus, *words, intervals);
   } catch (const svp::package::TranscriptChunkPolicyError& error) {
-    return unestablished_embedding_sources(std::string{"the word stream is malformed: "} +
-                                           error.what());
+    cause = std::string{"the word stream is malformed: "} + error.what();
+    return std::nullopt;
+  }
+}
+
+// One text embedding per scene whose transcript window has observed text
+// (RC2 §16.2.6 item 1).
+ExpectedEmbeddingSources scene_text_sources(EmbeddingCoverageContext& context) {
+  std::optional<std::string> cause;
+  const auto windows = recomputed_windows(context, cause);
+  if (!windows.has_value()) {
+    return unestablished_embedding_sources(*cause);
   }
   ExpectedEmbeddingSources expected;
-  for (const auto& window : windows) {
+  for (const auto& window : *windows) {
     if (window.has_text) {
       expected.sources.push_back({EmbeddingInputKind::scene_transcript_window, window.scene_id});
     }
@@ -90,39 +102,6 @@ std::map<std::string, const EmbeddingRowRecord*> rows_by_ref(const EmbeddingReco
   return rows;
 }
 
-// The decoded vectors of `rows` whose vector passed record validation, by
-// row. Rows whose block cannot be read again are left out.
-std::map<const EmbeddingRowRecord*, std::vector<float>> decode_vectors(
-    const std::filesystem::path& package_path, const std::set<const EmbeddingRowRecord*>& rows) {
-  EmbeddingBlockEvidence evidence{.traversed = true};
-  std::map<std::uint64_t, std::vector<const EmbeddingRowRecord*>> rows_by_offset;
-  std::set<std::uint64_t> offsets;
-  for (const auto* row : rows) {
-    if (!row->block.has_value() || !row->vector_digest.has_value()) {
-      continue;
-    }
-    evidence.blocks[row->block->offset] = {.header = *row->block, .valid = true};
-    rows_by_offset[row->block->offset].push_back(row);
-    offsets.insert(row->block->offset);
-  }
-  std::map<const EmbeddingRowRecord*, std::vector<float>> vectors;
-  read_embedding_block_payloads(
-      package_path, evidence, offsets,
-      [&](std::uint64_t offset, std::span<const std::byte> payload) {
-        for (const auto* row : rows_by_offset[offset]) {
-          const std::uint64_t width = row->block->extent_1 * kFloat32Bytes;
-          const auto slot = json_integer_field(row->value, "vector_index").value_or(0);
-          const auto first = static_cast<std::uint64_t>(slot) * width;
-          if (slot < 0 || first + width > payload.size()) {
-            continue;
-          }
-          vectors[row] = decode_little_endian_float32(payload.subspan(first, width));
-        }
-      },
-      [](std::uint64_t, const std::string&) {});
-  return vectors;
-}
-
 double distance(std::span<const float> left, std::span<const float> right) {
   double squared = 0.0;
   for (std::size_t index = 0; index < left.size(); ++index) {
@@ -142,7 +121,7 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
   if (!enforced(check, EmbeddingCoverageCategory::scene_visual) || !check.records.rows_readable) {
     return;
   }
-  const auto& scenes = check.layers.layer(kScenesEntry, "id");
+  const auto& scenes = check.layers.layer(svp::package::kSceneRecordsEntry, "id");
   if (!scenes.readable()) {
     return;  // Coverage reports the unreadable scene layer.
   }
@@ -157,7 +136,7 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
     if (!id.has_value()) {
       continue;
     }
-    const auto path = record_report_path(kScenesEntry, record.line);
+    const auto path = record_report_path(svp::package::kSceneRecordsEntry, record.line);
     const auto shot_ids = record.value.find("shot_ids");
     if (shot_ids == record.value.end() || !shot_ids->is_array() || shot_ids->empty()) {
       findings.add(kCodeEmbeddingRequiredCoverageMissing, path,
@@ -198,7 +177,7 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
       needed.insert(member.second);
     }
   }
-  const auto vectors = decode_vectors(check.layers.package_path(), needed);
+  const auto vectors = read_embedding_row_vectors(check.layers.package_path(), needed);
   for (const auto& aggregate : aggregates) {
     const auto stored = vectors.find(aggregate.scene_row);
     if (stored == vectors.end()) {
@@ -231,6 +210,64 @@ void check_scene_visual(const EmbeddingCategoryCheck& check) {
   findings.flush(check.report, check.registry);
 }
 
+// The scenes the scene processor record says have an empty transcript window;
+// nullopt when there is no record, or its field is not a list of IDs.
+std::optional<std::vector<std::string>> recorded_empty_windows(const nlohmann::json* processor) {
+  if (processor == nullptr || !processor->is_object()) {
+    return std::nullopt;
+  }
+  const auto field =
+      processor->find(std::string{svp::package::kEmptyTranscriptWindowSceneIdsField});
+  if (field == processor->end() || !field->is_array()) {
+    return std::nullopt;
+  }
+  std::vector<std::string> ids;
+  for (const auto& id : *field) {
+    if (!id.is_string()) {
+      return std::nullopt;
+    }
+    ids.push_back(id.get<std::string>());
+  }
+  return ids;
+}
+
+// Provenance records which scene windows were empty (RC2 §16.2.6 item 1).
+void check_empty_windows(const EmbeddingCategoryCheck& check) {
+  if (check.state != EmbeddingCategoryState::enabled ||
+      !built_embedding_coverage_activation().active(EmbeddingCoverageCategory::scene_text)) {
+    return;
+  }
+  const auto& processors = check.layers.layer(kProcessorsEntry, "id");
+  const std::string id{svp::package::kSceneEmbeddingProcessorId};
+  const auto* record = processors.find(id);
+  const std::string path = record != nullptr ? record_report_path(kProcessorsEntry, record->line)
+                                             : entry_report_path(kProcessorsEntry);
+  const auto recorded = recorded_empty_windows(record != nullptr ? &record->value : nullptr);
+
+  EmbeddingCoverageContext context{check.report, check.registry, check.layers, check.schemas};
+  std::optional<std::string> cause;
+  const auto windows = recomputed_windows(context, cause);
+  EmbeddingFindingAggregator findings;
+  if (!windows.has_value()) {
+    // Coverage reports why the windows cannot be established.
+    if (recorded.has_value() && !recorded->empty()) {
+      findings.add(kCodeEmbeddingRecordInvalid, path,
+                   "the scene processor record lists empty transcript windows that the packaged "
+                   "transcript cannot establish",
+                   id);
+    }
+  } else if (const auto expected = svp::package::empty_transcript_window_scene_ids(*windows);
+             recorded.value_or(std::vector<std::string>{}) != expected) {
+    findings.add(kCodeEmbeddingRecordInvalid, path,
+                 recorded.has_value()
+                     ? "the scene processor record's empty transcript windows differ from the "
+                       "recomputed windows"
+                     : "no scene processor record lists the scenes whose transcript window is empty",
+                 id);
+  }
+  findings.flush(check.report, check.registry);
+}
+
 }  // namespace
 
 double scene_visual_aggregate_tolerance(std::uint32_t dimension) noexcept {
@@ -241,7 +278,7 @@ EmbeddingCategoryValidation scene_text_embedding_validation() {
   return {.category = EmbeddingCoverageCategory::scene_text,
           .enumerator = scene_text_sources,
           .check_row = check_row,
-          .check_category = nullptr,
+          .check_category = check_empty_windows,
           .own_records_entry = {}};
 }
 

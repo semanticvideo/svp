@@ -2,6 +2,7 @@
 
 #include "digest_hex.hpp"
 #include "embedding_finding_aggregator.hpp"
+#include "embedding_vector_reader.hpp"
 #include "json_record_fields.hpp"
 #include "sqlite_index_access.hpp"
 #include "svp/package/embedding_block_writer.hpp"
@@ -31,8 +32,6 @@ constexpr std::string_view kEmbeddingObjectType = "embedding";
 constexpr std::string_view kChunkObjectType = "transcript_chunk";
 constexpr std::string_view kEmbeddingBlockType = "embedding";
 constexpr std::string_view kIndexSqliteEntry = "index/index.sqlite";
-// Bytes per float32 component of a vector_index embedding BLOB.
-constexpr std::size_t kFloat32Bytes = 4;
 
 // The WHERE clause selecting embedding and chunk locator rows.
 std::string locator_types_clause() {

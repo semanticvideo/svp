@@ -22,8 +22,6 @@ using svp::package::EmbeddingInputKind;
 
 constexpr std::string_view kEmbeddingBlocksEntry = "embeddings/embeddings.blocks.svpez";
 constexpr std::string_view kFloat32Dtype = "float32";
-// Bytes per float32 component of an embedding payload.
-constexpr std::uint64_t kFloat32Bytes = 4;
 // The block header's absent-time sentinel (RC2 §16.2.1 item 5).
 constexpr std::int64_t kAbsentBlockTime = -1;
 
@@ -147,26 +145,27 @@ std::pair<std::int64_t, std::int64_t> expected_header_time(const EmbeddingRowRec
 }
 
 // Resolves the row's block and checks every locator, size, extent, slot and
-// digest field against the verified header. Returns the slot to decode.
-std::optional<std::uint32_t> check_block(EmbeddingRowRecord& row,
-                                         const EmbeddingRecordSet& records,
-                                         const EmbeddingBlockEvidence& blocks,
-                                         std::set<std::pair<std::uint64_t, std::uint32_t>>& slots,
-                                         const RowChecker& check) {
+// digest field against the verified header. Sets the row's block and the slot
+// to decode.
+void check_block(EmbeddingRowRecord& row,
+                 const EmbeddingRecordSet& records,
+                 const EmbeddingBlockEvidence& blocks,
+                 std::set<std::pair<std::uint64_t, std::uint32_t>>& slots,
+                 const RowChecker& check) {
   const auto offset = check.integer("block_offset");
   if (!offset.has_value() || *offset < 0) {
-    return std::nullopt;
+    return;
   }
   if (!blocks.traversed) {
-    return std::nullopt;
+    return;
   }
   const auto found = blocks.blocks.find(static_cast<std::uint64_t>(*offset));
   if (found == blocks.blocks.end()) {
     check.invalid("block_offset names no block of the embedding block stream");
-    return std::nullopt;
+    return;
   }
   if (!found->second.valid) {
-    return std::nullopt;
+    return;
   }
   const auto& header = found->second.header;
   row.block = header;
@@ -206,25 +205,27 @@ std::optional<std::uint32_t> check_block(EmbeddingRowRecord& row,
     // remaining checks still run.
     check.invalid("vector_index is a historical global ordinal, not a slot of its block");
   } else {
-    return std::nullopt;
+    return;
   }
   if (!slots.emplace(header.offset, slot).second) {
     check.invalid("block slot is referenced by more than one row");
   }
-  return slot;
+  row.slot = slot;
 }
 
 void check_vectors(ValidationReport& report,
                    const std::filesystem::path& package_path,
                    const EmbeddingBlockEvidence& blocks,
                    EmbeddingRecordSet& records,
-                   const std::map<std::size_t, std::uint32_t>& slot_by_row,
                    EmbeddingFindingAggregator& findings) {
   (void)report;
   std::map<std::uint64_t, std::vector<std::size_t>> rows_by_offset;
   std::set<std::uint64_t> offsets;
-  for (const auto& [position, slot] : slot_by_row) {
+  for (std::size_t position = 0; position < records.rows.size(); ++position) {
     const auto& row = records.rows[position];
+    if (!row.slot.has_value()) {
+      continue;
+    }
     rows_by_offset[row.block->offset].push_back(position);
     offsets.insert(row.block->offset);
   }
@@ -236,9 +237,7 @@ void check_vectors(ValidationReport& report,
           auto& row = records.rows[position];
           const RowChecker check{findings, row};
           const auto& header = *row.block;
-          const auto slot = slot_by_row.at(position);
-          const std::uint64_t width = header.extent_1 * kFloat32Bytes;
-          const auto bytes = payload.subspan(slot * width, width);
+          const auto bytes = embedding_slot_bytes(payload, header, *row.slot);
           const auto values = decode_little_endian_float32(bytes);
           const auto* set = records.find_set(row.set_id);
           const auto dimension = set != nullptr && set->dimension.has_value() && *set->dimension > 0
@@ -277,7 +276,6 @@ void add_embedding_record_findings(ValidationReport& report,
   check_identity(records, findings);
 
   std::set<std::pair<std::uint64_t, std::uint32_t>> slots;
-  std::map<std::size_t, std::uint32_t> slot_by_row;
   for (std::size_t position = 0; position < records.rows.size(); ++position) {
     auto& row = records.rows[position];
     const RowChecker check{findings, row};
@@ -286,11 +284,9 @@ void add_embedding_record_findings(ValidationReport& report,
     }
     check_set_agreement(records, row, check);
     check_time_shape(row, check);
-    if (const auto slot = check_block(row, records, blocks, slots, check)) {
-      slot_by_row.emplace(position, *slot);
-    }
+    check_block(row, records, blocks, slots, check);
   }
-  check_vectors(report, package_path, blocks, records, slot_by_row, findings);
+  check_vectors(report, package_path, blocks, records, findings);
   findings.flush(report, registry);
 }
 
