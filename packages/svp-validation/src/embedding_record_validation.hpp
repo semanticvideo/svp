@@ -19,7 +19,7 @@
 
 namespace svp::validation {
 
-// Fills each row's resolved block and vector digest.
+// Fills each row's resolved block, slot and vector digest.
 void add_embedding_record_findings(ValidationReport& report,
                                    const ValidationCodeRegistry& registry,
                                    const std::filesystem::path& package_path,

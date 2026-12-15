@@ -11,6 +11,7 @@
 #include "fake_embedding_generator.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "package_embedding_stage.hpp"
+#include "staging_entry_snapshot.hpp"
 
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/embedding_coverage_category.hpp"
@@ -402,6 +403,58 @@ void test_real_producer_without_models_fails_at_join() {
   fs::remove_all(cache);
 }
 
+std::string file_bytes(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// Restoring a snapshot replaces only the files that changed, and each whole:
+// in a directory that takes no new file nothing is replaced, so an untouched
+// file is still restored while a changed one is reported and left intact.
+void test_snapshot_restore_replaces_only_changed_files() {
+  const fs::path staging = make_staging();
+  std::ofstream(staging / "untouched") << "kept\n";
+  std::ofstream(staging / "changed") << "before\n";
+  StagingEntrySnapshot snapshot(staging);
+  snapshot.add("untouched");
+  snapshot.add("changed");
+  snapshot.add("started");
+  std::ofstream(staging / "changed") << "after\n";
+  std::ofstream(staging / "started") << "new\n";
+
+  const fs::perms writable = fs::status(staging).permissions();
+  fs::permissions(staging, fs::perms::owner_read | fs::perms::owner_exec);
+  const std::string failed = snapshot.restore();
+  fs::permissions(staging, writable);
+  require(failed == "changed, started", "only the entries that had to change are reported");
+  require(file_bytes(staging / "changed") == "after\n" &&
+              file_bytes(staging / "untouched") == "kept\n",
+          "a file that cannot be replaced is left whole");
+
+  require(snapshot.restore().empty(), "every entry is restored");
+  require(file_bytes(staging / "changed") == "before\n" && !fs::exists(staging / "started") &&
+              std::distance(fs::directory_iterator(staging), fs::directory_iterator()) == 2,
+          "the changed file is back, the started one is gone and no temporary is left");
+  fs::remove_all(staging);
+}
+
+// An entry whose bytes cannot be read, here a directory, which opens like a
+// file and then reads nothing, fails the snapshot instead of being recorded
+// as empty.
+void test_snapshot_refuses_unreadable_entry() {
+  const fs::path staging = make_staging();
+  fs::create_directories(staging / "entry");
+  StagingEntrySnapshot snapshot(staging);
+  bool threw = false;
+  try {
+    snapshot.add("entry");
+  } catch (const std::runtime_error&) {
+    threw = true;
+  }
+  require(threw, "an entry that cannot be read fails the snapshot");
+  fs::remove_all(staging);
+}
+
 }  // namespace
 
 int main() {
@@ -414,5 +467,7 @@ int main() {
   test_zero_input_join_is_covered();
   test_model_hash_records_match_committed_sets();
   test_real_producer_without_models_fails_at_join();
+  test_snapshot_restore_replaces_only_changed_files();
+  test_snapshot_refuses_unreadable_entry();
   return 0;
 }

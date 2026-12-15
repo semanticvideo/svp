@@ -19,6 +19,9 @@ namespace svp::vision::detail {
 // (svp/vision/shot_keyframe_contract.hpp).
 using svp::vision::kShotKeyframePreprocessingId;
 
+// RC2 §16.2.2 input kind of a shot's keyframe embedding.
+inline constexpr std::string_view kShotKeyframeInputKind = "shot_keyframe";
+
 // One shot's keyframe: the shot's first frame (RC2 §20.6 step 2), as written by
 // the timeline stage to timeline/shots.jsonl and timeline/frames.jsonl.
 struct ShotKeyframe {
