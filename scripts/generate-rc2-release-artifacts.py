@@ -11,9 +11,10 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-import markdown
 from docx import Document
-from docx.shared import Inches
+from docx.oxml.ns import qn
+from docx.shared import Inches, Length
+from markdown_it import MarkdownIt
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, ByteStringObject
 
@@ -71,11 +72,9 @@ def normalize_text(value: str) -> str:
 
 
 def render_html(markdown_text: str) -> str:
-    body = markdown.markdown(
-        markdown_text,
-        extensions=["fenced_code", "tables", "sane_lists"],
-        output_format="html5",
-    )
+    # CommonMark, as the repository host reads the specification, so content
+    # nested in a list stays in its item.
+    body = MarkdownIt("commonmark").enable("table").render(markdown_text)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -150,6 +149,33 @@ def normalize_docx(path: Path) -> None:
     normalized.replace(path)
 
 
+def fit_table_to_width(table, text_width_twips: int) -> None:
+    """Narrow a table that LibreOffice laid out wider than the page's text.
+
+    Its HTML import gives tables fixed widths that can run past the page edge.
+    The widest column holds prose that wraps, so it gives up all the excess and
+    the columns of names keep their width.
+    """
+    width_attribute = qn("w:w")
+    table_xml = table._tbl
+    grid = table_xml.tblGrid.findall(qn("w:gridCol"))
+    widths = [int(column.get(width_attribute)) for column in grid]
+    excess = sum(widths) - text_width_twips
+    if excess <= 0:
+        return
+    widest = widths.index(max(widths))
+    if widths[widest] <= excess:
+        raise SystemExit("a specification table cannot be narrowed to the page width")
+    widths[widest] -= excess
+    grid[widest].set(width_attribute, str(widths[widest]))
+    table_xml.tblPr.find(qn("w:tblW")).set(width_attribute, str(sum(widths)))
+    for row in table_xml.tr_lst:
+        if len(row.tc_lst) != len(widths):
+            raise SystemExit("a specification table has merged cells")
+        row.tc_lst[widest].tcPr.find(qn("w:tcW")).set(
+            width_attribute, str(widths[widest]))
+
+
 def enforce_letter_page_geometry(path: Path) -> None:
     document = Document(path)
     for section in document.sections:
@@ -159,6 +185,10 @@ def enforce_letter_page_geometry(path: Path) -> None:
         section.bottom_margin = Inches(0.8)
         section.left_margin = Inches(0.8)
         section.right_margin = Inches(0.8)
+        text_width = Length(
+            section.page_width - section.left_margin - section.right_margin)
+    for table in document.tables:
+        fit_table_to_width(table, text_width.twips)
     document.save(path)
 
 
