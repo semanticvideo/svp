@@ -17,6 +17,8 @@ inline constexpr char kNomicEmbedTextV15ModelId[] =
 inline constexpr char kNomicEmbedVisionV15ModelId[] =
     "model_nomic_embed_vision_v1_5";
 inline constexpr char kRfDetrNanoCocoModelId[] = "model_rfdetr_nano_coco";
+inline constexpr char kYunetFaceDetectorModelId[] = "model_yunet_face_det";
+inline constexpr char kSfaceFaceMatcherModelId[] = "model_sface_face_rec";
 inline constexpr char kPpOcrV6MediumDetectorModelId[] =
     "model_pp_ocrv6_medium_det";
 inline constexpr char kPpOcrV6MediumRecognizerModelId[] =

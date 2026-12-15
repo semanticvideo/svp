@@ -4,6 +4,11 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d)
 add_library(svp-vision
   src/canonical_frame_input.cpp
   src/color_frame_sampling.cpp
+  src/face_capture/face_capture_parameters.cpp
+  src/face_capture/face_capture_policy.cpp
+  src/face_capture/face_geometry.cpp
+  src/face_capture/face_record_names.cpp
+  src/face_capture/face_sampling.cpp
   src/frame_catalog.cpp
   src/frame_plan.cpp
   src/color_observation_records.cpp
@@ -168,6 +173,15 @@ if(BUILD_TESTING)
 
   add_test(NAME svp-vision-visual-entity-sampling-tests
            COMMAND svp-vision-visual-entity-sampling-tests)
+
+  # What the builder and the validator share about faces: sampling, boxes,
+  # names and the recorded parameters.
+  add_executable(svp-vision-face-contract-tests
+    tests/face_capture/face_contract_tests.cpp
+  )
+  target_compile_features(svp-vision-face-contract-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-face-contract-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-face-contract-tests COMMAND svp-vision-face-contract-tests)
 
   add_executable(svp-vision-visual-entity-frame-decoder-tests
     tests/visual_entity_frame_decoder_tests.cpp

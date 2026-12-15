@@ -1,6 +1,9 @@
 // Owned by Wave 2 area C (entity primary crops).
 #include "svp/package/entity_primary_crop_policy.hpp"
 
+#include "svp/vision/face_capture/face_capture_policy.hpp"
+#include "svp/vision/face_capture/face_record_names.hpp"
+
 #include <algorithm>
 #include <map>
 #include <unordered_map>
@@ -11,6 +14,7 @@ namespace {
 
 constexpr std::string_view kSpatialRegionKind = "spatial_region";
 constexpr std::string_view kTextRegionKind = "text_region";
+constexpr std::string_view kFaceDetectionKind = "face_detection";
 // The tracker samples each window on its quality's uniform cadence
 // (visual_entity_sampling.hpp); a region's frame time is the requested tick.
 constexpr std::string_view kTrackerSamplingPolicyId = "visual_entity_window_sampling_v1";
@@ -167,30 +171,71 @@ std::vector<std::string> referenced_text_regions(const nlohmann::json& entity,
   return regions;
 }
 
+// The entity each face appearance declares, by appearance ID.
+std::unordered_map<std::string, std::string> face_entities(
+    std::span<const nlohmann::json> appearances) {
+  std::unordered_map<std::string, std::string> entities;
+  for (const auto& record : appearances) {
+    const std::string id =
+        required_id(record, "id", svp::vision::face_capture::kFaceAppearancesEntry);
+    if (const auto entity = string_field(record, "entity_id")) entities.try_emplace(id, *entity);
+  }
+  return entities;
+}
+
 }  // namespace
 
 std::string_view entity_crop_evidence_kind_name(EntityCropEvidenceKind kind) {
-  return kind == EntityCropEvidenceKind::spatial_region ? kSpatialRegionKind : kTextRegionKind;
+  switch (kind) {
+    case EntityCropEvidenceKind::spatial_region:
+      return kSpatialRegionKind;
+    case EntityCropEvidenceKind::text_region:
+      return kTextRegionKind;
+    case EntityCropEvidenceKind::face_detection:
+      return kFaceDetectionKind;
+  }
+  throw std::logic_error("unknown entity crop evidence kind");
 }
 
 std::string_view entity_crop_sampling_policy_id(EntityCropEvidenceKind kind) {
-  return kind == EntityCropEvidenceKind::spatial_region ? kTrackerSamplingPolicyId
-                                                        : kOcrSamplingPolicyId;
+  switch (kind) {
+    case EntityCropEvidenceKind::spatial_region:
+      return kTrackerSamplingPolicyId;
+    case EntityCropEvidenceKind::text_region:
+      return kOcrSamplingPolicyId;
+    case EntityCropEvidenceKind::face_detection:
+      return svp::vision::face_capture::kFaceCapturePolicyId;
+  }
+  throw std::logic_error("unknown entity crop evidence kind");
 }
 
 std::vector<EntityPrimaryCrop> select_entity_primary_crops(
     const EntityPrimaryCropEvidence& evidence) {
   const auto frames = index_frames(evidence.frames);
 
-  // Best spatial candidate per entity, in one pass over the regions.
-  std::unordered_map<std::string, std::optional<EntityCropCandidate>> best_spatial;
+  // Best box candidate per entity, in one pass over the regions and one over
+  // the face detections.
+  std::unordered_map<std::string, std::optional<EntityCropCandidate>> best_box;
   for (const auto& record : evidence.spatial_regions) {
     const std::string id = required_id(record, "id", kSpatialRegionsEntry);
     const auto entity = string_field(record, "entity_id");
     const auto frame = string_field(record, "frame_id");
     if (!entity.has_value() || !frame.has_value()) continue;
-    keep_best(best_spatial[*entity],
+    keep_best(best_box[*entity],
               eligible(EntityCropEvidenceKind::spatial_region, id, *frame,
+                       box_field(record, "box_px", id), frames));
+  }
+  const auto face_entity = face_entities(evidence.face_appearances);
+  for (const auto& record : evidence.face_detections) {
+    const std::string id =
+        required_id(record, "id", svp::vision::face_capture::kFaceDetectionsEntry);
+    const auto appearance = string_field(record, "appearance_id");
+    const auto frame = string_field(record, "frame_id");
+    if (!appearance.has_value() || !frame.has_value()) continue;
+    const auto entity = face_entity.find(*appearance);
+    if (entity == face_entity.end()) continue;
+    keep_best(best_box[entity->second],
+              eligible(EntityCropEvidenceKind::face_detection, id, *frame,
                        box_field(record, "box_px", id), frames));
   }
 
@@ -205,8 +250,8 @@ std::vector<EntityPrimaryCrop> select_entity_primary_crops(
   crops.reserve(evidence.entities.size());
   for (const auto& record : evidence.entities) {
     EntityPrimaryCrop crop{.entity_id = required_id(record, "id", kEntitiesEntry)};
-    if (const auto spatial = best_spatial.find(crop.entity_id); spatial != best_spatial.end()) {
-      crop.winner = spatial->second;
+    if (const auto box = best_box.find(crop.entity_id); box != best_box.end()) {
+      crop.winner = box->second;
     }
     for (const std::string& region_id : referenced_text_regions(record, crop.entity_id)) {
       const auto region = text_regions.find(region_id);
