@@ -12,10 +12,12 @@
 #include "svp/vision/visual_entity_pipeline.hpp"
 #include "svp/vision/visual_entity_window.hpp"
 #include "svp/vision/visual_entity_window_assembler.hpp"
+#include "svp/vision/visual_entity_window_ownership.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace svp::vision {
 
@@ -35,7 +37,10 @@ class VisualEntityWindowFold {
   // `window_index` is not the next window.
   void append(std::size_t window_index, VisualEntityWindowOutcome outcome);
 
-  // Valid once every window has been appended.
+  // Valid once every window has been appended. The tracker parameters gain
+  // "window_ownership" (visual_entity_window_ownership.hpp): the plan's
+  // duration_us and the ascending indices of the windows whose regions were
+  // assembled.
   [[nodiscard]] VisualEntityPipelineResult finish();
 
  private:
@@ -50,7 +55,9 @@ class VisualEntityWindowFold {
   VisualEntityWindowAssembler assembler_;
   VisualEntityPipelineResult result_;
   VisualEntityDetectorDiagnostics detector_diagnostics_;
-  std::int64_t previous_window_end_us_ = -1;
+  std::int64_t emit_after_us_ = kVisualEntityEmitBeforeFirstWindowUs;
+  // Appended in window order, so always ascending.
+  std::vector<std::size_t> succeeded_window_indices_;
   std::size_t next_window_ = 0;
 };
 

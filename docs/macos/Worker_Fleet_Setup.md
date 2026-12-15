@@ -191,7 +191,8 @@ all tasks in a capped fleet wait for verified video and completed
 preparation. With `--require-workers`, the coordinator first waits for the
 requested number of workers eligible for tasks. Before writing a package or
 SVPI it waits for supply to settle and checks the minimum again. Cancelling
-the build also closes active supply connections.
+the build also closes active supply connections, and so does a failure of
+the build's own work, which is then the error the build reports.
 
 Workers pass the source along a chain. Each can forward a chunk while
 receiving the next, so the coordinator normally sends one copy. Workers

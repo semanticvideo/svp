@@ -27,6 +27,7 @@
 #include "builder_command_test_support.hpp"
 #include "model_cache_test_fixture.hpp"
 #include "pipeline_input_fixture.hpp"
+#include "real_media_fixture.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -113,8 +114,9 @@ fs::path make_root() {
 
 struct PipelineInputs {
   fs::path media;
-  fs::path probe;
   fs::path model_cache;
+  // Only in the real-media run.
+  std::optional<svp::builder::test::RealMedia> real;
 };
 
 PipelineInputs write_pipeline_inputs(const fs::path& root) {
@@ -122,9 +124,9 @@ PipelineInputs write_pipeline_inputs(const fs::path& root) {
   fs::create_directories(inputs);
   return {
       .media = svp::builder::test::write_mock_media_file(inputs),
-      .probe = svp::builder::test::write_minimal_probe_json(inputs),
       .model_cache =
           svp::builder::test::write_embedding_model_cache(inputs / "model-cache"),
+      .real = std::nullopt,
   };
 }
 
@@ -140,9 +142,9 @@ svp::builder::BuildPipelineResult run_package_build(
   if (verdict == DraftVerdict::publish_every_draft) {
     options.draft_verdict = svp::builder::test::accept_every_draft;
   }
-  options.source_path = inputs.media.string();
-  options.probe_json_path = inputs.probe.string();
-  options.ffmpeg_path = "/usr/bin/true";
+  options.source_path = inputs.real->clip.string();
+  options.ffprobe_path = inputs.real->ffprobe.string();
+  options.ffmpeg_path = inputs.real->ffmpeg.string();
   options.output_path = output_path;
   options.model_cache_dir = inputs.model_cache;
   options.stop_after = svp::builder::BuildStage::package_skeleton;
@@ -280,9 +282,9 @@ void test_package_build_refuses_an_invalid_draft(
 
 std::vector<std::string> build_args(const PipelineInputs& inputs,
                                     const fs::path& output) {
-  return {"build", inputs.media.string(),
-          "--probe-json", inputs.probe.string(),
-          "--ffmpeg", "/usr/bin/true",
+  return {"build", inputs.real->clip.string(),
+          "--ffprobe", inputs.real->ffprobe.string(),
+          "--ffmpeg", inputs.real->ffmpeg.string(),
           "--model-cache", inputs.model_cache.string(),
           "--force-single-speaker",
           "--progress", "none",
@@ -398,11 +400,10 @@ void test_cli_svpi_build_fails_when_a_stage_stops_it(
   const fs::path report_path = cwd / "report.json";
   const auto result = run_builder(
       builder,
-      {"build", inputs.media.string(),
+      {"build", inputs.real->clip.string(),
        "--output-format", "svpi",
-       "--probe-json", inputs.probe.string(),
-       "--ffprobe", "/usr/bin/true",
-       "--ffmpeg", "/usr/bin/true",
+       "--ffprobe", inputs.real->ffprobe.string(),
+       "--ffmpeg", inputs.real->ffmpeg.string(),
        "--model-cache", inputs.model_cache.string(),
        "--progress", "none",
        "--run-report", report_path.string(),
@@ -462,29 +463,39 @@ void test_cli_run_report_write_failure_fails_command(
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
+  const bool real_media = argc == 4 && argv[3] == svp::builder::test::kRealMediaFlag;
+  if (argc != 3 && !real_media) {
     std::cerr << "usage: svp-builder-output-path-tests <publishing-builder> "
-                 "<strict-builder>\n";
+                 "<strict-builder> ["
+              << svp::builder::test::kRealMediaFlag << "]\n";
     return 2;
   }
   const fs::path builder = fs::absolute(argv[1]);
   const fs::path strict_builder = fs::absolute(argv[2]);
   const fs::path root = make_root();
-  const PipelineInputs inputs = write_pipeline_inputs(root);
+  PipelineInputs inputs = write_pipeline_inputs(root);
+  if (real_media) {
+    inputs.real = svp::builder::test::write_real_media(root / "inputs");
+    if (inputs.real) {
+      test_package_build_accepts_every_output_spelling(root, inputs);
+      test_package_write_failure_fails_the_build(root, inputs);
+      test_package_build_refuses_an_invalid_draft(root, inputs);
+      test_cli_build_accepts_every_output_spelling(builder, root, inputs);
+      test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
+      test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
+      test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
+      std::cout << "All output path real-media tests passed.\n";
+    }
+    fs::remove_all(root);
+    return 0;
+  }
 
   std::cout << "Running output path tests...\n";
   test_parent_directory_policy_accepts_every_spelling(root);
-  test_package_build_accepts_every_output_spelling(root, inputs);
-  test_package_write_failure_fails_the_build(root, inputs);
-  test_package_build_refuses_an_invalid_draft(root, inputs);
   test_svpi_create_accepts_every_output_spelling(root, inputs);
   test_svpi_write_failure_fails_create(root, inputs);
-  test_cli_build_accepts_every_output_spelling(builder, root, inputs);
-  test_cli_build_refuses_an_invalid_draft(strict_builder, root, inputs);
-  test_cli_build_write_failure_exits_nonzero_silently(builder, root, inputs);
   test_cli_svpi_accepts_every_output_spelling(builder, root, inputs);
   test_cli_svpi_write_failure_exits_nonzero_silently(builder, root, inputs);
-  test_cli_svpi_build_fails_when_a_stage_stops_it(builder, root, inputs);
   test_cli_run_report_accepts_bare_filename(builder, root, inputs);
   test_cli_run_report_write_failure_fails_command(builder, root, inputs);
 

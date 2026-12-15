@@ -86,9 +86,11 @@ constexpr const char* kPrimarySourceId = "source_000";
 
 // The journal's source fingerprint, hashed as the source_fingerprint stage
 // (source_fingerprint_progress.hpp). A build may run from a probe JSON whose
-// source file is absent (stages that read the source then degrade as they
-// always have); such a source is fingerprinted as zero bytes, with no stage,
-// so a resume still refuses a journal once the file appears or changes.
+// source file is absent. The color stage, and so a package build, fails
+// without the file; a build stopped after another stage completes only if that
+// stage can do without it. Such a source is fingerprinted as zero bytes, with
+// no stage, so a resume still refuses a journal once the file appears or
+// changes.
 svp::exec::SourceFingerprintRecord fingerprint_build_source(
     const std::filesystem::path& source_path, BuildProgressSink& sink,
     const svp::exec::CancellationToken& cancellation) {
@@ -609,6 +611,10 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
+    // What the worker supply threw, when that is why the build failed. A write
+    // stage that waits for the supply runs alone, after every other stage has
+    // committed, so no other failure can precede it.
+    std::exception_ptr supply_failure;
     PackageDraft package_draft(journal_session.journal_root());
     const engine::StageTaskEnvironment environment{
         .options = effective_options,
@@ -630,7 +636,14 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
         .track_window_runtimes = std::make_shared<svp::vision::tasks::TrackWindowRuntimePool>(),
         .tracking_progress = tracking_progress ? &*tracking_progress : nullptr,
         .await_worker_supply = [&] {
-          if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+          if (ocr_execution.supply.valid()) {
+            try {
+              ocr_execution.supply.get();
+            } catch (...) {
+              supply_failure = std::current_exception();
+              throw;
+            }
+          }
           svp::exec::throw_if_cancelled(cancellation, "package publication");
         }};
     engine::register_stage_task_types(registry, tasks, environment, outputs, stage_exits);
@@ -774,8 +787,24 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const svp::exec::BuildOutcome outcome =
         svp::exec::Scheduler(scheduler_policy, clock)
             .run(graph, executors, commit_sink, cancellation, observer, started.committed);
-    // Also covers stop-after and resumed builds without a publication lease.
-    if (ocr_execution.supply.valid()) ocr_execution.supply.get();
+    bool cancelled =
+        outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested();
+    if (ocr_execution.supply.valid()) {
+      if (outcome.status == svp::exec::BuildStatus::succeeded && !cancelled) {
+        // Also covers stop-after and resumed builds without a publication lease.
+        try {
+          ocr_execution.supply.get();
+          cancelled = cancellation.requested();
+        } catch (...) {
+          supply_failure = std::current_exception();
+        }
+      } else {
+        // The build is already over: stop its pending copies the way Ctrl-C
+        // does, and report why it ended, not what stopping them did.
+        cancellation.request();
+        ocr_execution.supply.wait();
+      }
+    }
     if (ocr_observer && effective_options.distributed && !effective_options.quiet) {
       std::cerr << ocr_observer->summary();
     }
@@ -783,16 +812,27 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       std::cerr << tracking_progress->summary();
     }
 
-    if (outcome.status == svp::exec::BuildStatus::cancelled || cancellation.requested()) {
+    if (cancelled) {
       started.journal.set_build_session_status(build_session_id,
                                                svp::exec::BuildSessionStatus::interrupted);
       started.journal.close();
       return cancelled_result();
     }
-    if (outcome.status == svp::exec::BuildStatus::failed) {
-      started.journal.set_build_session_status(build_session_id,
-                                               svp::exec::BuildSessionStatus::failed);
-      started.journal.close();
+    if (supply_failure || outcome.status == svp::exec::BuildStatus::failed) {
+      // Why the build failed is what it reports, even when the journal cannot
+      // record that it did.
+      try {
+        started.journal.set_build_session_status(build_session_id,
+                                                 svp::exec::BuildSessionStatus::failed);
+        started.journal.close();
+      } catch (const std::exception& error) {
+        std::cerr << "svp-builder: warning: cannot mark the recovery journal failed: "
+                  << error.what() << "\n";
+      }
+      if (supply_failure) {
+        // In its own words, not as the failure of the task that waited for it.
+        std::rethrow_exception(supply_failure);
+      }
       const std::string message =
           outcome.failure ? outcome.failure->message : std::string("build failed");
       if (const std::optional<int> exit_code = stage_exits.exit_code()) {

@@ -224,7 +224,7 @@ per task type measured), and not every build emits every stage.
 | `asr` | Speech recognition |
 | `diarization` | Speaker diarization |
 | `vision_plan` | Planning the vision stages' work |
-| `color` | Color observations |
+| `color` | Decoding the sampled frames and writing the frames, shots, scenes and color observations they show. When sampling reads no frame (ffmpeg missing, duration unknown, a video that does not decode, or one with no frame at or after any sampled time) the stage fails, with the cause, and so does the build: none of these is ever invented |
 | `ocr` | Text recognition on frames |
 | `ocr_evidence_crops` | Writing the image crops OCR evidence points to. Independent crops at the same timestamp share a decode, and progress counts crops |
 | `depth` | Depth observations |
@@ -285,7 +285,7 @@ distributed, or has no paired worker, lists this Mac alone.
 | `this_mac` | `true` for the Mac that ran the command |
 | `pairing_id` | The worker's pairing id; null for this Mac |
 | `address` | Where this Mac reached the worker (`host:port`); null for this Mac and for a worker it never reached |
-| `outcome` | `used`: ready for the build's tasks (this Mac always is). `not_ready`: it could not be reached, refused the session, was not calibrated, or preparation was cancelled before it was tried. `cut_off`: supply stalled (see the stall limits above), or all its assigned executors were quarantined. `over_cap`: never prepared because ready workers filled `--max-workers` |
+| `outcome` | `used`: ready for the build's tasks (this Mac always is). `not_ready`: it could not be reached, refused the session, was not calibrated, or the build was cancelled or failed before it was ready. `cut_off`: supply stalled (see the stall limits above), or all its assigned executors were quarantined. `over_cap`: never prepared because ready workers filled `--max-workers` |
 | `outcome_detail` | For people, not for matching: what the build reported about it (a `used` worker's route, transfer, and calibration; why it was not ready or cut off); null when there is nothing |
 | `tasks_committed`, `tasks_by_type` | Tasks whose result the build kept from this Mac, in total and by task type (for example `ocr.frame_batch` or `asr.chunk_batch`; on this Mac also each whole stage's task). Tasks a `--resume` restored from the journal are not counted |
 | `failed_attempts` | Attempts that failed, expired, or ran past their deadline, including permanent failures that end the build |
@@ -578,7 +578,7 @@ across the workers (a worker that already holds the source, or whose
 supply fails, counts in full once its supply ends), and `total` is the source
 size times the number of workers. The stage completes once every worker's
 supply has ended, and fails when none was supplied or the build was
-cancelled. With `--max-workers` (below), the total counts the workers
+cancelled or failed. With `--max-workers` (below), the total counts the workers
 started: a worker that replaces one not ready adds its share when it starts
 (the total grows, so the percentage done can drop), and pairings never
 started are not counted. Until `n` workers have been supplied, the stage
@@ -599,7 +599,7 @@ count `"workers"`: `current` is the workers whose preparation has ended and
 `total` the workers that have reached this stage so far (the total grows as
 more workers are supplied, so the percentage done can drop). It completes once no worker
 will start any more and every worker counted has ended, saying how many are
-ready, and fails when none is or the build was cancelled. Like
+ready, and fails when none is or the build was cancelled or failed. Like
 `worker_supply`, it carries counts only.
 
 Before `worker_supply`, a distributed build reports a `worker_preparation`

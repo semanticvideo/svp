@@ -1,5 +1,7 @@
 #include "svp/package/entity_writer.hpp"
 
+#include "svp/package/entity_primary_crop_policy.hpp"
+
 #include "svp/vision/mask_writer.hpp"
 
 #include <algorithm>
@@ -301,7 +303,7 @@ nlohmann::json make_entity_record(std::size_t entity_index,
 
   nlohmann::json evidence = {
       {"source", "text/text_regions.jsonl"},
-      {"evidence_type", "ocr_text_region"},
+      {"evidence_type", std::string(kOcrTextRegionEvidenceType)},
       {"normalized_text", group.normalized_text},
       {"region_count", group.regions.size()},
       {"region_ids", nlohmann::json::array()},
@@ -350,7 +352,7 @@ nlohmann::json make_track_record(std::size_t entity_index,
 
   nlohmann::json evidence = {
       {"source", "text/text_regions.jsonl"},
-      {"evidence_type", "ocr_text_region"},
+      {"evidence_type", std::string(kOcrTextRegionEvidenceType)},
       {"tracking_method", "text_content_match"},
       {"tracking_note", "Single-observation or text-content-matched track. "
                         "Cross-frame matching is based on identical normalized "
