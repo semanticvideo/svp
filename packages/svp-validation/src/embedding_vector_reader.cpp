@@ -11,8 +11,6 @@ namespace svp::validation {
 namespace {
 
 constexpr std::string_view kEmbeddingBlocksEntry = "embeddings/embeddings.blocks.svpez";
-// Bytes per stored float32 component (RC2 §16.2: dtype 4, float32).
-constexpr std::size_t kFloat32Bytes = 4;
 
 }  // namespace
 
@@ -76,6 +74,39 @@ std::vector<float> decode_little_endian_float32(std::span<const std::byte> paylo
     values[index] = std::bit_cast<float>(bits);
   }
   return values;
+}
+
+std::span<const std::byte> embedding_slot_bytes(std::span<const std::byte> payload,
+                                                const svp::blocks::BlockHeaderV1& header,
+                                                std::uint32_t slot) {
+  const std::size_t width = std::size_t{header.extent_1} * kFloat32Bytes;
+  return payload.subspan(slot * width, width);
+}
+
+std::map<const EmbeddingRowRecord*, std::vector<float>> read_embedding_row_vectors(
+    const std::filesystem::path& package_path, const std::set<const EmbeddingRowRecord*>& rows) {
+  EmbeddingBlockEvidence evidence{.traversed = true};
+  std::map<std::uint64_t, std::vector<const EmbeddingRowRecord*>> rows_by_offset;
+  std::set<std::uint64_t> offsets;
+  for (const auto* row : rows) {
+    if (!row->block.has_value() || !row->slot.has_value() || !row->vector_digest.has_value()) {
+      continue;
+    }
+    evidence.blocks[row->block->offset] = {.header = *row->block, .valid = true};
+    rows_by_offset[row->block->offset].push_back(row);
+    offsets.insert(row->block->offset);
+  }
+  std::map<const EmbeddingRowRecord*, std::vector<float>> vectors;
+  read_embedding_block_payloads(
+      package_path, evidence, offsets,
+      [&](std::uint64_t offset, std::span<const std::byte> payload) {
+        for (const auto* row : rows_by_offset[offset]) {
+          vectors[row] =
+              decode_little_endian_float32(embedding_slot_bytes(payload, *row->block, *row->slot));
+        }
+      },
+      [](std::uint64_t, const std::string&) {});
+  return vectors;
 }
 
 }  // namespace svp::validation

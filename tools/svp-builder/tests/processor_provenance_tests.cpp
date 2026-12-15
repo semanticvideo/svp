@@ -179,6 +179,26 @@ void test_fragment_refs_are_per_stage() {
           "each stage has its own fragment");
 }
 
+// Records added after composition join the composed ones in id order and
+// replace an earlier record with their id; no records change nothing.
+void test_add_records_to_the_composed_file() {
+  const fs::path staging = scratch_dir("add");
+  const fs::path path = staging / kProcessorsJsonl;
+  add_processor_records(staging, {});
+  require(!fs::exists(path), "no records start no file");
+  add_processor_records(staging, {record("proc_c"), record("proc_a")});
+  require(read_text(path) == record("proc_a").dump() + "\n" + record("proc_c").dump() + "\n",
+          "records start the file in id order");
+  add_processor_records(staging, {record("proc_b"), record("proc_c", "v2")});
+  const std::string added = read_text(path);
+  require(added == record("proc_a").dump() + "\n" + record("proc_b").dump() + "\n" +
+                       record("proc_c", "v2").dump() + "\n",
+          "a record replaces the earlier one with its id and the others stay");
+  add_processor_records(staging, {});
+  require(read_text(path) == added, "no records leave the file as it is");
+  fs::remove_all(staging);
+}
+
 }  // namespace
 
 int main() {
@@ -186,6 +206,7 @@ int main() {
   test_merge_resolves_duplicate_ids_independent_of_order();
   test_compose_keeps_every_stage_for_any_completion_order();
   test_fragment_refs_are_per_stage();
+  test_add_records_to_the_composed_file();
   if (g_failures != 0) {
     std::cerr << g_failures << " processor provenance test(s) failed\n";
     return 1;

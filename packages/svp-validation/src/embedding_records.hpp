@@ -73,10 +73,13 @@ struct EmbeddingRowRecord {
   std::optional<std::int64_t> end_us;
   std::optional<std::int64_t> sample_time_us;
 
-  // Set by record validation: the valid block the row resolves to, and the
-  // BLAKE3 of its vector's little-endian float32 bytes once the vector
-  // decoded and passed the vector check.
+  // Set by record validation: the valid block the row resolves to, the slot
+  // of its vector in that block (always below the block's extent_0; the one
+  // resolution of vector_index every later check uses), and the BLAKE3 of its
+  // vector's little-endian float32 bytes once the vector decoded and passed
+  // the vector check.
   std::optional<svp::blocks::BlockHeaderV1> block;
+  std::optional<std::uint32_t> slot;
   std::optional<std::array<std::uint8_t, 32>> vector_digest;
 };
 

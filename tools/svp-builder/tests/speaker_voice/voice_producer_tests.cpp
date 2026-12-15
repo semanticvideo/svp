@@ -182,9 +182,10 @@ void test_blocked_transcript() {
   const auto findings = voice_findings(contents, "producer-blocked");
   // Neither the speakers nor the words of a blocked transcript are known.
   constexpr auto kMissing = svp::validation::kCodeEmbeddingRequiredCoverageMissing;
-  require(findings.size() == 2 &&
+  require(findings.size() == 3 &&
               svp::validation::test::has_finding(findings, kMissing, kVoiceCoveragePath) &&
-              svp::validation::test::has_finding(findings, kMissing, kChunkCoveragePath),
+              svp::validation::test::has_finding(findings, kMissing, kChunkCoveragePath) &&
+              svp::validation::test::has_finding(findings, kMissing, kSceneTextCoveragePath),
           "only the missing coverage is reported:" + describe(findings));
 }
 
