@@ -1,15 +1,13 @@
 #include "sqlite_index_access.hpp"
 
 #include "svp/package/vector_index_table.hpp"
+#include "temporary_path.hpp"
 #include "vec0_storage_tables.hpp"
 
 #include <zip.h>
 
 #include <array>
-#include <chrono>
 #include <fstream>
-#include <random>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -44,30 +42,7 @@ std::string zip_error_message(int error_code) {
   return message;
 }
 
-// The names are random, so a clash is already unlikely; a few retries keep a
-// crowded temporary directory from failing a validation.
-constexpr int kTemporaryNameAttempts = 32;
-
 }  // namespace
-
-std::filesystem::path unique_temporary_path(std::string_view name_prefix,
-                                            std::string_view extension) {
-  const auto base = std::filesystem::temp_directory_path();
-  std::random_device random;
-  const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-
-  for (int attempt = 0; attempt < kTemporaryNameAttempts; ++attempt) {
-    std::ostringstream name;
-    name << name_prefix << ticks << "-" << random() << "-" << attempt << extension;
-    auto path = base / name.str();
-    if (!std::filesystem::exists(path)) {
-      return path;
-    }
-  }
-
-  throw std::runtime_error("could not allocate a temporary path for " +
-                           std::string{name_prefix} + "*" + std::string{extension});
-}
 
 TemporaryFile extract_package_entry_to_temp_file(const std::filesystem::path& package_path,
                                                  std::string_view entry) {

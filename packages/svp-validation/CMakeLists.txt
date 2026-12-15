@@ -69,6 +69,7 @@ add_library(svp-validation
   src/runtime_resources.cpp
   src/spec_assets.cpp
   src/sqlite_index_access.cpp
+  src/temporary_path.cpp
   src/text_record_validation.cpp
   src/validator.cpp
   src/vec0_storage_tables.cpp

@@ -11,6 +11,7 @@
 #include "svp/package/embedding_block_writer.hpp"
 #include "svp/package/package_contract.hpp"
 #include "svp/package/package_probe.hpp"
+#include "temporary_path.hpp"
 
 #include <algorithm>
 #include <array>
