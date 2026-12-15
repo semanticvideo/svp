@@ -42,6 +42,16 @@ namespace svp::package {
 // writes it; the policy reads it.
 inline constexpr std::string_view kOcrTextRegionEvidenceType = "ocr_text_region";
 
+// The package entries the policy reads, and the provenance entry whose
+// tracker record locates each spatial winner's decode. The builder and the
+// validator both read them through these names.
+inline constexpr std::string_view kEntitiesEntry = "entities/entities.jsonl";
+inline constexpr std::string_view kSpatialRegionsEntry = "spatial/regions.jsonl";
+inline constexpr std::string_view kTextRegionsEntry = "text/text_regions.jsonl";
+inline constexpr std::string_view kTextObservationsEntry = "text/text_observations.jsonl";
+inline constexpr std::string_view kFramesEntry = "timeline/frames.jsonl";
+inline constexpr std::string_view kProcessorsEntry = "provenance/processors.jsonl";
+
 enum class EntityCropEvidenceKind { spatial_region, text_region };
 
 // The row's source_evidence_kind value.
@@ -89,11 +99,11 @@ struct EntityPrimaryCrop {
 
 // The finalized records the policy reads, each in its file order.
 struct EntityPrimaryCropEvidence {
-  std::span<const nlohmann::json> entities;           // entities/entities.jsonl
-  std::span<const nlohmann::json> spatial_regions;    // spatial/regions.jsonl
-  std::span<const nlohmann::json> text_regions;       // text/text_regions.jsonl
-  std::span<const nlohmann::json> text_observations;  // text/text_observations.jsonl
-  std::span<const nlohmann::json> frames;             // timeline/frames.jsonl
+  std::span<const nlohmann::json> entities;           // kEntitiesEntry
+  std::span<const nlohmann::json> spatial_regions;    // kSpatialRegionsEntry
+  std::span<const nlohmann::json> text_regions;       // kTextRegionsEntry
+  std::span<const nlohmann::json> text_observations;  // kTextObservationsEntry
+  std::span<const nlohmann::json> frames;             // kFramesEntry
 };
 
 // Evidence that cannot be read as the policy requires: a record without its

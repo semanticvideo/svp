@@ -66,7 +66,7 @@ EntityCropBox box_field(const nlohmann::json& record, const char* key, const std
 std::unordered_map<std::string, Frame> index_frames(std::span<const nlohmann::json> frames) {
   std::unordered_map<std::string, Frame> indexed;
   for (const auto& record : frames) {
-    const std::string id = required_id(record, "id", "timeline/frames.jsonl");
+    const std::string id = required_id(record, "id", kFramesEntry);
     const auto pts = integer_field(record, "pts_us");
     const auto width = integer_field(record, "analysis_width");
     const auto height = integer_field(record, "analysis_height");
@@ -124,7 +124,7 @@ std::unordered_map<std::string, std::string> text_region_frames(
   std::unordered_map<std::string, std::pair<std::int64_t, std::string>> earliest;
   for (const auto& record : observations) {
     const std::string observation =
-        required_id(record, "text_observation_id", "text/text_observations.jsonl");
+        required_id(record, "text_observation_id", kTextObservationsEntry);
     const auto region = string_field(record, "text_region_id");
     const auto frame_ids = record.find("source_frame_ids");
     if (!region.has_value() || frame_ids == record.end() || !frame_ids->is_array()) continue;
@@ -185,7 +185,7 @@ std::vector<EntityPrimaryCrop> select_entity_primary_crops(
   // Best spatial candidate per entity, in one pass over the regions.
   std::unordered_map<std::string, std::optional<EntityCropCandidate>> best_spatial;
   for (const auto& record : evidence.spatial_regions) {
-    const std::string id = required_id(record, "id", "spatial/regions.jsonl");
+    const std::string id = required_id(record, "id", kSpatialRegionsEntry);
     const auto entity = string_field(record, "entity_id");
     const auto frame = string_field(record, "frame_id");
     if (!entity.has_value() || !frame.has_value()) continue;
@@ -196,7 +196,7 @@ std::vector<EntityPrimaryCrop> select_entity_primary_crops(
 
   std::unordered_map<std::string, const nlohmann::json*> text_regions;
   for (const auto& record : evidence.text_regions) {
-    text_regions.try_emplace(required_id(record, "text_region_id", "text/text_regions.jsonl"),
+    text_regions.try_emplace(required_id(record, "text_region_id", kTextRegionsEntry),
                              &record);
   }
   const auto region_frames = text_region_frames(evidence.text_observations, frames);
@@ -204,7 +204,7 @@ std::vector<EntityPrimaryCrop> select_entity_primary_crops(
   std::vector<EntityPrimaryCrop> crops;
   crops.reserve(evidence.entities.size());
   for (const auto& record : evidence.entities) {
-    EntityPrimaryCrop crop{.entity_id = required_id(record, "id", "entities/entities.jsonl")};
+    EntityPrimaryCrop crop{.entity_id = required_id(record, "id", kEntitiesEntry)};
     if (const auto spatial = best_spatial.find(crop.entity_id); spatial != best_spatial.end()) {
       crop.winner = spatial->second;
     }

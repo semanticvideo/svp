@@ -6,8 +6,9 @@
 // §16.2.7 item 6): each entity's primary_embedding_ref names its crop row.
 // The package embedding join applies them once every vector is committed,
 // through the shared embedding_reference_writer.hpp, which replaces
-// entities/entities.jsonl in one rename or leaves it unchanged.
+// kEntitiesEntry in one rename or leaves it unchanged.
 
+#include "svp/package/entity_primary_crop_policy.hpp"
 #include "svp/vision/embedding_generation.hpp"
 
 #include <filesystem>
@@ -16,7 +17,6 @@
 
 namespace svp::package {
 
-inline constexpr std::string_view kEntitiesEntry = "entities/entities.jsonl";
 inline constexpr std::string_view kEntityPrimaryEmbeddingRefField = "primary_embedding_ref";
 
 // `committed` holds every vector the join committed, of every category; only

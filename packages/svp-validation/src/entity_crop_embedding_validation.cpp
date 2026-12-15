@@ -16,11 +16,11 @@ using svp::package::EmbeddingCoverageCategory;
 using svp::package::EmbeddingInputKind;
 using svp::package::EntityCropCandidate;
 
-constexpr std::string_view kEntitiesEntry = "entities/entities.jsonl";
-constexpr std::string_view kFramesEntry = "timeline/frames.jsonl";
-constexpr std::string_view kSpatialRegionsEntry = "spatial/regions.jsonl";
-constexpr std::string_view kTextRegionsEntry = "text/text_regions.jsonl";
-constexpr std::string_view kTextObservationsEntry = "text/text_observations.jsonl";
+using svp::package::kEntitiesEntry;
+using svp::package::kFramesEntry;
+using svp::package::kSpatialRegionsEntry;
+using svp::package::kTextObservationsEntry;
+using svp::package::kTextRegionsEntry;
 
 // The record values of an optional evidence layer; nullopt with `cause` set
 // when it exists but cannot be read. An absent layer holds no evidence.
