@@ -1,8 +1,8 @@
 // One package with every embedding category, staged from a real clip and
 // joined by the real package embedding join, for the strict validator: it
 // passes whole, a vector of any input kind that goes missing fails the
-// category it covers, and the chunk and crop processor records name what RC2
-// §18.1 requires. Text and crops are embedded by tiny models that run, voices
+// category it covers, and the chunk, crop and scene processor records name what
+// RC2 §18.1 requires. Text and crops are embedded by tiny models that run, voices
 // by the controlled sherpa-onnx; only the vision lane's vectors, which the
 // join takes ready-made, are the test fake's.
 //
@@ -32,6 +32,8 @@
 #include "svp/package/embedding_input_kind.hpp"
 #include "svp/package/embedding_processor_ids.hpp"
 #include "svp/package/entity_primary_crop_policy.hpp"
+#include "svp/package/scene_embedding_provenance.hpp"
+#include "svp/package/scene_embedding_references.hpp"
 #include "svp/package/transcript_chunk_records.hpp"
 #include "svp/validation/code_registry.hpp"
 #include "svp/vision/visual_entity_sampling.hpp"
@@ -310,8 +312,10 @@ void test_every_missing_kind_fails_its_category(const VoiceStaging& staging) {
 
 struct ProcessorCase {
   std::string_view id;
-  std::string_view model_id;
-  std::string_view set_preprocessing_id;
+  // In byte order, as the record lists them.
+  std::vector<std::string> model_ids;
+  // The parameters the record must carry.
+  std::map<std::string, std::string> parameters;
   std::vector<std::string> input_refs;
   std::string_view owner_entry;
 };
@@ -323,20 +327,20 @@ Json processor_record(const std::vector<Json>& records, std::string_view id) {
   return *found;
 }
 
-// Both records identify their inputs, outputs and model, and one that leaves
+// Each record identifies its inputs, outputs and models, and one that leaves
 // out a field RC2 §18.1 lists, leaves a name in it blank, names another model,
 // or repeats the ID is a finding.
-void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
+void test_embedding_processors_are_recorded(const VoiceStaging& staging) {
   const std::vector<ProcessorCase> cases{
       {.id = svp::package::kTranscriptChunkEmbeddingProcessorId,
-       .model_id = svp::models::kNomicEmbedTextV15ModelId,
-       .set_preprocessing_id = "nomic_text_v1_5_search_v1",
+       .model_ids = {svp::models::kNomicEmbedTextV15ModelId},
+       .parameters = {{"preprocessing_id", "nomic_text_v1_5_search_v1"}},
        .input_refs = {std::string(svp::package::kTranscriptMetadataPath),
                       std::string(svp::package::kTranscriptWordsPath)},
        .owner_entry = svp::package::kTranscriptChunksPath},
       {.id = svp::package::kEntityPrimaryCropEmbeddingProcessorId,
-       .model_id = svp::models::kNomicEmbedVisionV15ModelId,
-       .set_preprocessing_id = "nomic_vision_v1_5_crop_fit_v1",
+       .model_ids = {svp::models::kNomicEmbedVisionV15ModelId},
+       .parameters = {{"preprocessing_id", "nomic_vision_v1_5_crop_fit_v1"}},
        .input_refs = {std::string(svp::package::kEntitiesEntry),
                       std::string(svp::package::kSpatialRegionsEntry),
                       std::string(svp::package::kTextRegionsEntry),
@@ -344,7 +348,18 @@ void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
                       std::string(svp::package::kFramesEntry),
                       std::string(svp::package::kProcessorsEntry),
                       "canonical_analysis_raster_frames"},
-       .owner_entry = svp::package::kEntitiesEntry}};
+       .owner_entry = svp::package::kEntitiesEntry},
+      // Its two kinds of rows come from two models.
+      {.id = svp::package::kSceneEmbeddingProcessorId,
+       .model_ids = {svp::models::kNomicEmbedTextV15ModelId,
+                     svp::models::kNomicEmbedVisionV15ModelId},
+       .parameters = {},
+       .input_refs = {std::string(svp::package::kSceneRecordsEntry),
+                      std::string(svp::package::kTranscriptMetadataPath),
+                      std::string(svp::package::kTranscriptWordsPath),
+                      std::string(svp::package::kEmbeddingIndexPath),
+                      std::string(svp::package::kEmbeddingBlocksPath)},
+       .owner_entry = svp::package::kSceneRecordsEntry}};
   const fs::path processors_entry{kProcessorsJsonl};
   const std::string processors_path = "/" + processors_entry.string();
   for (const ProcessorCase& expected : cases) {
@@ -357,9 +372,12 @@ void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
     require(outputs.contains(std::string(svp::package::kEmbeddingIndexPath)) &&
                 outputs.contains(std::string(expected.owner_entry)),
             std::string(expected.id) + " names its vectors and the records that refer to them");
-    require(record.at("model_refs") == Json::array({expected.model_id}) &&
-                record.at("parameters").at("preprocessing_id") == expected.set_preprocessing_id,
-            std::string(expected.id) + " names its model and input contract");
+    require(record.at("model_refs") == Json(expected.model_ids),
+            std::string(expected.id) + " names its models");
+    for (const auto& [name, value] : expected.parameters) {
+      require(record.at("parameters").at(name) == value,
+              std::string(expected.id) + " names its " + name);
+    }
 
     const auto rejected = [&](const std::string& what, const std::function<void(Json&)>& edit) {
       const auto findings = findings_after(staging, [&](const fs::path& edited) {
@@ -382,6 +400,8 @@ void test_chunk_and_crop_processors_are_recorded(const VoiceStaging& staging) {
     for (const std::string field : {"model_refs", "model_bundle_ids"}) {
       rejected("of another model in " + field,
                [&](Json& candidate) { candidate[field] = {"model_other"}; });
+      rejected("of one more model in " + field,
+               [&](Json& candidate) { candidate[field].push_back("model_other"); });
     }
     for (const std::string field :
          {"input_refs", "output_refs", "task_ids", "model_refs", "model_bundle_ids"}) {
@@ -428,7 +448,7 @@ int main() {
   build_complete_staging(staging, *media);
   test_the_package_is_complete_and_valid(staging);
   test_every_missing_kind_fails_its_category(staging);
-  test_chunk_and_crop_processors_are_recorded(staging);
+  test_embedding_processors_are_recorded(staging);
   std::cout << "complete package embedding tests: PASS\n";
   return 0;
 }
