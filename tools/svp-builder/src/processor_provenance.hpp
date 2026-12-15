@@ -10,7 +10,8 @@
 // The package entities stage, which runs after every lane, composes
 // processors.jsonl from every fragment plus the vision records, then removes
 // the fragments. No stage can drop another stage's records, and the result
-// does not depend on which task finished first.
+// does not depend on which task finished first. The package embedding join,
+// which runs after that, adds its own records to the composed file.
 //
 // A --stop-after build has no entities stage; its fragment stays in staging.
 
@@ -23,6 +24,8 @@
 #include <vector>
 
 namespace svp::builder {
+
+inline constexpr std::string_view kProcessorsJsonl = "provenance/processors.jsonl";
 
 // Staging directory of the per-stage fragments (a staging scope prefix).
 inline constexpr std::string_view kStageProcessorFragmentDir =
@@ -66,5 +69,12 @@ struct ProcessorRecordMerge {
 ProcessorRecordMerge compose_processor_provenance(
     const std::filesystem::path& staging_dir,
     const std::vector<nlohmann::json>& lane_records);
+
+// Adds `records` to the composed provenance/processors.jsonl, sorted by id;
+// a record replaces an earlier one with its id. No records leaves the file
+// untouched; a missing file is started. Throws when the file cannot be read
+// or written.
+void add_processor_records(const std::filesystem::path& staging_dir,
+                           const std::vector<nlohmann::json>& records);
 
 }  // namespace svp::builder

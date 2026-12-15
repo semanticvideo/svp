@@ -26,6 +26,10 @@
 // Its owning references, text_embedding_ref and visual_embedding_ref on
 // timeline/scenes.jsonl, are applied by scene_embedding_references.hpp, so
 // that entry joins the join task's staging scope.
+//
+// Its processor record names the models of the sets its vectors are in and
+// the scenes whose transcript window was empty
+// (svp/package/scene_embedding_provenance.hpp).
 
 #include "embedding_categories/embedding_category_producer.hpp"
 

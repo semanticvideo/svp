@@ -8,6 +8,7 @@
 // one capability switch.
 
 #include "build_pipeline_internal.hpp"
+#include "embedding_categories/embedding_unit_processor.hpp"
 #include "package_embedding_stage.hpp"
 
 #include "svp/package/embedding_coverage_category.hpp"
@@ -57,6 +58,12 @@ struct EmbeddingCategoryProducer {
   // The staging entries apply_references rewrites. They join the embedding
   // join task's staging scope.
   std::span<const std::string_view> owner_entries;
+  // The unit's processor (RC2 §18.1), from what it produced; the join writes
+  // its record to provenance/processors.jsonl whenever the unit runs. Null
+  // when the unit's inference already has a record from an upstream stage.
+  EmbeddingUnitProcessor (*processor)(
+      const EmbeddingJoinInputs& inputs,
+      const svp::vision::EmbeddingGenerationResult& produced) = nullptr;
 };
 
 }  // namespace svp::builder

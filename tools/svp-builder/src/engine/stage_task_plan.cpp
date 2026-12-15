@@ -22,8 +22,6 @@ namespace {
 // The reducer lane all whole-stage tasks share; ordinals are graph positions.
 constexpr std::string_view kStageOrderLane = "pipeline";
 
-constexpr std::string_view kProcessorsJsonl = "provenance/processors.jsonl";
-
 // A lane stage writes its processor records to its own fragment
 // (processor_provenance.hpp), never to processors.jsonl itself.
 StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
@@ -65,7 +63,9 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
                "timeline/frames.jsonl", "entities/"}};
     case StageTaskKind::embeddings: {
       StagingScope scope{{"embeddings/", std::string(kModelHashesPath),
-                          std::string(kEmbeddingCoverageRecordPath)}};
+                          std::string(kEmbeddingCoverageRecordPath),
+                          // The producer units' processor records.
+                          std::string(kProcessorsJsonl)}};
       // The owner records the join's producer units rewrite with references.
       for (const EmbeddingCategoryProducer& producer : embedding_category_producers()) {
         for (const std::string_view entry : producer.owner_entries) {

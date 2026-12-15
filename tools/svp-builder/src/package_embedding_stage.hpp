@@ -20,7 +20,10 @@
 //   4. writes provenance/embedding_coverage.json
 //      (embedding_coverage_record.hpp) for every category this version
 //      builds, from the build's capability switches;
-//   5. lets each unit that ran apply its owning references.
+//   5. lets each unit that ran apply its owning references;
+//   6. adds the processor record of each unit that describes one
+//      (embedding_categories/embedding_unit_processor.hpp) to
+//      provenance/processors.jsonl.
 //
 // The relationship stage then reads the committed embeddings and numbers its
 // embedding_source_is support edges after every base relationship.
@@ -31,7 +34,10 @@
 //
 // A failed attempt removes everything it may have staged under embeddings/,
 // the model hash records and the coverage record before it rethrows, so no
-// partial set, index or coverage claim is left for a later stage to read.
+// partial set, index or coverage claim is left for a later stage to read. It
+// also puts the files it shares with earlier stages, the owner records and
+// the processor records, back as they were before it started, removing one
+// that did not exist.
 
 #include "build_pipeline_internal.hpp"
 #include "embedding_coverage_switches.hpp"
