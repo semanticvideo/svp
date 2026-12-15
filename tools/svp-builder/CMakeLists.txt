@@ -883,6 +883,14 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-speaker-voice-transcribe-stage-tests PRIVATE svp::builder)
 
+  add_executable(svp-builder-staging-scope-tests tests/staging_scope_tests.cpp)
+  target_include_directories(svp-builder-staging-scope-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+  )
+  target_compile_features(svp-builder-staging-scope-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-staging-scope-tests PRIVATE svp::builder)
+  add_test(NAME svp-builder-staging-scope-tests COMMAND svp-builder-staging-scope-tests)
+
   add_executable(svp-builder-task-engine-tests
     tests/build_task_engine_tests.cpp
   )

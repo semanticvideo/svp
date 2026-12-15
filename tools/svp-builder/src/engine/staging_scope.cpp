@@ -11,8 +11,52 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string relative_generic(const fs::path& staging_dir, const fs::path& path) {
-  return fs::relative(path, staging_dir).generic_string();
+// Another stage may remove or rename what the walk has just found. True when
+// `error` says `path` is gone, false when there is no error; any other error
+// is thrown.
+bool is_gone(const std::error_code& error, const fs::path& path) {
+  if (!error) return false;
+  if (error == std::errc::no_such_file_or_directory) return true;
+  throw fs::filesystem_error("cannot list staging entry", path, error);
+}
+
+bool list_directory(const fs::path& staging_dir, const fs::path& directory,
+                    std::vector<std::string>& entries);
+
+// Adds `entry` to `entries`, and below a directory what it holds. Its name
+// comes from its path alone: looking it up on disk again could find it gone.
+void list_entry(const fs::path& staging_dir, const fs::directory_entry& entry,
+                std::vector<std::string>& entries) {
+  const fs::path& path = entry.path();
+  const std::string relative = path.lexically_relative(staging_dir).generic_string();
+  std::error_code error;
+  const bool is_directory = entry.is_directory(error);
+  if (is_gone(error, path)) return;
+  if (!is_directory) {
+    const bool is_file = entry.is_regular_file(error);
+    if (!is_gone(error, path) && is_file) entries.push_back(relative);
+    return;
+  }
+  // A link to a directory is listed but not followed.
+  const bool is_link = entry.is_symlink(error);
+  if (is_gone(error, path)) return;
+  if (is_link || list_directory(staging_dir, path, entries)) entries.push_back(relative + "/");
+}
+
+// Adds what `directory` holds, at any depth, to `entries`. False when the
+// directory itself is gone. Each directory has its own iterator because
+// recursive_directory_iterator ends the whole walk when it cannot enter one.
+bool list_directory(const fs::path& staging_dir, const fs::path& directory,
+                    std::vector<std::string>& entries) {
+  std::error_code error;
+  fs::directory_iterator entry(directory, error);
+  if (is_gone(error, directory)) return false;
+  while (entry != fs::directory_iterator()) {
+    list_entry(staging_dir, *entry, entries);
+    entry.increment(error);
+    if (is_gone(error, directory)) return false;
+  }
+  return true;
 }
 
 std::vector<std::byte> read_file_bytes(const fs::path& path) {
@@ -65,15 +109,10 @@ std::vector<std::string> list_staging_entries(const fs::path& staging_dir) {
   std::vector<std::string> entries;
   std::error_code error;
   if (!fs::is_directory(staging_dir, error)) {
+    (void)is_gone(error, staging_dir);
     return entries;
   }
-  for (const auto& entry : fs::recursive_directory_iterator(staging_dir)) {
-    if (entry.is_directory()) {
-      entries.push_back(relative_generic(staging_dir, entry.path()) + "/");
-    } else if (entry.is_regular_file()) {
-      entries.push_back(relative_generic(staging_dir, entry.path()));
-    }
-  }
+  (void)list_directory(staging_dir, staging_dir, entries);
   std::sort(entries.begin(), entries.end());
   return entries;
 }
