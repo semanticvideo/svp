@@ -83,7 +83,7 @@ void write_source_layers(const fs::path& staging) {
               {{{"text_region_id", kTextRegionId},
                 {"start_us", kTextRegionStartUs},
                 {"end_us", kTextRegionEndUs}}});
-  // A completed transcript with no words: zero transcript chunks are expected.
+  // A completed transcript with no words: its chunk layer exists and is empty.
   write_text(staging / "transcript" / "transcript.json",
              nlohmann::json{{"language", {{"primary", "zxx"}, {"mode", "none"}}},
                             {"word_count", 0},
@@ -91,6 +91,7 @@ void write_source_layers(const fs::path& staging) {
                             {"asr_status", "ran"}}
                  .dump());
   write_jsonl(staging / "transcript" / "words.jsonl", {});
+  write_jsonl(staging / "transcript" / "chunks.jsonl", {});
   write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
   write_text(staging / svp::package::kDepthIndexRecordPath, "");
   write_text(staging / svp::package::kMaskIndexRecordPath, "");
