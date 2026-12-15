@@ -11,6 +11,9 @@ add_library(svp-vision
   src/depth_generation.cpp
   src/embedding_generation.cpp
   src/embedding_generation/shot_keyframe_embedding.cpp
+  src/embedding_generation/scene_text_input.cpp
+  src/embedding_generation/scene_visual_embedding.cpp
+  src/embedding_generation/entity_crop_input.cpp
   src/evidence_crop.cpp
   src/evidence_crop_batch.cpp
   src/evidence_crop_work.cpp
