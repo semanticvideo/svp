@@ -332,6 +332,23 @@ std::vector<double> frame_times(const Tools& tools, const fs::path& file,
   return times;
 }
 
+// frame_times() of `source` counted from where the file starts, which is where
+// ffmpeg puts a resized copy's zero. An Opus track's priming can start a file
+// before zero; whether ffmpeg counts it depends on its version, and ffprobe of
+// the same version says which.
+std::vector<double> times_from_file_start(const Tools& tools, const fs::path& source,
+                                          const fs::path& scratch) {
+  std::vector<double> times = frame_times(tools, source, scratch);
+  run_or_fail({tools.ffprobe.string(), "-v", "error", "-show_entries", "format=start_time", "-of",
+               "csv=p=0", source.string()},
+              scratch, "reading the start of " + source.filename().string());
+  std::ifstream input(scratch / "run.out");
+  double start = 0.0;
+  require(static_cast<bool>(input >> start), "the source has a start time");
+  for (double& time : times) time -= start;
+  return times;
+}
+
 // Every frame of `resized` at the time of the same frame of `source`, to within
 // `tolerance_s`.
 bool same_frame_times(const std::vector<double>& source, const std::vector<double>& resized,
@@ -378,7 +395,7 @@ void test_resizing_synthetic_clips(const Tools& tools) {
               !fs::exists(out / "talk.120p.mov.partial"),
           "the resized media is in place and no partial file is left");
   require(fs::exists(clip) && digest_of(clip) == source_digest, "the source is untouched");
-  require(same_frame_times(frame_times(tools, clip, scratch.path()),
+  require(same_frame_times(times_from_file_start(tools, clip, scratch.path()),
                            frame_times(tools, made.media_path, scratch.path()), 1e-6),
           "every frame keeps its source time");
   require(!sink.events.empty() &&
@@ -450,7 +467,7 @@ void test_resizing_synthetic_clips(const Tools& tools) {
       rs::resize_source(request_for(tools, fine, out / "fine.svpi", kBound), sink, true);
   require(fine_made.error.empty() && fine_made.geometry,
           "a 1/90000 clip is resized: " + fine_made.error);
-  require(same_frame_times(frame_times(tools, fine, scratch.path()),
+  require(same_frame_times(times_from_file_start(tools, fine, scratch.path()),
                            frame_times(tools, fine_made.media_path, scratch.path()), 9e-6),
           "every 1/90000 frame keeps its time to within 9 microseconds");
 
@@ -483,7 +500,7 @@ void test_resizing_synthetic_clips(const Tools& tools) {
     require(resized_with.audio_streams.size() == 1 &&
                 resized_with.audio_streams[0].codec_name == codec,
             "its " + codec + " audio is copied as it is");
-    require(same_frame_times(frame_times(tools, clip_with, scratch.path()),
+    require(same_frame_times(times_from_file_start(tools, clip_with, scratch.path()),
                              frame_times(tools, made_with.media_path, scratch.path()), 1e-6),
             "every frame keeps its source time");
   }
