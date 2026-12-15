@@ -391,7 +391,7 @@ The following section states are defined for v0.1:
 
 `omitted`: The section was intentionally omitted from this sidecar.
 
-A section state describes the files the sidecar holds. It does not change what the other sections require. In particular, `not_generated` or `omitted` on `embeddings` does not permit a semantic SVPI (Section 5) to lack the embeddings RC2 requires for its records: a writer can derive the state from the files it finds, so the state would hide missing coverage instead of explaining it. The only record of an intentional omission is `provenance/embedding_coverage.json`. `not_generated` on `embeddings` is accurate for a core-only SVPI, or when the records the sidecar holds require no vectors.
+A section state describes the files the sidecar holds. It does not change what the other sections require. In particular, `not_generated` or `omitted` on `embeddings` does not permit a semantic SVPI (Section 5) to lack the embeddings RC2 requires for its records: a writer can derive the state from the files it finds, so the state would hide missing coverage instead of explaining it. The only record of an intentional omission is `provenance/embedding_coverage.json`. A semantic SVPI always carries `embeddings/embedding_sets.json`, `embeddings/embeddings.index.jsonl`, and `embeddings/embeddings.blocks.svpez`. When its records require no vectors, those files may be empty (an empty set list, an index with no rows, and a zero-length block stream), as RC2 Section 16.2.3 rule 4 permits. `not_generated` on `embeddings` is therefore accurate only for a core-only SVPI.
 
 For text and color observations, if a tool attempted the stage and produced no records, the tool SHOULD write the same absence records used by SVP RC2, such as `text/text_absence.json` and `colors/color_absence.json`.
 
@@ -1431,7 +1431,7 @@ The exact minimum file set MAY expand when the declared `svp_compatibility.targe
 
 A minimum sidecar may have no successful transcript, OCR, color, entity, spatial, relationship, or embedding observations only if the corresponding SVP core records honestly declare the section state as not generated, absent, blocked, or unavailable according to the target compatibility profile. It MUST still include a valid index database and index manifest. The index may contain zero semantic observation rows, but it must be present so readers can rely on SVPI v0.1 as a searchable sidecar format.
 
-A core-only sidecar, with no files in any observation section, is valid without embeddings. This allowance ends with the first observation record: a sidecar that carries sections whose records require embeddings MUST carry those embeddings too, and a `not_generated` state on `embeddings` does not replace them. A deliberate omission is recorded in `provenance/embedding_coverage.json` (Section 5).
+A core-only sidecar, with no files in any observation section, is valid without embeddings. This allowance ends with the first file in an observation section: from then on the sidecar is semantic (Section 5), it MUST carry the embeddings files and every embedding its records require (Section 9.2), and a `not_generated` state on `embeddings` does not replace them. A deliberate omission is recorded in `provenance/embedding_coverage.json` (Section 5).
 
 Such a sidecar can be:
 
