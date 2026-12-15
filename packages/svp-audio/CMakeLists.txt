@@ -127,6 +127,7 @@ target_link_libraries(svp-audio
     svp::media
     svp::models
   PRIVATE
+    svp::audio_voice_selection
     svp::exec
 )
 
