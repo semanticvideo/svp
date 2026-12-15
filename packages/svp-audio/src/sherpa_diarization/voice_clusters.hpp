@@ -15,9 +15,9 @@ struct VoiceJoinRule {
   // No match below this ever joins.
   double min_match = 0.0;
   // The least share of a cluster's own match (the mean similarity between
-  // its members) that the match with another must reach; of two clusters,
-  // the one that matches itself less sets the bar. A single voice has no own
-  // match and sets none.
+  // its members) that the match with another must reach. The match must reach
+  // it for both clusters, so the one that matches itself more decides. A
+  // single voice has no own match and sets no bar.
   double min_relative_match = 0.0;
 };
 

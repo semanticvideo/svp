@@ -6,9 +6,10 @@ scoring target or silently tuning behavior to a single sample.
 
 ## Current Method: Speakers by Their Own Voice
 
-The method string in `transcript.json` and the build identity that `--resume`
-compares both carry its id, `per_piece_clean_voice_relative_match_v1`. The
-constants, their reasons, and their measured margins are in
+Its id, `per_piece_clean_voice_relative_match_v1`, is in the build identity that
+`--resume` compares and in the `reconciliation_method` that `svp diarize`
+prints. No file of a package holds it. The constants, their reasons, and their
+measured margins are in
 `packages/svp-audio/src/sherpa_diarization/speaker_grouping.hpp`.
 
 Diarization feeds sherpa-onnx 5 s at a time, and every call numbers its
@@ -19,13 +20,21 @@ current method ignores the numbers:
 
 1. Every speaker in every 5 s piece is its own observation. Its voice is
    measured only where nobody else in the piece talks.
-2. Observations that talk at the same time are never the same speaker. Sharing
-   a piece is not a reason to keep two observations apart.
-3. Observations with 1.5 s of clean speech are joined by voice, best match
-   first. Two groups join only when their match is at least 0.55 of how well
-   each already matches itself, and at least 0.25.
-4. A group with 3 s of clean speech in total is a speaker. Everything else goes
-   to the closest speaker, so no word is lost.
+2. Observations with 1.5 s of clean speech may start a speaker. When none has
+   that much, every observation with a voice may.
+3. These are joined by voice, best match first. Two groups join
+   only when their match is at least 0.55 of how well each already matches
+   itself, so the group that matches itself more decides, and at least 0.25.
+   Two that talk at the same time are never the same speaker. Sharing a piece
+   is not a reason to keep two apart.
+4. A group with 3 s of clean speech in total is a speaker. When none has that
+   much, the one with the most speech is the only speaker.
+5. Every other observation goes to the closest speaker by voice, its own or
+   else what is heard of it under somebody else, so no word is lost. Overlap
+   does not keep these apart: one can get the speaker it talks over. With
+   neither voice it goes to the speaker closest in time, and to one it talks
+   over only when it talks over all of them. When nobody is ever heard alone,
+   everything is one speaker.
 
 It replaces the label carry, the largest-gap stitch, the fragmented-secondary
 and 95% dominant-speaker collapses, and the spectral fallback. The result does

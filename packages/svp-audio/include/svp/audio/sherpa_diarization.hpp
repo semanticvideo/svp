@@ -25,8 +25,9 @@ struct ClusterMergeDecision {
   bool merged = false;
 };
 
-// Names the rules that decide the final speakers, in provenance and in the
-// build identity --resume compares. Changes whenever they do: one voice per
+// Names the rules that decide the final speakers, in the build identity
+// --resume compares and in reconciliation_method, which `svp diarize` prints.
+// No package file holds it. Changes whenever the rules do: one voice per
 // speaker per 5 s piece from speech nobody else overlaps, joined by match
 // relative to each voice's own match.
 inline constexpr std::string_view kSpeakerGroupingPolicy =
