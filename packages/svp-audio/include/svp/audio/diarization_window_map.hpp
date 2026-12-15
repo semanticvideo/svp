@@ -19,6 +19,7 @@
 
 #include "svp/audio/audio_dispatch_error.hpp"
 #include "svp/audio/sherpa_diarization_segment.hpp"
+#include "svp/audio/voice_selection/voice_sample_range.hpp"
 #include "svp/models/thread_plan.hpp"
 
 #include <cstddef>
@@ -45,12 +46,7 @@ enum class DiarizationEmbeddingStatus {
 };
 
 // [start, end) analysis-WAV samples.
-struct DiarizationSampleRange {
-  std::int64_t start = 0;
-  std::int64_t end = 0;
-
-  bool operator==(const DiarizationSampleRange&) const = default;
-};
+using DiarizationSampleRange = voice_selection::SampleRange;
 
 // The voice evidence of an observation (RC2 §16.2.8, voice observation
 // records): what its record says the extractor was fed, and the result.

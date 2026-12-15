@@ -2,12 +2,11 @@
 // records (RC2 §16.2.8, voice observation records).
 #include "svp/audio/speaker_voice_embedding.hpp"
 
+#include "svp/audio/voice_selection/voice_observation_id.hpp"
 #include "svp/audio/voice_selection/voice_selection_policy.hpp"
 
 #include <algorithm>
 #include <fstream>
-#include <iomanip>
-#include <sstream>
 #include <system_error>
 
 namespace svp::audio {
@@ -15,23 +14,16 @@ namespace {
 
 using SourceUnit = DiarizationVoiceObservation::SourceUnit;
 
-// RC2 §16.2.8 rule 1: the window index and chunk ordinal take at least six
-// digits, the observation ordinal at least four.
-constexpr int kIndexDigits = 6;
-constexpr int kOrdinalDigits = 4;
-
 }  // namespace
 
 std::string speaker_voice_observation_id(const SpeakerVoiceObservationRecord& record) {
-  std::ostringstream id;
-  id << std::setfill('0') << "voiceobs_";
   if (record.source_unit == SourceUnit::fallback_chunk) {
-    id << 'c' << std::setw(kIndexDigits) << record.chunk_ordinal;
-  } else {
-    id << 'w' << std::setw(kIndexDigits) << record.window_index << '_'
-       << std::setw(kOrdinalDigits) << record.observation_ordinal;
+    return voice_selection::chunk_voice_observation_id(
+        static_cast<std::int64_t>(record.chunk_ordinal));
   }
-  return id.str();
+  return voice_selection::window_voice_observation_id(
+      static_cast<std::int64_t>(record.window_index),
+      static_cast<std::int64_t>(record.observation_ordinal));
 }
 
 nlohmann::json speaker_voice_observation_json(const SpeakerVoiceObservationRecord& record) {
@@ -50,10 +42,10 @@ nlohmann::json speaker_voice_observation_json(const SpeakerVoiceObservationRecor
       {"processor_id", kVoiceEmbeddingProcessorId},
   };
   if (record.source_unit == SourceUnit::fallback_chunk) {
-    value["source_unit"] = "fallback_chunk_observation";
+    value["source_unit"] = voice_selection::kFallbackChunkUnit;
     value["chunk_ordinal"] = record.chunk_ordinal;
   } else {
-    value["source_unit"] = "diarization_window_observation";
+    value["source_unit"] = voice_selection::kWindowObservationUnit;
     value["window_index"] = record.window_index;
     value["observation_ordinal"] = record.observation_ordinal;
   }

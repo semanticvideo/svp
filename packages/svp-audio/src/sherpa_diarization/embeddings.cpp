@@ -13,7 +13,7 @@ float cosine_similarity(const std::vector<float>& a, const std::vector<float>& b
     norm_a += a[i] * a[i];
     norm_b += b[i] * b[i];
   }
-  if (norm_a < 1e-12f || norm_b < 1e-12f) return 0.0f;
+  if (norm_a < kZeroEmbeddingNorm || norm_b < kZeroEmbeddingNorm) return 0.0f;
   return dot / (std::sqrt(norm_a) * std::sqrt(norm_b));
 }
 
@@ -21,7 +21,7 @@ void normalize_embedding(std::vector<float>& v) {
   float norm = 0.0f;
   for (float x : v) norm += x * x;
   norm = std::sqrt(norm);
-  if (norm > 1e-12f) {
+  if (norm > kZeroEmbeddingNorm) {
     for (float& x : v) x /= norm;
   }
 }
@@ -35,7 +35,7 @@ bool usable_embedding(const std::vector<float>& embedding) {
     if (!std::isfinite(value)) return false;
     norm += value * value;
   }
-  return std::isfinite(norm) && norm > 1e-12f;
+  return std::isfinite(norm) && norm > kZeroEmbeddingNorm;
 }
 
 }  // namespace

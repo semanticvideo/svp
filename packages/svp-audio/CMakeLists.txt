@@ -7,7 +7,9 @@ find_package(whisper CONFIG QUIET)
 # implementation without the validator linking the audio runtime.
 add_library(svp-audio-voice-selection
   src/voice_selection/speaker_voice_selection.cpp
+  src/voice_selection/voice_evidence_kind.cpp
   src/voice_selection/voice_observation_evidence.cpp
+  src/voice_selection/voice_observation_id.cpp
   src/voice_selection/voice_sample_range.cpp
 )
 
@@ -81,7 +83,14 @@ add_library(svp-audio
   src/sherpa_diarization/word_assignment/speaker_fingerprints.cpp
   src/sherpa_diarization/word_assignment/speaker_ids.cpp
   src/sherpa_diarization/word_assignment/strong_segment_lock.cpp
+  src/speaker_voice/observation_evidence.cpp
+  src/speaker_voice/speaker_evidence.cpp
+  src/speaker_voice/staged_records.cpp
+  src/speaker_voice/voice_extractor.cpp
+  src/speaker_voice/voice_provenance.cpp
+  src/speaker_voice/voice_sources.cpp
   src/speaker_voice_embedding.cpp
+  src/speaker_voice_omission.cpp
   src/spectrum_analyzer.cpp
   src/sherpa_diarization/word_assignment/word_local_boundary_marking.cpp
   src/sherpa_diarization/word_assignment_replay.cpp
@@ -112,6 +121,7 @@ target_include_directories(svp-audio
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 

@@ -45,6 +45,11 @@ inline constexpr float kLocalSpeakerAssignmentMaxGapSec = 5.0f;
 inline constexpr int32_t kMaxSpeakerEmbeddingSamples = kDiarizationSampleRate * 10;
 inline constexpr int32_t kMinSpeakerEmbeddingSamples = kDiarizationSampleRate / 10;
 
+// An embedding whose norm, or squared norm, does not exceed this is a zero
+// vector: it has no direction to compare or normalize. It only guards those
+// divisions and says nothing about how much speech the extractor was fed.
+inline constexpr float kZeroEmbeddingNorm = 1e-12f;
+
 struct SherpaOnnxOfflineSpeakerDiarizationSegment {
   float start;
   float end;
