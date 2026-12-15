@@ -293,7 +293,7 @@ distributed, or has no paired worker, lists this Mac alone.
 | `outcome_detail` | For people, not for matching: what the build reported about it (a `used` worker's route, transfer, and calibration; why it was not ready or cut off); null when there is nothing |
 | `tasks_committed`, `tasks_by_type` | Tasks whose result the build kept from this Mac, in total and by task type (for example `ocr.frame_batch` or `asr.chunk_batch`; on this Mac also each whole stage's task). Tasks a `--resume` restored from the journal are not counted |
 | `failed_attempts` | Attempts that failed, expired, or ran past their deadline, including permanent failures that end the build |
-| `declined_leases` | Leases its admission turned away (for example, for memory or shared slots). A subsequent attempt can use the same worker after backoff |
+| `declined_leases` | Leases its admission turned away (for example, for memory or shared slots); on this Mac, tasks its slots put off for memory. A subsequent attempt can use the same Mac after backoff |
 | `busy_ms` | Time from lease to end, summed across attempts. An outstanding lease counts through the report snapshot |
 | `bytes_received` | Bytes this Mac sent the worker directly for the build: the runtime, model bundles, the source, and files the build's tasks read (capacity measurements are not counted) |
 | `bytes_relayed` | Source bytes the worker received from another worker through the source relay |
@@ -516,7 +516,8 @@ distributed build on the same runtime and conditions finds every record
 current and measures nothing (one at another tracking quality measures that
 quality once). A stage's summary on stderr names each worker that declined
 leases (for memory, memory pressure, or shared slots), how many, and the last
-reason, so work that stayed on this Mac is never unexplained.
+reason, so work that stayed on this Mac is never unexplained. It names this
+Mac's own slots too when they put tasks off for memory (below).
 
 Distributed builds:
 
@@ -545,7 +546,20 @@ worker tasks under `--max-workers` wait for the worker's verified copy.
 Each Mac runs as many
 tasks of each kind at once as its calibration found worthwhile (tracking is
 measured on a short synthetic window with the build's tracking options, once
-per tracking quality). The scheduler prefers eligible idle Macs when
+per tracking quality). A text-embedding task can need more memory than
+calibration allowed for, when one of its texts is far longer than an ordinary
+transcript chunk. This Mac starts such a task only when it fits beside the
+tasks its slots are running, and while one runs, starts other tasks only when
+they fit beside it, so ordinary tasks can wait in that one case. With nothing
+running on its slots this Mac starts any task, whatever it needs, so none
+waits forever. A task this Mac puts off can run on a worker instead; otherwise it
+is offered here again as tasks end, and may run after its stage's other tasks,
+whose slots on this Mac are about one fewer while it waits. When at least as
+many such tasks wait at the front of a stage's queue as it has free slots
+here, the stage's ordinary tasks wait too, until another stage's task ends; a
+stage with one slot then does nothing on this Mac in the meantime. Putting a
+task off uses none of its retries and changes no output. Builds without such a task are
+not affected. The scheduler prefers eligible idle Macs when
 assigning tasks, with the existing executor order resolving ties. The initial
 transcript batches follow this Mac's measured seconds per chunk and the
 existing byte limits. The planner compares smaller batches using each ready

@@ -22,7 +22,8 @@ inline constexpr std::string_view kEmbedTextBatchLane = "embed.text_batch";
 // (text_embedding_longest_input_tokens, [CLS] and [SEP] included), and that
 // grows with the square of the input's length through attention.
 //
-//   estimate_mib = base + per_squared_token x tokens^2, rounded up.
+//   estimate_mib = base                                  up to base_tokens
+//                  base + per_squared_token x tokens^2   above, rounded up.
 //
 // Peak memory footprint of one process embedding one input of N tokens with
 // the pinned nomic-embed-text v1.5 bundle on ONNX Runtime CPU, intra-op
@@ -30,22 +31,39 @@ inline constexpr std::string_view kEmbedTextBatchLane = "embed.text_batch";
 // SVP_TEXT_EMBEDDING_MEMORY_TOKENS=N under /usr/bin/time -l, 16 GB Apple
 // Silicon Mac):
 //
-//   N        64    512   1024   2048   3072   4096   6144   8192
-//   MiB     699    734    862   1436   2314   3490   6709   19.3 GB
+//   N        64    512   1024   2048   3072   4096   6144    8192
+//   MiB     699    734    862   1436   2314   3490   6709   11211
 //
-// The 8,192 figure is the footprint recorded when the text contract landed
-// (text_embedding_parity_tests.cpp, SVP_TEXT_EMBEDDING_OVERFLOW_TEST=1); on a
-// 16 GB Mac that input fills swap before it finishes, so it was not repeated.
-// The footprint, not the resident size, is used: at that length the resident
-// size was 5.5 GB because the system compresses and swaps the attention
+// A text of two or three full 8,192-token inputs peaks at 18,397 MiB
+// (19.3 GB): the second input needs new memory beside what the first left
+// reserved. A 16 GB Mac swaps, and finished three in 65 s.
+//
+// The footprint, not the resident size, is used: in that case the resident
+// size was 12 GB because the system compresses and swaps the attention
 // buffers, which understates what the task demands.
 //
+// A process that embeds many inputs of different lengths peaks higher,
+// because the runtime keeps memory sized for earlier inputs. The same
+// measurement with 40 inputs of 20% to 100% of N tokens before the last one,
+// on a 16 GB Apple Silicon Mac:
+//
+//   N       400    700    800    900   1049   1400   2048   3072   4096   5120
+//   MiB     736    894    971   1053   1163   1536   2343   4528   6099   9823
+//
 // The base is the earlier short-input estimate: a worker process peaked at
-// 716 MiB embedding OCR lines, and the base leaves about 40% above that, so
-// short items keep their admission. The squared-token cost is the smallest
-// round value whose estimate covers the 8,192-token footprint, read as GiB;
-// it covers every shorter measurement too, at 47% to 73% above it.
+// 716 MiB embedding OCR lines, and the base leaves about 40% above that. It
+// covers a task of many inputs up to base_tokens, the longest measured length
+// whose peak stays within it, so OCR lines and ordinary transcript chunks
+// (256 words, transcript_chunk_policy.hpp) cost the base and nothing more.
+//
+// The squared-token cost is the smallest round value whose estimate covers
+// the 19.3 GB footprint, read as GiB; it covers every one-input measurement
+// above. A task of many inputs of 2,048 to 5,120 tokens can peak above its
+// estimate, by up to 24% (3,072 tokens). The admission reserve (at least
+// 2 GB, svp/exec/worker/admission.hpp) covers the largest measured gap, about
+// 1.5 GB (5,120 tokens).
 inline constexpr std::uint64_t kEmbedTextBatchBaseFootprintMb = 1024;
+inline constexpr std::size_t kEmbedTextBatchBaseTokens = 800;
 inline constexpr double kEmbedTextBatchFootprintMbPerSquaredToken = 2.8e-4;
 
 // The estimated peak memory, in MiB, of a task whose longest model input is

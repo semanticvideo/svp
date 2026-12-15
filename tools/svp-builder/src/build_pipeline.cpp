@@ -18,6 +18,8 @@
 #include "svp/audio/tasks/asr_chunk_batch.hpp"
 #include "engine/distributed_vision_work.hpp"
 #include "engine/local_load_executor.hpp"
+#include "engine/local_slot_memory.hpp"
+#include "engine/memory_admitting_executor.hpp"
 #include "engine/ocr_batch_observer.hpp"
 #include "engine/ocr_execution_policy.hpp"
 #include "engine/build_task_graph.hpp"
@@ -223,6 +225,9 @@ struct PlannedSplitExecution {
   // --distributed only: where this Mac's own slots report what they run
   // (DistributedFleet::local_load).
   std::shared_ptr<LocalTaskLoad> local_load;
+  // --distributed only: the memory record all of this Mac's task slots share
+  // (DistributedFleet::free_memory_for_slots).
+  std::shared_ptr<engine::LocalSlotMemory> slot_memory;
 };
 
 DistributedTrackingWork distributed_tracking_work(const engine::TrackingWorkPlan& tracking) {
@@ -326,6 +331,10 @@ PlannedSplitExecution plan_split_execution(
     }
     execution.measure_in_stage = fleet.measure_in_stage;
     execution.local_load = fleet.local_load;
+    if (fleet.free_memory_for_slots) {
+      execution.slot_memory =
+          std::make_shared<engine::LocalSlotMemory>(fleet.free_memory_for_slots);
+    }
     execution.tracking_workers = fleet.tracking_workers;
     execution.coordinator_tracking_slots =
         std::max<std::size_t>(1, fleet.coordinator_tracking_slots);
@@ -585,6 +594,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
                     .local_load = ocr_execution.local_load,
+                    .slot_memory = ocr_execution.slot_memory,
                     .participation = participation}});
     }
     // --distributed: the audio transcription stage hands its ASR chunks and
@@ -608,6 +618,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                     .report = !effective_options.quiet,
                     .release_idle_models = {},
                     .local_load = ocr_execution.local_load,
+                    .slot_memory = ocr_execution.slot_memory,
                     .participation = participation},
           .extras = {.measure_in_stage = ocr_execution.measure_in_stage}});
     }
@@ -701,6 +712,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     svp::exec::TaskTypeExcludingExecutor stages_only(executor, subtask_types);
     std::optional<svp::exec::InProcessExecutor> ocr_executor;
     std::optional<svp::exec::TaskTypeRestrictedExecutor> ocr_only;
+    std::optional<engine::MemoryAdmittingExecutor> ocr_admitted;
     std::optional<engine::LoadReportingExecutor> ocr_reported;
     std::vector<svp::exec::Executor*> executors{&stages_only};
     if (ocr_batches != nullptr) {
@@ -712,8 +724,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                .runtime_id = {}});
       ocr_only.emplace(*ocr_executor, frame_batch_types);
       executors.push_back(&*ocr_only);
+      if (ocr_execution.slot_memory) {
+        // Every batch has the estimate its slots were sized for.
+        ocr_admitted.emplace(*ocr_only, ocr_execution.slot_memory, std::nullopt);
+        executors.back() = &*ocr_admitted;
+      }
       if (ocr_execution.local_load) {
-        ocr_reported.emplace(*ocr_only, ocr_execution.local_load);
+        ocr_reported.emplace(*executors.back(), ocr_execution.local_load);
         executors.back() = &*ocr_reported;
       }
       executors.insert(executors.end(), ocr_execution.workers.begin(),
@@ -721,6 +738,7 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     }
     std::optional<svp::exec::InProcessExecutor> window_executor;
     std::optional<svp::exec::TaskTypeRestrictedExecutor> windows_only;
+    std::optional<engine::MemoryAdmittingExecutor> windows_admitted;
     std::optional<engine::LoadReportingExecutor> windows_reported;
     if (tracking_windows != nullptr) {
       window_executor.emplace(registry, outputs,
@@ -729,8 +747,10 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                   .threads = ocr_execution.coordinator_tracking_slots,
                                   .worker_session_id = "ws_" + build_session_id + "_tracking",
                                   .runtime_id = {},
-                                  // In-process slots are sized before the build
-                                  // and have no per-lease memory check. Keep the
+                                  // In-process slots are sized before the build,
+                                  // and their leases are checked against memory
+                                  // only while an oversized task runs here
+                                  // (local_slot_memory.hpp). Keep the
                                   // coordinator's existing vision lane budget.
                                   .available = [&results, deps = engine::tracking_stage_dependencies(tasks)] {
                                     return std::all_of(deps.begin(), deps.end(),
@@ -740,8 +760,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
                                   }});
       windows_only.emplace(*window_executor, window_types);
       executors.push_back(&*windows_only);
+      if (ocr_execution.slot_memory) {
+        // The slots were sized for the build's largest window.
+        windows_admitted.emplace(*windows_only, ocr_execution.slot_memory, std::nullopt);
+        executors.back() = &*windows_admitted;
+      }
       if (ocr_execution.local_load) {
-        windows_reported.emplace(*windows_only, ocr_execution.local_load);
+        windows_reported.emplace(*executors.back(), ocr_execution.local_load);
         executors.back() = &*windows_reported;
       }
       executors.insert(executors.end(), ocr_execution.tracking_workers.begin(),
@@ -836,9 +861,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
       const std::string message =
           outcome.failure ? outcome.failure->message : std::string("build failed");
       if (const std::optional<int> exit_code = stage_exits.exit_code()) {
-        // A stage that asked for an exit status already printed its
-        // diagnosis; the message (task and reason) is for callers such as
-        // interlace create, which report the failure themselves.
+        // Say here, once every stage has ended, why one asked for an exit
+        // status: what it printed while others ran may be lost, because they
+        // silence stderr around noisy libraries (noise_suppression.hpp). An
+        // SVPI build's caller reports the message (task and reason) itself.
+        if (!effective_options.svpi) {
+          std::cerr << "svp-builder: " << message << "\n";
+        }
         return with_plan({.exit_code = *exit_code,
                           .failure = BuildPipelineFailure::processing,
                           .error_message = message});

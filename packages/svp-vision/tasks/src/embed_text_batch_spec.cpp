@@ -15,6 +15,9 @@ svp::exec::TaskOrderKey embed_text_batch_order_key(const ItemBatch& batch) {
 }
 
 std::uint64_t embed_text_batch_estimated_peak_mb(std::size_t longest_input_tokens) {
+  if (longest_input_tokens <= kEmbedTextBatchBaseTokens) {
+    return kEmbedTextBatchBaseFootprintMb;
+  }
   const auto tokens = static_cast<double>(longest_input_tokens);
   return kEmbedTextBatchBaseFootprintMb +
          static_cast<std::uint64_t>(

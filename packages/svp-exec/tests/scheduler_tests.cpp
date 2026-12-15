@@ -6,6 +6,8 @@
 #include "svp/exec/task_type_restricted_executor.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <optional>
@@ -716,6 +718,47 @@ void test_repeated_rejections_neither_quarantine_nor_exhaust_retries() {
   expect_payload_is_correct(sink.results().front(), 42);
 }
 
+// Time passes at every reading, as it can between any two of a real clock.
+class SteppingClock final : public Clock {
+ public:
+  static constexpr std::chrono::milliseconds kStep{1};
+  std::chrono::milliseconds now() const override { return kStep * ++readings_; }
+
+ private:
+  mutable std::atomic<std::int64_t> readings_{0};
+};
+
+// The only executor declined the only task, so nothing is leased: whichever
+// two readings its backoff ends between, the build offers the task again
+// instead of finding no usable executor. The backoffs cover more readings
+// than one scheduler pass makes.
+void test_backoff_ending_within_a_pass_does_not_fail_the_build() {
+  constexpr int kLongestBackoffSteps = 20;
+  const TaskGraph graph = single_task_graph();
+  for (int steps = 1; steps <= kLongestBackoffSteps; ++steps) {
+    ToyRuntime runtime;
+    std::size_t offers = 0;
+    ScriptedExecutor picky("picky", [&](const TaskSpec& spec, const Lease& lease,
+                                        ExecutorEvents& events) {
+      if (offers++ == 0) {
+        reject(lease, events);
+      } else {
+        events.attempt_finished(lease.lease_id, correct_output(runtime, spec, lease));
+      }
+    });
+    InMemoryResultCommitSink sink;
+    const SteppingClock clock;
+    const CancellationToken cancellation;
+    const std::vector<Executor*> executors{&picky};
+    const BuildOutcome outcome =
+        Scheduler(strict_rejection_policy(SteppingClock::kStep * steps), clock)
+            .run(graph, executors, sink, cancellation);
+    expect_succeeded(outcome, "a backoff of " + std::to_string(steps) + " clock readings");
+    expect(outcome.stats.leases_rejected == 1 && picky.assignments().size() == 2,
+           "declined once, then offered again");
+  }
+}
+
 // A rejected task is offered to another executor at once, without waiting
 // for the rejecting executor's backoff.
 void test_rejected_task_completes_on_another_executor() {
@@ -935,6 +978,8 @@ int main() {
                         test_in_process_executor_is_never_quarantined_for_losses},
                        {"repeated rejections neither quarantine nor exhaust retries",
                         test_repeated_rejections_neither_quarantine_nor_exhaust_retries},
+                       {"backoff ending within a pass does not fail the build",
+                        test_backoff_ending_within_a_pass_does_not_fail_the_build},
                        {"rejected task completes on another executor",
                         test_rejected_task_completes_on_another_executor},
                        {"finished attempt ends rejection backoff",

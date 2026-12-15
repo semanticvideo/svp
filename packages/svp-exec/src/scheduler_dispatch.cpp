@@ -8,7 +8,7 @@
 
 namespace svp::exec::detail {
 
-void SchedulerRun::dispatch() {
+void SchedulerRun::dispatch(std::chrono::milliseconds now) {
   while (!ready_queue_.empty()) {
     std::optional<std::size_t> selected_executor;
     std::optional<std::size_t> selected_task;
@@ -17,7 +17,7 @@ void SchedulerRun::dispatch() {
     for (std::size_t executor = 0; executor < executors_.size(); ++executor) {
       const ExecutorRecord& record = executors_[executor];
       if (record.quarantined || record.active >= record.executor->slots() ||
-          backing_off(executor) ||
+          backing_off(executor, now) ||
           (selected_executor && record.active >= executors_[*selected_executor].active)) {
         continue;
       }
@@ -35,7 +35,7 @@ void SchedulerRun::dispatch() {
     grant(*selected_task, *selected_executor, false);
   }
   if (policy_.speculative_duplicates && ready_queue_.empty()) {
-    dispatch_speculative();
+    dispatch_speculative(now);
   }
 }
 
@@ -71,10 +71,10 @@ bool SchedulerRun::has_other_usable_executor(std::size_t task, std::size_t execu
 // lease of a task that has exactly one attempt in flight on another
 // executor. The duplicate is its own attempt; whichever verified result
 // arrives first commits and the other is compared against it.
-void SchedulerRun::dispatch_speculative() {
+void SchedulerRun::dispatch_speculative(std::chrono::milliseconds now) {
   for (std::size_t executor = 0; executor < executors_.size(); ++executor) {
     ExecutorRecord& record = executors_[executor];
-    if (backing_off(executor)) {
+    if (backing_off(executor, now)) {
       continue;
     }
     while (!record.quarantined && record.active < record.executor->slots()) {
