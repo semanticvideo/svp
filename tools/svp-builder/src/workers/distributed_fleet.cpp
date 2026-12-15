@@ -19,6 +19,7 @@
 #include "svp/exec/worker/host_facts.hpp"
 #include "svp/exec/worker/local_load.hpp"
 #include "svp/exec/worker/pairing_store.hpp"
+#include "svp/exec/worker/worker_error.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_parameters.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
 
@@ -50,6 +51,25 @@ std::string seconds_since(std::chrono::steady_clock::time_point start) {
   out << std::fixed
       << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s";
   return out.str();
+}
+
+// This Mac's slots decline a task for memory as a worker does.
+static_assert(kInsufficientMemoryDecline == kRejectInsufficientMemory);
+
+// DistributedFleet::free_memory_for_slots, by the rules workers admit leases
+// with (admission.hpp).
+std::uint64_t free_memory_for_slots() {
+  try {
+    const AdmissionPolicy policy;
+    const MemorySnapshot memory = sample_memory();
+    if (static_cast<int>(memory.pressure) >= static_cast<int>(policy.refuse_at)) {
+      return 0;
+    }
+    const std::uint64_t reserve = policy.reserve_bytes(detect_host_facts().physical_memory_bytes);
+    return memory.available_bytes > reserve ? memory.available_bytes - reserve : 0;
+  } catch (const WorkerError&) {
+    return 0;
+  }
 }
 
 // This build's in-process tasks, in this user's LocalLoad record (M6,
@@ -292,6 +312,7 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
   supply_event("local_calibration");
   const auto coordinator_start = std::chrono::steady_clock::now();
   fleet.local_load = local_load;
+  fleet.free_memory_for_slots = free_memory_for_slots;
   try {
     const CalibrationOutcome local = calibrating_this_mac(
         svp::vision::tasks::kOcrFrameBatchTaskType,
@@ -339,7 +360,9 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
           host.logical_cpus, calibration::dispatched_task_peak_rss_mb(type));
       fleet.dispatched_capacity[type] =
           DispatchedTypeCapacity{.coordinator_slots = std::min(capacity.capacity.slots, admitted_now),
-                                 .seconds_per_item = capacity.capacity.seconds_per_item};
+                                 .seconds_per_item = capacity.capacity.seconds_per_item,
+                                 .calibrated_peak_rss_mb =
+                                     calibration::dispatched_task_peak_rss_mb(type)};
       log("this Mac: " + std::string(capacity.measured ? "calibrated now: " : "calibration: ") +
           describe_capacity(type, capacity.capacity) +
           (capacity.measured ? ", in " + seconds_since(type_start) : std::string()));
@@ -379,7 +402,9 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
       fleet.dispatched_capacity[type] =
           DispatchedTypeCapacity{.coordinator_slots = admitted_audio_slots(type, capacity.capacity.slots),
                                  .seconds_per_item = capacity.capacity.seconds_per_item,
-                                 .asr_costs = capacity.capacity.asr_costs};
+                                 .asr_costs = capacity.capacity.asr_costs,
+                                 .calibrated_peak_rss_mb =
+                                     calibration::audio_task_peak_rss_mb(type)};
       log("this Mac: " + std::string(capacity.measured ? "calibrated now: " : "calibration: ") +
           describe_capacity(type, capacity.capacity) +
           (capacity.measured ? ", in " + seconds_since(type_start) : std::string()));
@@ -429,7 +454,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
         }
         return DispatchedTypeCapacity{
             .coordinator_slots = admitted_audio_slots(type, capacity.capacity.slots),
-            .seconds_per_item = capacity.capacity.seconds_per_item};
+            .seconds_per_item = capacity.capacity.seconds_per_item,
+            .calibrated_peak_rss_mb = calibration::audio_task_peak_rss_mb(type)};
       } catch (const std::exception& error) {
         if (!quiet) {
           std::cerr << "svp-builder: warning: " << type
@@ -450,7 +476,8 @@ DistributedFleet PairedWorkerFleet::prepare(const DistributedOcrWork& work) {
             return ensure_coordinator_track_window_calibration(
                 tracking->setup, runtime_id, *tracking->clip, cancellation, on_measure);
           });
-      // This Mac's in-process windows have no admission check of their own:
+      // This Mac's in-process windows are not checked against memory one by
+      // one (but while an oversized task runs: engine/local_slot_memory.hpp):
       // run no more at once than the memory free now admits for the build's
       // largest window (workers check each lease against their memory).
       const svp::exec::worker::HostFacts host = svp::exec::worker::detect_host_facts();

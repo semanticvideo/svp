@@ -2,6 +2,7 @@
 
 #include "engine/declined_lease_tally.hpp"
 #include "engine/local_load_executor.hpp"
+#include "engine/memory_admitting_executor.hpp"
 
 #include "svp/exec/attempt_event.hpp"
 #include "svp/exec/clock.hpp"
@@ -62,8 +63,9 @@ class OrderedSink final : public svp::exec::ResultCommitSink {
 
 // Per-executor counts and one stderr line per lost or failed attempt, so a
 // worker dropping out is visible while the stage goes on, and the leases each
-// worker declined, so a stage its workers turned away is never silently a
-// stage of this Mac alone.
+// executor declined, so a stage its workers turned away is never silently a
+// stage of this Mac alone, and tasks this Mac put off for memory are
+// explained.
 class SubtaskReport {
  public:
   SubtaskReport(const SubtaskRunRequest& request, bool report)
@@ -140,9 +142,15 @@ std::vector<svp::exec::CommittedResult> run_subtasks(const SubtaskRunRequest& re
     local_only.emplace(*local, only_type);
     executors.push_back(&*local_only);
   }
+  std::optional<MemoryAdmittingExecutor> local_admitted;
+  if (local_only && setup.slot_memory) {
+    local_admitted.emplace(*local_only, setup.slot_memory,
+                           capacity->second.calibrated_peak_rss_mb);
+    executors.back() = &*local_admitted;
+  }
   std::optional<LoadReportingExecutor> local_reported;
   if (local_only && setup.local_load) {
-    local_reported.emplace(*local_only, setup.local_load);
+    local_reported.emplace(*executors.back(), setup.local_load);
     executors.back() = &*local_reported;
   }
   std::vector<std::unique_ptr<svp::exec::Executor>> workers;

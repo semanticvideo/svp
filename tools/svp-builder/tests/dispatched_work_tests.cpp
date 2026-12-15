@@ -12,13 +12,18 @@
 #include "engine/declined_lease_tally.hpp"
 #include "engine/distributed_audio_work.hpp"
 #include "engine/distributed_vision_work.hpp"
+#include "engine/local_slot_memory.hpp"
+#include "engine/memory_admitting_executor.hpp"
 #include "engine/stage_output_access.hpp"
 #include "engine/subtask_run.hpp"
 #include "engine/vision_work_dispatch.hpp"
 
+#include "svp/builder/build_participation.hpp"
 #include "svp/exec/exec_error.hpp"
+#include "svp/exec/in_process_executor.hpp"
 #include "svp/exec/output_digest.hpp"
 #include "svp/exec/parameters_digest.hpp"
+#include "svp/exec/retry_policy.hpp"
 #include "svp/exec/task_registry.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
 #include "svp/exec/blake3_digest.hpp"
@@ -26,6 +31,7 @@
 #include "svp/audio/tasks/diarize_window.hpp"
 #include "svp/vision/dispatched_work.hpp"
 #include "svp/vision/tasks/embed_text_batch_parameters.hpp"
+#include "svp/vision/tasks/embed_text_batch_spec.hpp"
 #include "svp/vision/tasks/ocr_crop_batch_parameters.hpp"
 #include "svp/vision/tasks/ocr_frame_batch_parameters.hpp"
 #include "svp/vision/tasks/track_window_parameters.hpp"
@@ -37,6 +43,9 @@
 #include <system_error>
 #include <cstdlib>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -504,6 +513,489 @@ void test_declined_leases_are_reported() {
           "the stage reports the declined leases and their reason: " + report);
 }
 
+// --- oversized tasks and this Mac's memory ----------------------------------
+
+constexpr std::uint64_t kMiB = 1024 * 1024;
+// What the memory tests' slots were sized for, and an estimate above it.
+constexpr std::uint64_t kCalibratedMb = 100;
+constexpr std::uint64_t kOversizedMb = 1000;
+// Bounds a wait on something a correct run always reaches.
+constexpr std::chrono::seconds kMemoryTestLimit{20};
+
+// While no oversized task runs, ordinary tasks never read memory, whatever
+// runs; an oversized one reads it and is declined only beside other work.
+void test_slot_memory_rules() {
+  std::uint64_t free_mb = 0;
+  std::size_t readings = 0;
+  engine::LocalSlotMemory memory([&] {
+    ++readings;
+    return free_mb * kMiB;
+  });
+  {
+    const auto first = memory.start(kCalibratedMb, kCalibratedMb);
+    const auto second = memory.start(kCalibratedMb, kCalibratedMb);
+    const auto sized_for_largest = memory.start(kOversizedMb, std::nullopt);
+    require(first.reservation && second.reservation && sized_for_largest.reservation &&
+                readings == 0 && memory.running_tasks() == 3,
+            "ordinary tasks start with no memory free and no reading");
+  }
+  require(memory.running_tasks() == 0, "ended tasks leave nothing reserved");
+  {
+    const auto alone = memory.start(kOversizedMb, kCalibratedMb);
+    require(alone.reservation.has_value(), "an oversized task alone always starts");
+    const auto beside = memory.start(kCalibratedMb, kCalibratedMb);
+    require(!beside.reservation && !beside.decline_reason.empty() && memory.running_tasks() == 1,
+            "nothing that does not fit joins a running oversized task");
+  }
+  readings = 0;
+  require(memory.start(kCalibratedMb, kCalibratedMb).reservation && readings == 0,
+          "ordinary tasks read nothing again once the oversized task ended");
+
+  free_mb = kCalibratedMb + kOversizedMb;
+  {
+    const auto small = memory.start(kCalibratedMb, kCalibratedMb);
+    const auto fits = memory.start(kOversizedMb, kCalibratedMb);
+    require(small.reservation && fits.reservation, "an oversized task that fits starts beside others");
+  }
+  free_mb -= 1;
+  {
+    const auto small = memory.start(kCalibratedMb, kCalibratedMb);
+    require(!memory.start(kOversizedMb, kCalibratedMb).reservation,
+            "an oversized task one MiB too large is declined");
+  }
+
+  // The running oversized task takes its memory: free memory falls by what it
+  // holds, and that is not counted against the next task a second time.
+  free_mb = kOversizedMb + kCalibratedMb;
+  {
+    const auto oversized = memory.start(kOversizedMb, kCalibratedMb);
+    free_mb = kCalibratedMb;
+    const auto fits = memory.start(kCalibratedMb, kCalibratedMb);
+    require(fits.reservation.has_value(), "a task that fits beside a grown oversized task starts");
+    require(!memory.start(kCalibratedMb, kCalibratedMb).reservation, "one more does not fit");
+  }
+  {
+    const auto oversized = memory.start(kOversizedMb, kCalibratedMb);
+    free_mb = 0;
+    require(!memory.start(1, kCalibratedMb).reservation,
+            "memory taken by something else on this Mac is not given out");
+  }
+  require(memory.running_tasks() == 0, "declined tasks reserve nothing");
+}
+
+// Oversized tasks asking at the same moment, none fitting beside another:
+// exactly one starts.
+void test_slot_memory_admits_one_of_two_at_once() {
+  constexpr int kRounds = 200;
+  for (int round = 0; round < kRounds; ++round) {
+    engine::LocalSlotMemory memory([] { return kOversizedMb * kMiB; });
+    std::atomic<int> ready{0};
+    std::atomic<int> admitted{0};
+    const auto ask = [&] {
+      ++ready;
+      while (ready < 2) std::this_thread::yield();
+      const auto decision = memory.start(kOversizedMb, kCalibratedMb);
+      if (decision.reservation) ++admitted;
+      ++ready;
+      while (ready < 4) std::this_thread::yield();
+    };
+    std::thread other(ask);
+    ask();
+    other.join();
+    require(admitted == 1 && memory.running_tasks() == 0,
+            "one of two oversized tasks asking at once starts");
+  }
+}
+
+// Holds its leases until the test ends them.
+class HeldExecutor final : public exec::Executor {
+ public:
+  std::string_view id() const override { return "held"; }
+  std::size_t slots() const override { return 4; }
+  void start(exec::ExecutorEvents& started) override { events = &started; }
+  void assign(const exec::TaskSpec&, const exec::Lease&) override {}
+  void cancel(std::string_view) override {}
+  void lease_expired(std::string_view) override {}
+  void stop() override {}
+  exec::ExecutorEvents* events = nullptr;
+};
+
+class CountedEvents final : public exec::ExecutorEvents {
+ public:
+  void lease_heartbeat(std::string_view) override {}
+  void attempt_finished(std::string_view, exec::AttemptOutput) override {}
+  void attempt_failed(std::string_view, exec::AttemptFailureKind, std::string) override {}
+  void attempt_rejected(std::string_view, std::string code, std::string) override {
+    require(code == svp::builder::kInsufficientMemoryDecline, "declined for memory");
+    ++declined;
+  }
+  int declined = 0;
+};
+
+// However an oversized task's lease ends, its hold on this Mac's other tasks
+// ends with it.
+void test_every_lease_end_gives_the_memory_back() {
+  using End = std::function<void(engine::MemoryAdmittingExecutor&, HeldExecutor&)>;
+  const std::string lease_id = "lease_oversized";
+  const std::vector<std::pair<std::string, End>> ends{
+      {"success", [&](auto&, auto& inner) { inner.events->attempt_finished(lease_id, {}); }},
+      {"failure",
+       [&](auto&, auto& inner) {
+         inner.events->attempt_failed(lease_id, exec::AttemptFailureKind::executor_lost, "lost");
+       }},
+      {"rejection",
+       [&](auto&, auto& inner) {
+         inner.events->attempt_rejected(
+             lease_id, std::string(svp::builder::kInsufficientMemoryDecline), "inner");
+       }},
+      {"cancellation", [&](auto& slots, auto&) { slots.cancel(lease_id); }},
+      {"expiry", [&](auto& slots, auto&) { slots.lease_expired(lease_id); }},
+      {"stop", [](auto& slots, auto&) { slots.stop(); }}};
+  for (const auto& [name, end] : ends) {
+    const auto memory = std::make_shared<engine::LocalSlotMemory>([] { return std::uint64_t{0}; });
+    HeldExecutor inner;
+    CountedEvents events;
+    engine::MemoryAdmittingExecutor slots(inner, memory, kCalibratedMb);
+    slots.start(events);
+    exec::TaskSpec oversized = echo_nodes(1).front().spec;
+    exec::TaskSpec ordinary = oversized;
+    oversized.resources.est_peak_rss_mb = kOversizedMb;
+    ordinary.resources.est_peak_rss_mb = kCalibratedMb;
+    slots.assign(oversized, {.lease_id = lease_id, .attempt = 1});
+    slots.assign(ordinary, {.lease_id = "lease_beside", .attempt = 1});
+    require(events.declined == 1 && memory->running_tasks() == 1,
+            name + ": an ordinary task is held back while the oversized one runs");
+    end(slots, inner);
+    require(memory->running_tasks() == 0, name + ": nothing stays reserved");
+    const int declined = events.declined;
+    slots.assign(ordinary, {.lease_id = "lease_after", .attempt = 1});
+    require(events.declined == declined && memory->running_tasks() == 1,
+            name + ": an ordinary task starts again");
+  }
+}
+
+// Echo tasks that wait for what a test arranges, with a record of the order
+// they ran in.
+struct GatedEcho {
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::vector<std::string> finished;
+  bool oversized_started = false;
+  std::size_t readings = 0;
+  // Called with `mutex` held, until it lets the task go on.
+  std::function<bool(const exec::TaskSpec& spec)> may_finish = [](const auto&) { return true; };
+  std::function<bool(const exec::TaskSpec& spec)> fails = [](const auto&) { return false; };
+
+  static bool oversized(const exec::TaskSpec& spec) {
+    return spec.resources.est_peak_rss_mb > kCalibratedMb;
+  }
+
+  void register_type(exec::TaskTypeRegistry& registry, engine::StageOutputAccess& outputs) {
+    registry.register_type(exec::TaskTypeDefinition{
+        .name = kEchoType,
+        .version = 1,
+        .validate_parameters = [](const nlohmann::json&) { return std::nullopt; },
+        .execute = [this, &outputs](const exec::TaskSpec& spec, const exec::ResolvedInputs&,
+                                    const exec::CancellationToken& cancellation) {
+          bool failed = false;
+          {
+            std::unique_lock lock(mutex);
+            if (oversized(spec)) oversized_started = true;
+            changed.notify_all();
+            const auto limit = std::chrono::steady_clock::now() + kMemoryTestLimit;
+            while (!may_finish(spec) && !cancellation.requested()) {
+              require(std::chrono::steady_clock::now() < limit, spec.task_id + " waited forever");
+              changed.wait_for(lock, std::chrono::milliseconds(5));
+            }
+            failed = fails(spec);
+            finished.push_back(spec.task_id);
+            changed.notify_all();
+          }
+          exec::TaskResult result;
+          result.task_id = spec.task_id;
+          result.attempt = 1;
+          result.execution.worker_session_id = "ws_unstamped";
+          if (failed) {
+            result.status = exec::TaskStatus::failed;
+            result.error = exec::TaskError{.code = "test", .message = "asked to", .retryable = false};
+          } else {
+            result.status = exec::TaskStatus::succeeded;
+            result.outputs = {outputs.put(bytes_of(spec.task_id), "text/plain", "echo")};
+          }
+          result.output_digest = exec::compute_output_digest(result.outputs);
+          return result;
+        }});
+  }
+
+  // Free memory no oversized task fits into beside another, counting how
+  // often it is read.
+  std::shared_ptr<engine::LocalSlotMemory> full_mac() {
+    return std::make_shared<engine::LocalSlotMemory>([this] {
+      const std::lock_guard lock(mutex);
+      ++readings;
+      changed.notify_all();
+      return kOversizedMb * kMiB;
+    });
+  }
+};
+
+std::vector<exec::TaskNode> sized_nodes(std::size_t count, std::optional<std::size_t> oversized) {
+  std::vector<exec::TaskNode> nodes = echo_nodes(count);
+  for (std::size_t index = 0; index < count; ++index) {
+    nodes[index].spec.resources.est_peak_rss_mb = index == oversized ? kOversizedMb : kCalibratedMb;
+  }
+  return nodes;
+}
+
+engine::VisionDispatchSetup memory_setup(std::size_t slots,
+                                         std::shared_ptr<engine::LocalSlotMemory> memory) {
+  engine::VisionDispatchSetup setup = echo_setup(slots);
+  setup.capacity[kEchoType].calibrated_peak_rss_mb = kCalibratedMb;
+  setup.slot_memory = std::move(memory);
+  setup.participation = std::make_shared<svp::builder::BuildParticipation>();
+  return setup;
+}
+
+void require_results_of(const std::vector<exec::TaskNode>& nodes,
+                        const std::vector<exec::CommittedResult>& results,
+                        const std::string& what) {
+  require(results.size() == nodes.size(), what + ": every task commits");
+  for (std::size_t index = 0; index < nodes.size(); ++index) {
+    require(results[index].result.task_id == nodes[index].spec.task_id &&
+                results[index].payloads.front() == bytes_of(nodes[index].spec.task_id),
+            what + ": results keep their order and bytes");
+  }
+}
+
+// An oversized task is declined while its stage's other tasks keep every
+// slot but one busy, then runs: more declines than a task has attempts cost
+// no retry, and the run report counts them.
+void test_declined_oversized_task_runs_in_the_end() {
+  constexpr std::size_t kTasks = 13;
+  constexpr std::size_t kOversizedIndex = 1;
+  for (const std::size_t slots : {1U, 2U, 4U}) {
+    const std::string what = std::to_string(slots) + " slot(s)";
+    GatedEcho echo;
+    const std::vector<exec::TaskNode> nodes = sized_nodes(kTasks, kOversizedIndex);
+    // With several slots each ordinary task ends only after one more decline
+    // than the last, so the oversized task is asked about between any two,
+    // until it has started.
+    echo.may_finish = [&](const exec::TaskSpec& spec) {
+      return slots == 1 || GatedEcho::oversized(spec) || echo.oversized_started ||
+             echo.readings > echo.finished.size();
+    };
+    exec::TaskTypeRegistry registry;
+    engine::StageOutputAccess outputs;
+    echo.register_type(registry, outputs);
+    const auto memory = echo.full_mac();
+    const engine::VisionDispatchSetup setup = memory_setup(slots, memory);
+    const auto results = engine::run_subtasks(
+        {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup, registry, outputs);
+    require_results_of(nodes, results, what);
+    const auto this_mac = setup.participation->macs().front();
+    require(this_mac.failed_attempts == 0 && this_mac.tasks_committed == kTasks,
+            what + ": declines are not failures");
+    require(memory->running_tasks() == 0, what + ": nothing stays reserved");
+    if (slots == 1) {
+      require(this_mac.declined_leases == 0, what + ": one slot never runs two tasks");
+    } else {
+      require(this_mac.declined_leases > 0, what + ": the report counts the declines");
+    }
+    if (slots == 4) {
+      require(this_mac.declined_leases > exec::kDefaultMaxAttempts &&
+                  echo.finished.back() == nodes[kOversizedIndex].spec.task_id,
+              what + ": it runs last, after more declines than a task has attempts");
+    }
+  }
+}
+
+// Ordinary tasks are held back while the oversized one runs, and all run
+// after it.
+void test_running_oversized_task_holds_back_what_does_not_fit() {
+  GatedEcho echo;
+  const std::vector<exec::TaskNode> nodes = sized_nodes(6, 0);
+  // The oversized task, first, ends once the others were declined.
+  echo.may_finish = [&](const exec::TaskSpec& spec) {
+    return !GatedEcho::oversized(spec) || echo.readings > 1;
+  };
+  exec::TaskTypeRegistry registry;
+  engine::StageOutputAccess outputs;
+  echo.register_type(registry, outputs);
+  const auto memory = echo.full_mac();
+  const engine::VisionDispatchSetup setup = memory_setup(4, memory);
+  const auto results = engine::run_subtasks(
+      {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup, registry, outputs);
+  require_results_of(nodes, results, "held back");
+  require(echo.finished.front() == nodes.front().spec.task_id &&
+              setup.participation->macs().front().declined_leases > 0 &&
+              memory->running_tasks() == 0,
+          "nothing ran beside the oversized task");
+}
+
+// A build without oversized tasks reads no memory and declines nothing.
+void test_ordinary_stage_reads_no_memory() {
+  GatedEcho echo;
+  const std::vector<exec::TaskNode> nodes = sized_nodes(12, std::nullopt);
+  exec::TaskTypeRegistry registry;
+  engine::StageOutputAccess outputs;
+  echo.register_type(registry, outputs);
+  const engine::VisionDispatchSetup setup = memory_setup(4, echo.full_mac());
+  const auto results = engine::run_subtasks(
+      {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup, registry, outputs);
+  require_results_of(nodes, results, "ordinary");
+  require(echo.readings == 0 && setup.participation->macs().front().declined_leases == 0,
+          "an ordinary stage takes the path it always has");
+}
+
+// A text up to the length the estimate's base covers, as every ordinary
+// transcript chunk is, is not oversized on this Mac; a longer one is.
+void test_ordinary_texts_are_not_oversized() {
+  const std::uint64_t calibrated =
+      svp::builder::calibration::dispatched_task_peak_rss_mb(tasks::kEmbedTextBatchTaskType);
+  require(tasks::embed_text_batch_estimated_peak_mb(tasks::kEmbedTextBatchBaseTokens) <= calibrated &&
+              tasks::embed_text_batch_estimated_peak_mb(tasks::kEmbedTextBatchBaseTokens + 1) >
+                  calibrated,
+          "the calibrated slots allow for ordinary texts");
+}
+
+// Two stages with a scheduler each share this Mac's memory: one stage's
+// oversized task waits for the other's tasks, and then runs.
+void test_two_stages_share_this_macs_memory() {
+  GatedEcho small;
+  GatedEcho oversized;
+  const auto memory = oversized.full_mac();
+  const std::vector<exec::TaskNode> small_nodes = sized_nodes(4, std::nullopt);
+  const std::vector<exec::TaskNode> oversized_nodes = sized_nodes(1, 0);
+  // The other stage works until the oversized task was declined beside it.
+  small.may_finish = [&](const exec::TaskSpec&) {
+    const std::lock_guard lock(oversized.mutex);
+    return oversized.readings > 0;
+  };
+  const auto run = [&](GatedEcho& echo, const std::vector<exec::TaskNode>& nodes,
+                       const engine::VisionDispatchSetup& setup) {
+    exec::TaskTypeRegistry registry;
+    engine::StageOutputAccess outputs;
+    echo.register_type(registry, outputs);
+    require_results_of(nodes,
+                       engine::run_subtasks(
+                           {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup,
+                           registry, outputs),
+                       "two stages");
+  };
+  const engine::VisionDispatchSetup small_setup = memory_setup(2, memory);
+  const engine::VisionDispatchSetup oversized_setup = memory_setup(1, memory);
+  std::thread other([&] { run(small, small_nodes, small_setup); });
+  while (memory->running_tasks() == 0) std::this_thread::yield();
+  run(oversized, oversized_nodes, oversized_setup);
+  other.join();
+  require(oversized_setup.participation->macs().front().declined_leases > 0 &&
+              memory->running_tasks() == 0,
+          "the oversized task waited for the other stage");
+}
+
+// The other way round: a stage whose every task is declined beside another
+// stage's oversized task waits, and runs once that task ends.
+void test_stage_held_back_by_another_stage_runs_after_it() {
+  GatedEcho echo;
+  const std::vector<exec::TaskNode> nodes = sized_nodes(3, std::nullopt);
+  exec::TaskTypeRegistry registry;
+  engine::StageOutputAccess outputs;
+  echo.register_type(registry, outputs);
+  const auto memory = echo.full_mac();
+  auto other_stage = std::make_optional(memory->start(kOversizedMb, kCalibratedMb));
+  const std::size_t readings_before = echo.readings;
+  std::thread end_other_stage([&] {
+    {
+      std::unique_lock lock(echo.mutex);
+      require(echo.changed.wait_for(lock, kMemoryTestLimit,
+                                    [&] { return echo.readings > readings_before; }),
+              "the stage asked for memory");
+      require(echo.finished.empty(), "nothing ran beside the oversized task");
+    }
+    other_stage.reset();
+  });
+  const engine::VisionDispatchSetup setup = memory_setup(2, memory);
+  const auto results = engine::run_subtasks(
+      {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup, registry, outputs);
+  end_other_stage.join();
+  require_results_of(nodes, results, "held back by another stage");
+  require(setup.participation->macs().front().declined_leases > 0 && memory->running_tasks() == 0,
+          "the stage waited for the other stage's task");
+}
+
+// One worker that runs whatever it is given.
+class RunningWorkers final : public svp::builder::DispatchedWorkerExecutors {
+ public:
+  RunningWorkers(const exec::TaskTypeRegistry& registry, exec::TaskArtifactAccess& artifacts)
+      : registry_(registry), artifacts_(artifacts) {}
+  std::vector<std::unique_ptr<exec::Executor>> make(std::string_view) override {
+    std::vector<std::unique_ptr<exec::Executor>> executors;
+    executors.push_back(std::make_unique<exec::InProcessExecutor>(
+        registry_, artifacts_,
+        exec::InProcessExecutorOptions{.executor_id = "worker.running",
+                                       .threads = 1,
+                                       .worker_session_id = "ws_worker",
+                                       .runtime_id = {}}));
+    return executors;
+  }
+
+ private:
+  const exec::TaskTypeRegistry& registry_;
+  exec::TaskArtifactAccess& artifacts_;
+};
+
+// An oversized task this Mac never has room for runs on a worker, with the
+// result it would have had here.
+void test_worker_takes_a_declined_task() {
+  GatedEcho echo;
+  const std::vector<exec::TaskNode> nodes = sized_nodes(1, 0);
+  exec::TaskTypeRegistry registry;
+  engine::StageOutputAccess outputs;
+  echo.register_type(registry, outputs);
+  const auto memory = echo.full_mac();
+  const auto occupied = memory->start(kCalibratedMb, kCalibratedMb);
+  engine::VisionDispatchSetup setup = memory_setup(1, memory);
+  setup.workers = std::make_shared<RunningWorkers>(registry, outputs);
+  const auto results = engine::run_subtasks(
+      {.task_type = kEchoType, .nodes = nodes, .on_committed = {}}, setup, registry, outputs);
+  require_results_of(nodes, results, "worker");
+  require(results.front().executor_id == "worker.running" && echo.readings > 0 &&
+              memory->running_tasks() == 1,
+          "the declined task ran on the worker and reserved nothing here");
+}
+
+// A run cancelled, or failed by another task, while an oversized task waits
+// ends at once and leaves nothing reserved.
+void test_stopping_while_an_oversized_task_waits() {
+  for (const bool cancelled : {true, false}) {
+    GatedEcho echo;
+    const std::vector<exec::TaskNode> nodes = sized_nodes(2, 1);
+    exec::CancellationToken cancellation;
+    echo.may_finish = [&](const exec::TaskSpec&) {
+      if (echo.readings == 0) return false;
+      if (cancelled) cancellation.request();
+      return !cancelled;
+    };
+    echo.fails = [](const exec::TaskSpec& spec) { return !GatedEcho::oversized(spec); };
+    exec::TaskTypeRegistry registry;
+    engine::StageOutputAccess outputs;
+    echo.register_type(registry, outputs);
+    const auto memory = echo.full_mac();
+    engine::VisionDispatchSetup setup = memory_setup(2, memory);
+    setup.cancellation = &cancellation;
+    bool threw = false;
+    try {
+      (void)engine::run_subtasks({.task_type = kEchoType, .nodes = nodes, .on_committed = {}},
+                                 setup, registry, outputs);
+    } catch (const vision::DispatchedWorkError&) {
+      threw = true;
+    }
+    require(threw && memory->running_tasks() == 0,
+            std::string(cancelled ? "cancelled" : "failed") +
+                ": the run ends and leaves nothing reserved");
+  }
+}
+
 svp::exec::TaskModelRef test_model_ref(const std::string& id) {
   exec::Blake3Digest digest{};
   digest.fill(0x2a);
@@ -744,6 +1236,17 @@ int main() {
   test_dispatched_outputs_are_released();
   test_declined_lease_tally();
   test_declined_leases_are_reported();
+  test_slot_memory_rules();
+  test_slot_memory_admits_one_of_two_at_once();
+  test_every_lease_end_gives_the_memory_back();
+  test_declined_oversized_task_runs_in_the_end();
+  test_running_oversized_task_holds_back_what_does_not_fit();
+  test_ordinary_stage_reads_no_memory();
+  test_ordinary_texts_are_not_oversized();
+  test_two_stages_share_this_macs_memory();
+  test_stage_held_back_by_another_stage_runs_after_it();
+  test_worker_takes_a_declined_task();
+  test_stopping_while_an_oversized_task_waits();
   test_calibration_steps_cover_every_dispatched_type();
   test_planned_audio_models();
   test_broken_bundled_sherpa_skips_only_diarization();

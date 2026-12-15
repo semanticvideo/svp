@@ -15,6 +15,8 @@
 // A build that is not --distributed has no setup, and its stages never
 // dispatch anything.
 
+#include "engine/local_slot_memory.hpp"
+
 #include "svp/builder/build_participation.hpp"
 #include "svp/builder/distributed_execution.hpp"
 #include "svp/exec/artifact_ref.hpp"
@@ -57,6 +59,9 @@ struct VisionDispatchSetup {
   // Where this Mac's slots report the tasks they run (M6); null when nothing
   // reads them.
   std::shared_ptr<LocalTaskLoad> local_load;
+  // The build's one memory record of this Mac's slots, shared by every stage
+  // that runs tasks on them; null when none are checked.
+  std::shared_ptr<LocalSlotMemory> slot_memory;
   // Where every attempt is recorded for the run report's `workers`
   // (build_participation.hpp); null when no report was asked for.
   std::shared_ptr<BuildParticipation> participation;
