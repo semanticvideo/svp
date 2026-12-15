@@ -636,6 +636,26 @@ embedding fails, the build fails.
 embedding coverage record, then say they were omitted by request. The
 fabricated speaker of `--allow-fallback-diarization` never gets one.
 
+### Face appearances
+
+`--face-capture=on` adds an optional layer that says where and when a face is
+seen, and keeps up to three small pictures of each one, so a search tool can
+later compare faces without the source video. It is off by default, and the
+same four commands accept it.
+
+Each appearance is one face followed through one shot. The package never says
+who someone is, or that two appearances are the same person, and it holds no
+face fingerprints. A face smaller than 40 pixels tall, or seen for less than
+about two thirds of a second, can be missed.
+
+The pictures show people's faces. They travel with the package, with an SVPI
+sidecar or embedded SVPI made from it, and with every copy and export of
+those. Removing them takes a rebuild with `--face-capture=off`.
+
+Whether it ran is recorded in `provenance/face_capture.json`. It works at
+every `--visual-tracking-quality`, `off` included. If a face model is missing
+or fails, the build fails.
+
 ### Interrupted builds: `--resume` and `--fresh`
 
 Every `build` and `interlace create` keeps a recovery journal next to its

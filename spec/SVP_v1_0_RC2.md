@@ -1818,7 +1818,7 @@ Rules:
 6. `start_us` is the first detection's `sample_time_us`. `end_us` is the last detection's `sample_time_us` plus one sample interval, or the shot's end when that is earlier. The interval bounds sampled evidence. It is not proof that the face was visible between samples.
 7. Every detection's `sample_time_us` lies in the appearance's shot interval.
 8. The entity's `first_seen_us` and `last_seen_us` and the track's `start_us` and `end_us` equal the appearance's `start_us` and `end_us`. The track's frame IDs equal the appearance's, and its `face_detection_count` equals `detection_count`.
-9. Face entities get no spatial region, mask, depth, or relationship record. A builder MUST NOT synthesize one. Their shot is named by the appearance record.
+9. Face entities get no spatial region, mask, or depth record, and no relationship record except the `embedding_source_is` link from their primary crop embedding (Section 16.2.7). A builder MUST NOT synthesize one. Their shot is named by the appearance record.
 
 #### 13.5.2 Capture policy `face_capture_v1`
 
@@ -4187,6 +4187,8 @@ Silero VAD: MIT
 Depth Anything V2 Small: Apache-2.0
 Nomic Embed Text v1.5: Apache-2.0
 Nomic Embed Vision v1.5: Apache-2.0
+YuNet face detector (2026 May): MIT AND BSD-3-Clause
+SFace face matcher (2021 December): Apache-2.0
 SAM 2 is not required by the v1 reference processor
 ```
 

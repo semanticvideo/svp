@@ -39,6 +39,14 @@ Production `track.window` specs keep their original version and parameter
 shape. The synthetic capacity workload can request an outline with the
 optional `calibration_outlines` parameter.
 
+With `--face-capture=on` the same windows also look for faces (RC2 §13.5), so
+the video is not read twice. The window's one ffmpeg process gets a second
+output with the frames faces are looked for in, at the source's displayed
+resolution, while the tracker's own frames stay byte for byte what they are
+without it. A window returns its faces next to its tracker outcome, and the
+fold links them in window order. With tracking off, the windows of `medium`
+look for faces only.
+
 Outline refinement within a window uses a bounded queue of independent
 GrabCut jobs. It starts larger work earlier and shares the queue among lanes
 within the window's embedding-thread budget. Each window rechecks its
