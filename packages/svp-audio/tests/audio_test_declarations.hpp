@@ -65,6 +65,7 @@ void test_whisper_inference_blocks_when_model_dir_missing();
 void test_spoken_word_order_keeps_times_that_agree();
 void test_spoken_word_order_moves_decoder_words_around_aligned_words();
 void test_spoken_word_order_sets_aside_an_alignment_without_time();
+void test_spoken_word_order_moves_a_set_aside_word_not_the_aligned_one_before();
 void test_spoken_word_order_times_words_the_decoder_collapsed();
 void test_spoken_word_order_holds_for_every_small_pattern();
 void test_spoken_word_order_rejects_a_window_without_room();

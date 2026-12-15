@@ -564,29 +564,30 @@ std::vector<SpokenWordTiming> order_spoken_word_timings(
                : decoder.start_us;
   };
 
+  // Which alignments stand, from the last word back. An alignment stands
+  // against the next word that keeps its place: one with a standing alignment
+  // or one only the decoder timed. A word whose alignment is set aside keeps
+  // no place, because it moves to fit between the words that do.
   std::vector<std::int64_t> starts(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    starts[i] = words[i].aligned ? words[i].aligned->start_us
-                                 : decoder_start(i);
-  }
-  // Which alignments stand, from the last word back. next_aligned is the
-  // closest later one that does, or the window's end.
   std::vector<bool> aligned(count, false);
+  std::int64_t next_start_us = window_end_us;
+  // The closest later alignment that stands, or the window's end.
   std::size_t next_aligned = count;
   std::int64_t next_aligned_start_us = window_end_us;
   for (std::size_t i = count; i-- > 0;) {
-    if (!words[i].aligned) continue;
-    const WordInterval& span = *words[i].aligned;
-    const std::int64_t next_start_us =
-        i + 1 < count ? starts[i + 1] : window_end_us;
-    aligned[i] =
-        std::min(span.end_us, next_start_us) > span.start_us &&
-        span.start_us >= window_start_us + room(i) &&
-        span.start_us + room(next_aligned - i) <= next_aligned_start_us;
-    if (aligned[i]) {
+    starts[i] = decoder_start(i);
+    if (words[i].aligned) {
+      const WordInterval& span = *words[i].aligned;
+      aligned[i] =
+          std::min(span.end_us, next_start_us) > span.start_us &&
+          span.start_us >= window_start_us + room(i) &&
+          span.start_us + room(next_aligned - i) <= next_aligned_start_us;
+      if (!aligned[i]) continue;
+      starts[i] = span.start_us;
       next_aligned = i;
       next_aligned_start_us = span.start_us;
     }
+    next_start_us = starts[i];
   }
 
   // The words between two standing alignments keep their decoder starts, as

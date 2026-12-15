@@ -107,10 +107,13 @@ struct SpokenWordTiming {
 // words move: by the least total amount that fits them between the aligned
 // words around them, each with at least kMinimumSpokenWordDurationUs.
 // An alignment is set aside for the decoder's time only when it leaves the
-// word itself no time, because it starts at or past its end or its
-// successor's start, or leaves no room for the words around it. That happens
-// next to a word the aligner cannot pronounce: it spreads that word's audio
-// over the neighbours.
+// word itself no time, because it starts at or past its end or the start of
+// the next word that keeps its place, or leaves no room for the words around
+// it. The next word that keeps its place is one whose alignment stands, or one
+// only the decoder timed, at its decoder start. A word whose alignment is set
+// aside is skipped: it moves to fit, so it never costs the word before it its
+// alignment. Alignments are set aside next to a word the aligner cannot
+// pronounce: it spreads that word's audio over the neighbours.
 // Throws std::invalid_argument for a window shorter than one microsecond
 // per word.
 [[nodiscard]] std::vector<SpokenWordTiming> order_spoken_word_timings(

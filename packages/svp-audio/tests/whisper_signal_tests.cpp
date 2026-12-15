@@ -117,11 +117,11 @@ void test_spoken_word_order_moves_decoder_words_around_aligned_words() {
   assert(first[1].interval == steps(2, 3) && first[1].aligned);
   assert(first[0].interval.end_us == first[1].interval.start_us);
 
-  // The second word's alignment leaves it no time before the last word, so
-  // both return to decoder times that precede the first word.
-  const auto last = ordered({aligned(4, 5), aligned(8, 9, 3), decoded(3, 4)});
-  assert(last[0].aligned && !last[1].aligned && !last[2].aligned);
-  assert(last[0].interval.start_us == steps(4, 5).start_us);
+  // The last word's alignment has no duration, and its decoder time precedes
+  // the first word.
+  const auto last = ordered({aligned(4, 5), aligned(7, 7, 3)});
+  assert(last[0].aligned && last[0].interval.start_us == steps(4, 5).start_us);
+  assert(!last[1].aligned);
 
   const auto middle = ordered(
       {aligned(1, 2), decoded(6, 7), decoded(6, 6), decoded(0, 1), aligned(4, 5)});
@@ -137,6 +137,32 @@ void test_spoken_word_order_sets_aside_an_alignment_without_time() {
   assert(past_successor[2].interval == steps(5, 6));
   const auto past_its_end = ordered({aligned(1, 2), aligned(4, 4, 3), decoded(5, 6)});
   assert(!past_its_end[1].aligned && past_its_end[1].interval == steps(3, 4));
+}
+
+void test_spoken_word_order_moves_a_set_aside_word_not_the_aligned_one_before() {
+  // A set-aside word between the first and the last never costs the first its
+  // alignment: not by its empty alignment, which precedes the first word...
+  const auto empty = ordered({aligned(5, 6, 1), aligned(4, 4, 6), decoded(7, 8)});
+  assert(empty[0].aligned && empty[0].interval == steps(5, 6));
+  assert(!empty[1].aligned && empty[1].interval == steps(6, 7));
+  assert(empty[2].interval == steps(7, 8));
+
+  // ...and not by its decoder start, which also precedes the first word, when
+  // its alignment passes the last word.
+  const auto passed = ordered({aligned(4, 6, 1), aligned(8, 9, 3), decoded(7, 8)});
+  assert(passed[0].aligned && passed[0].interval.start_us == steps(4, 6).start_us);
+  assert(!passed[1].aligned);
+  assert(passed[2].interval == steps(7, 8));
+
+  // Two in a row are both skipped; the word after them still counts.
+  const auto skipped =
+      ordered({aligned(4, 6, 1), aligned(8, 9, 3), aligned(5, 5, 2), decoded(7, 8)});
+  assert(skipped[0].aligned && skipped[0].interval.start_us == steps(4, 6).start_us);
+  assert(!skipped[1].aligned && !skipped[2].aligned);
+  assert(skipped[3].interval == steps(7, 8));
+  const auto counted =
+      ordered({aligned(4, 6, 1), aligned(8, 9, 5), aligned(5, 5, 6), decoded(3, 4)});
+  assert(!counted[0].aligned && counted[0].interval.start_us == steps(1, 2).start_us);
 }
 
 void test_spoken_word_order_times_words_the_decoder_collapsed() {

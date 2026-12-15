@@ -66,6 +66,7 @@ int main() {
   test_spoken_word_order_keeps_times_that_agree();
   test_spoken_word_order_moves_decoder_words_around_aligned_words();
   test_spoken_word_order_sets_aside_an_alignment_without_time();
+  test_spoken_word_order_moves_a_set_aside_word_not_the_aligned_one_before();
   test_spoken_word_order_times_words_the_decoder_collapsed();
   test_spoken_word_order_holds_for_every_small_pattern();
   test_spoken_word_order_rejects_a_window_without_room();
