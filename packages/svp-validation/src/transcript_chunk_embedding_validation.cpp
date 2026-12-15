@@ -80,6 +80,13 @@ ExpectedEmbeddingSources transcript_chunk_sources(EmbeddingCoverageContext& cont
     return unestablished_embedding_sources(std::string{"the word stream is malformed: "} +
                                            error.what());
   }
+  // A completed transcript without words has no chunks and needs no
+  // vectors (RC2 §16.2.3 rule 1); any chunk records it carries are still
+  // checked against the policy.
+  const auto& chunk_layer = context.layers.layer(svp::package::kTranscriptChunksPath, "id");
+  if (planned.empty() && !chunk_layer.present) {
+    return {};
+  }
   const auto* chunks =
       required_source_layer(context, svp::package::kTranscriptChunksPath, "id", cause);
   if (chunks == nullptr) {

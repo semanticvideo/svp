@@ -72,23 +72,12 @@ nlohmann::json make_embedding_processor_provenance(
   };
 }
 
-// Set identities and the manifest role of the file that computes each
-// embedding (the nomic bundles name it "model").
-constexpr const char* kTextEmbeddingSetId = "embedset_text_nomic_v15";
+// The vision set's identity; the text set's is kTextEmbeddingSetId
+// (text_embedding_work.hpp).
 constexpr const char* kVisionEmbeddingSetId = "embedset_vision_nomic_v15";
-constexpr const char* kTextEmbeddingModality = "text";
 constexpr const char* kVisionEmbeddingModality = "vision";
-constexpr const char* kEmbeddingModelFileRole = "model";
 constexpr const char* kShotKeyframeInputKind = "shot_keyframe";
 
-std::string model_file_digest(const svp::models::ModelBundleManifest& manifest) {
-  for (const auto& file : manifest.files) {
-    if (file.role == kEmbeddingModelFileRole) {
-      return file.blake3.hex_value();
-    }
-  }
-  return {};
-}
 
 constexpr const char* kTextRegionsPath = "text/text_regions.jsonl";
 
@@ -220,69 +209,18 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
                                        std::size_t total_inputs) {
   TextLaneResult lane;
   lane.model_id = options.text_model_id;
-  auto bundle_dir = find_model_bundle_dir(cache_root, options.text_model_id);
-  if (!bundle_dir.has_value()) {
-    lane.blocker = "Embedding model bundle not found in cache: " + options.text_model_id;
+  TextEmbeddingModelLoad load = load_text_embedding_model(
+      cache_root, options.text_model_id, options.execution_provider, options.threads);
+  lane.model_available = load.bundle_found;
+  if (!load.model.has_value()) {
+    lane.blocker = std::move(load.blocker);
     return lane;
   }
-  lane.model_available = true;
-
-  std::optional<svp::models::ModelBundleManifest> manifest_opt;
-  try {
-    manifest_opt = svp::models::load_model_bundle_manifest(
-        *bundle_dir / "model.svpmodel.json");
-  } catch (const std::exception& e) {
-    lane.blocker = std::string("Failed to load model manifest: ") + e.what();
-    return lane;
-  }
-  const auto& manifest = *manifest_opt;
-  lane.model_id = manifest.model_id;
-  lane.model_bundle_id = manifest.model_bundle_id;
-
-  auto verify_report = svp::models::verify_manifest_files(manifest, *bundle_dir);
-  if (!verify_report.ok()) {
-    std::string verify_errors;
-    for (const auto& issue : verify_report.issues) {
-      if (issue.severity == svp::models::VerificationSeverity::error) {
-        verify_errors += issue.message + "; ";
-      }
-    }
-    lane.blocker = "Manifest file BLAKE3 hash verification failed: " + verify_errors;
-    return lane;
-  }
-  const std::string model_file_blake3 = model_file_digest(manifest);
-  if (model_file_blake3.empty()) {
-    lane.blocker = "Text model bundle manifest names no file with the model role";
-    return lane;
-  }
-
-  WordPieceTokenizer tokenizer;
-  std::filesystem::path vocab_path;
-  for (const auto& file : manifest.files) {
-    if (file.role == "tokenizer_vocab") {
-      vocab_path = *bundle_dir / file.path;
-      break;
-    }
-  }
-  if (vocab_path.empty()) {
-    lane.blocker = "Tokenizer vocabulary file not found in model bundle manifest";
-    return lane;
-  }
-  if (!tokenizer.load(vocab_path)) {
-    lane.blocker = "Failed to load tokenizer vocabulary: " + vocab_path.string();
-    return lane;
-  }
-
-  svp::models::OnnxSession session;
-  try {
-    svp::models::OnnxSessionOptions session_opts;
-    session_opts.execution_provider = options.execution_provider;
-    session_opts.threads = options.threads;
-    session = svp::models::OnnxSession::load(manifest, *bundle_dir, session_opts);
-  } catch (const std::exception& e) {
-    lane.blocker = std::string("Failed to load ONNX session: ") + e.what();
-    return lane;
-  }
+  const TextEmbeddingModelIdentity& model = load.model->identity;
+  const WordPieceTokenizer& tokenizer = load.model->tokenizer;
+  const svp::models::OnnxSession& session = load.model->session;
+  lane.model_id = model.model_id;
+  lane.model_bundle_id = model.model_bundle_id;
 
   if (options.on_progress) {
     options.on_progress(0, total_inputs);
@@ -297,9 +235,17 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
     for (const auto& text_input : text_inputs) {
       items.push_back({text_input.id, text_input.text});
     }
+    std::vector<std::size_t> longest_input_tokens;
+    longest_input_tokens.reserve(items.size());
+    for (const TextEmbeddingItem& item : items) {
+      longest_input_tokens.push_back(text_embedding_longest_input_tokens(
+          tokenizer, item.text, TextEmbeddingRole::search_document));
+    }
     dispatched = options.text_dispatcher(
-        items,
-        DispatchedModel{.model_id = manifest.model_id,
+        TextEmbeddingDispatch{.producer = kTextObservationInputKind,
+                              .items = items,
+                              .longest_input_tokens = longest_input_tokens},
+        DispatchedModel{.model_id = model.model_id,
                         .execution_provider = options.execution_provider,
                         .threads = options.threads},
         options.embedding_dim,
@@ -347,7 +293,7 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
     }
 
     lane.embeddings.push_back({.source_id = text_input.id,
-                               .set_id = kTextEmbeddingSetId,
+                               .set_id = std::string(kTextEmbeddingSetId),
                                .input_kind = std::string(kTextObservationInputKind),
                                .input_ref = text_input.input_ref,
                                .source_order = input_index,
@@ -370,15 +316,7 @@ TextLaneResult embed_text_observations(const EmbeddingGenerationOptions& options
   }
 
   if (!lane.embeddings.empty()) {
-    lane.set = ProducedEmbeddingSet{.id = kTextEmbeddingSetId,
-                                    .modality = kTextEmbeddingModality,
-                                    .model_id = manifest.model_id,
-                                    .model_bundle_id = manifest.model_bundle_id,
-                                    .model_blake3 = manifest.bundle_blake3.hex_value(),
-                                    .model_file_blake3 = model_file_blake3,
-                                    .preprocessing_id = std::string(kTextEmbeddingPreprocessingId),
-                                    .source_slug = "nomic-ai/nomic-embed-text-v1.5",
-                                    .dimension = options.embedding_dim};
+    lane.set = text_embedding_set(model, options.embedding_dim);
   }
   return lane;
 }
