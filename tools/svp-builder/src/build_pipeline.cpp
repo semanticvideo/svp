@@ -386,7 +386,7 @@ void report_resume(const engine::StartedJournal& started, std::size_t task_count
               << svp::exec::demotion_reason_name(demoted.reason) << ")\n";
   }
   if (!dependents.empty()) {
-    std::cerr << "svp-builder: what was made from that output will run again too: " << dependents
+    std::cerr << "svp-builder: the stages that come after it will run again too: " << dependents
               << "\n";
   }
 }

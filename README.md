@@ -667,7 +667,7 @@ loss), a stage fails, or its output fails to publish, the journal stays:
 - `--resume` continues the build. It first verifies that the source media
   still matches and that every journaled stage output is intact, then runs only
   the stages that had not finished. A stage whose journaled output is damaged
-  runs again, and so does every stage that used its result. The package is the
+  runs again, and so does every stage that comes after it. The package is the
   same one an uninterrupted build makes. Resume with the same options as the
   original build; a journal recorded for other inputs or options is refused.
 - `--fresh` deletes the journal and starts over.
