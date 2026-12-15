@@ -367,7 +367,7 @@ std::vector<vision::TextEmbeddingOutcome> embed_last_item_first(
   std::vector<vision::TextEmbeddingOutcome> outcomes(items.size());
   std::mutex mutex;
   std::condition_variable finished;
-  std::vector<std::jthread> workers;
+  std::vector<std::thread> workers;
   for (std::size_t index = 0; index < items.size(); ++index) {
     workers.emplace_back([&, index] {
       std::unique_lock lock(mutex);
@@ -381,7 +381,7 @@ std::vector<vision::TextEmbeddingOutcome> embed_last_item_first(
       finished.notify_all();
     });
   }
-  workers.clear();  // Joins them.
+  for (std::thread& worker : workers) worker.join();
   return outcomes;
 }
 
