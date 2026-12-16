@@ -24,6 +24,14 @@ using svp::audio::kUndeterminedLanguage;
 using svp::audio::TranscriptLanguage;
 
 constexpr std::string_view kSpeechRegionsEntry = "transcript/speech_regions.jsonl";
+
+// What the transcript counts, and the file that holds the counted records.
+struct CountedRecords {
+  std::string_view count;
+  std::string_view entry;
+};
+constexpr CountedRecords kWords{"word_count", svp::package::kTranscriptWordsPath};
+constexpr CountedRecords kSpeakers{"speaker_count", "transcript/speakers.jsonl"};
 constexpr std::string_view kLanguageField = "language";
 
 // language.mode values (RC2 §11.2 rule 3).
@@ -50,6 +58,10 @@ class LanguageCheck {
   void add(std::string_view field, const std::string& message) {
     std::string path = entry_report_path(svp::package::kTranscriptMetadataPath);
     if (!field.empty()) path += "/" + std::string{field};
+    add_at(path, message);
+  }
+
+  void add_at(const std::string& path, const std::string& message) {
     add_finding(report_, make_finding(registry_, kCodeTranscriptLanguageInvalid, path, message));
   }
 
@@ -93,14 +105,20 @@ class LanguageCheck {
   const ValidationCodeRegistry& registry_;
 };
 
-// Whether the package holds speech regions; nullopt when it does not carry
-// the file or the file cannot be read.
-std::optional<bool> has_speech_regions(const std::filesystem::path& package_path,
-                                       const svp::package::PackageLayout& layout) {
-  if (!layout.has_entry(std::string{kSpeechRegionsEntry})) return std::nullopt;
-  const auto regions = read_json_lines_from_package(package_path, std::string{kSpeechRegionsEntry});
-  if (!regions.has_value()) return std::nullopt;
-  return !regions.records.empty();
+// Whether a record file of the transcript has records; nullopt when the package
+// does not carry it. One that cannot be read is reported, since nothing can be
+// said about the language without it, and is nullopt too.
+std::optional<bool> has_records(LanguageCheck& check, const std::filesystem::path& package_path,
+                                const svp::package::PackageLayout& layout,
+                                std::string_view entry) {
+  if (!layout.has_entry(std::string{entry})) return std::nullopt;
+  const auto file = read_json_lines_from_package(package_path, std::string{entry});
+  if (!file.has_value()) {
+    check.add_at(entry_report_path(entry),
+                 "the transcript language cannot be checked: " + file.error_message);
+    return std::nullopt;
+  }
+  return !file.records.empty();
 }
 
 std::string stated(const TranscriptLanguage& language) {
@@ -110,11 +128,17 @@ std::string stated(const TranscriptLanguage& language) {
 // What a transcript that says "no linguistic content" must also say (RC2
 // §11.2), whatever else the package holds.
 void check_no_linguistic_content(LanguageCheck& check, const nlohmann::json& transcript,
+                                 const std::filesystem::path& package_path,
+                                 const svp::package::PackageLayout& layout,
                                  const std::optional<std::string>& asr_status) {
-  for (const std::string_view count : {"word_count", "speaker_count"}) {
-    if (json_integer_field(transcript, count) != 0) {
-      check.add(count, "a transcript without linguistic content must have " +
-                           std::string{count} + " 0");
+  for (const CountedRecords& counted : {kWords, kSpeakers}) {
+    if (json_integer_field(transcript, counted.count) != 0) {
+      check.add(counted.count, "a transcript without linguistic content must have " +
+                                   std::string{counted.count} + " 0");
+    }
+    if (has_records(check, package_path, layout, counted.entry).value_or(false)) {
+      check.add_at(entry_report_path(counted.entry),
+                   "a transcript without linguistic content must have no records here");
     }
   }
   if (asr_status.has_value() && asr_status != svp::package::kTranscriptCompletedAsrStatus) {
@@ -125,7 +149,16 @@ void check_no_linguistic_content(LanguageCheck& check, const nlohmann::json& tra
   }
 }
 
-// Rules 16 and 17 for a completed transcript with word_count 0.
+// Whether a completed transcript has no words: what it counts, or the word
+// records themselves when it states no count.
+bool is_wordless(LanguageCheck& check, const nlohmann::json& transcript,
+                 const std::filesystem::path& package_path,
+                 const svp::package::PackageLayout& layout) {
+  if (const auto count = json_integer_field(transcript, kWords.count)) return *count == 0;
+  return has_records(check, package_path, layout, kWords.entry) == false;
+}
+
+// Rules 16 and 17 for a completed transcript without words.
 void check_wordless_transcript(LanguageCheck& check, const TranscriptLanguage& language,
                                const std::optional<bool>& speech_regions) {
   if (!speech_regions.has_value()) {
@@ -171,14 +204,15 @@ void add_transcript_language_findings(ValidationReport& report,
   const bool no_linguistic_content = language.primary == kNoLinguisticContent.primary ||
                                      language.mode == kNoLinguisticContent.mode;
   if (asr_status == svp::package::kTranscriptCompletedAsrStatus &&
-      json_integer_field(transcript.value, "word_count") == 0) {
-    check_wordless_transcript(check, language, has_speech_regions(package_path, layout));
+      is_wordless(check, transcript.value, package_path, layout)) {
+    check_wordless_transcript(check, language,
+                              has_records(check, package_path, layout, kSpeechRegionsEntry));
   } else if (no_linguistic_content && language != kNoLinguisticContent) {
     check.add(kLanguageField, "no linguistic content is " + stated(kNoLinguisticContent) +
                                   ", not " + stated(language));
   }
   if (no_linguistic_content) {
-    check_no_linguistic_content(check, transcript.value, asr_status);
+    check_no_linguistic_content(check, transcript.value, package_path, layout, asr_status);
   }
 }
 

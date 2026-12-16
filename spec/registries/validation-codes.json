@@ -530,7 +530,7 @@
       "affects_core_status": true,
       "status_effect": "invalid",
       "section": "11.2, 23",
-      "description": "transcript.json has no valid language object, a completed transcript without words does not report the language its speech regions call for, or a transcript reports no linguistic content although it has words, has speakers, or did not complete.",
+      "description": "transcript.json has no valid language object, a completed transcript without words does not report the language its speech regions call for, a transcript reports no linguistic content although it has words, has speakers, or did not complete, or a record file these checks need cannot be read.",
       "introduced": "1.0-rc.2"
     },
     {

@@ -1426,11 +1426,12 @@ If the source contains no linguistic content, such as music-only media or canoni
 
 A strict validator checks these rules (Section 23 rules 15 to 17) from the package's own records and reports a violation as `ERR_TRANSCRIPT_LANGUAGE_INVALID`:
 
-1. Rules 16 and 17 apply to a transcript whose `asr_status` is `ran` and whose `word_count` is `0`. When `speech_regions.jsonl` has a record, its language is `und` with mode `undetermined`. When the file has none, its language is `zxx` with mode `none`.
+1. Rules 16 and 17 apply to a transcript whose `asr_status` is `ran` and whose `word_count` is `0`, or which states no `word_count` and has no record in `words.jsonl`. When `speech_regions.jsonl` has a record, its language is `und` with mode `undetermined`. When the file has none, its language is `zxx` with mode `none`.
 2. A transcript whose `asr_status` is `blocked` or `planned` is a processing failure. It says nothing about whether anyone spoke, so its language is never `zxx` or mode `none`.
 3. A transcript that does not state `asr_status` is not judged by rules 16 and 17.
-4. Whether or not the transcript completed, `zxx` and mode `none` appear only together, with `word_count` and `speaker_count` `0`.
+4. Whether or not the transcript completed, `zxx` and mode `none` appear only together, with `word_count` and `speaker_count` `0` and no record in `words.jsonl` and `speakers.jsonl`.
 5. An empty `speech_regions.jsonl` in a package with words is not a violation.
+6. A file these checks need that is present and cannot be read is a violation: nothing then supports the stated language.
 
 ### 11.3 Word timestamps
 
