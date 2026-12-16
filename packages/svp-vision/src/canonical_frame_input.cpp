@@ -1,14 +1,14 @@
 #include "svp/vision/canonical_frame_input.hpp"
 
+#include "decoder_times_output.hpp"
+#include "multi_output_command.hpp"
 #include "svp/media/canonical_timing.hpp"
 
-#include <cerrno>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
-#include <sys/wait.h>
+#include <stdexcept>
 
 namespace svp::vision {
 namespace {
@@ -75,12 +75,18 @@ std::string frame_id(int index) {
   return oss.str();
 }
 
+// The outputs of the command that decodes one frame.
+constexpr std::size_t kPixelsOutput = 0;
+constexpr std::size_t kTimesOutput = 1;
+constexpr std::size_t kOutputs = 2;
+
 std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path,
                                          const std::filesystem::path& source_path,
                                          std::int64_t seek_us,
                                          int width,
                                          int height,
-                                         std::string& out_error) {
+                                         std::string& out_error,
+                                         std::optional<DecoderFrameTime>* out_time) {
   const std::string seek = microseconds_to_seek_string(seek_us);
 
   const std::string cmd =
@@ -89,37 +95,43 @@ std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path
       " -ss " + seek +
       " -i " + shell_quote(source_path) +
       " -vf scale=" + std::to_string(width) + ":" + std::to_string(height) +
-      " -vframes 1"
+      " -vframes 1" +
+      detail::decoder_times_option(detail::output_descriptor(kTimesOutput)) +
       " -f rawvideo"
       " -pix_fmt rgb24"
       " pipe:1"
       " 2>/dev/null";
 
-  FILE* pipe = popen(cmd.c_str(), "r");
-  if (pipe == nullptr) {
-    out_error = std::string("popen failed: ") + std::strerror(errno);
-    return {};
-  }
-
   const std::size_t expected_bytes =
       static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3;
   std::vector<std::uint8_t> raw_bytes(expected_bytes);
-  const std::size_t bytes_read = std::fread(raw_bytes.data(), 1, expected_bytes, pipe);
-
-  const int status = pclose(pipe);
-  const bool exited_ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  std::size_t bytes_read = 0;
+  int exit_code = 0;
+  std::string times;
+  try {
+    detail::MultiOutputCommand command(cmd, kOutputs);
+    bytes_read = command.read(kPixelsOutput, raw_bytes.data(), expected_bytes);
+    // One frame's time fits in the pipe, so reading it last holds nothing up.
+    times = command.read_all(kTimesOutput);
+    exit_code = command.wait();
+  } catch (const std::runtime_error& error) {
+    out_error = std::string("failed to start ffmpeg: ") + error.what();
+    return {};
+  }
 
   if (bytes_read != expected_bytes) {
     out_error = "short read: got " + std::to_string(bytes_read) + "/" +
                 std::to_string(expected_bytes) + " bytes (ffmpeg exit " +
-                std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : status) + ")";
+                std::to_string(exit_code) + ")";
     return {};
   }
 
-  if (!exited_ok) {
-    out_error = "ffmpeg exited with status " +
-                std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : status);
+  if (exit_code != 0) {
+    out_error = "ffmpeg exited with status " + std::to_string(exit_code);
     return {};
+  }
+  if (out_time != nullptr) {
+    *out_time = detail::decoder_time_at(detail::parse_decoder_times(times, seek_us), 0);
   }
 
   std::vector<Srgb8Pixel> pixels;
@@ -142,9 +154,10 @@ std::vector<Srgb8Pixel> decode_rgb_frame_at(
     std::int64_t seek_us,
     int width,
     int height,
-    std::string& out_error) {
+    std::string& out_error,
+    std::optional<DecoderFrameTime>* out_time) {
   return decode_frame_at(ffmpeg_path, source_path, seek_us, width, height,
-                         out_error);
+                         out_error, out_time);
 }
 
 std::vector<std::int64_t> deterministic_seek_timestamps_us(
@@ -276,12 +289,14 @@ DecodedCanonicalFrames decode_frames_at_timestamps(
       on_progress(i, static_cast<int>(timestamps_us.size()));
     }
     std::string decode_error;
+    std::optional<DecoderFrameTime> decoder_time;
     std::vector<Srgb8Pixel> pixels = decode_frame_at(ffmpeg_path,
                                                       plan.source_path,
                                                       timestamps_us[static_cast<std::size_t>(i)],
                                                       width,
                                                       height,
-                                                      decode_error);
+                                                      decode_error,
+                                                      &decoder_time);
     if (pixels.empty()) {
       ++result.frames_missed;
       if (result.skipped_reason.empty()) {
@@ -297,7 +312,7 @@ DecodedCanonicalFrames decode_frames_at_timestamps(
     if (frame_catalog) {
       fid = frame_catalog->register_frame(
           timestamps_us[static_cast<std::size_t>(i)],
-          purpose, is_keyframe);
+          purpose, is_keyframe, decoder_time);
       const auto idx = frame_catalog->get_frame_index(
           timestamps_us[static_cast<std::size_t>(i)]);
       if (idx.has_value())
@@ -314,6 +329,7 @@ DecodedCanonicalFrames decode_frames_at_timestamps(
         std::move(pixels),
     };
     frame.frame_index = fidx;
+    frame.decoder_time = decoder_time;
     result.frames.push_back(std::move(frame));
   }
 
@@ -363,13 +379,15 @@ DecodedCanonicalFrames decode_frames_at_timestamps_streaming(
 
   for (int i = 0; i < static_cast<int>(timestamps_us.size()); ++i) {
     std::string decode_error;
+    std::optional<DecoderFrameTime> decoder_time;
     std::vector<Srgb8Pixel> pixels = decode_frame_at(
         ffmpeg_path,
         plan.source_path,
         timestamps_us[static_cast<std::size_t>(i)],
         width,
         height,
-        decode_error);
+        decode_error,
+        &decoder_time);
     if (pixels.empty()) {
       ++result.frames_missed;
       if (result.skipped_reason.empty()) {
@@ -386,7 +404,7 @@ DecodedCanonicalFrames decode_frames_at_timestamps_streaming(
     if (frame_catalog) {
       fid = frame_catalog->register_frame(
           timestamps_us[static_cast<std::size_t>(i)],
-          purpose, result.frames_decoded == 0);
+          purpose, result.frames_decoded == 0, decoder_time);
       const auto idx = frame_catalog->get_frame_index(
           timestamps_us[static_cast<std::size_t>(i)]);
       if (idx.has_value())
@@ -403,6 +421,7 @@ DecodedCanonicalFrames decode_frames_at_timestamps_streaming(
         std::move(pixels),
     };
     frame.frame_index = fidx;
+    frame.decoder_time = decoder_time;
     on_frame(frame, fidx);
     ++result.frames_decoded;
   }

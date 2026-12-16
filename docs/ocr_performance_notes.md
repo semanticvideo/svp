@@ -555,7 +555,7 @@ constants, and the measurement behind them live in
 The re-read cap is enforced by fixed reuse groups of 3 consecutive sample
 ordinals: the first sample of a group recognizes every box, and a sample only
 reuses readings of earlier samples of its own group. OCR batches are cut on
-group boundaries (`partition_ocr_samples`; `ocr.frame_batch` version 2
+group boundaries (`partition_ocr_samples`; `ocr.frame_batch`
 rejects other batches), so a sample's records do not depend on where the plan
 was cut or which Mac ran it. The real-model loopback test compares the batched
 payload with the whole plan run as one batch.

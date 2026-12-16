@@ -1,6 +1,7 @@
 #include "svp/vision/visual_entity_frame_decoder.hpp"
 
-#include "two_output_command.hpp"
+#include "decoder_times_output.hpp"
+#include "multi_output_command.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -114,10 +115,10 @@ std::string quiet_errors() {
 // first frames.
 std::string window_frames_output(int width, int height,
                                  const std::vector<std::int64_t>& timestamps_us,
-                                 std::size_t frame_count) {
+                                 std::size_t frame_count, const std::string& extra_options = {}) {
   std::ostringstream output;
   output << window_sampling(timestamps_us) << ",scale=" << width << ':' << height
-         << " -frames:v " << frame_count << " -f rawvideo -pix_fmt rgb24 pipe:1";
+         << " -frames:v " << frame_count << extra_options << " -f rawvideo -pix_fmt rgb24 pipe:1";
   return output.str();
 }
 
@@ -144,10 +145,11 @@ void read_face_frames(const WindowFaceFrames& faces, const Read& read) {
 // same ones. Frames between two strides are therefore written and dropped by
 // read_face_frames, never by a filter.
 std::string window_face_output(const WindowFaceFrames& faces,
-                               const std::vector<std::int64_t>& timestamps_us, int descriptor) {
+                               const std::vector<std::int64_t>& timestamps_us, int descriptor,
+                               const std::string& extra_options = {}) {
   std::ostringstream output;
   output << window_sampling(timestamps_us) << ",scale=" << faces.width << ':' << faces.height
-         << " -frames:v " << written_face_frames(faces)
+         << " -frames:v " << written_face_frames(faces) << extra_options
          << " -f rawvideo -pix_fmt rgb24 pipe:" << descriptor;
   return output.str();
 }
@@ -167,26 +169,36 @@ void require_face_frames(const WindowFaceFrames& faces) {
   }
 }
 
-// Reads the second output of a window's command into `faces` on its own
-// thread, so the command never waits for either output.
+// The outputs of a command that decodes a window. The face frames come last:
+// a window without them has no such output.
+constexpr std::size_t kPicturesOutput = 0;
+constexpr std::size_t kTimesOutput = 1;
+constexpr std::size_t kFacesOutput = 2;
+
+std::string times_option() {
+  return detail::decoder_times_option(detail::output_descriptor(kTimesOutput));
+}
+
+// Reads the face output of a window's command into `faces` on its own
+// thread, so the command never waits for any output.
 class FaceFrameReader {
  public:
-  FaceFrameReader(detail::TwoOutputCommand& command, const WindowFaceFrames& faces)
+  FaceFrameReader(detail::MultiOutputCommand& command, const WindowFaceFrames& faces)
       : command_(command), thread_([this, &command, &faces] {
           try {
             read_face_frames(faces, [&command](std::vector<std::uint8_t>& rgb) {
-              return command.read_second(rgb.data(), rgb.size());
+              return command.read(kFacesOutput, rgb.data(), rgb.size()) == rgb.size();
             });
           } catch (...) {
             error_ = std::current_exception();
           }
           // The command stops writing here instead of waiting for a reader.
-          command.close_second();
+          command.close(kFacesOutput);
         }) {}
   ~FaceFrameReader() {
     if (!thread_.joinable()) return;
     // The window gave up first: end the command, or it would wait for a
-    // reader of its other output.
+    // reader of its other outputs.
     command_.stop();
     thread_.join();
   }
@@ -199,7 +211,7 @@ class FaceFrameReader {
   }
 
  private:
-  detail::TwoOutputCommand& command_;
+  detail::MultiOutputCommand& command_;
   std::exception_ptr error_;
   std::thread thread_;
 };
@@ -219,8 +231,7 @@ std::string fallback_frame_id(std::size_t index) {
   return value.str();
 }
 
-// `faces` is null for a window decoded without them; its command is then
-// exactly window_decode_command.
+// `faces` is null for a window decoded without them.
 DecodedCanonicalFrames decode_window(
     const media::MediaIngestPlan& media_plan,
     const std::filesystem::path& ffmpeg_path,
@@ -247,65 +258,59 @@ DecodedCanonicalFrames decode_window(
 
   result.decoding_attempted = true;
   result.frames_attempted = static_cast<int>(timestamps_us.size());
-  FILE* pipe = nullptr;
-  std::optional<detail::TwoOutputCommand> shared;
+  std::optional<detail::MultiOutputCommand> command;
+  std::optional<detail::DecoderTimesReader> times_reader;
   std::optional<FaceFrameReader> face_reader;
-  if (faces == nullptr) {
-    const std::string command =
-        window_decode_command(media_plan.source_path, ffmpeg_path, width, height, timestamps_us,
-                              timestamps_us.size());
-    pipe = open_pipe(command.c_str());
-    if (pipe == nullptr) {
-      result.skipped_reason =
-          std::string("failed to start ffmpeg: ") + std::strerror(errno);
-      return result;
+  try {
+    std::string text = window_input(media_plan.source_path, ffmpeg_path, timestamps_us) +
+                       window_frames_output(width, height, timestamps_us, timestamps_us.size(),
+                                            times_option());
+    if (faces != nullptr) {
+      text += window_face_output(*faces, timestamps_us, detail::output_descriptor(kFacesOutput));
     }
-  } else {
-    try {
-      shared.emplace(window_input(media_plan.source_path, ffmpeg_path, timestamps_us) +
-                     window_frames_output(width, height, timestamps_us, timestamps_us.size()) +
-                     window_face_output(*faces, timestamps_us, detail::kSecondOutputDescriptor) +
-                     quiet_errors());
-    } catch (const std::runtime_error& error) {
-      result.skipped_reason = std::string("failed to start ffmpeg: ") + error.what();
-      return result;
-    }
-    face_reader.emplace(*shared, *faces);
+    command.emplace(text + quiet_errors(), faces != nullptr ? kFacesOutput + 1 : kTimesOutput + 1);
+  } catch (const std::runtime_error& error) {
+    result.skipped_reason = std::string("failed to start ffmpeg: ") + error.what();
+    return result;
   }
+  times_reader.emplace(*command, kTimesOutput, timestamps_us.front());
+  if (faces != nullptr) face_reader.emplace(*command, *faces);
 
   const std::size_t frame_bytes =
       static_cast<std::size_t>(width) * height * 3;
   std::vector<std::uint8_t> raw(frame_bytes);
   for (std::size_t index = 0; index < timestamps_us.size(); ++index) {
-    const bool complete = shared ? shared->read_first(raw.data(), frame_bytes)
-                                 : std::fread(raw.data(), 1, frame_bytes, pipe) == frame_bytes;
-    if (!complete) {
+    if (command->read(kPicturesOutput, raw.data(), frame_bytes) != frame_bytes) {
       result.frames_missed +=
           static_cast<int>(timestamps_us.size() - index);
       break;
     }
 
-    std::string id;
-    std::size_t frame_index = index;
-    if (frame_catalog != nullptr) {
-      id = frame_catalog->register_frame(
-          timestamps_us[index], purpose, index == 0);
-      if (const auto registered =
-              frame_catalog->get_frame_index(timestamps_us[index])) {
-        frame_index = *registered;
-      }
-    } else {
-      id = fallback_frame_id(index);
-    }
-    ColorRasterFrame frame{
-        id, timestamps_us[index], width, height, index == 0,
-        rgb24_pixels(raw)};
-    frame.frame_index = frame_index;
-    result.frames.push_back(std::move(frame));
+    result.frames.push_back({.frame_id = {},
+                             .timestamp_us = timestamps_us[index],
+                             .width = width,
+                             .height = height,
+                             .keyframe = index == 0,
+                             .pixels = rgb24_pixels(raw)});
   }
 
   if (face_reader) face_reader->finish();
-  const bool exited_cleanly = shared ? shared->wait() : close_pipe(pipe);
+  const auto times = times_reader->finish();
+  for (std::size_t index = 0; index < result.frames.size(); ++index) {
+    ColorRasterFrame& frame = result.frames[index];
+    frame.decoder_time = detail::decoder_time_at(times, index);
+    frame.frame_index = index;
+    if (frame_catalog == nullptr) {
+      frame.frame_id = fallback_frame_id(index);
+      continue;
+    }
+    frame.frame_id = frame_catalog->register_frame(frame.timestamp_us, purpose, frame.keyframe,
+                                                   frame.decoder_time);
+    if (const auto registered = frame_catalog->get_frame_index(frame.timestamp_us)) {
+      frame.frame_index = *registered;
+    }
+  }
+  const bool exited_cleanly = command->wait() == 0;
   result.frames_decoded = static_cast<int>(result.frames.size());
   result.decoding_succeeded = exited_cleanly && !result.frames.empty();
   if (!exited_cleanly && result.skipped_reason.empty()) {
@@ -333,29 +338,36 @@ DecodedCanonicalFrames decode_visual_entity_window_with_faces(
                        frame_catalog, purpose);
 }
 
-void decode_window_face_frames(const std::filesystem::path& source_path,
-                               const std::filesystem::path& ffmpeg_path,
-                               const std::vector<std::int64_t>& timestamps_us,
-                               const WindowFaceFrames& faces) {
+std::vector<std::optional<DecoderFrameTime>> decode_window_face_frames(
+    const std::filesystem::path& source_path, const std::filesystem::path& ffmpeg_path,
+    const std::vector<std::int64_t>& timestamps_us, const WindowFaceFrames& faces) {
   require_face_frames(faces);
   if (timestamps_us.empty() || !cadence_problem(timestamps_us).empty() ||
       (ffmpeg_path.has_parent_path() && !std::filesystem::exists(ffmpeg_path))) {
-    return;
+    return {};
   }
-  const std::string command = window_input(source_path, ffmpeg_path, timestamps_us) +
-                              window_face_output(faces, timestamps_us, 1) + quiet_errors();
-  FILE* pipe = open_pipe(command.c_str());
-  if (pipe == nullptr) return;
-  std::exception_ptr error;
+  const std::string text =
+      window_input(source_path, ffmpeg_path, timestamps_us) +
+      window_face_output(faces, timestamps_us, detail::output_descriptor(kPicturesOutput),
+                         times_option()) +
+      quiet_errors();
+  std::optional<detail::MultiOutputCommand> command;
   try {
-    read_face_frames(faces, [pipe](std::vector<std::uint8_t>& rgb) {
-      return std::fread(rgb.data(), 1, rgb.size(), pipe) == rgb.size();
-    });
-  } catch (...) {
-    error = std::current_exception();
+    command.emplace(text, kTimesOutput + 1);
+  } catch (const std::runtime_error&) {
+    return {};
   }
-  (void)close_pipe(pipe);
-  if (error) std::rethrow_exception(error);
+  detail::DecoderTimesReader times_reader(*command, kTimesOutput, timestamps_us.front());
+  read_face_frames(faces, [&command](std::vector<std::uint8_t>& rgb) {
+    return command->read(kPicturesOutput, rgb.data(), rgb.size()) == rgb.size();
+  });
+  const auto times = times_reader.finish();
+  (void)command->wait();
+  std::vector<std::optional<DecoderFrameTime>> examined;
+  for (std::size_t sample = 0; sample < faces.count; ++sample) {
+    examined.push_back(detail::decoder_time_at(times, sample * faces.stride));
+  }
+  return examined;
 }
 
 std::vector<ColorRasterFrame> decode_visual_entity_window_outputs(

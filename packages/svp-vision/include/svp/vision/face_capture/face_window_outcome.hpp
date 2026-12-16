@@ -5,10 +5,12 @@
 // matcher vectors exist only here and in the appearance builder; nothing
 // that outlives the build may hold them (RC2 §13.5.2).
 
+#include "svp/vision/decoder_frame_time.hpp"
 #include "svp/vision/face_capture/face_geometry.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -34,6 +36,9 @@ struct FaceObservation {
 
 struct FaceSampleOutcome {
   std::int64_t timestamp_us = 0;
+  // The source frame behind the sample, when the decoder stated its time. A
+  // sample of a tracked window leaves it to the tracker's own frame.
+  std::optional<DecoderFrameTime> decoder_time;
   // Faces beyond kMaxDetectionsPerFrame, which are not listed.
   std::size_t detections_over_cap = 0;
   // In the detector's order: highest confidence first.

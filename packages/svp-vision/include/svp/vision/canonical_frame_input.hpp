@@ -95,14 +95,16 @@ struct DecodedCanonicalFrames {
 // Decodes the one RGB frame ffmpeg yields after seeking `source_path` to
 // `seek_us`, scaled to width x height: the per-frame primitive every decode
 // below uses. Empty, with `out_error` set, when ffmpeg yields no full frame
-// (a decode miss).
+// (a decode miss). `out_time`, when given, receives the time of the source
+// frame ffmpeg chose, or nothing when its decoder had none.
 [[nodiscard]] std::vector<Srgb8Pixel> decode_rgb_frame_at(
     const std::filesystem::path& ffmpeg_path,
     const std::filesystem::path& source_path,
     std::int64_t seek_us,
     int width,
     int height,
-    std::string& out_error);
+    std::string& out_error,
+    std::optional<DecoderFrameTime>* out_time = nullptr);
 
 // Extract the media duration in microseconds from the MediaIngestPlan.
 // Returns 0 if the duration cannot be determined.

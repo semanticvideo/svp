@@ -3,6 +3,7 @@
 #include "svp/vision/face_capture/face_frame_analysis.hpp"
 #include "svp/vision/face_capture/face_snapshot_encoder.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -33,6 +34,7 @@ void FaceWindowCapture::examine(std::span<const std::uint8_t> rgb) {
     waiting_for_.push_back({.sample = index, .face = face});
   }
   outcome_.samples.push_back({.timestamp_us = sample_times_us_[index],
+                              .decoder_time = std::nullopt,
                               .detections_over_cap = analysis.detections_over_cap,
                               .faces = std::move(analysis.faces)});
   if (waiting_rgb_.size() >= kPicturesPerBatch) encode_waiting_pictures();
@@ -50,8 +52,12 @@ void FaceWindowCapture::encode_waiting_pictures() {
   waiting_for_.clear();
 }
 
-FaceWindowOutcome FaceWindowCapture::finish() {
+FaceWindowOutcome FaceWindowCapture::finish(
+    std::span<const std::optional<DecoderFrameTime>> times) {
   encode_waiting_pictures();
+  for (std::size_t index = 0; index < std::min(times.size(), outcome_.samples.size()); ++index) {
+    outcome_.samples[index].decoder_time = times[index];
+  }
   return std::move(outcome_);
 }
 

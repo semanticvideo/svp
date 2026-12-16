@@ -15,9 +15,10 @@ namespace svp::vision::tasks {
 // Task type identity (plan §4.2). The version changes whenever the parameter
 // schema, the payload format, or the meaning of either changes. Version 2:
 // boxes reuse recognitions within reuse groups (ocr_recognition_reuse.hpp),
-// detections carry "reused", and a batch starts on a group boundary.
+// detections carry "reused", and a batch starts on a group boundary. Version
+// 3: samples carry "decoder_time".
 inline constexpr std::string_view kOcrFrameBatchTaskType = "ocr.frame_batch";
-inline constexpr std::uint64_t kOcrFrameBatchTaskTypeVersion = 2;
+inline constexpr std::uint64_t kOcrFrameBatchTaskTypeVersion = 3;
 // TaskSpec input holding the source media bytes.
 inline constexpr std::string_view kOcrFrameBatchSourceInput = "source";
 inline constexpr std::string_view kOcrFrameBatchSourceRole = "source_media";

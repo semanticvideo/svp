@@ -43,6 +43,9 @@ struct AudioStreamProbe {
 struct MediaProbe {
   std::string format_name;
   std::optional<StreamTiming> container_timing;
+  // The container's start time, when the probe states one: ffmpeg seeks
+  // relative to it.
+  std::optional<std::int64_t> container_start_us;
   std::vector<VideoStreamProbe> video_streams;
   std::vector<AudioStreamProbe> audio_streams;
 };

@@ -125,8 +125,8 @@ void test_parameters() {
 
   nlohmann::json bad = value;
   check(!parameters.calibration_outlines && !value.contains("calibration_outlines") &&
-            spec.task_type_version == 1,
-        "ordinary windows preserve the version and parameters of journaled window tasks");
+            spec.task_type_version == kTrackWindowTaskTypeVersion,
+        "ordinary windows have the one version of the task, and no calibration member");
   bad["calibration_outlines"] = true;
   check(rejects(bad), "synthetic targets are invalid outside the calibration frame budget");
   bad = value;

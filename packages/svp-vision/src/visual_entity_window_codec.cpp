@@ -310,7 +310,8 @@ Json encode_faces(const face_capture::FaceWindowOutcome& outcome) {
                        {"matcher_vector", binary(encode_floats(face.matcher_vector))},
                        {"snapshot_jpeg", binary(face.snapshot_jpeg)}});
     }
-    samples.push_back({{"detections_over_cap", sample.detections_over_cap},
+    samples.push_back({{"decoder_time", decoder_frame_time_to_json(sample.decoder_time)},
+                       {"detections_over_cap", sample.detections_over_cap},
                        {"faces", std::move(faces)},
                        {"timestamp_us", sample.timestamp_us}});
   }
@@ -340,6 +341,7 @@ face_capture::FaceWindowOutcome decode_faces(const Json& value) {
   for (const Json& sample : value) {
     face_capture::FaceSampleOutcome decoded{
         .timestamp_us = sample.at("timestamp_us").get<std::int64_t>(),
+        .decoder_time = decoder_frame_time_from_json(sample.at("decoder_time")),
         .detections_over_cap = sample.at("detections_over_cap").get<std::size_t>(),
         .faces = {}};
     for (const Json& face : sample.at("faces")) decoded.faces.push_back(decode_face(face));
@@ -352,6 +354,13 @@ face_capture::FaceWindowOutcome decode_faces(const Json& value) {
 
 std::vector<std::uint8_t> encode_visual_entity_window_outcome(
     const VisualEntityWindowOutcome& outcome) {
+  if (outcome.decoder_times.size() != outcome.decoded_timestamps_us.size()) {
+    fail("every decoded frame needs its decoder time, or none stated");
+  }
+  Json decoder_times = Json::array();
+  for (const auto& time : outcome.decoder_times) {
+    decoder_times.push_back(decoder_frame_time_to_json(time));
+  }
   Json failures = Json::array();
   for (const auto& failure : outcome.failures) {
     failures.push_back(Json::array({failure.component, failure.message}));
@@ -372,6 +381,7 @@ std::vector<std::uint8_t> encode_visual_entity_window_outcome(
       {"frames_decoded", outcome.frames_decoded},
       {"frames_missed", outcome.frames_missed},
       {"decoded_timestamps_us", outcome.decoded_timestamps_us},
+      {"decoder_times", std::move(decoder_times)},
       {"failures", std::move(failures)},
       {"cut_evidence", std::move(cuts)},
       {"cut_timestamps_us", outcome.cut_timestamps_us},
@@ -414,6 +424,12 @@ VisualEntityWindowOutcome decode_visual_entity_window_outcome(
     outcome.frames_missed = value.at("frames_missed").get<std::size_t>();
     outcome.decoded_timestamps_us =
         value.at("decoded_timestamps_us").get<std::vector<std::int64_t>>();
+    for (const Json& time : value.at("decoder_times")) {
+      outcome.decoder_times.push_back(decoder_frame_time_from_json(time));
+    }
+    if (outcome.decoder_times.size() != outcome.decoded_timestamps_us.size()) {
+      fail("every decoded frame needs its decoder time, or null");
+    }
     for (const Json& failure : value.at("failures")) {
       if (!failure.is_array() || failure.size() != 2) {
         fail("a failure must be [component, message]");

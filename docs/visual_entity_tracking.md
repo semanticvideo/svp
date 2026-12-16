@@ -35,12 +35,18 @@ own windows within its existing vision-stage order. Serial builds and
 journals with the earlier stage-ordered window graph retain that schedule.
 The coordinator waits for the color stage's shot timeline and the window
 results, then folds the results in window order and assigns IDs there.
-Production `track.window` specs keep their original version and parameter
-shape. The synthetic capacity workload can request an outline with the
-optional `calibration_outlines` parameter.
+The synthetic capacity workload can request an outline with the optional
+`calibration_outlines` parameter.
+
+A window also returns the time of the source frame behind each of its frames,
+as ffmpeg's decoder states it. The window's sampling times stay the keys of
+the frame catalog and of every record; the source frames go into the frame
+record's `source_identity` (RC2 §12.1). A stage that seeks to one time, like
+text reading, can get another source frame for it than a window does, and the
+record then lists both.
 
 With `--face-capture=on` the same windows also look for faces (RC2 §13.5), so
-the video is not read twice. The window's one ffmpeg process gets a second
+the video is not read twice. The window's one ffmpeg process gets another
 output with the frames faces are looked for in, at the source's displayed
 resolution, while the tracker's own frames stay byte for byte what they are
 without it. A window returns its faces next to its tracker outcome, and the

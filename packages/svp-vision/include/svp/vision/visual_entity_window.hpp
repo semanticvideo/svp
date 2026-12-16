@@ -136,6 +136,8 @@ struct VisualEntityWindowOutcome {
   // Timestamps of the frames that decoded, in decode order. The first one is
   // the window's keyframe registration (FrameCatalog::register_frame).
   std::vector<std::int64_t> decoded_timestamps_us;
+  // The source frame behind each of them, when the decoder stated its time.
+  std::vector<std::optional<DecoderFrameTime>> decoder_times;
   std::vector<VisualEntityWindowFailure> failures;
   // Every cut-detection record of the window, in frame order.
   std::vector<VisualEntityCutEvidence> cut_evidence;

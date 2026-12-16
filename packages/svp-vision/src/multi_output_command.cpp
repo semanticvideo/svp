@@ -1,21 +1,20 @@
-#include "two_output_command.hpp"
+#include "multi_output_command.hpp"
 
-#include <cstddef>
 #include <stdexcept>
 
 #if defined(_WIN32)
 
 namespace svp::vision::detail {
 
-TwoOutputCommand::TwoOutputCommand(const std::string&) {
-  throw std::runtime_error("a command with two outputs is not available on this system");
+MultiOutputCommand::MultiOutputCommand(const std::string&, std::size_t) {
+  throw std::runtime_error("a command with several outputs is not available on this system");
 }
-TwoOutputCommand::~TwoOutputCommand() = default;
-bool TwoOutputCommand::read_first(void*, std::size_t) { return false; }
-bool TwoOutputCommand::read_second(void*, std::size_t) { return false; }
-void TwoOutputCommand::close_second() {}
-void TwoOutputCommand::stop() {}
-bool TwoOutputCommand::wait() { return false; }
+MultiOutputCommand::~MultiOutputCommand() = default;
+std::size_t MultiOutputCommand::read(std::size_t, void*, std::size_t) { return 0; }
+std::string MultiOutputCommand::read_all(std::size_t) { return {}; }
+void MultiOutputCommand::close(std::size_t) {}
+void MultiOutputCommand::stop() {}
+int MultiOutputCommand::wait() { return -1; }
 
 }  // namespace svp::vision::detail
 
@@ -97,28 +96,38 @@ struct SpawnSetup {
   SpawnSetup& operator=(const SpawnSetup&) = delete;
 };
 
-bool read_fully(int descriptor, void* bytes, std::size_t size) {
-  if (descriptor < 0) return false;
+// Bytes read at a time when the length of an output is not known.
+constexpr std::size_t kReadAllChunk = 4096;
+
+// What a shell reports for a command a signal ended.
+constexpr int kSignalExitBase = 128;
+
+std::size_t read_fully(int descriptor, void* bytes, std::size_t size) {
+  if (descriptor < 0) return 0;
   auto* next = static_cast<std::byte*>(bytes);
-  while (size > 0) {
-    const ssize_t count = ::read(descriptor, next, size);
+  std::size_t total = 0;
+  while (total < size) {
+    const ssize_t count = ::read(descriptor, next + total, size - total);
     if (count < 0 && errno == EINTR) continue;
-    if (count <= 0) return false;
-    next += count;
-    size -= static_cast<std::size_t>(count);
+    if (count <= 0) break;
+    total += static_cast<std::size_t>(count);
   }
-  return true;
+  return total;
 }
 
 }  // namespace
 
-TwoOutputCommand::TwoOutputCommand(const std::string& command) {
-  Pipe first;
-  Pipe second;
+MultiOutputCommand::MultiOutputCommand(const std::string& command, std::size_t outputs) {
+  if (outputs == 0 || output_descriptor(outputs - 1) >= kFirstPrivateDescriptor) {
+    throw std::invalid_argument("a command has too many outputs, or none");
+  }
+  std::vector<Pipe> pipes(outputs);
   SpawnSetup setup;
   posix_spawn_file_actions_addopen(&setup.actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_adddup2(&setup.actions, first.write, STDOUT_FILENO);
-  posix_spawn_file_actions_adddup2(&setup.actions, second.write, kSecondOutputDescriptor);
+  for (std::size_t output = 0; output < outputs; ++output) {
+    posix_spawn_file_actions_adddup2(&setup.actions, pipes[output].write,
+                                     output_descriptor(output));
+  }
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
   // Apple: the command gets only the descriptors named here.
   posix_spawn_file_actions_addinherit_np(&setup.actions, STDERR_FILENO);
@@ -133,43 +142,46 @@ TwoOutputCommand::TwoOutputCommand(const std::string& command) {
                                    arguments.data(), environ);
   if (status != 0) throw_os("cannot start a command", status);
   pid_ = pid;
-  first_ = first.release_read();
-  second_ = second.release_read();
+  for (Pipe& pipe : pipes) descriptors_.push_back(pipe.release_read());
 }
 
-TwoOutputCommand::~TwoOutputCommand() {
+MultiOutputCommand::~MultiOutputCommand() {
   if (pid_ > 0) {
     stop();
     (void)wait();
   }
 }
 
-bool TwoOutputCommand::read_first(void* bytes, std::size_t size) {
-  return read_fully(first_, bytes, size);
+std::size_t MultiOutputCommand::read(std::size_t output, void* bytes, std::size_t size) {
+  return read_fully(descriptors_.at(output), bytes, size);
 }
 
-bool TwoOutputCommand::read_second(void* bytes, std::size_t size) {
-  return read_fully(second_, bytes, size);
+std::string MultiOutputCommand::read_all(std::size_t output) {
+  std::string text;
+  std::array<char, kReadAllChunk> chunk{};
+  while (const std::size_t count = read(output, chunk.data(), chunk.size())) {
+    text.append(chunk.data(), count);
+  }
+  return text;
 }
 
-void TwoOutputCommand::close_second() { close_descriptor(second_); }
+void MultiOutputCommand::close(std::size_t output) { close_descriptor(descriptors_.at(output)); }
 
-void TwoOutputCommand::stop() {
+void MultiOutputCommand::stop() {
   if (pid_ > 0) ::kill(pid_, SIGKILL);
 }
 
-bool TwoOutputCommand::wait() {
-  close_descriptor(first_);
-  close_descriptor(second_);
+int MultiOutputCommand::wait() {
+  for (int& descriptor : descriptors_) close_descriptor(descriptor);
   int status = 0;
   while (::waitpid(pid_, &status, 0) < 0) {
     if (errno != EINTR) {
       pid_ = -1;
-      return false;
+      return -1;
     }
   }
   pid_ = -1;
-  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  return WIFEXITED(status) ? WEXITSTATUS(status) : kSignalExitBase + WTERMSIG(status);
 }
 
 }  // namespace svp::vision::detail
