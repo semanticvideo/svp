@@ -84,13 +84,20 @@ struct Pipe {
   }
 };
 
+void check_setup(int status) {
+  if (status != 0) throw_os("cannot prepare a command", status);
+}
+
 struct SpawnSetup {
   posix_spawn_file_actions_t actions{};
   posix_spawnattr_t attributes{};
 
   SpawnSetup() {
-    posix_spawn_file_actions_init(&actions);
-    posix_spawnattr_init(&attributes);
+    check_setup(posix_spawn_file_actions_init(&actions));
+    if (const int status = posix_spawnattr_init(&attributes); status != 0) {
+      posix_spawn_file_actions_destroy(&actions);
+      check_setup(status);
+    }
   }
   ~SpawnSetup() {
     posix_spawn_file_actions_destroy(&actions);
@@ -125,17 +132,20 @@ MultiOutputCommand::MultiOutputCommand(const std::string& command, std::size_t o
   if (outputs == 0 || output_descriptor(outputs - 1) >= kFirstPrivateDescriptor) {
     throw std::invalid_argument("a command has too many outputs, or none");
   }
+  // No allocation may fail once the command runs.
+  descriptors_.reserve(outputs);
   std::vector<Pipe> pipes(outputs);
   SpawnSetup setup;
-  posix_spawn_file_actions_addopen(&setup.actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+  check_setup(posix_spawn_file_actions_addopen(&setup.actions, STDIN_FILENO, "/dev/null",
+                                               O_RDONLY, 0));
   for (std::size_t output = 0; output < outputs; ++output) {
-    posix_spawn_file_actions_adddup2(&setup.actions, pipes[output].write,
-                                     output_descriptor(output));
+    check_setup(posix_spawn_file_actions_adddup2(&setup.actions, pipes[output].write,
+                                                 output_descriptor(output)));
   }
 #ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
   // Apple: the command gets only the descriptors named here.
-  posix_spawn_file_actions_addinherit_np(&setup.actions, STDERR_FILENO);
-  posix_spawnattr_setflags(&setup.attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+  check_setup(posix_spawn_file_actions_addinherit_np(&setup.actions, STDERR_FILENO));
+  check_setup(posix_spawnattr_setflags(&setup.attributes, POSIX_SPAWN_CLOEXEC_DEFAULT));
 #endif
   std::string shell = "/bin/sh";
   std::string option = "-c";
