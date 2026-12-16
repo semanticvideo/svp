@@ -1608,10 +1608,10 @@ Every decoded source frame MUST have a frame record. Spatial outputs may be stor
 
 1. `pts_us_basis` is `requested_sample_time`: the record's own `pts_us` and `pts_sec` are the sampling time, not a source presentation timestamp.
 2. `source_frames` lists every source frame whose pixels a stage used for this record, once each, in ascending `pts`. Stages select a frame in their own ways, so one sampling time can have more than one source frame, and one source frame can appear in more than one record.
-3. `pts` is the source frame's presentation timestamp as the source states it, in units of `timebase`, the video stream's timebase written as a reduced fraction.
+3. `pts` is the source frame's presentation timestamp as the source states it, in units of `timebase`, the video stream's timebase written as a reduced fraction. A source whose clock jumps back can give two frames the same `pts`.
 4. A source frame's `pts_us` is its time from the primary presentation start, derived from `pts` and `timebase` by Section 7 rules 8 to 11.
 5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, or `visual_entity_tracking`.
-6. A builder leaves out a source frame whose time it does not know, because the source or the decoder does not state one, and a frame of another stream than `source_stream_id`. It MUST NOT put the sampling time or an estimate in its place. `source_frames` is empty when no time is known.
+6. A builder leaves out a source frame whose time it does not know, because the source or the decoder does not state one. It also leaves out a frame of another stream than `source_stream_id`, and a frame the source times before the primary presentation start. It MUST NOT put the sampling time or an estimate in its place. `source_frames` is empty when none is left.
 7. The reference builder MUST write `source_identity` in every frame record. When any frame record of a package has it, every one MUST. A package without it makes no statement about its source frames, and a reader MUST NOT take its `pts_us` as an exact source presentation timestamp.
 
 A violation is `ERR_FRAME_SOURCE_IDENTITY`.
