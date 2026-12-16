@@ -48,7 +48,8 @@ class ListFindings {
 
 // Streams the package extracted are not streams it could not decode, and the
 // two lists together are every audio stream of the source.
-void check_against_extracted_streams(const ListFindings& findings, const nlohmann::json& audio,
+void check_against_extracted_streams(const ListFindings& findings, const nlohmann::json& schema,
+                                     const nlohmann::json& audio,
                                      const std::set<std::string>& undecodable_ids,
                                      std::size_t undecodable_count) {
   if (const auto present = audio.find("source_audio_present");
@@ -60,8 +61,12 @@ void check_against_extracted_streams(const ListFindings& findings, const nlohman
     findings.add("original_audio_stream_ids names no extracted audio stream.");
     return;
   }
+  // Both lists name streams by the same canonical ID.
+  const nlohmann::json& id_schema = schema.at("properties").at("source_audio_stream_id");
   for (const nlohmann::json& id : *extracted) {
-    if (id.is_string() && undecodable_ids.contains(id.get<std::string>())) {
+    if (!validate_json_schema_subset(id, id_schema).empty()) {
+      findings.add("original_audio_stream_ids has an entry that is no audio stream ID.");
+    } else if (undecodable_ids.contains(id.get<std::string>())) {
       findings.add(id.get<std::string>() + " is also in original_audio_stream_ids.");
     }
   }
@@ -115,7 +120,7 @@ void add_undecodable_audio_findings(ValidationReport& report,
       findings.add(where + "repeats the ID or index of an earlier stream.");
     }
   }
-  check_against_extracted_streams(findings, audio.value, ids, streams->size());
+  check_against_extracted_streams(findings, schema, audio.value, ids, streams->size());
 }
 
 }  // namespace svp::validation

@@ -120,6 +120,12 @@ void test_the_list_agrees_with_the_extracted_streams() {
     assert(findings_for(audio) > 0);
   }
 
+  for (const Json& no_id : {Json(nullptr), Json("microphone")}) {
+    audio = valid_audio();
+    audio["original_audio_stream_ids"][1] = no_id;
+    assert(findings_for(audio) > 0);
+  }
+
   audio = valid_audio();
   audio["original_audio_stream_ids"] = Json::array();
   audio["source_audio_stream_count"] = 1;
