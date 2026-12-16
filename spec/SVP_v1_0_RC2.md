@@ -30,6 +30,7 @@
 | RC2 | 2026-12-14 | Settles required embedding coverage (Section 16.2): embedding record model fields, the block-local `vector_index` slot and the meaning of `block_blake3`, transcript chunk records (`transcript/chunks.jsonl`), scene and entity primary crop inputs, speaker voice embeddings and voice observation records (`transcript/speaker_voice_observations.jsonl`), the versioned text, vision and voice model contracts, the embedding coverage record (`provenance/embedding_coverage.json`), the `vec0` vector table declaration and dimension scope, sqlite-vec shadow-table handling and `rowid` in the logical row stream, input-paired equivalence for re-compressed embedding blocks, the absolute `payload_offset`, the canonical block manifest bytes, the unit-norm tolerance, blocked transcripts in coverage, and the `transcript.json` status values. Adds `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json`, with the `EMBEDDING` validation-code family. |
 | RC2 | 2026-12-14 | Approved Core exceptions recorded in Section 32: removes "Every relationship text projection" from required embedding coverage, and lets a builder skip a required embedding category only by recorded request (`omitted_by_request`). |
 | RC2 | 2026-12-15 | Approved optional layer recorded in Section 32: face appearances (Section 13.5). A builder may record where faces were detected, group them into anonymous appearances within one shot, and keep a few face pictures per appearance. The layer is off by default, names nobody, and stores no face fingerprint. `provenance/face_capture.json` (Section 18.4) states whether it ran. Adds `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json`, with the `FACE` validation-code family. |
+| RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
 
 ## Normative artifacts for v1.0
@@ -976,7 +977,7 @@ Rules:
 4. `start_sec` and `end_sec` are decimal strings derived from microseconds.
 5. The normative value is the integer microsecond value.
 6. Floating-point seconds MUST NOT be used as normative timestamps.
-7. Frame records MUST include `frame_index`, `pts_us`, and `source_stream_id`.
+7. Frame records MUST include `frame_index`, `pts_us`, and `source_stream_id`. Section 12.1 defines when a frame record's `pts_us` is the time a builder asked its decoder for instead of a source presentation timestamp.
 8. If the source contains non-zero start time, SVP normalizes the primary presentation start to `0` and records the original offset in provenance.
 9. Builders MUST derive canonical timestamps from rational source timebases using exact integer rational arithmetic.
 10. Builders MUST NOT use floating-point arithmetic to compute canonical `pts_us` values.
@@ -1564,7 +1565,7 @@ Each speaker row's `diarization_status` equals `transcript.json` `diarization.st
 
 ### 12.1 Frames and canonical analysis raster
 
-`timeline/frames.jsonl` maps decoded video frames to source presentation timestamps.
+`timeline/frames.jsonl` maps decoded video frames to source presentation timestamps. A builder that samples the video asks its decoder for a time and receives a source frame near it. Its frame records keep both: `pts_us` is the sampling time, which every other layer refers to, and `source_identity` names the source frames that were decoded for it.
 
 SVP v1.0 uses an aspect-preserving canonical analysis raster. The reference builder MUST compute it from displayed geometry, not raw stored pixel dimensions alone.
 
@@ -1608,9 +1609,39 @@ Every decoded source frame MUST have a frame record. Spatial outputs may be stor
   "analysis_width": 640,
   "analysis_height": 360,
   "shot_id": "shot_000301",
-  "scene_id": "scene_000044"
+  "scene_id": "scene_000044",
+  "source_identity": {
+    "version": "frame_source_identity_v1",
+    "pts_us_basis": "requested_sample_time",
+    "source_frames": [
+      {
+        "pts": 10234000,
+        "timebase": "1/30000",
+        "pts_us": 341133333,
+        "sampled_by": ["visual_entity_tracking"]
+      },
+      {
+        "pts": 10235000,
+        "timebase": "1/30000",
+        "pts_us": 341166667,
+        "sampled_by": ["ocr"]
+      }
+    ]
+  }
 }
 ```
+
+`source_identity` rules, for version `frame_source_identity_v1`:
+
+1. `pts_us_basis` is `requested_sample_time`: the record's own `pts_us` and `pts_sec` are the sampling time, not a source presentation timestamp.
+2. `source_frames` lists every source frame whose pixels a stage used for this record, once each, in ascending `pts`. Stages select a frame in their own ways, so one sampling time can have more than one source frame, and one source frame can appear in more than one record.
+3. `pts` is the source frame's presentation timestamp as the source states it, in units of `timebase`, the video stream's timebase written as a reduced fraction. A source whose clock jumps back can give two frames the same `pts`.
+4. A source frame's `pts_us` is its time from the primary presentation start, derived from `pts` and `timebase` by Section 7 rules 8 to 11.
+5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, or `visual_entity_tracking`.
+6. A builder leaves out a source frame whose time it does not know, because the source or the decoder does not state one. It also leaves out a frame of another stream than `source_stream_id`, and a frame the source times before the primary presentation start. It MUST NOT put the sampling time or an estimate in its place. `source_frames` is empty when none is left.
+7. The reference builder MUST write `source_identity` in every frame record. When any frame record of a package has it, every one MUST. A package without it makes no statement about its source frames, and a reader MUST NOT take its `pts_us` as an exact source presentation timestamp.
+
+A violation is `ERR_FRAME_SOURCE_IDENTITY`.
 
 ### 12.2 Shots
 
@@ -3936,7 +3967,7 @@ The agent never needs to scrub the whole video frame by frame unless it asks for
 8. All time ranges are valid.
 9. All core timestamps derived from source timebases match the exact rational round-half-to-even conversion defined in Section 7.
 10. The canonical analysis raster is computed according to Section 12.1 and recorded in `manifest.json`.
-11. Every frame record contains source dimensions, displayed dimensions, and analysis dimensions.
+11. Every frame record contains source dimensions, displayed dimensions, and analysis dimensions, and its `source_identity`, when present, satisfies Section 12.1.
 12. Every word has exactly one primary `speaker_id` unless `word_count` is zero.
 13. Optional `speaker_candidates` entries, when present, resolve to valid speaker IDs and are ordered by descending confidence.
 14. `speech_overlap`, when present and true, is consistent with VAD and diarization provenance.

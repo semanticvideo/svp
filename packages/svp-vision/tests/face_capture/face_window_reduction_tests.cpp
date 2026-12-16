@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -63,6 +64,10 @@ VisualEntityPipelinePlan faces_only_plan() {
   return plan;
 }
 
+SourceFrameId source_frame_at(std::int64_t timestamp_us) {
+  return {.stream_index = 0, .pts = timestamp_us + 1, .timebase = {1, 1'000'000}};
+}
+
 // One face, in the same place in every sample of the window.
 VisualEntityWindowOutcome window_outcome(const VisualEntityPipelinePlan& plan,
                                          std::size_t window_index) {
@@ -70,8 +75,10 @@ VisualEntityWindowOutcome window_outcome(const VisualEntityPipelinePlan& plan,
   outcome.status = VisualEntityWindowStatus::faces_only;
   outcome.faces.emplace();
   for (const FaceSample& sample : face_samples_of_window(plan.faces->sampling, window_index)) {
-    outcome.faces->samples.push_back(
-        {.timestamp_us = sample.timestamp_us, .detections_over_cap = 0, .faces = {observation(50)}});
+    outcome.faces->samples.push_back({.timestamp_us = sample.timestamp_us,
+                                      .source_frame = source_frame_at(sample.timestamp_us),
+                                      .detections_over_cap = 0,
+                                      .faces = {observation(50)}});
   }
   return outcome;
 }
@@ -124,9 +131,39 @@ void windows_become_one_result() {
   require(entries.size() == samples.size(), "one frame per face sample");
   for (std::size_t index = 0; index < entries.size(); ++index) {
     require(entries[index].timestamp_us == samples[index].timestamp_us &&
-                entries[index].purposes.contains(kFaceCaptureFramePurpose),
+                entries[index].sources ==
+                    std::set<FrameSource>{{kFaceCaptureFramePurpose,
+                                           source_frame_at(samples[index].timestamp_us)}},
             "and it is the sample's");
   }
+}
+
+// With tracking on, a frame both stages looked at names both.
+void a_tracked_frame_names_the_faces_too() {
+  auto options = faces_only_options();
+  options.quality = kDefaultVisualTrackingQuality;
+  options.assembly.artifact_sink = [](const auto&, const auto&) {};
+  const auto plan = faces_only_plan();
+  FrameCatalog catalog;
+  (void)reduce_visual_entity_windows(
+      options, plan, {}, {.catalog = &catalog, .registered_while_decoding = false},
+      [&](std::size_t index) {
+        auto outcome = window_outcome(plan, index);
+        outcome.status = VisualEntityWindowStatus::tracker_failed;
+        for (const std::int64_t timestamp_us : plan.windows[index].timestamps_us) {
+          outcome.decoded_timestamps_us.push_back(timestamp_us);
+          outcome.source_frames.push_back(source_frame_at(timestamp_us));
+        }
+        return outcome;
+      });
+  std::size_t with_faces = 0;
+  for (const auto& entry : catalog.entries()) {
+    const SourceFrameId time = source_frame_at(entry.timestamp_us);
+    require(entry.sources.contains({kVisualEntityTrackingFramePurpose, time}),
+            "the tracker's frames are named");
+    if (entry.sources.contains({kFaceCaptureFramePurpose, time})) ++with_faces;
+  }
+  require(with_faces == plan.faces->sampling.samples.size(), "and so are the faces' frames");
 }
 
 void a_window_without_its_faces_fails() {
@@ -170,6 +207,7 @@ int main() {
   try {
     the_codec_returns_what_it_was_given();
     windows_become_one_result();
+    a_tracked_frame_names_the_faces_too();
     a_window_without_its_faces_fails();
     a_window_that_did_not_decode_is_uncovered();
   } catch (const std::exception& error) {

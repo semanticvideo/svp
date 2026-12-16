@@ -40,7 +40,7 @@ struct TrackWindowWorkerEnvironment {
   bool record_start_failures = false;
 };
 
-// Registers track.window version 1 with its strict parameter validator.
+// Registers track.window with its strict parameter validator.
 //
 // The task decodes the spec's window from its `source` input and runs the
 // window (svp::vision::run_visual_entity_window) with the parameters' frame

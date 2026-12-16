@@ -962,6 +962,16 @@
       "section": "13.5, 23.7",
       "description": "A face snapshot record is invalid or is not one of the detections the recorded policy selects, or its file is missing, orphaned, too large, altered, or not a plain JPEG of the policy's form.",
       "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_FRAME_SOURCE_IDENTITY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "12.1, 23",
+      "description": "A frame record's source_identity is invalid, is missing while other frame records have one, lists source frames out of order, or states a pts_us that does not follow from its pts and timebase by the presentation start the other records imply.",
+      "introduced": "1.0-rc.2"
     }
   ]
 }

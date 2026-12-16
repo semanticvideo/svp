@@ -10,8 +10,7 @@
 // included), map keys are sorted, and equal outcomes encode to equal bytes.
 // Region masks travel as SVP RLE (spec §14.3, the package's own mask
 // encoding) and appearance embeddings as little-endian IEEE-754 binary32.
-// "faces" is present only for a window that captured faces, so a window
-// without them encodes as it always has.
+// "faces" is present only for a window that captured faces.
 
 #include "svp/vision/visual_entity_window.hpp"
 
@@ -24,7 +23,7 @@ namespace svp::vision {
 
 // Format version of the encoding below; it changes with any change to the
 // layout or meaning of a field.
-inline constexpr std::uint64_t kVisualEntityWindowCodecVersion = 1;
+inline constexpr std::uint64_t kVisualEntityWindowCodecVersion = 2;
 
 class VisualEntityWindowCodecError : public std::runtime_error {
  public:

@@ -13,7 +13,8 @@ std::string FrameCatalog::make_frame_id(std::size_t index) {
 
 std::string FrameCatalog::register_frame(std::int64_t timestamp_us,
                                          const std::string& purpose,
-                                         bool keyframe) {
+                                         bool keyframe,
+                                         const std::optional<SourceFrameId>& source) {
   const auto it = timestamp_to_index_.find(timestamp_us);
   if (it != timestamp_to_index_.end()) {
     auto& entry = entries_[it->second];
@@ -22,6 +23,8 @@ std::string FrameCatalog::register_frame(std::int64_t timestamp_us,
       entry.keyframe = true;
     if (locked_to_plan_)
       entry.decoded = true;
+    if (source)
+      entry.sources.insert({purpose, *source});
     return entry.frame_id;
   }
 
@@ -39,6 +42,8 @@ std::string FrameCatalog::register_frame(std::int64_t timestamp_us,
   entry.keyframe = keyframe;
   entry.purposes.insert(purpose);
   entry.decoded = true;
+  if (source)
+    entry.sources.insert({purpose, *source});
   timestamp_to_index_[timestamp_us] = index;
   entries_.push_back(std::move(entry));
   return entries_.back().frame_id;

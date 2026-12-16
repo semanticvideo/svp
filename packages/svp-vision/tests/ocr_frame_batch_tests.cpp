@@ -91,6 +91,9 @@ std::vector<OcrSampleDetections> golden_records() {
   OcrSampleDetections failed = ok_sample(2, 2'000'000);
   failed.status = OcrSampleStatus::ocr_failed;
   failed.error = "bad \"input\"";
+  OcrSampleDetections timed = ok_sample(3, 3'000'000);
+  timed.source_frame = vision::SourceFrameId{
+      .stream_index = 0, .pts = -5, .timebase = {1001, 30000}};
   return {
       ok_sample(0, 0,
                 {{.text = "SALE $4,997", .confidence = 0.875, .bbox_left = 10,
@@ -99,7 +102,7 @@ std::vector<OcrSampleDetections> golden_records() {
                   .bbox_top = 2, .bbox_right = 3, .bbox_bottom = 4, .reused = true}}),
       missed_sample(1, 1'000'000),
       failed,
-      ok_sample(3, 3'000'000),
+      timed,
   };
 }
 
@@ -117,7 +120,7 @@ void test_codec_golden_bytes() {
       R"("status":"ocr_failed","timestamp_us":2000000})"
       "\n"
       R"({"detections":[],"frame_height":1080,"frame_width":1920,"sample_ordinal":3,)"
-      R"("status":"ok","timestamp_us":3000000})"
+      R"("source_frame":[0,-5,1001,30000],"status":"ok","timestamp_us":3000000})"
       "\n";
   const std::vector<OcrSampleDetections> records = golden_records();
   const std::string bytes = vision::encode_ocr_sample_detections_jsonl(records);
@@ -161,6 +164,14 @@ void test_codec_rejects() {
       {"decode miss with frame size",
        R"({"error":"x","frame_height":1080,"frame_width":1920,"sample_ordinal":1,)"
        R"("status":"decode_missed","timestamp_us":1000000})"
+       "\n"},
+      {"decode miss with a source frame",
+       R"({"error":"x","sample_ordinal":1,"source_frame":[0,1,1,30],)"
+       R"("status":"decode_missed","timestamp_us":1000000})"
+       "\n"},
+      {"unknown source frame written out",
+       R"({"detections":[],"frame_height":1080,"frame_width":1920,)"
+       R"("sample_ordinal":3,"source_frame":null,"status":"ok","timestamp_us":3000000})"
        "\n"},
       {"unknown status",
        R"({"error":"x","sample_ordinal":1,"status":"lost","timestamp_us":1000000})"

@@ -151,8 +151,8 @@ void the_estimate_follows_the_work() {
 
 void a_window_without_faces_is_unchanged() {
   const auto spec = spec_of(run_of(VisualTrackingQuality::medium, std::nullopt), 0);
-  require(!spec.parameters.contains("faces") && spec.task_type_version == 1,
-          "no face member, and the version journals hold");
+  require(!spec.parameters.contains("faces") && spec.task_type_version == kTrackWindowTaskTypeVersion,
+          "no face member, and the one version of the task");
 }
 
 }  // namespace

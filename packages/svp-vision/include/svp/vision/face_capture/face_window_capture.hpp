@@ -4,6 +4,7 @@
 // decoded, so only one is held at a time, and encodes the pictures in
 // batches.
 
+#include "svp/vision/source_frame_id.hpp"
 #include "svp/vision/face_capture/face_geometry.hpp"
 #include "svp/vision/face_capture/face_models.hpp"
 #include "svp/vision/face_capture/face_window_outcome.hpp"
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -45,8 +47,9 @@ class FaceWindowCapture {
   // FaceCaptureError when a model or the encoder fails.
   void examine(std::span<const std::uint8_t> rgb);
 
-  // Call once, last. Throws FaceCaptureError when the encoder fails.
-  [[nodiscard]] FaceWindowOutcome finish();
+  // Call once, last, with the source frame of each examined frame, in
+  // order. Throws FaceCaptureError when the encoder fails.
+  [[nodiscard]] FaceWindowOutcome finish(std::span<const std::optional<SourceFrameId>> source_frames);
 
  private:
   // Where a waiting picture goes.

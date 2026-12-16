@@ -14,10 +14,10 @@ namespace {
 // Every face names its frame, so each examined sample must be registered. A
 // tracked window's are its tracker's own frames, and registered already
 // unless its decode broke off.
-void register_face_frames(FrameCatalog& catalog, const face_capture::FaceWindowOutcome& faces,
-                          const char* purpose) {
+void register_face_frames(FrameCatalog& catalog, const face_capture::FaceWindowOutcome& faces) {
   for (std::size_t index = 0; index < faces.samples.size(); ++index) {
-    (void)catalog.register_frame(faces.samples[index].timestamp_us, purpose, index == 0);
+    (void)catalog.register_frame(faces.samples[index].timestamp_us, kFaceCaptureFramePurpose,
+                                 index == 0, faces.samples[index].source_frame);
   }
 }
 
@@ -62,9 +62,7 @@ VisualEntityPipelineResult reduce_visual_entity_windows(
                                              " came back without its faces");
       }
       if (frames.catalog != nullptr) {
-        register_face_frames(*frames.catalog, *window_faces,
-                             tracking ? kVisualEntityTrackingFramePurpose
-                                      : kFaceCaptureFramePurpose);
+        register_face_frames(*frames.catalog, *window_faces);
       }
       faces->append(index, std::move(*window_faces));
     }

@@ -22,8 +22,9 @@ namespace svp::vision::tasks {
 
 // Task type identity (plan §4.2 `track.window`). The version changes whenever
 // the parameter schema, the payload format, or the meaning of either changes.
+// Version 2: the outcome carries the source frame times.
 inline constexpr std::string_view kTrackWindowTaskType = "track.window";
-inline constexpr std::uint64_t kTrackWindowTaskTypeVersion = 1;
+inline constexpr std::uint64_t kTrackWindowTaskTypeVersion = 2;
 // TaskSpec input holding the source media bytes.
 inline constexpr std::string_view kTrackWindowSourceInput = "source";
 inline constexpr std::string_view kTrackWindowSourceRole = "source_media";

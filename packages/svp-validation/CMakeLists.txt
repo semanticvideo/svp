@@ -68,6 +68,7 @@ add_library(svp-validation
   src/embedding_set_contracts.cpp
   src/embedding_source_layers.cpp
   src/embedding_unreferenced_blocks.cpp
+  src/frame_source_identity_validation.cpp
   src/embedding_validation.cpp
   src/embedding_vector_reader.cpp
   src/equivalence/block_compare.cpp
@@ -263,6 +264,27 @@ if(BUILD_TESTING)
     )
     add_test(NAME ${embedding_test_target} COMMAND ${embedding_test_target})
   endforeach()
+
+  add_executable(svp-frame-source-identity-validation-tests
+    tests/frame_source_identity_validation_tests.cpp
+    tests/embedding_test_package.cpp
+  )
+  target_compile_features(svp-frame-source-identity-validation-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-frame-source-identity-validation-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_definitions(svp-frame-source-identity-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-frame-source-identity-validation-tests PRIVATE
+    svp::validation
+    svp::blocks
+    svp::models
+    svp::package
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-frame-source-identity-validation-tests
+           COMMAND svp-frame-source-identity-validation-tests)
 
   # The optional face appearance layer.
   foreach(face_test IN ITEMS face_capture_state face_record face_snapshot)

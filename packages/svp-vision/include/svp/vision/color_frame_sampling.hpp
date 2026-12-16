@@ -2,8 +2,10 @@
 
 #include "svp/vision/color_observation_records.hpp"
 #include "svp/vision/color_quantization.hpp"
+#include "svp/vision/source_frame_id.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,8 @@ struct ColorRasterFrame {
   bool keyframe = false;
   std::vector<Srgb8Pixel> pixels;
   std::size_t frame_index = 0;
+  // The source frame these pixels come from, when it is known.
+  std::optional<SourceFrameId> source_frame;
 };
 
 struct ColorTimelineRange {
