@@ -608,8 +608,9 @@ one it can decode: an iPhone's spatial audio recording holds an AAC stream and
 an APAC one. The build warns, lists that stream with its codec in
 `media/audio/audio_absence.json` under `undecodable_audio_streams`, and
 transcribes and measures the streams it can decode as usual. It stops with the
-reason when FFmpeg can decode none of the source's audio streams, or when
-`ffmpeg -codecs` cannot answer. A stream that has a decoder but is damaged
+reason when FFmpeg can decode none of the source's audio streams, when
+`ffmpeg -codecs` cannot answer, or when a `--probe-json` file leaves out a
+stream's `codec_name`. A stream that has a decoder but is damaged
 still fails the build.
 
 ### Embeddings

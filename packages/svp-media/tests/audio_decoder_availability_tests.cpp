@@ -97,6 +97,21 @@ void test_an_undetermined_codec_stops() {
   }
 }
 
+// A probe JSON that leaves the codec out says nothing; one that leaves it
+// empty says that FFprobe could not identify it.
+void test_an_unstated_codec_stops() {
+  auto written = probe_of({"bothways", ""});
+  for (auto& stream : written.audio_streams) stream.timing.timebase = {1, 48000};
+  auto json = svp::media::media_probe_to_json(written);
+  auto unidentified = svp::media::parse_media_probe_json(json, "probe");
+  json.at("audio_streams")[1].erase("codec_name");
+  auto unstated = svp::media::parse_media_probe_json(json, "probe");
+  assert(says(failure([&] { svp::media::mark_audio_decoders(unstated, kCodecList); }),
+              "astream_0002"));
+  svp::media::mark_audio_decoders(unidentified, kCodecList);
+  assert(unidentified.audio_streams[0].has_decoder && !unidentified.audio_streams[1].has_decoder);
+}
+
 void test_an_ffmpeg_that_cannot_answer_stops() {
   for (const char* ffmpeg : {"/usr/bin/false", "/usr/bin/true", "/no/such/ffmpeg"}) {
     auto probe = probe_of({"bothways"});
@@ -118,6 +133,7 @@ int main() {
   test_probe_json_changes_only_for_streams_without_a_decoder();
   test_no_decodable_stream_stops();
   test_an_undetermined_codec_stops();
+  test_an_unstated_codec_stops();
   test_an_ffmpeg_that_cannot_answer_stops();
   test_a_source_without_audio_asks_nothing();
   std::cout << "audio decoder availability tests passed\n";

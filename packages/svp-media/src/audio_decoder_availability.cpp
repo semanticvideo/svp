@@ -58,6 +58,10 @@ void mark_audio_decoders(MediaProbe& probe, std::string_view ffmpeg_codec_list) 
   }
   std::string without_decoder;
   for (AudioStreamProbe& stream : probe.audio_streams) {
+    if (!stream.codec_name_stated) {
+      throw std::runtime_error(std::string(kUndetermined) + "the probe JSON has no codec_name for " +
+                               stream.id + "; state the one ffprobe reports");
+    }
     if (stream.codec_name.empty()) {
       stream.has_decoder = false;
     } else {

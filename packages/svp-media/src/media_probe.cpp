@@ -457,7 +457,9 @@ MediaProbe parse_media_probe_json(const nlohmann::json& value,
         generated_id("astream", index + 1));
     parsed.index = optional_int32(stream, "index", static_cast<std::int32_t>(index),
                                   stream_source);
-    parsed.codec_name = optional_string(stream, "codec_name", stream_source).value_or("");
+    const auto codec_name = optional_string(stream, "codec_name", stream_source);
+    parsed.codec_name = codec_name.value_or("");
+    parsed.codec_name_stated = codec_name.has_value();
     parsed.sample_rate = optional_int32(stream, "sample_rate", 0, stream_source);
     parsed.channels = optional_int32(stream, "channels", 0, stream_source);
     parsed.timing = parse_nested_or_flat_stream_timing(stream, stream_source);
