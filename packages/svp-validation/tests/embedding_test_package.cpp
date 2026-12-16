@@ -94,8 +94,9 @@ void write_source_layers(const fs::path& staging) {
   write_jsonl(staging / "provenance" / "model_hashes.jsonl", model_hash_records());
   write_text(staging / svp::package::kDepthIndexRecordPath, "");
   write_text(staging / svp::package::kMaskIndexRecordPath, "");
-  // A completed transcript without speakers: no speaker voice sources (RC2
-  // §16.2.3 rule 1). Speaker voice tests add their own speakers.
+  // A completed transcript without words or speakers, of audio someone speaks
+  // in: no speaker voice sources (RC2 §16.2.3 rule 1). Speaker voice tests add
+  // their own speakers.
   write_text(staging / "transcript" / "transcript.json",
              nlohmann::json{{"language",
                              {{"primary", "und"},
@@ -107,6 +108,8 @@ void write_source_layers(const fs::path& staging) {
                  .dump());
   write_text(staging / "transcript" / "words.jsonl", "");
   write_text(staging / "transcript" / "speakers.jsonl", "");
+  write_jsonl(staging / "transcript" / "speech_regions.jsonl",
+              {{{"id", "speech_000000"}, {"start_us", 0}, {"end_us", 1'000'000}}});
   write_jsonl(staging / "text" / "text_observations.jsonl",
               {{{"text_observation_id", kTextObservationId},
                 {"text_region_id", kTextRegionId},
@@ -334,6 +337,7 @@ void write_completed_empty_transcript(const fs::path& staging) {
                             {"asr_status", svp::package::kTranscriptCompletedAsrStatus}}
                  .dump());
   write_jsonl(staging / svp::package::kTranscriptWordsPath, {});
+  write_jsonl(staging / "transcript" / "speech_regions.jsonl", {});
 }
 
 void write_test_index(const fs::path& staging) {

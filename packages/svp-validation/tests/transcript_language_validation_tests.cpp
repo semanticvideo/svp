@@ -25,7 +25,10 @@ using Json = nlohmann::json;
 
 const fs::path kRegistries = fs::path{SVP_SOURCE_DIR} / "spec" / "registries";
 
-const Json kRegion = {{"id", "speech_000000"}, {"start_us", 0}, {"end_us", 1000000}};
+// Speech region records of a package.
+const std::vector<Json> kHeardSpeech(
+    1, Json{{"id", "speech_000000"}, {"start_us", 0}, {"end_us", 1000000}});
+const std::vector<Json> kHeardNothing;
 
 Json language(const std::string& primary, const std::string& mode, Json detected = Json::array()) {
   return {{"primary", primary}, {"mode", mode}, {"detected", std::move(detected)},
@@ -118,21 +121,21 @@ bool is_valid(const Json& value, const std::optional<std::vector<Json>>& regions
 }
 
 void test_valid_transcripts_pass() {
-  assert(is_valid(transcript(kUndetermined, 0), {{kRegion}}));
-  assert(is_valid(transcript(kUndetermined, 0, "ran", 1), {{kRegion}}));
-  assert(is_valid(transcript(kNone, 0), {std::vector<Json>{}}));
-  assert(is_valid(transcript(kUndetermined, 0, "blocked"), {std::vector<Json>{}}));
-  assert(is_valid(transcript(language("en", "mixed", {"en", "yue"}), 2), {{kRegion}}));
+  assert(is_valid(transcript(kUndetermined, 0), kHeardSpeech));
+  assert(is_valid(transcript(kUndetermined, 0, "ran", 1), kHeardSpeech));
+  assert(is_valid(transcript(kNone, 0), kHeardNothing));
+  assert(is_valid(transcript(kUndetermined, 0, "blocked"), kHeardNothing));
+  assert(is_valid(transcript(language("en", "mixed", {"en", "yue"}), 2), kHeardSpeech));
   // Words, and no speech region records: not a violation.
-  assert(is_valid(transcript(kEnglish, 2, "ran", 1), {std::vector<Json>{}}));
+  assert(is_valid(transcript(kEnglish, 2, "ran", 1), kHeardNothing));
 }
 
 void test_rule_15_needs_a_whole_language_object() {
   Json without = transcript(kEnglish, 2);
   without.erase("language");
-  assert(!is_valid(without, {std::vector<Json>{}}));
+  assert(!is_valid(without, kHeardNothing));
   without["language"] = "en";
-  assert(!is_valid(without, {std::vector<Json>{}}));
+  assert(!is_valid(without, kHeardNothing));
 
   const std::vector<std::pair<std::string, std::vector<Json>>> broken{
       {"primary", {nullptr, 1, "", "English", "EN"}},
@@ -143,72 +146,77 @@ void test_rule_15_needs_a_whole_language_object() {
     Json missing = transcript(kEnglish, 2);
     missing["language"].erase(field);
     const std::string path = "/transcript/transcript.json/language/" + field;
-    assert(language_findings(missing.dump(), {std::vector<Json>{}}) ==
+    assert(language_findings(missing.dump(), kHeardNothing) ==
            std::vector<std::string>{path});
     for (const Json& value : values) {
       Json changed = transcript(kEnglish, 2);
       changed["language"][field] = value;
-      assert(language_findings(changed.dump(), {std::vector<Json>{}}) ==
+      assert(language_findings(changed.dump(), kHeardNothing) ==
              std::vector<std::string>{path});
     }
   }
-  assert(!language_findings("{not json", {std::vector<Json>{}}).empty());
-  assert(!language_findings("[]", {std::vector<Json>{}}).empty());
+  assert(!language_findings("{not json", kHeardNothing).empty());
+  assert(!language_findings("[]", kHeardNothing).empty());
 }
 
 void test_rule_16_speech_without_words_is_undetermined() {
   for (const Json& wrong : {kEnglish, kNone, language("und", "single"), language("en", "undetermined")}) {
-    assert(language_findings(transcript(wrong, 0).dump(), {{kRegion}}).size() == 1);
+    assert(language_findings(transcript(wrong, 0).dump(), kHeardSpeech).size() == 1);
   }
 }
 
 void test_rule_17_no_speech_is_no_linguistic_content() {
   for (const Json& wrong : {kEnglish, kUndetermined, language("zxx", "single"), language("en", "none")}) {
-    assert(language_findings(transcript(wrong, 0).dump(), {std::vector<Json>{}}).size() == 1);
+    assert(language_findings(transcript(wrong, 0).dump(), kHeardNothing).size() == 1);
   }
   // §11.2: no words and no speakers, whether or not the status is stated.
   for (const auto& status : {std::optional<std::string>{"ran"}, std::optional<std::string>{}}) {
-    assert(!is_valid(transcript(kNone, 2, status), {std::vector<Json>{}}));
-    assert(!is_valid(transcript(kNone, 0, status, 1), {std::vector<Json>{}}));
+    assert(!is_valid(transcript(kNone, 2, status), kHeardNothing));
+    assert(!is_valid(transcript(kNone, 0, status, 1), kHeardNothing));
   }
 }
 
 // A processing failure is not evidence that nobody spoke.
 void test_transcript_that_did_not_complete_never_claims_no_speech() {
   for (const char* status : {"blocked", "planned"}) {
-    assert(!is_valid(transcript(kNone, 0, status), {std::vector<Json>{}}));
-    assert(is_valid(transcript(kUndetermined, 0, status), {std::vector<Json>{}}));
-    assert(is_valid(transcript(kUndetermined, 0, status), {{kRegion}}));
+    assert(!is_valid(transcript(kNone, 0, status), kHeardNothing));
+    assert(is_valid(transcript(kUndetermined, 0, status), kHeardNothing));
+    assert(is_valid(transcript(kUndetermined, 0, status), kHeardSpeech));
   }
 }
 
 void test_unstated_records_are_not_assumed() {
   // An older package without a status: what it heard is unknown.
   for (const Json& stated : {kEnglish, kUndetermined, kNone}) {
-    assert(is_valid(transcript(stated, 0, std::nullopt), {{kRegion}}));
-    assert(is_valid(transcript(stated, 0, std::nullopt), {std::vector<Json>{}}));
+    assert(is_valid(transcript(stated, 0, std::nullopt), kHeardSpeech));
+    assert(is_valid(transcript(stated, 0, std::nullopt), kHeardNothing));
   }
-  // Without the speech region file either wordless language can be true, and
-  // a spoken one cannot.
-  assert(is_valid(transcript(kUndetermined, 0), std::nullopt));
-  assert(is_valid(transcript(kNone, 0), std::nullopt));
-  assert(!is_valid(transcript(kEnglish, 0), std::nullopt));
 }
 
 // What the transcript counts does not hide what the package holds.
 void test_the_records_decide_with_the_counts() {
   const std::string record = R"({"id":"record"})" "\n";
-  const std::vector<Json> silent;
   const std::string none = transcript(kNone, 0).dump();
-  assert(language_findings(none, silent, {.words = record, .speakers = ""}) ==
+  assert(language_findings(none, kHeardNothing, {.words = record, .speakers = ""}) ==
          std::vector<std::string>{"/transcript/words.jsonl"});
-  assert(language_findings(none, silent, {.words = "", .speakers = record}) ==
+  assert(language_findings(none, kHeardNothing, {.words = "", .speakers = record}) ==
          std::vector<std::string>{"/transcript/speakers.jsonl"});
   // Without a count the word records tell whether there are words.
   Json uncounted = transcript(kEnglish, 0);
   uncounted.erase("word_count");
-  assert(!is_valid(uncounted, silent));
-  assert(language_findings(uncounted.dump(), silent, {.words = record, .speakers = ""}).empty());
+  assert(!is_valid(uncounted, kHeardNothing));
+  assert(language_findings(uncounted.dump(), kHeardNothing, {.words = record, .speakers = ""}).empty());
+}
+
+// Nothing else says whether anyone was heard.
+void test_wordless_transcript_needs_the_speech_region_file() {
+  for (const Json& stated : {kUndetermined, kNone}) {
+    assert(language_findings(transcript(stated, 0).dump(), std::nullopt) ==
+           std::vector<std::string>{"/transcript/speech_regions.jsonl"});
+  }
+  assert(language_findings(transcript(kEnglish, 0).dump(), std::nullopt).size() == 2);
+  assert(is_valid(transcript(kEnglish, 2, "ran", 1), std::nullopt));
+  assert(is_valid(transcript(kUndetermined, 0, "blocked"), std::nullopt));
 }
 
 void test_unreadable_records_are_reported() {
@@ -218,7 +226,7 @@ void test_unreadable_records_are_reported() {
     assert(language_findings(transcript(stated, 0).dump(), damaged_regions) ==
            std::vector<std::string>{"/transcript/speech_regions.jsonl"});
   }
-  assert(language_findings(transcript(kNone, 0).dump(), std::vector<Json>{},
+  assert(language_findings(transcript(kNone, 0).dump(), kHeardNothing,
                            {.words = damaged, .speakers = ""}) ==
          std::vector<std::string>{"/transcript/words.jsonl"});
 }
@@ -228,7 +236,7 @@ void test_no_speakers_without_speech_is_not_missing_diarization() {
   const auto unavailable = [](const Json& stated_language) {
     Json value = transcript(stated_language, 0);
     value["diarization"]["status"] = "user_declared_single_speaker";
-    const fs::path package = write_package(value.dump(), std::vector<Json>{});
+    const fs::path package = write_package(value.dump(), kHeardNothing);
     const auto report = svp::validation::validate_package(
         package, {.validation_codes_path = kRegistries / "validation-codes.json"});
     fs::remove_all(package.parent_path());
@@ -252,6 +260,7 @@ int main() {
   test_transcript_that_did_not_complete_never_claims_no_speech();
   test_unstated_records_are_not_assumed();
   test_the_records_decide_with_the_counts();
+  test_wordless_transcript_needs_the_speech_region_file();
   test_unreadable_records_are_reported();
   test_no_speakers_without_speech_is_not_missing_diarization();
   std::cout << "transcript language validation tests passed\n";

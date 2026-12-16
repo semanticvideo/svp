@@ -39,7 +39,8 @@ constexpr std::array<std::string_view, 4> kLanguageModes{
     "single", "mixed", kUndeterminedLanguage.mode, kNoLinguisticContent.mode};
 
 // The shortest and longest ISO 639 codes: alpha-2 and alpha-3 (RC2 §11.2
-// rules 5 and 6).
+// rules 5 and 6). Only the form is checked: which codes are assigned changes
+// every year, and a package must not turn invalid with the list.
 constexpr std::size_t kShortestLanguageCode = 2;
 constexpr std::size_t kLongestLanguageCode = 3;
 
@@ -160,7 +161,15 @@ bool is_wordless(LanguageCheck& check, const nlohmann::json& transcript,
 
 // Rules 16 and 17 for a completed transcript without words.
 void check_wordless_transcript(LanguageCheck& check, const TranscriptLanguage& language,
-                               const std::optional<bool>& speech_regions) {
+                               const std::filesystem::path& package_path,
+                               const svp::package::PackageLayout& layout) {
+  if (!layout.has_entry(std::string{kSpeechRegionsEntry})) {
+    check.add_at(entry_report_path(kSpeechRegionsEntry),
+                 "the transcript has no words, and the package does not say whether speech was "
+                 "heard");
+  }
+  const std::optional<bool> speech_regions =
+      has_records(check, package_path, layout, kSpeechRegionsEntry);
   if (!speech_regions.has_value()) {
     if (language != kUndeterminedLanguage && language != kNoLinguisticContent) {
       check.add(kLanguageField, "the transcript has no words, so its language must be " +
@@ -205,8 +214,7 @@ void add_transcript_language_findings(ValidationReport& report,
                                      language.mode == kNoLinguisticContent.mode;
   if (asr_status == svp::package::kTranscriptCompletedAsrStatus &&
       is_wordless(check, transcript.value, package_path, layout)) {
-    check_wordless_transcript(check, language,
-                              has_records(check, package_path, layout, kSpeechRegionsEntry));
+    check_wordless_transcript(check, language, package_path, layout);
   } else if (no_linguistic_content && language != kNoLinguisticContent) {
     check.add(kLanguageField, "no linguistic content is " + stated(kNoLinguisticContent) +
                                   ", not " + stated(language));

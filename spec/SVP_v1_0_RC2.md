@@ -1431,7 +1431,8 @@ A strict validator checks these rules (Section 23 rules 15 to 17) from the packa
 3. A transcript that does not state `asr_status` is not judged by rules 16 and 17.
 4. Whether or not the transcript completed, `zxx` and mode `none` appear only together, with `word_count` and `speaker_count` `0` and no record in `words.jsonl` and `speakers.jsonl`.
 5. An empty `speech_regions.jsonl` in a package with words is not a violation.
-6. A file these checks need that is present and cannot be read is a violation: nothing then supports the stated language.
+6. A file these checks need that cannot be read is a violation, and so is a missing `speech_regions.jsonl` when rules 16 and 17 apply: nothing then supports the stated language.
+7. Language codes are checked for their form, two or three lowercase letters, not for being assigned. The assigned codes change over time, and a package does not become invalid with them.
 
 ### 11.3 Word timestamps
 
