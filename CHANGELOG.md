@@ -12,6 +12,80 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Added
+
+- Builds embed every transcript chunk, scene, and entity primary crop, beside
+  the visible text and shot keyframes, and the package index holds the
+  vectors for search. `--transcript-chunk-embeddings`, `--scene-embeddings`,
+  and `--entity-crop-embeddings` take `off` to leave a category out; the
+  package records the omission and still validates.
+- Every speaker who talks long enough gets a voice embedding, measured where
+  nobody else talks over them. It is on by default and needs sherpa-onnx and
+  the diarization model, also with `--force-single-speaker`.
+  `--voice-embeddings=off` builds without it.
+- `--face-capture=on` records where and when a face is seen and keeps up to
+  three small pictures of each appearance. It is off by default. The package
+  names nobody, does not say that two appearances are the same person, and
+  stores no face-matching data. The pictures travel with the package and
+  every sidecar, copy, and export made from it.
+- Frame records list the source frames they were made from, with each
+  frame's exact presentation time.
+- `svp-validator` checks embeddings and their coverage, speaker voice
+  evidence, face appearances, source frame times, transcript language, and
+  index rows, in packages and in SVPI sidecars that carry them.
+- `SVP_MEASURE=1` writes developer timing logs, and `SVP_MEASURE_DIR` adds
+  private capture files.
+
+### Changed
+
+- Packages and SVPI sidecars made by earlier releases do not carry every
+  embedding the specification now requires, so strict validation reports
+  them as incomplete. Rebuild them from their source media.
+- A build interrupted under an earlier release cannot be resumed. Start it
+  again with `--fresh`.
+- Face appearances need two more models. Run `svp-models-tool install` again
+  to add them to an existing model cache.
+- A build that cannot write a required embedding fails instead of leaving it
+  out.
+- Packages and SVPI are validated as private drafts. One that fails strict
+  validation is never published, and whatever was at the destination stays
+  unchanged.
+- Text embeddings follow the model's search contract, so their vectors cannot
+  be compared with those from earlier releases. Queries need the
+  `search_query: ` prefix.
+- Distributed builds start work while workers are still receiving the source,
+  give ready work to idle Macs first, and share entity crop embeddings.
+  `--require-workers` waits for that many eligible workers and checks again
+  before publishing.
+- OCR evidence crops at the same timestamp share one decode, and visual
+  tracking starts as soon as its inputs are ready.
+- Very long texts are embedded only when they fit in the Mac's free memory.
+- FFmpeg and ffprobe 6.0 or newer are required. The release includes its own.
+
+### Fixed
+
+- Videos with an audio stream FFmpeg cannot decode, such as iPhone spatial
+  audio recordings, build from the streams it can decode. The package lists
+  the ones left out.
+- Transcript times are correct when a video's only audio stream starts before
+  or after its picture.
+- Speakers are told apart by their own voice. When that is not possible
+  because the voice model is missing or fails, the build stops, or uses the
+  marked single-speaker fallback with `--allow-fallback-diarization`.
+- A transcript without words is labeled as having no speech, or speech in an
+  undetermined language, instead of English.
+- A build whose video frames cannot be read stops with the reason instead of
+  writing placeholder frames, shots, and colors.
+- Visual tracking no longer asks for frames past the end of a video, and a
+  tracking window with a missing frame fails instead of passing as complete.
+- `--resume` reruns everything that depends on a damaged result, not only the
+  damaged part.
+- `svp-validator` reports index rows and block records that disagree with the
+  package, and a small block that claims millions of values no longer makes it
+  use gigabytes of memory.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added
@@ -107,7 +181,8 @@ SVP v1.0 RC2 specification.
   bundle of FFmpeg, sherpa-onnx, and ONNX Runtime, their third-party notices
   and source, checksums, and a signed build provenance attestation.
 
-[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/semanticvideo/svp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/semanticvideo/svp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/semanticvideo/svp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/semanticvideo/svp/releases/tag/v0.1.0
