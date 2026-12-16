@@ -147,7 +147,8 @@ void the_json_form_is_strict() {
   require(source_frame_id_from_json(source_frame_id_to_json(time)) == time, "a time returns");
   require(!source_frame_id_from_json(source_frame_id_to_json(std::nullopt)),
           "and so does none");
-  for (const char* text : {"[1,2,3]", "[1,2,3,4.5]", "[-1,2,3,4]", "{}", "5", R"(["1",2,3,4])"}) {
+  for (const char* text : {"[1,2,3]", "[1,2,3,4.5]", "[-1,2,3,4]", "{}", "5", R"(["1",2,3,4])",
+                           "[0,18446744073709551615,1,90000]"}) {
     bool refused = false;
     try {
       (void)source_frame_id_from_json(nlohmann::json::parse(text));

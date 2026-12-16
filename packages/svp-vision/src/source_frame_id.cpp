@@ -2,6 +2,7 @@
 
 #include "svp/media/canonical_timing.hpp"
 
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
@@ -60,6 +61,10 @@ std::optional<SourceFrameId> source_frame_id_from_json(const nlohmann::json& val
   if (!value.is_array() || value.size() != kJsonValues) refuse();
   for (const nlohmann::json& part : value) {
     if (!part.is_number_integer()) refuse();
+    if (part.is_number_unsigned() &&
+        part.get<std::uint64_t>() > std::numeric_limits<std::int64_t>::max()) {
+      refuse();
+    }
   }
   const auto stream_index = value[0].get<std::int64_t>();
   if (stream_index < 0 || stream_index > std::numeric_limits<std::int32_t>::max()) refuse();
