@@ -105,6 +105,27 @@ void a_jump_is_resolved_by_the_frames_own_packet() {
           "nor is one two packets had");
 }
 
+void only_ffmpegs_own_lines_count() {
+  const std::string log = logged({1000, 900, 100, 0});
+  // A title that holds the lines of a packet of another stream.
+  std::string title = "    title           : " + logged({7, 7, 3, 3}, 1);
+  title.insert(title.find('\n') + 1, "                    : ");
+  title.insert(title.rfind('\n', title.size() - 2) + 1, "                    : ");
+  require(only_frame("100 1/90000\n", title + log)->pts == 1000, "metadata is no packet");
+
+  // Without the stream's name, and with colours around it.
+  const std::string name = "[vist#0:2/codec @ 0x1] ";
+  for (const std::string& written :
+       {std::string(), "\x1b[48;5;0m\x1b[38;5;147m" + name + "\x1b[0m\x1b[0m"}) {
+    std::string lines = log;
+    for (std::size_t at = 0; (at = lines.find(name, at)) != std::string::npos;) {
+      lines.replace(at, name.size(), written);
+      at += written.size();
+    }
+    require(only_frame("100 1/90000\n", lines)->pts == 1000, "the line is ffmpeg's own");
+  }
+}
+
 void what_the_log_does_not_say_is_unknown() {
   const std::string log = logged({1000, 900, 100, 0});
   using Pts = std::numeric_limits<std::int64_t>;
@@ -167,6 +188,7 @@ int main() {
     a_frame_has_the_time_of_its_stream();
     the_log_undoes_every_shift();
     a_jump_is_resolved_by_the_frames_own_packet();
+    only_ffmpegs_own_lines_count();
     what_the_log_does_not_say_is_unknown();
     the_json_form_is_strict();
     the_catalog_keeps_every_source_frame();

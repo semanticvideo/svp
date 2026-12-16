@@ -21,6 +21,35 @@ constexpr std::int64_t kNoFrame = std::numeric_limits<std::int64_t>::max();
 constexpr std::string_view kPacketRead = "demuxer -> ist_index:";
 constexpr std::string_view kPacketShifted = "demuxer+ffmpeg -> ist_index:";
 
+// What stands before the text of a line about an input stream, when ffmpeg
+// names the stream, and the colour codes it can write around both.
+constexpr std::string_view kStreamPrefix = "[vist#";
+constexpr std::string_view kStreamPrefixEnd = "] ";
+constexpr std::string_view kColorStart = "\x1b[";
+constexpr char kColorEnd = 'm';
+
+std::string_view without_color(std::string_view line) {
+  while (line.starts_with(kColorStart)) {
+    const std::size_t end = line.find(kColorEnd);
+    if (end == std::string_view::npos) return {};
+    line.remove_prefix(end + 1);
+  }
+  return line;
+}
+
+// What follows `marker` in a line of ffmpeg's own that starts with it. The
+// log also holds the source's metadata, where the same words mean nothing.
+std::optional<std::string_view> after_marker(std::string_view line, std::string_view marker) {
+  line = without_color(line);
+  if (line.starts_with(kStreamPrefix)) {
+    const std::size_t end = line.find(kStreamPrefixEnd);
+    if (end == std::string_view::npos) return std::nullopt;
+    line = without_color(line.substr(end + kStreamPrefixEnd.size()));
+  }
+  if (!line.starts_with(marker)) return std::nullopt;
+  return line.substr(marker.size());
+}
+
 std::optional<std::int64_t> leading_integer(std::string_view text) {
   std::int64_t value = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -64,11 +93,10 @@ class PacketShifts {
     std::istringstream lines(log);
     std::optional<Packet> read;
     for (std::string text; std::getline(lines, text);) {
-      const std::string_view line = text;
-      if (const auto at = line.find(kPacketRead); at != std::string_view::npos) {
-        read = video_packet(line.substr(at + kPacketRead.size()));
-      } else if (const auto after = line.find(kPacketShifted); after != std::string_view::npos) {
-        const auto shifted = video_packet(line.substr(after + kPacketShifted.size()));
+      if (const auto before = after_marker(text, kPacketRead)) {
+        read = video_packet(*before);
+      } else if (const auto after = after_marker(text, kPacketShifted)) {
+        const auto shifted = video_packet(*after);
         if (read && shifted && read->stream_index == shifted->stream_index) add(*read, *shifted);
         read.reset();
       }
