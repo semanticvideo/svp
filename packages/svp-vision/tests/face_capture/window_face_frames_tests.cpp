@@ -99,7 +99,7 @@ void one_decode_gives_both(const Clip& clip) {
       require(shared == expected, "the face frames are the window's every second frame");
 
       std::vector<Picture> alone;
-      decode_window_face_frames(clip.path, clip.ffmpeg, timestamps, face_frames(count, alone));
+      (void)decode_window_face_frames(clip.path, clip.ffmpeg, timestamps, face_frames(count, alone));
       require(alone == expected, "and the same when faces are all the window decodes");
     }
   }
@@ -149,7 +149,7 @@ void a_still_keeps_faces_with_the_tracker(const Clip& clip) {
       (void)decode_visual_entity_window_with_faces(plan, held.ffmpeg, kRasterWidth, kRasterHeight,
                                                    timestamps, face_frames(count, shared));
       std::vector<Picture> alone;
-      decode_window_face_frames(held.path, held.ffmpeg, timestamps, face_frames(count, alone));
+      (void)decode_window_face_frames(held.path, held.ffmpeg, timestamps, face_frames(count, alone));
       require(shared == expected && alone == expected,
               "face frames stay with the tracker's samples around a still, from " +
                   std::to_string(start_us) + " us");
@@ -175,7 +175,7 @@ void an_error_reaches_the_caller(const Clip& clip) {
         (void)decode_visual_entity_window_with_faces(plan, clip.ffmpeg, kRasterWidth,
                                                      kRasterHeight, timestamps, faces);
       } else {
-        decode_window_face_frames(clip.path, clip.ffmpeg, timestamps, faces);
+        (void)decode_window_face_frames(clip.path, clip.ffmpeg, timestamps, faces);
       }
     } catch (const std::domain_error&) {
       rethrown = true;
@@ -189,7 +189,7 @@ void an_error_reaches_the_caller(const Clip& clip) {
 void frames_past_the_end_are_missing(const Clip& clip) {
   constexpr std::int64_t kPastEndUs = 3'600'000'000;
   std::vector<Picture> seen;
-  decode_window_face_frames(clip.path, clip.ffmpeg, ticks(kPastEndUs, 4), face_frames(4, seen));
+  (void)decode_window_face_frames(clip.path, clip.ffmpeg, ticks(kPastEndUs, 4), face_frames(4, seen));
   require(seen.empty(), "no face frame comes from past the end");
 }
 

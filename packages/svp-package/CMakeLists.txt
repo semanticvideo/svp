@@ -51,6 +51,7 @@ add_library(svp-package
   src/entity_primary_crop_embedding_references.cpp
   src/speaker_voice_embedding_references.cpp
   src/entity_primary_crop_policy.cpp
+  src/frame_source_identity.cpp
   src/entity_writer.cpp
   src/face_artifact_writer.cpp
   src/face_entity_writer.cpp
@@ -256,6 +257,18 @@ if(BUILD_TESTING)
       svp::vision
   )
   add_test(NAME svp-vision-tracking-reduce-tests COMMAND svp-vision-tracking-reduce-tests)
+
+  add_executable(svp-frame-source-identity-tests
+    tests/frame_source_identity_tests.cpp
+  )
+  target_compile_features(svp-frame-source-identity-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-frame-source-identity-tests
+    PRIVATE
+      svp::package
+      svp::media
+      svp::vision
+  )
+  add_test(NAME svp-frame-source-identity-tests COMMAND svp-frame-source-identity-tests)
 
   add_executable(svp-face-writers-tests
     tests/face_capture/face_writers_tests.cpp

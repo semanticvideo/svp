@@ -187,7 +187,7 @@ Normal builds and CLI operation expect:
 
 - Git, CMake 3.24 or newer, and a C++20-capable compiler.
 - vcpkg bootstrapped from its upstream repository.
-- FFmpeg and ffprobe for media probing/extraction.
+- FFmpeg and ffprobe 6.0 or newer for media probing/extraction.
 - whisper.cpp for local ASR with word-level timestamps.
 - ONNX Runtime for OCR, depth, and embedding model paths: Microsoft's prebuilt
   library, which vcpkg installs through SVP's port in `cmake/vcpkg-ports`.
@@ -600,6 +600,18 @@ foundation-color
 foundation-ocr
 package
 ```
+
+### Audio streams FFmpeg cannot decode
+
+Some videos carry an audio stream in a codec FFmpeg has no decoder for, next to
+one it can decode: an iPhone's spatial audio recording holds an AAC stream and
+an APAC one. The build warns, lists that stream with its codec in
+`media/audio/audio_absence.json` under `undecodable_audio_streams`, and
+transcribes and measures the streams it can decode as usual. It stops with the
+reason when FFmpeg can decode none of the source's audio streams, when
+`ffmpeg -codecs` cannot answer, or when a `--probe-json` file leaves out a
+stream's `codec_name`. A stream that has a decoder but is damaged
+still fails the build.
 
 ### Embeddings
 

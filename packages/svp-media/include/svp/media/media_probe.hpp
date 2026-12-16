@@ -33,11 +33,18 @@ struct VideoStreamProbe {
 struct AudioStreamProbe {
   std::string id;
   std::int32_t index = 0;
+  // Empty when FFprobe could not identify the codec.
   std::string codec_name;
   std::int32_t sample_rate = 0;
   std::int32_t channels = 0;
   StreamTiming timing;
   bool is_default = true;
+  // False when the build's FFmpeg has no decoder for the codec. FFprobe does
+  // not say, so it stays true until audio_decoder_availability.hpp settles it.
+  bool has_decoder = true;
+  // False when a precomputed probe leaves codec_name out, so nobody has said
+  // what the codec is.
+  bool codec_name_stated = true;
 };
 
 struct MediaProbe {

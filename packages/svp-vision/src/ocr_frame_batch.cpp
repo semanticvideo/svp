@@ -5,6 +5,7 @@
 #include "svp/vision/ocr_recognition_reuse.hpp"
 
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -39,6 +40,7 @@ OcrSampleDetections run_ocr_on_decoded_frame(const PpOcrSession& session,
   record.timestamp_us = frame.timestamp_us;
   record.frame_width = frame.width;
   record.frame_height = frame.height;
+  record.source_frame = frame.source_frame;
 
   if (frame.width <= 0 || frame.height <= 0 || frame.pixels.empty()) {
     record.status = OcrSampleStatus::frame_invalid;
@@ -97,16 +99,17 @@ OcrFrameBatchOutcome run_ocr_frame_batch(const PpOcrSession& session,
   for (const OcrSample& sample : request.samples) {
     if (hooks.before_sample) hooks.before_sample();
     std::string decode_error;
+    std::optional<SourceFrameId> source_frame;
     std::vector<Srgb8Pixel> pixels = decode_rgb_frame_at(
         request.ffmpeg_path, request.source_path, sample.timestamp_us,
-        request.frame_width, request.frame_height, decode_error);
+        request.frame_width, request.frame_height, decode_error, &source_frame);
     if (pixels.empty()) {
       outcome.samples.push_back(decode_missed(sample, std::move(decode_error)));
       continue;
     }
     if (hooks.on_sample_decoded) hooks.on_sample_decoded(sample);
 
-    const ColorRasterFrame frame{
+    ColorRasterFrame frame{
         sample_label(sample.ordinal),
         sample.timestamp_us,
         request.frame_width,
@@ -114,6 +117,7 @@ OcrFrameBatchOutcome run_ocr_frame_batch(const PpOcrSession& session,
         false,
         std::move(pixels),
     };
+    frame.source_frame = source_frame;
     outcome.samples.push_back(run_ocr_on_decoded_frame(
         session, options, frame, sample.ordinal, reuse.reader_for(sample.ordinal)));
   }

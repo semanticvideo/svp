@@ -1,15 +1,13 @@
 #include "svp/media/media_probe.hpp"
 
+#include "command_output.hpp"
 #include "svp/media/canonical_timing.hpp"
 
 #include <fstream>
 #include <iomanip>
-#include <cstdio>
-#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <sys/wait.h>
 
 namespace svp::media {
 namespace {
@@ -206,43 +204,6 @@ nlohmann::json stream_timing_to_json(const StreamTiming& timing) {
     value["frame_count"] = *timing.frame_count;
   }
   return value;
-}
-
-std::string shell_quote(const std::filesystem::path& path) {
-  std::string quoted = "'";
-  for (const char character : path.string()) {
-    if (character == '\'') {
-      quoted += "'\\''";
-    } else {
-      quoted += character;
-    }
-  }
-  quoted += "'";
-  return quoted;
-}
-
-std::string read_command_output(const std::string& command) {
-  FILE* pipe = popen(command.c_str(), "r");
-  if (pipe == nullptr) {
-    throw std::runtime_error("unable to run ffprobe");
-  }
-
-  std::string output;
-  char buffer[4096];
-  while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
-    output += buffer;
-  }
-
-  const int status = pclose(pipe);
-  if (status == -1) {
-    throw std::runtime_error("unable to close ffprobe process");
-  }
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    throw std::runtime_error("ffprobe failed with exit status " +
-                             std::to_string(WIFEXITED(status) ? WEXITSTATUS(status)
-                                                              : status));
-  }
-  return output;
 }
 
 std::int32_t parse_rotation_degrees(const nlohmann::json& stream) {
@@ -496,7 +457,9 @@ MediaProbe parse_media_probe_json(const nlohmann::json& value,
         generated_id("astream", index + 1));
     parsed.index = optional_int32(stream, "index", static_cast<std::int32_t>(index),
                                   stream_source);
-    parsed.codec_name = optional_string(stream, "codec_name", stream_source).value_or("");
+    const auto codec_name = optional_string(stream, "codec_name", stream_source);
+    parsed.codec_name = codec_name.value_or("");
+    parsed.codec_name_stated = codec_name.has_value();
     parsed.sample_rate = optional_int32(stream, "sample_rate", 0, stream_source);
     parsed.channels = optional_int32(stream, "channels", 0, stream_source);
     parsed.timing = parse_nested_or_flat_stream_timing(stream, stream_source);
@@ -524,7 +487,7 @@ nlohmann::json run_ffprobe_json(const std::filesystem::path& source_path,
                               " -v error -print_format json -show_format "
                               "-show_streams " +
                               shell_quote(source_path) + " 2>/dev/null";
-  return nlohmann::json::parse(read_command_output(command));
+  return nlohmann::json::parse(read_command_output(command, "ffprobe"));
 }
 
 MediaProbe probe_media_with_ffprobe(const std::filesystem::path& source_path,
@@ -569,6 +532,9 @@ nlohmann::json media_probe_to_json(const MediaProbe& probe) {
         {"is_default", stream.is_default},
         {"timing", stream_timing_to_json(stream.timing)},
     });
+    if (!stream.has_decoder) {
+      value["audio_streams"].back()["has_decoder"] = false;
+    }
   }
 
   return value;

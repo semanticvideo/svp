@@ -68,6 +68,7 @@ add_library(svp-validation
   src/embedding_set_contracts.cpp
   src/embedding_source_layers.cpp
   src/embedding_unreferenced_blocks.cpp
+  src/frame_source_identity_validation.cpp
   src/embedding_validation.cpp
   src/embedding_vector_reader.cpp
   src/equivalence/block_compare.cpp
@@ -110,6 +111,7 @@ add_library(svp-validation
   src/sqlite_index_access.cpp
   src/temporary_path.cpp
   src/text_record_validation.cpp
+  src/undecodable_audio_validation.cpp
   src/validator.cpp
   src/vec0_storage_tables.cpp
   src/svpi_embedding_validation.cpp
@@ -233,6 +235,22 @@ if(BUILD_TESTING)
   target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
   add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
 
+  add_executable(svp-undecodable-audio-validation-tests
+    tests/undecodable_audio_validation_tests.cpp
+  )
+  target_compile_features(svp-undecodable-audio-validation-tests PRIVATE cxx_std_20)
+  # Checks with assert, so it keeps it in every build type.
+  target_compile_options(svp-undecodable-audio-validation-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-undecodable-audio-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-undecodable-audio-validation-tests PRIVATE
+    svp::validation
+    svp::package
+  )
+  add_test(NAME svp-undecodable-audio-validation-tests
+           COMMAND svp-undecodable-audio-validation-tests)
+
   add_executable(svp-report-json-tests tests/report_json_tests.cpp)
   target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-report-json-tests PRIVATE svp::validation)
@@ -264,6 +282,27 @@ if(BUILD_TESTING)
     )
     add_test(NAME ${embedding_test_target} COMMAND ${embedding_test_target})
   endforeach()
+
+  add_executable(svp-frame-source-identity-validation-tests
+    tests/frame_source_identity_validation_tests.cpp
+    tests/embedding_test_package.cpp
+  )
+  target_compile_features(svp-frame-source-identity-validation-tests PRIVATE cxx_std_20)
+  target_include_directories(svp-frame-source-identity-validation-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_definitions(svp-frame-source-identity-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-frame-source-identity-validation-tests PRIVATE
+    svp::validation
+    svp::blocks
+    svp::models
+    svp::package
+    SQLite::SQLite3
+  )
+  add_test(NAME svp-frame-source-identity-validation-tests
+           COMMAND svp-frame-source-identity-validation-tests)
 
   # The optional face appearance layer.
   foreach(face_test IN ITEMS face_capture_state face_record face_snapshot)

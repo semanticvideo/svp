@@ -1,8 +1,11 @@
 #pragma once
 
+#include "svp/vision/source_frame_id.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -63,6 +66,8 @@ struct OcrSampleDetections {
   // Decoded frame size; 0 x 0 for decode_missed.
   int frame_width = 0;
   int frame_height = 0;
+  // The source frame behind the sample, when it is known.
+  std::optional<SourceFrameId> source_frame;
   // PP-OCR output in detector order; empty unless status is ok.
   std::vector<OcrTextDetection> detections;
 
@@ -86,6 +91,8 @@ class OcrFrameDetectionsCodecError : public std::runtime_error {
 //   frame_invalid,
 //   ocr_failed:    {"error","frame_height","frame_width","sample_ordinal",
 //                   "status","timestamp_us"}
+// A record of a decoded frame also has "source_frame"
+// (source_frame_id_to_json) when it is known.
 // Throws OcrFrameDetectionsCodecError for a record that breaks the status
 // rules above or holds a non-finite confidence.
 [[nodiscard]] nlohmann::json ocr_sample_detections_to_json(

@@ -5,6 +5,8 @@ int main() {
   test_zero_duration_span_is_rejected_for_core_span_records();
   test_attached_punctuation_can_have_zero_duration();
   test_audio_stage_plan_is_honest_about_pending_processors();
+  test_undecodable_stream_leaves_the_plan_of_the_others();
+  test_undecodable_streams_are_recorded_beside_the_extracted_ones();
   test_audio_extraction_plan_documents_ffmpeg_commands_when_available();
   test_multi_stream_analysis_audio_plans_each_microphone_and_canonical_mix();
   test_waveform_envelope_generates_ten_millisecond_json_records();

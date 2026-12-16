@@ -1,5 +1,8 @@
 #pragma once
 
+#include "svp/vision/source_frame_id.hpp"
+
+#include <compare>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -16,8 +19,16 @@ inline constexpr const char* kCanonicalFramePurpose = "canonical";
 inline constexpr const char* kOcrFramePurpose = "ocr";
 inline constexpr const char* kVisualEntityTrackingFramePurpose =
     "visual_entity_tracking";
-// Frames decoded for faces alone, which happens only with tracking off.
+// Frames looked at for faces. With tracking on they are also the tracker's own.
 inline constexpr const char* kFaceCaptureFramePurpose = "face_capture";
+
+// The source frame one stage decoded for a catalog entry.
+struct FrameSource {
+  std::string purpose;
+  SourceFrameId frame;
+
+  auto operator<=>(const FrameSource&) const = default;
+};
 
 struct FrameCatalogEntry {
   std::string frame_id;
@@ -28,6 +39,9 @@ struct FrameCatalogEntry {
   // True once a stage has decoded this frame. In open mode every entry is
   // decoded by construction; in plan mode entries start undecoded.
   bool decoded = false;
+  // Every source frame a stage decoded for this timestamp. Stages select
+  // frames in their own ways, so one timestamp can stand for several.
+  std::set<FrameSource> sources;
 };
 
 // Thrown when a stage reports a frame whose timestamp is not in the locked
@@ -51,7 +65,8 @@ class FrameCatalog {
 public:
   std::string register_frame(std::int64_t timestamp_us,
                              const std::string& purpose,
-                             bool keyframe = false);
+                             bool keyframe = false,
+                             const std::optional<SourceFrameId>& source = std::nullopt);
 
   // Freezes the frames registered so far as the plan. Irreversible.
   void lock_to_plan();

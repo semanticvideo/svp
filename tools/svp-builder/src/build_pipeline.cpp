@@ -37,6 +37,7 @@
 #include "package_final_stages.hpp"
 #include "progress_stage_scope.hpp"
 #include "runtime_tools_json.hpp"
+#include "source_audio_decoders.hpp"
 #include "source_fingerprint_progress.hpp"
 #include "staging_cleanup.hpp"
 #include "svp/audio/sherpa_diarization.hpp"
@@ -467,11 +468,13 @@ BuildPipelineResult BuildPipeline::run(const BuildPipelineOptions& options) cons
     const svp::models::ThreadPlan& thread_plan = resolved_thread_plan->plan;
 
     sink->emit(make_stage_started(ProgressStageId::media_probe));
+    svp::media::MediaProbe probe = load_or_run_probe(
+        options.source_path, options.probe_json_path, options.ffprobe_path);
+    if (stage_plan.run_audio) {
+      resolve_source_audio_decoders(probe, options, *sink);
+    }
     const svp::media::MediaIngestPlan plan =
-        svp::media::build_media_ingest_plan(
-            options.source_path,
-            load_or_run_probe(options.source_path, options.probe_json_path,
-                              options.ffprobe_path));
+        svp::media::build_media_ingest_plan(options.source_path, std::move(probe));
     const nlohmann::json plan_json = svp::media::media_ingest_plan_to_json(plan);
     sink->emit(make_stage_completed(ProgressStageId::media_probe));
 

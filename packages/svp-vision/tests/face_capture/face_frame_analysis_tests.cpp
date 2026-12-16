@@ -7,6 +7,7 @@
 
 #include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/vision/face_capture/face_capture_policy.hpp"
+#include "svp/vision/face_capture/face_window_capture.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 namespace {
@@ -109,6 +112,23 @@ void small_faces_are_dropped(const FaceModels& models) {
           "too small in the source");
 }
 
+void a_window_keeps_each_frames_time(const FaceModels& models) {
+  const std::vector<std::int64_t> window = {0, 100'000, 200'000, 300'000};
+  FaceWindowCapture capture(
+      models,
+      {.source_display = kFrame, .face_frame = kFrame, .stride = 2, .sample_count = 2},
+      window, "ffmpeg");
+  const DrawnFrame empty = draw_frame(kFrame, {});
+  for (int sample = 0; sample < 2; ++sample) capture.examine(empty.rgb);
+  const std::vector<std::optional<svp::vision::SourceFrameId>> times = {
+      svp::vision::SourceFrameId{.stream_index = 0, .pts = 4, .timebase = {1, 30}}, std::nullopt};
+  const auto outcome = capture.finish(times);
+  require(outcome.samples.size() == 2 && outcome.samples[0].timestamp_us == 0 &&
+              outcome.samples[1].timestamp_us == 200'000 &&
+              outcome.samples[0].source_frame == times[0] && !outcome.samples[1].source_frame,
+          "each examined frame has the time of its own source frame");
+}
+
 void wrong_input_is_refused(const FaceModels& models) {
   DrawnFrame frame = two_faces();
   frame.rgb.pop_back();
@@ -162,6 +182,7 @@ int main() {
     large_frames_are_found_at_the_same_place(models);
     a_face_at_the_edge_is_cut(models);
     small_faces_are_dropped(models);
+    a_window_keeps_each_frames_time(models);
     wrong_input_is_refused(models);
     broken_bundles_are_named(cache);
   });

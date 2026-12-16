@@ -4,7 +4,7 @@ void test_audio_stage_plan_is_honest_about_pending_processors() {
   svp::media::MediaProbe probe;
   probe.audio_streams.push_back({"astream_0001", 1, "aac", 48000, 2, {}});
   probe.audio_streams.push_back(
-      {"astream_0002", 2, "", 48000, 4, {}, false});
+      {"astream_0002", 2, "", 48000, 4, {}, false, false});
 
   const svp::audio::AudioStagePlan plan =
       svp::audio::build_audio_stage_plan("sample.mov", probe, false);

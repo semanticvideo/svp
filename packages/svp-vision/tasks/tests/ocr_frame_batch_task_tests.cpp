@@ -194,8 +194,8 @@ void test_task_spec() {
   require(spec.task_id == "task.ocr.frame_batch.samples_000003_000004", "task id");
   require(spec.task_type == tasks::kOcrFrameBatchTaskType &&
               spec.task_type_version == tasks::kOcrFrameBatchTaskTypeVersion &&
-              tasks::kOcrFrameBatchTaskTypeVersion == 2,
-          "task type (version 2: recognition reuse)");
+              tasks::kOcrFrameBatchTaskTypeVersion == 3,
+          "task type and version");
   require(spec.model_refs.size() == 2 &&
               spec.model_refs[0].model_id < spec.model_refs[1].model_id,
           "model refs sorted by model_id");

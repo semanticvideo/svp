@@ -297,16 +297,19 @@ svp::vision::FrameCatalog planned_catalog() {
 }
 
 void test_frame_catalog_deltas_replay_in_any_order() {
+  // Two stages that got different source frames for one sampling time.
+  const svp::vision::SourceFrameId color_time{.stream_index = 0, .pts = 1, .timebase = {1, 30}};
+  const svp::vision::SourceFrameId ocr_time{.stream_index = 0, .pts = -2, .timebase = {1, 30}};
   svp::vision::FrameCatalog color = planned_catalog();
-  color.register_frame(1000, "color", true);
+  color.register_frame(1000, "color", true, color_time);
   svp::vision::FrameCatalog ocr = planned_catalog();
   ocr.register_frame(3000, "ocr");
-  ocr.register_frame(1000, "ocr");
+  ocr.register_frame(1000, "ocr", false, ocr_time);
 
   svp::vision::FrameCatalog direct = planned_catalog();
-  direct.register_frame(1000, "color", true);
+  direct.register_frame(1000, "color", true, color_time);
   direct.register_frame(3000, "ocr");
-  direct.register_frame(1000, "ocr");
+  direct.register_frame(1000, "ocr", false, ocr_time);
 
   const auto same = [](const svp::vision::FrameCatalog& left,
                        const svp::vision::FrameCatalog& right) {
@@ -315,7 +318,8 @@ void test_frame_catalog_deltas_replay_in_any_order() {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
       if (a[i].frame_id != b[i].frame_id || a[i].decoded != b[i].decoded ||
-          a[i].keyframe != b[i].keyframe || a[i].purposes != b[i].purposes) {
+          a[i].keyframe != b[i].keyframe || a[i].purposes != b[i].purposes ||
+          a[i].sources != b[i].sources) {
         return false;
       }
     }

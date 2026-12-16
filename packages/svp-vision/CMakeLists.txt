@@ -28,6 +28,8 @@ add_library(svp-vision
   src/frame_plan.cpp
   src/color_observation_records.cpp
   src/color_quantization.cpp
+  src/source_frame_id.cpp
+  src/source_frames_output.cpp
   src/depth_generation.cpp
   src/embedding_generation.cpp
   src/embedding_generation/shot_keyframe_embedding.cpp
@@ -68,6 +70,7 @@ add_library(svp-vision
   src/ocr_sample_plan.cpp
   src/ocr_temporal_sampling.cpp
   src/parallel_group_memory.cpp
+  src/multi_output_command.cpp
   src/piped_process.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
@@ -78,7 +81,6 @@ add_library(svp-vision
   src/bert_text_normalizer.cpp
   src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
-  src/two_output_command.cpp
   src/utf8_code_points.cpp
   src/visual_entity_pipeline.cpp
   src/visual_entity_depth_proposals.cpp
@@ -234,6 +236,27 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-vision-piped-process-tests PRIVATE svp::vision)
   add_test(NAME svp-vision-piped-process-tests COMMAND svp-vision-piped-process-tests)
+
+  # The source frame behind a decoded picture. The second test decodes real
+  # clips and skips without ffmpeg.
+  foreach(frame_time_test source-frame-id source-frame-time-decode)
+    string(REPLACE "-" "_" frame_time_test_source ${frame_time_test})
+    add_executable(svp-vision-${frame_time_test}-tests
+      tests/${frame_time_test_source}_tests.cpp
+    )
+    target_compile_features(svp-vision-${frame_time_test}-tests PRIVATE cxx_std_20)
+    target_include_directories(svp-vision-${frame_time_test}-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(svp-vision-${frame_time_test}-tests PRIVATE svp::vision svp::media)
+    add_test(NAME svp-vision-${frame_time_test}-tests COMMAND svp-vision-${frame_time_test}-tests)
+  endforeach()
+  target_compile_definitions(svp-vision-source-frame-time-decode-tests
+    PRIVATE
+      SVP_SOURCE_TIME_FIXTURE_CLIP="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/crop_pixel_equality/nonaligned_seek_long_gop.mp4"
+  )
+  set_tests_properties(svp-vision-source-frame-time-decode-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
 
   # One decode for the tracker and the faces; skips without ffmpeg.
   add_executable(svp-vision-window-face-frames-tests

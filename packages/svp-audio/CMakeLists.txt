@@ -60,6 +60,7 @@ add_library(svp-audio
   src/audio_extraction_plan.cpp
   src/audio_stage_plan.cpp
   src/diarization_boundary.cpp
+  src/undecodable_audio_record.cpp
   src/loudness_meter.cpp
   src/microphone_signal.cpp
   src/microphone_transcript.cpp
@@ -172,6 +173,7 @@ if(BUILD_TESTING)
     tests/spectrum_analyzer_tests.cpp
     tests/strong_segment_lock_tests.cpp
     tests/transcript_record_tests.cpp
+    tests/undecodable_audio_plan_tests.cpp
     tests/transcript_speaker_summary_tests.cpp
     tests/transcript_word_assignment_tests.cpp
     tests/transcript_writer_artifact_tests.cpp

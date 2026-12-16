@@ -6,6 +6,7 @@
 #include "svp/builder/build_progress.hpp"
 #include "svp/builder/progress_renderer.hpp"
 #include "model_cache_test_fixture.hpp"
+#include "no_frames_ffmpeg.hpp"
 #include "pipeline_input_fixture.hpp"
 #include "real_media_fixture.hpp"
 #include "staging_cleanup.hpp"
@@ -598,7 +599,7 @@ void test_undecodable_video_fails_the_build() {
   svp::builder::BuildPipelineOptions options;
   options.source_path = source_path.string();
   options.probe_json_path = write_minimal_probe_json(tmp_dir).string();
-  options.ffmpeg_path = "/usr/bin/true";  // runs, exits 0, decodes nothing
+  options.ffmpeg_path = svp::builder::test::write_no_frames_ffmpeg(tmp_dir).string();
   options.output_path = package_path;
   options.staging_dir = tmp_dir / "staging";
   options.model_cache_dir =

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/undecodable-audio-stream.schema.json",
+  "title": "undecodable-audio-stream",
+  "description": "One entry of undecodable_audio_streams in media/audio/audio_absence.json: a source audio stream the builder had no decoder for, so it was not extracted or analysed (Section 10.2). codec_name, channels, and sample_rate are absent when the probe did not report them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_audio_stream_id",
+    "source_stream_index"
+  ],
+  "properties": {
+    "source_audio_stream_id": {
+      "type": "string",
+      "pattern": "^astream_[0-9]{4,}$"
+    },
+    "source_stream_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "codec_name": {
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "channels": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sample_rate": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "examples": [
+    {
+      "source_audio_stream_id": "astream_0002",
+      "source_stream_index": 2,
+      "codec_name": "apple_apac",
+      "channels": 4,
+      "sample_rate": 48000
+    }
+  ]
+}

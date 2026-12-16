@@ -13,9 +13,11 @@
 #include "embedded_sidecar_copy.hpp"
 #include "embedding_source_layers.hpp"
 #include "face_capture/face_layer_validation.hpp"
+#include "frame_source_identity_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
 #include "transcript_language_validation.hpp"
+#include "undecodable_audio_validation.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -455,7 +457,8 @@ void add_layout_path_findings(ValidationReport& report,
 }
 
 // The checks a sidecar's observation records get as a full package's do: the
-// embeddings of a semantic sidecar, and the optional face layer of any.
+// embeddings of a semantic sidecar, and the undecodable audio streams and the
+// optional face layer of any.
 void add_observation_findings(ValidationReport& report,
                               const ValidationCodeRegistry& registry,
                               const std::filesystem::path& path,
@@ -481,6 +484,8 @@ void add_observation_findings(ValidationReport& report,
     add_svpi_embedding_findings(report, registry, sidecar, layout, layers, registry_root,
                                 schema_root);
   }
+  add_frame_source_identity_findings(report, registry, layers);
+  add_undecodable_audio_findings(report, registry, sidecar, layout, schema_root);
   add_face_layer_findings(report, registry, layout, layers, schema_root);
   // The transcript's language, which a sidecar with a transcript carries.
   add_transcript_language_findings(report, registry, sidecar, layout);
@@ -540,7 +545,8 @@ ValidationReport validate_svpi_package(
   const auto registry_root = registry_root_for(resolved_options);
   const auto schema_root = schema_root_for(resolved_options, registry_root);
   // Only a semantic sidecar's checks read the registries, and only those and
-  // the check of a face capture record read schemas.
+  // the checks of undecodable audio streams and of a face capture record read
+  // schemas.
   const bool semantic = is_semantic_svpi(layout);
   if (semantic &&
       !add_spec_asset_findings(report, registry, registry_root, schema_root)) {
