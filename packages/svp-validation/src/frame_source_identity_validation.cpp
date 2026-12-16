@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace svp::validation {
 namespace {
@@ -35,6 +36,8 @@ struct SourceFrame {
   std::int64_t pts = 0;
   std::int64_t pts_us = 0;
   std::string timebase;
+  // The frame record that lists it.
+  const JsonLineRecord* record = nullptr;
 };
 
 bool has_exactly(const nlohmann::json& value, std::initializer_list<std::string_view> fields) {
@@ -88,6 +91,23 @@ bool same_clock(const SourceFrame& left, const SourceFrame& right) {
   return error <= limit && error >= -limit;
 }
 
+// The frame whose presentation start, as its own two times imply it, is the
+// median of the package. No start is stated to compare with, and this one is
+// right as long as most are, whichever record is damaged.
+const SourceFrame& reference_frame(const std::vector<SourceFrame>& frames) {
+  std::vector<std::pair<__int128, std::size_t>> starts;
+  for (std::size_t index = 0; index < frames.size(); ++index) {
+    const auto timebase = *svp::media::parse_rational(frames[index].timebase);
+    starts.emplace_back(static_cast<__int128>(frames[index].pts) * timebase.numerator *
+                                kMicrosecondsPerSecond / timebase.denominator -
+                            frames[index].pts_us,
+                        index);
+  }
+  const auto middle = starts.begin() + static_cast<std::ptrdiff_t>(starts.size() / 2);
+  std::nth_element(starts.begin(), middle, starts.end());
+  return frames[middle->second];
+}
+
 class FrameSourceIdentityCheck {
  public:
   explicit FrameSourceIdentityCheck(EmbeddingFindingAggregator& findings) : findings_(findings) {}
@@ -104,6 +124,15 @@ class FrameSourceIdentityCheck {
         check(record, record.value.at(std::string{field}));
       } else {
         finding(record, "a frame record has no source_identity although others have one");
+      }
+    }
+    if (frames_.empty()) return;
+    const SourceFrame& reference = reference_frame(frames_);
+    for (const SourceFrame& frame : frames_) {
+      if (!same_clock(reference, frame)) {
+        finding(*frame.record,
+                "a source frame's pts_us does not follow from its pts and timebase as the other "
+                "records' do");
       }
     }
   }
@@ -124,7 +153,7 @@ class FrameSourceIdentityCheck {
     }
     std::optional<std::int64_t> previous_pts;
     for (const nlohmann::json& value : identity.at("source_frames")) {
-      const auto frame = read_source_frame(value);
+      auto frame = read_source_frame(value);
       if (!frame) {
         finding(record, "source_identity lists an invalid source frame");
         continue;
@@ -133,16 +162,13 @@ class FrameSourceIdentityCheck {
         finding(record, "source_identity lists source frames out of pts order");
       }
       previous_pts = frame->pts;
-      if (!first_) first_ = *frame;
-      if (!same_clock(*first_, *frame)) {
-        finding(record, "a source frame's pts_us does not follow from its pts and timebase");
-      }
+      frame->record = &record;
+      frames_.push_back(std::move(*frame));
     }
   }
 
   EmbeddingFindingAggregator& findings_;
-  // The first source frame of the package, which every other is compared with.
-  std::optional<SourceFrame> first_;
+  std::vector<SourceFrame> frames_;
 };
 
 }  // namespace

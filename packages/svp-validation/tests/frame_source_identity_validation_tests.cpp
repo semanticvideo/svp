@@ -33,15 +33,18 @@ json identity(std::vector<json> frames) {
           {"source_frames", std::move(frames)}};
 }
 
-// The fixture's frame and one more. The stream starts at 1000 ticks, and
-// neither time is a whole number of microseconds.
+// The fixture's frame and two more. The stream starts at 1000 ticks, and no
+// time is a whole number of microseconds.
 std::vector<json> valid_frames() {
   return {{{"id", kFrameId},
            {"pts_us", kFramePtsUs},
            {"source_identity", identity({source_frame(8501, 250'033), source_frame(9502, 283'400)})}},
           {{"id", "frame_000007"},
            {"pts_us", 500'000},
-           {"source_identity", identity({source_frame(16010, 500'333)})}}};
+           {"source_identity", identity({source_frame(16010, 500'333)})}},
+          {{"id", "frame_000008"},
+           {"pts_us", 600'000},
+           {"source_identity", identity({source_frame(19010, 600'333)})}}};
 }
 
 std::vector<svp::validation::ValidationFinding> findings_of(const std::vector<json>& frames) {
@@ -102,6 +105,8 @@ std::vector<Damage> damages() {
          list[1] = list[0];
        },
        1},
+      {"a first time that is not its pts",
+       [](auto& frames) { first_source(frames)["pts_us"] = 250'133; }, 1},
       {"a time that is not its pts",
        [](auto& frames) { identity_of(frames, 1)["source_frames"][0]["pts_us"] = 500'000; }, 2},
       {"another timebase in one record",
@@ -127,8 +132,10 @@ int main() {
       const auto found = findings_of(frames);
       expect(!found.empty(), "reported: " + damage.name);
       const std::string place = "/timeline/frames.jsonl:" + std::to_string(damage.line);
-      expect(found.front().path == place,
-             damage.name + " is reported at " + found.front().path + ", not " + place);
+      for (const auto& finding : found) {
+        expect(finding.path == place,
+               damage.name + " is reported at " + finding.path + ", not only at " + place);
+      }
     }
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';

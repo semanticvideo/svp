@@ -960,7 +960,7 @@
       "affects_core_status": true,
       "status_effect": "invalid",
       "section": "12.1, 23",
-      "description": "A frame record's source_identity is invalid, is missing while other frame records have one, lists source frames out of order, or states a pts_us that does not follow from its pts and timebase.",
+      "description": "A frame record's source_identity is invalid, is missing while other frame records have one, lists source frames out of order, or states a pts_us that does not follow from its pts and timebase by the presentation start the other records imply.",
       "introduced": "1.0-rc.2"
     }
   ]
