@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "transcript_language.hpp"
 
 #include "../asr_timing_description.hpp"
 #include "../sherpa_diarization/word_assignment/types.hpp"
@@ -18,6 +19,8 @@ nlohmann::json diarization_provenance_json(const AsrExecutionBoundary& boundary)
   if (boundary.diarization_status == "ran") {
     if (boundary.speaker_count == 0 || boundary.speaker_segments.empty()) {
       note = "Diarization model ran and detected no speech or speaker segments.";
+    } else if (has_no_linguistic_content(boundary)) {
+      note = "Diarization model ran. Its speaker segments are left out because no speech was detected in the audio.";
     } else {
       note = "Diarization model ran and produced speaker segments.";
     }
@@ -99,15 +102,8 @@ std::string diarized_speaker_note(const AsrExecutionBoundary& boundary) {
 }  // namespace
 
 nlohmann::json blocked_transcript_json(const AsrExecutionBoundary& boundary) {
-  nlohmann::json language = {
-      {"primary", "und"},
-      {"detected", nlohmann::json::array()},
-      {"mode", "undetermined"},
-      {"confidence", 0.0},
-  };
-
   return {
-      {"language", language},
+      {"language", language_summary_to_json(transcript_language(boundary))},
       {"duration_us", boundary.chunk_plan.total_duration_us},
       {"word_count", 0},
       {"speaker_count", 0},
@@ -126,13 +122,6 @@ nlohmann::json blocked_transcript_json(const AsrExecutionBoundary& boundary) {
 nlohmann::json ran_transcript_json(const AsrExecutionBoundary& boundary,
                                    std::size_t word_count,
                                    std::size_t speaker_count) {
-  nlohmann::json language = {
-      {"primary", "en"},
-      {"detected", {"en"}},
-      {"mode", "single"},
-      {"confidence", 0.0},
-  };
-
   nlohmann::json asr_limitations = asr_limitations_json(boundary);
   asr_limitations["speaker_mode"] =
       boundary.diarization_status == "fallback_one_speaker"
@@ -172,7 +161,7 @@ nlohmann::json ran_transcript_json(const AsrExecutionBoundary& boundary,
   }
 
   return {
-      {"language", language},
+      {"language", language_summary_to_json(transcript_language(boundary))},
       {"duration_us", boundary.chunk_plan.total_duration_us},
       {"word_count", word_count},
       {"speaker_count", speaker_count},

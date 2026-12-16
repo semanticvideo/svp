@@ -64,6 +64,8 @@ inline constexpr std::string_view kCodeColorInvalidSamplingBasis =
 inline constexpr std::string_view kCodeColorIndexMismatch = "ERR_COLOR_INDEX_MISMATCH";
 inline constexpr std::string_view kCodeDiarizationFallback = "WARN_DIARIZATION_FALLBACK";
 inline constexpr std::string_view kCodeDiarizationUnavailable = "ERR_DIARIZATION_UNAVAILABLE";
+inline constexpr std::string_view kCodeTranscriptLanguageInvalid =
+    "ERR_TRANSCRIPT_LANGUAGE_INVALID";
 inline constexpr std::string_view kCodeMediaInvalidLoudnessRecord =
     "ERR_MEDIA_INVALID_LOUDNESS_RECORD";
 inline constexpr std::string_view kCodeMediaInvalidLoudnessTiming =

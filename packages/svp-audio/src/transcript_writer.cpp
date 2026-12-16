@@ -2,6 +2,7 @@
 #include "svp/audio/transcript_records.hpp"
 
 #include "transcript_writer/internal.hpp"
+#include "transcript_writer/transcript_language.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +12,14 @@
 namespace svp::audio {
 namespace {
 
+// A full disk shows only when the last bytes leave the stream.
+void finish_writing(std::ofstream& output, const std::filesystem::path& path) {
+  output.close();
+  if (!output) {
+    throw std::runtime_error("unable to write transcript file: " + path.string());
+  }
+}
+
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& value) {
   std::filesystem::create_directories(path.parent_path());
   std::ofstream output(path);
@@ -18,6 +27,7 @@ void write_json_file(const std::filesystem::path& path, const nlohmann::json& va
     throw std::runtime_error("unable to open transcript JSON: " + path.string());
   }
   output << value.dump(2) << "\n";
+  finish_writing(output, path);
 }
 
 void write_jsonl_file(const std::filesystem::path& path,
@@ -30,14 +40,11 @@ void write_jsonl_file(const std::filesystem::path& path,
   for (const nlohmann::json& record : records) {
     output << record.dump() << "\n";
   }
+  finish_writing(output, path);
 }
 
 void write_empty_jsonl(const std::filesystem::path& path) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream output(path);
-  if (!output) {
-    throw std::runtime_error("unable to open transcript JSONL: " + path.string());
-  }
+  write_jsonl_file(path, {});
 }
 
 }  // namespace
@@ -59,6 +66,10 @@ TranscriptWriteResult write_transcript_artifacts(
       staging_root / "transcript" / "speaker_segments.jsonl";
 
   const bool blocked = (boundary.asr_status != AsrStatus::ran);
+  const bool no_linguistic_content = writer::has_no_linguistic_content(boundary);
+  // Neither has speakers, whatever diarization, a fallback or a requested
+  // single speaker says (RC2 §11.2).
+  const bool without_speakers = blocked || no_linguistic_content;
 
   if (blocked) {
     write_json_file(transcript_path, writer::blocked_transcript_json(boundary));
@@ -78,7 +89,7 @@ TranscriptWriteResult write_transcript_artifacts(
     write_json_file(transcript_path,
                     writer::ran_transcript_json(boundary,
                                                 boundary.reconciled_word_count,
-                                                boundary.speaker_count));
+                                                without_speakers ? 0 : boundary.speaker_count));
     result.transcript_written = true;
 
     const std::vector<std::string> word_speaker_assignments =
@@ -91,7 +102,9 @@ TranscriptWriteResult write_transcript_artifacts(
     result.word_count = boundary.reconciled_word_count;
 
     const std::vector<nlohmann::json> speaker_records =
-        writer::build_speaker_records(boundary, word_records.speaker_intervals);
+        without_speakers
+            ? std::vector<nlohmann::json>{}
+            : writer::build_speaker_records(boundary, word_records.speaker_intervals);
     write_jsonl_file(speakers_path, speaker_records);
     result.speakers_written = true;
     result.speaker_count = speaker_records.size();
@@ -108,12 +121,20 @@ TranscriptWriteResult write_transcript_artifacts(
   write_jsonl_file(provenance_path, provenance_records);
   result.chunk_provenance_written = true;
 
-  if (!std::filesystem::exists(speech_regions_path)) {
+  if (boundary.speech_regions.has_value()) {
+    std::vector<nlohmann::json> region_records;
+    for (const SpeechRegion& region : *boundary.speech_regions) {
+      region_records.push_back(speech_region_to_json(region));
+    }
+    write_jsonl_file(speech_regions_path, region_records);
+    result.speech_region_count = region_records.size();
+  } else {
+    // Also over what an earlier run left here: it says nothing about this one.
     write_empty_jsonl(speech_regions_path);
   }
   result.speech_regions_written = true;
 
-  if (blocked) {
+  if (without_speakers) {
     write_empty_jsonl(speaker_segments_path);
   } else if (!boundary.speaker_segments.empty()) {
     std::vector<nlohmann::json> segment_records;

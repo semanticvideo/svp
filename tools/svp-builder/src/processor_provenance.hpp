@@ -40,6 +40,9 @@ inline constexpr std::string_view kAudioTranscribe = "audio_transcribe";
 // The voice processor record (RC2 §16.2.8), written by audio transcription
 // in every mode whenever voice embedding runs.
 inline constexpr std::string_view kVoiceEmbedding = "voice_embedding";
+// The speech detection record of a completed transcript without words, written
+// by audio transcription in every mode.
+inline constexpr std::string_view kSpeechRegions = "speech_regions";
 }  // namespace processor_fragment
 
 // "provenance/stage_processors/<stage>.jsonl", relative to staging.

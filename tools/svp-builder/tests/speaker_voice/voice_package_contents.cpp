@@ -23,6 +23,7 @@ using svp::validation::ValidationFinding;
 constexpr std::string_view kTranscriptEntry = "transcript/transcript.json";
 constexpr std::string_view kWordsEntry = "transcript/words.jsonl";
 constexpr std::string_view kSegmentsEntry = "transcript/speaker_segments.jsonl";
+constexpr std::string_view kSpeechRegionsEntry = "transcript/speech_regions.jsonl";
 constexpr std::string_view kAudioAbsenceEntry = "media/audio/audio_absence.json";
 constexpr std::string_view kWaveformEntry = "media/audio/waveform.jsonl";
 
@@ -44,6 +45,7 @@ VoicePackageContents staged_contents(const VoiceStaging& staging) {
   contents.words = read_jsonl(dir / kWordsEntry);
   contents.speakers = read_jsonl(dir / svp::audio::kSpeakersEntry);
   contents.segments = read_jsonl(dir / kSegmentsEntry);
+  contents.speech_regions = read_jsonl(dir / kSpeechRegionsEntry);
   contents.chunks = svp::package::plan_staged_transcript_chunks(dir).chunks;
   if (fs::exists(dir / svp::audio::kSpeakerVoiceObservationsEntry)) {
     contents.observations = read_jsonl(dir / svp::audio::kSpeakerVoiceObservationsEntry);
@@ -174,6 +176,7 @@ PackageSpec voice_package_spec(const VoicePackageContents& contents) {
     write_jsonl(staging / kWordsEntry, contents.words);
     write_jsonl(staging / svp::audio::kSpeakersEntry, contents.speakers);
     write_jsonl(staging / kSegmentsEntry, contents.segments);
+    write_jsonl(staging / kSpeechRegionsEntry, contents.speech_regions);
     svp::package::write_transcript_chunk_records(staging, contents.chunks);
     if (contents.observations.has_value()) {
       write_jsonl(staging / svp::audio::kSpeakerVoiceObservationsEntry, *contents.observations);

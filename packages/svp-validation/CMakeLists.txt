@@ -107,6 +107,7 @@ add_library(svp-validation
   src/runtime_resources.cpp
   src/spec_asset_validation.cpp
   src/spec_assets.cpp
+  src/transcript_language_validation.cpp
   src/sqlite_index_access.cpp
   src/temporary_path.cpp
   src/text_record_validation.cpp
@@ -137,6 +138,7 @@ target_link_libraries(svp-validation
     libzip::zip
     SQLite::SQLite3
     ${BLAKE3_LIBRARY}
+    svp::audio_transcript_language
     svp::audio_voice_selection
     svp::blocks
     svp::core
@@ -172,6 +174,22 @@ if(BUILD_TESTING)
   add_executable(svp-runtime-resource-tests
     tests/runtime_resource_tests.cpp
   )
+
+  # These tests check with assert, so they keep it in every build type.
+  add_executable(svp-transcript-language-validation-tests
+    tests/transcript_language_validation_tests.cpp
+  )
+  target_compile_features(svp-transcript-language-validation-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-transcript-language-validation-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-transcript-language-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-transcript-language-validation-tests PRIVATE
+    svp::validation
+    svp::package
+  )
+  add_test(NAME svp-transcript-language-validation-tests
+           COMMAND svp-transcript-language-validation-tests)
 
   add_executable(svp-validation-temporary-file-tests
     tests/temporary_file_tests.cpp

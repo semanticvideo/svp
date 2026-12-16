@@ -34,6 +34,7 @@ struct VoicePackageContents {
   std::vector<nlohmann::json> words;
   std::vector<nlohmann::json> speakers;
   std::vector<nlohmann::json> segments;
+  std::vector<nlohmann::json> speech_regions;
   // nullopt leaves the observation file out.
   std::optional<std::vector<nlohmann::json>> observations;
   std::optional<nlohmann::json> processor;

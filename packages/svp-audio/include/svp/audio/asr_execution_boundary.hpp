@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,9 @@ struct AsrExecutionBoundary {
   // transcript: the next chunk overlaps and may supply them.
   std::size_t words_dropped_at_chunk_end = 0;
   std::size_t reconciled_word_count = 0;
+  // Speech heard in the analysis audio. Detected only for a completed
+  // transcript without words (wordless_speech_detection.hpp); unset otherwise.
+  std::optional<std::vector<SpeechRegion>> speech_regions;
   std::size_t speaker_count = 0;
   bool one_speaker_mode = true;
   std::string diarization_status = "unavailable";

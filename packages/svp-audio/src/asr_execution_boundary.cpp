@@ -59,39 +59,6 @@ std::string word_id_for_ordinal(std::size_t ordinal) {
   return output.str();
 }
 
-nlohmann::json transcript_summary_json(std::int64_t duration_us,
-                                       std::size_t word_count,
-                                       std::size_t speaker_count,
-                                       const std::string& source_audio_id,
-                                       const std::string& processor_id,
-                                       bool blocked) {
-  nlohmann::json language;
-  if (blocked || word_count == 0) {
-    language = {
-        {"primary", "und"},
-        {"detected", nlohmann::json::array()},
-        {"mode", "undetermined"},
-        {"confidence", 0.0},
-    };
-  } else {
-    language = {
-        {"primary", "en"},
-        {"detected", {"en"}},
-        {"mode", "single"},
-        {"confidence", 0.0},
-    };
-  }
-
-  return {
-      {"language", language},
-      {"duration_us", duration_us},
-      {"word_count", word_count},
-      {"speaker_count", speaker_count},
-      {"source_audio_id", source_audio_id},
-      {"processor_id", processor_id},
-  };
-}
-
 nlohmann::json speaker_record_json(const std::string& speaker_id,
                                    const std::string& processor_id,
                                    std::int64_t total_speech_us) {

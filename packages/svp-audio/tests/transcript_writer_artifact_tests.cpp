@@ -269,6 +269,7 @@ void test_transcript_writer_ran_with_zero_speakers_and_zero_words() {
       svp::audio::build_asr_execution_boundary(plan, true, true, true, true);
   boundary.asr_status = svp::audio::AsrStatus::ran;
   boundary.reconciled_word_count = 0;
+  boundary.speech_regions.emplace();
   boundary.speaker_count = 0;
   boundary.one_speaker_mode = false;
   boundary.diarization_status = "ran";

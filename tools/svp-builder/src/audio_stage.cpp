@@ -15,6 +15,7 @@
 #include "svp/audio/vad_execution_boundary.hpp"
 #include "svp/audio/whisper_model.hpp"
 #include "svp/audio/whisper_cpp_backend.hpp"
+#include "svp/audio/wordless_speech_detection.hpp"
 #include "svp/media/canonical_timing.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 #include "svp/package/embedding_coverage_category.hpp"
@@ -354,6 +355,14 @@ std::optional<AudioStageExit> run_audio_transcribe_stage(
         engine::single_asr_chunk_dispatch(dispatch));
     svp::audio::release_whisper_cpp_model();
     svp::audio::release_phoneme_aligner();
+  }
+  svp::audio::detect_speech_of_wordless_transcript(
+      executed_asr_boundary, context.staging_dir, model_cache_root,
+      context.thread_plan.whisper.vad);
+  if (executed_asr_boundary.speech_regions.has_value()) {
+    write_stage_processor_fragment(
+        context.staging_dir, processor_fragment::kSpeechRegions,
+        {svp::audio::speech_region_processor_record(executed_asr_boundary)});
   }
   if (!microphone_stream_mode) {
     emit_stage_completed(context, ProgressStageId::asr);

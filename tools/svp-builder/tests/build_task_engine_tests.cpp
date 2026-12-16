@@ -153,6 +153,10 @@ void test_only_entities_composes_processors_jsonl() {
     require(scope_covers(scope_of(StageTaskKind::audio_transcribe), microphone_fragment) ==
                 microphone,
             "transcription owns a processor fragment only on the microphone path");
+    require(scope_covers(scope_of(StageTaskKind::audio_transcribe),
+                         svp::builder::stage_processor_fragment_ref(
+                             svp::builder::processor_fragment::kSpeechRegions)),
+            "transcription owns the speech detection record in every mode");
   }
 }
 

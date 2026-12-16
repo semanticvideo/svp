@@ -56,6 +56,23 @@ struct VadSpeechInput {
     const whisper_vad_params& vad_params,
     int vad_threads);
 
+// One stretch of speech Silero VAD hears, on the samples' own timeline.
+struct VadSpeechSegment {
+  std::int64_t start_centiseconds = 0;
+  std::int64_t end_centiseconds = 0;
+  // Mean of the VAD's speech probabilities over the segment.
+  double speech_probability = 0.0;
+};
+
+// Runs Silero VAD once over `samples` and returns what it hears as speech, in
+// time order; empty when it hears none. Throws std::runtime_error when the VAD
+// cannot run or stops before the end.
+[[nodiscard]] std::vector<VadSpeechSegment> detect_vad_segments(
+    const std::filesystem::path& vad_model_path,
+    const std::vector<float>& samples,
+    const whisper_vad_params& vad_params,
+    int vad_threads);
+
 }  // namespace svp::audio
 
 #endif

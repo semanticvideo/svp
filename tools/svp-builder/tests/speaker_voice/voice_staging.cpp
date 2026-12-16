@@ -5,8 +5,10 @@
 #include "svp/audio/diarization_boundary.hpp"
 #include "svp/audio/transcript_writer.hpp"
 #include "svp/audio/voice_selection/voice_selection_policy.hpp"
+#include "svp/audio/wordless_speech_detection.hpp"
 #include "svp/models/reference_processor_model_ids.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <random>
 #include <stdexcept>
@@ -94,7 +96,19 @@ void VoiceStaging::write_audio(std::string_view ref, const std::vector<LevelRun>
 }
 
 void VoiceStaging::write_transcript(const svp::audio::AsrExecutionBoundary& boundary) const {
-  (void)svp::audio::write_transcript_artifacts(boundary, dir());
+  svp::audio::AsrExecutionBoundary heard = boundary;
+  if (heard.asr_status == svp::audio::AsrStatus::ran && heard.reconciled_word_count == 0 &&
+      !heard.speech_regions) {
+    // A scenario without words is heard speaking where its speakers are.
+    std::vector<svp::audio::DetectedSpeech> detected;
+    std::int64_t end_us = 0;
+    for (const svp::audio::SpeakerSegment& segment : heard.speaker_segments) {
+      detected.push_back({.timing = segment.timing, .confidence = segment.confidence});
+      end_us = std::max(end_us, segment.timing.end_us);
+    }
+    heard.speech_regions = svp::audio::speech_regions_from(std::move(detected), end_us);
+  }
+  (void)svp::audio::write_transcript_artifacts(heard, dir());
 }
 
 void VoiceStaging::diarize(const std::vector<svp::audio::AsrWord>& words,

@@ -104,10 +104,11 @@ class Stage {
     BuildPipelineContext context{options, stage_plan, plan,   staging_dir, threads,
                                  true,    output,     {},     events};
     engine::AudioWorkDispatch dispatch;
-    dispatch.asr_chunks = [](const std::vector<svp::audio::AsrChunkWork>& works, const auto&) {
+    dispatch.asr_chunks = [this](const std::vector<svp::audio::AsrChunkWork>& works, const auto&) {
       std::vector<std::vector<std::optional<svp::audio::AsrChunkOutcome>>> outcomes;
       for (const svp::audio::AsrChunkWork& work : works) {
         outcomes.emplace_back(work.chunks.size(), svp::audio::AsrChunkOutcome{.ran = true});
+        if (!words_spoken) continue;
         outcomes.back().front()->words = {word_at(kSecond, 2 * kSecond),
                                           word_at(kTurn + kSecond, kTurn + 2 * kSecond)};
       }
@@ -146,6 +147,8 @@ class Stage {
   EventSink events;
   Json output;
   std::size_t tasks_run = 0;
+  // False: every chunk completes without a word.
+  bool words_spoken = true;
   // Happens once the windows' tasks are done.
   std::function<void()> after_windows;
 
@@ -199,6 +202,26 @@ void test_without_a_working_extractor_the_stage_stops() {
       }
     }
   }
+}
+
+// The chunks of a wordless transcript can come from other Macs, but whether
+// anyone spoke is always detected here. This cache's activity model is not a
+// real one, so detection fails, and that is a blocked transcript, never one
+// without speech.
+void test_failed_speech_detection_is_never_the_absence_of_speech() {
+  Stage stage;
+  stage.words_spoken = false;
+  const ControlledSherpa sherpa(kDimension, stage.library());
+  const auto exit = stage.run();
+  require(!exit, "the stage completes" + (exit ? ": " + exit->reason : std::string()));
+  const Json transcript = stage.transcript();
+  require(transcript["asr_status"] == "blocked" && transcript["blockers"].size() == 1,
+          "the transcript is blocked, and says why");
+  require(transcript["language"]["primary"] == "und" &&
+              transcript["language"]["mode"] == "undetermined",
+          "its language is undetermined");
+  require(stage.records("speech_regions.jsonl").empty() && stage.records("speakers.jsonl").empty(),
+          "nothing else is claimed");
 }
 
 void test_allowed_fallback_is_staged_as_a_fallback() {
@@ -302,6 +325,7 @@ int main() {
   try {
     test_working_extractor_names_both_speakers();
     test_without_a_working_extractor_the_stage_stops();
+    test_failed_speech_detection_is_never_the_absence_of_speech();
     test_allowed_fallback_is_staged_as_a_fallback();
     test_words_that_cannot_be_compared_are_never_called_compared();
     test_voice_failures_advise_only_what_helps();

@@ -16,6 +16,7 @@
 #include "frame_source_identity_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
+#include "transcript_language_validation.hpp"
 #include "undecodable_audio_validation.hpp"
 
 #include <nlohmann/json.hpp>
@@ -486,6 +487,8 @@ void add_observation_findings(ValidationReport& report,
   add_frame_source_identity_findings(report, registry, layers);
   add_undecodable_audio_findings(report, registry, sidecar, layout, schema_root);
   add_face_layer_findings(report, registry, layout, layers, schema_root);
+  // The transcript's language, which a sidecar with a transcript carries.
+  add_transcript_language_findings(report, registry, sidecar, layout);
 }
 
 }  // namespace
