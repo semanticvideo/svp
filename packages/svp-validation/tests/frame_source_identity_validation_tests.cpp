@@ -109,6 +109,10 @@ std::vector<Damage> damages() {
        [](auto& frames) { first_source(frames)["pts_us"] = 250'133; }, 1},
       {"a time that is not its pts",
        [](auto& frames) { identity_of(frames, 1)["source_frames"][0]["pts_us"] = 500'000; }, 2},
+      {"a time one microsecond late",
+       [](auto& frames) { first_source(frames)["pts_us"] = 250'034; }, 1},
+      {"a timebase whose sign cannot be reversed",
+       [](auto& frames) { first_source(frames)["timebase"] = "1/-9223372036854775808"; }, 1},
       {"another timebase in one record",
        [](auto& frames) { identity_of(frames, 1)["source_frames"][0]["timebase"] = "1/90000"; }, 2},
   };
@@ -125,6 +129,17 @@ int main() {
     auto without = valid_frames();
     for (auto& frame : without) frame.erase("source_identity");
     expect(findings_of(without).empty(), "a package without it makes no claim");
+
+    auto two_streams = valid_frames();
+    for (std::size_t index = 0; index < two_streams.size(); ++index) {
+      two_streams[index]["source_stream_id"] = index == 0 ? "vstream_0001" : "vstream_0002";
+    }
+    for (const std::size_t index : {std::size_t{1}, std::size_t{2}}) {
+      json& frame = identity_of(two_streams, index)["source_frames"][0];
+      frame["timebase"] = "1/90000";
+      frame["pts"] = frame["pts"].get<std::int64_t>() * 3;
+    }
+    expect(findings_of(two_streams).empty(), "every stream has its own clock");
 
     for (const Damage& damage : damages()) {
       auto frames = valid_frames();

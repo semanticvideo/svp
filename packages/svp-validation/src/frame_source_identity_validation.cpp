@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,9 +25,6 @@ namespace {
 using svp::package::kFramesEntry;
 
 constexpr __int128 kMicrosecondsPerSecond = 1'000'000;
-// Two times that are each rounded to a microsecond may differ from their
-// exact distance by less than this.
-constexpr __int128 kPairRoundingUs = 1;
 
 // A stream timebase has 32-bit terms, which also keeps the arithmetic below
 // far from its limits.
@@ -69,6 +67,8 @@ std::optional<SourceFrame> read_source_frame(const nlohmann::json& value) {
   const auto pts_us = json_integer_field(value, "pts_us");
   const auto timebase = json_string_field(value, "timebase");
   if (!pts || !pts_us || *pts_us < 0 || !timebase) return std::nullopt;
+  // Reducing a fraction turns its signs, which the smallest integer cannot.
+  if (timebase->find('-') != std::string::npos) return std::nullopt;
   const auto parsed = svp::media::parse_rational(*timebase);
   if (!parsed || parsed->numerator <= 0 || parsed->denominator <= 0 ||
       parsed->numerator > kLargestTimebaseTerm || parsed->denominator > kLargestTimebaseTerm ||
@@ -78,34 +78,59 @@ std::optional<SourceFrame> read_source_frame(const nlohmann::json& value) {
   return SourceFrame{.pts = *pts, .pts_us = *pts_us, .timebase = *timebase};
 }
 
-// Both times are counted from one presentation start, so their distance in
-// microseconds is their distance in ticks (RC2 §7 rules 8-11).
-bool same_clock(const SourceFrame& left, const SourceFrame& right) {
-  if (left.timebase != right.timebase) return false;
-  const auto timebase = *svp::media::parse_rational(left.timebase);
-  const __int128 ticks = static_cast<__int128>(right.pts) - left.pts;
-  const __int128 span_us = static_cast<__int128>(right.pts_us) - left.pts_us;
-  const __int128 error = ticks * timebase.numerator * kMicrosecondsPerSecond -
-                         span_us * timebase.denominator;
-  const __int128 limit = kPairRoundingUs * timebase.denominator;
-  return error <= limit && error >= -limit;
+// The presentation starts that give a source frame its pts_us, from `first` to
+// `last`, in halves of 1 / timebase.denominator microseconds.
+struct StartRange {
+  __int128 first = 0;
+  __int128 last = 0;
+
+  [[nodiscard]] bool holds(__int128 start) const { return first <= start && start <= last; }
+};
+
+// Rounding moves a time by half a microsecond at most, and by exactly half
+// only to an even one (RC2 §7 rule 11).
+StartRange start_range(const SourceFrame& frame) {
+  const auto timebase = *svp::media::parse_rational(frame.timebase);
+  const __int128 start = 2 * (static_cast<__int128>(frame.pts) * timebase.numerator *
+                                  kMicrosecondsPerSecond -
+                              static_cast<__int128>(frame.pts_us) * timebase.denominator);
+  const __int128 rounding = timebase.denominator - (frame.pts_us % 2 == 0 ? 0 : 1);
+  return {.first = start - rounding, .last = start + rounding};
 }
 
-// The frame whose presentation start, as its own two times imply it, is the
-// median of the package. No start is stated to compare with, and this one is
-// right as long as most are, whichever record is damaged.
-const SourceFrame& reference_frame(const std::vector<SourceFrame>& frames) {
-  std::vector<std::pair<__int128, std::size_t>> starts;
-  for (std::size_t index = 0; index < frames.size(); ++index) {
-    const auto timebase = *svp::media::parse_rational(frames[index].timebase);
-    starts.emplace_back(static_cast<__int128>(frames[index].pts) * timebase.numerator *
-                                kMicrosecondsPerSecond / timebase.denominator -
-                            frames[index].pts_us,
-                        index);
+// The start that is right for most of `ranges`. The package states none to
+// compare with, and this one holds whichever record is damaged.
+__int128 common_start(const std::vector<StartRange>& ranges) {
+  std::vector<__int128> firsts;
+  std::vector<__int128> lasts;
+  for (const StartRange& range : ranges) {
+    firsts.push_back(range.first);
+    lasts.push_back(range.last);
   }
-  const auto middle = starts.begin() + static_cast<std::ptrdiff_t>(starts.size() / 2);
-  std::nth_element(starts.begin(), middle, starts.end());
-  return frames[middle->second];
+  std::sort(firsts.begin(), firsts.end());
+  std::sort(lasts.begin(), lasts.end());
+  __int128 best = firsts.front();
+  std::size_t most = 0;
+  std::size_t ended = 0;
+  for (std::size_t begun = 0; begun < firsts.size(); ++begun) {
+    while (lasts[ended] < firsts[begun]) ++ended;
+    if (begun + 1 - ended > most) {
+      most = begun + 1 - ended;
+      best = firsts[begun];
+    }
+  }
+  return best;
+}
+
+// The timebase most of one stream's frames state.
+std::string common_timebase(const std::vector<SourceFrame>& frames) {
+  std::map<std::string_view, std::size_t> counts;
+  for (const SourceFrame& frame : frames) ++counts[frame.timebase];
+  return std::string{std::max_element(counts.begin(), counts.end(),
+                                      [](const auto& left, const auto& right) {
+                                        return left.second < right.second;
+                                      })
+                         ->first};
 }
 
 class FrameSourceIdentityCheck {
@@ -126,21 +151,31 @@ class FrameSourceIdentityCheck {
         finding(record, "a frame record has no source_identity although others have one");
       }
     }
-    if (frames_.empty()) return;
-    const SourceFrame& reference = reference_frame(frames_);
-    for (const SourceFrame& frame : frames_) {
-      if (!same_clock(reference, frame)) {
-        finding(*frame.record,
-                "a source frame's pts_us does not follow from its pts and timebase as the other "
-                "records' do");
-      }
-    }
+    for (const auto& [stream, source_frames] : frames_) check_clock(source_frames);
   }
 
  private:
   void finding(const JsonLineRecord& record, std::string cause) {
     findings_.add(kCodeFrameSourceIdentity, record_report_path(kFramesEntry, record.line),
                   std::move(cause), json_string_field(record.value, "id").value_or(""));
+  }
+
+  // All frames of one stream count their time from one presentation start, in
+  // one timebase.
+  void check_clock(const std::vector<SourceFrame>& frames) {
+    const std::string timebase = common_timebase(frames);
+    std::vector<StartRange> ranges;
+    for (const SourceFrame& frame : frames) {
+      if (frame.timebase == timebase) ranges.push_back(start_range(frame));
+    }
+    const __int128 start = common_start(ranges);
+    for (const SourceFrame& frame : frames) {
+      if (frame.timebase != timebase || !start_range(frame).holds(start)) {
+        finding(*frame.record,
+                "a source frame's pts_us does not follow from its pts and timebase as the other "
+                "records' do");
+      }
+    }
   }
 
   void check(const JsonLineRecord& record, const nlohmann::json& identity) {
@@ -163,12 +198,14 @@ class FrameSourceIdentityCheck {
       }
       previous_pts = frame->pts;
       frame->record = &record;
-      frames_.push_back(std::move(*frame));
+      frames_[json_string_field(record.value, "source_stream_id").value_or("")].push_back(
+          std::move(*frame));
     }
   }
 
   EmbeddingFindingAggregator& findings_;
-  std::vector<SourceFrame> frames_;
+  // By the source stream their records name.
+  std::map<std::string, std::vector<SourceFrame>> frames_;
 };
 
 }  // namespace
