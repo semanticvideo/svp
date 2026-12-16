@@ -63,11 +63,14 @@ void check_against_extracted_streams(const ListFindings& findings, const nlohman
   }
   // Both lists name streams by the same canonical ID.
   const nlohmann::json& id_schema = schema.at("properties").at("source_audio_stream_id");
+  std::set<std::string> extracted_ids;
   for (const nlohmann::json& id : *extracted) {
     if (!validate_json_schema_subset(id, id_schema).empty()) {
       findings.add("original_audio_stream_ids has an entry that is no audio stream ID.");
     } else if (undecodable_ids.contains(id.get<std::string>())) {
       findings.add(id.get<std::string>() + " is also in original_audio_stream_ids.");
+    } else if (!extracted_ids.insert(id.get<std::string>()).second) {
+      findings.add(id.get<std::string>() + " is repeated in original_audio_stream_ids.");
     }
   }
   const auto count = audio.find("source_audio_stream_count");

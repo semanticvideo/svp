@@ -133,6 +133,10 @@ void test_the_list_agrees_with_the_extracted_streams() {
 }
 
 void test_each_stream_is_listed_once() {
+  Json extracted_twice = valid_audio();
+  extracted_twice["original_audio_stream_ids"][1] = extracted_twice["original_audio_stream_ids"][0];
+  assert(findings_for(extracted_twice) > 0);
+
   for (const char* repeated : {"source_audio_stream_id", "source_stream_index"}) {
     Json audio = valid_audio();
     Json second = {{"source_audio_stream_id", "astream_0004"}, {"source_stream_index", 4}};
