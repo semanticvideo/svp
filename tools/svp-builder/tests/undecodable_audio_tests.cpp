@@ -2,11 +2,10 @@
 // whose decoder refuses the data still fails its extraction. The clips are
 // generated (two_audio_stream_clip.hpp).
 
-#include "model_cache_test_fixture.hpp"
+#include "audio_stage_build.hpp"
 #include "real_media_fixture.hpp"
 #include "two_audio_stream_clip.hpp"
 
-#include "svp/builder/build_pipeline.hpp"
 #include "svp/media/media_probe.hpp"
 
 #include <nlohmann/json.hpp>
@@ -14,60 +13,20 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
 namespace {
 
 namespace fs = std::filesystem;
+using svp::builder::test::AudioBuild;
+using svp::builder::test::build_audio;
+using svp::builder::test::expect;
 using svp::builder::test::PcmStreamPosition;
+using svp::builder::test::read_text;
 using svp::builder::test::RealMedia;
 using Json = nlohmann::json;
-
-void expect(bool condition, const std::string& what) {
-  if (!condition) throw std::runtime_error("expected: " + what);
-}
-
-std::string read_text(const fs::path& path) {
-  std::ifstream input(path, std::ios::binary);
-  expect(input.good(), path.string() + " exists");
-  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
-// One build that stops after the audio stage.
-struct AudioBuild {
-  svp::builder::BuildPipelineResult result;
-  fs::path staging;
-  fs::path output;
-
-  [[nodiscard]] Json audio_record() const {
-    return Json::parse(read_text(staging / "media/audio/audio_absence.json"));
-  }
-  [[nodiscard]] Json foundation() const {
-    return Json::parse(read_text(output)).at("audio_foundation");
-  }
-};
-
-AudioBuild build_audio(const RealMedia& media, const fs::path& clip) {
-  const fs::path dir = clip.parent_path() / clip.stem();
-  fs::create_directories(dir);
-  AudioBuild build{.result = {}, .staging = dir / "staging", .output = dir / "output.json"};
-  svp::builder::BuildPipelineOptions options;
-  options.source_path = clip.string();
-  options.ffmpeg_path = media.ffmpeg.string();
-  options.ffprobe_path = media.ffprobe.string();
-  options.output_path = build.output;
-  options.staging_dir = build.staging;
-  options.model_cache_dir = svp::builder::test::write_embedding_model_cache(dir / "model-cache");
-  options.stop_after = svp::builder::BuildStage::audio;
-  options.force_single_speaker = true;
-  options.quiet = true;
-  build.result = svp::builder::BuildPipeline{}.run(options);
-  return build;
-}
 
 void copy_streams(const RealMedia& media, const fs::path& from, const fs::path& to,
                   const std::string& maps) {

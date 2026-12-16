@@ -365,6 +365,28 @@ if(BUILD_TESTING)
   set_tests_properties(svp-builder-undecodable-audio-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
 
+  # Decodes generated clips; skips without ffmpeg and ffprobe
+  # (tests/real_media_fixture.hpp).
+  add_executable(svp-builder-audio-start-offset-tests
+    tests/audio_start_offset_tests.cpp
+  )
+  target_include_directories(svp-builder-audio-start-offset-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+  )
+  target_compile_features(svp-builder-audio-start-offset-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-builder-audio-start-offset-tests PRIVATE
+    svp::audio
+    svp::builder
+    svp::models
+    svp::vision
+  )
+  add_test(NAME svp-builder-audio-start-offset-tests
+           COMMAND svp-builder-audio-start-offset-tests
+           WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
+  set_tests_properties(svp-builder-audio-start-offset-tests PROPERTIES
+    SKIP_REGULAR_EXPRESSION "^Skipping:")
+
   add_executable(svp-builder-pipeline-tests
     tests/build_pipeline_tests.cpp
     tests/fake_embedding_generator.cpp

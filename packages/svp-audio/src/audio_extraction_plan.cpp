@@ -111,17 +111,25 @@ std::vector<std::string> original_stream_arguments(
   };
 }
 
+// A stream that starts with the presentation needs no timeline filter.
 std::vector<std::string> single_stream_analysis_audio_arguments(
     const std::filesystem::path& ffmpeg_path,
     const std::filesystem::path& source_path,
     const svp::media::AudioStreamProbe& stream,
+    std::int64_t source_start_us,
     const std::string& output_ref) {
-  return {
+  std::vector<std::string> arguments = {
       ffmpeg_path.string(), "-hide_banner", "-nostdin", "-nostats", "-v",
       "error", "-y", "-i", source_path.string(), "-map",
-      "0:" + std::to_string(stream.index), "-vn", "-ac", "1", "-ar",
-      "16000", "-c:a", "pcm_s16le", output_ref,
+      "0:" + std::to_string(stream.index), "-vn",
   };
+  if (source_start_us != 0) {
+    arguments.insert(arguments.end(),
+                     {"-af", timeline_normalization_filter(source_start_us)});
+  }
+  arguments.insert(arguments.end(), {"-ac", "1", "-ar", "16000", "-c:a",
+                                     "pcm_s16le", output_ref});
+  return arguments;
 }
 
 std::vector<std::string> microphone_analysis_audio_arguments(
@@ -358,6 +366,7 @@ AudioExtractionPlan build_audio_extraction_plan(const std::filesystem::path& sou
         ffmpeg_available
             ? single_stream_analysis_audio_arguments(
                   ffmpeg_path, source_path, stream,
+                  plan.analysis_audio.source_start_us,
                   plan.analysis_audio.output_ref)
             : std::vector<std::string>{};
   } else if (analysis_streams.size() > 1) {
