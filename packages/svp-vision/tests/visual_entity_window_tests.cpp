@@ -77,9 +77,9 @@ VisualEntityWindowOutcome sample_outcome() {
   outcome.frames_attempted = 3;
   outcome.frames_decoded = 3;
   outcome.decoded_timestamps_us = {0, 333'333, 666'666};
-  outcome.decoder_times = {DecoderFrameTime{.pts = 1, .timebase = {1, 30}, .seek_us = 0},
+  outcome.source_frames = {SourceFrameId{.stream_index = 0, .pts = 1, .timebase = {1, 30}},
                            std::nullopt,
-                           DecoderFrameTime{.pts = 21, .timebase = {1, 30}, .seek_us = 0}};
+                           SourceFrameId{.stream_index = 0, .pts = 21, .timebase = {1, 30}}};
   outcome.failures = {{"objectness_detector", "bad frame"}, {"depth_inference", "x"}};
   outcome.cut_evidence = {{.timestamp_us = 333'333,
                            .difference = 0.31,
@@ -113,7 +113,7 @@ void test_codec_round_trip() {
   const VisualEntityWindowOutcome decoded = decode_visual_entity_window_outcome(bytes);
   check(encode_visual_entity_window_outcome(decoded) == bytes,
         "a decoded outcome encodes to the same bytes");
-  check(decoded.decoder_times == outcome.decoder_times,
+  check(decoded.source_frames == outcome.source_frames,
         "source frame times survive, an unknown one included");
   check(decoded.tracker_result.regions.size() == 2, "regions survive");
   const auto& before = outcome.tracker_result.regions.front();

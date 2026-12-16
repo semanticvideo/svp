@@ -38,8 +38,8 @@ results, then folds the results in window order and assigns IDs there.
 The synthetic capacity workload can request an outline with the optional
 `calibration_outlines` parameter.
 
-A window also returns the time of the source frame behind each of its frames,
-as ffmpeg's decoder states it. The window's sampling times stay the keys of
+A window also returns the source frame behind each of its frames, with the
+time the source states for it. The window's sampling times stay the keys of
 the frame catalog and of every record; the source frames go into the frame
 record's `source_identity` (RC2 §12.1). A stage that seeks to one time, like
 text reading, can get another source frame for it than a window does, and the

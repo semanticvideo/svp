@@ -30,8 +30,9 @@ class MultiOutputCommand {
   // `size` when the output ends first. Each output may be read from its own
   // thread. All must be read, or closed, for the command to finish.
   [[nodiscard]] std::size_t read(std::size_t output, void* bytes, std::size_t size);
-  // Everything left in one output.
-  [[nodiscard]] std::string read_all(std::size_t output);
+  // Everything left in each of `outputs`, read as it comes, so the command
+  // never waits for one of them while another is read.
+  [[nodiscard]] std::vector<std::string> read_all(const std::vector<std::size_t>& outputs);
   void close(std::size_t output);
 
   // Ends the command at once, so every output ends. Call wait() after.

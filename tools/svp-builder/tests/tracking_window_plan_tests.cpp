@@ -219,7 +219,7 @@ void test_outputs_reach_the_fold() {
   svp::vision::VisualEntityWindowOutcome outcome;
   outcome.frames_attempted = f.work.plan.windows.front().timestamps_us.size();
   outcome.decoded_timestamps_us = {f.work.plan.windows.front().timestamps_us.front()};
-  outcome.decoder_times = {std::nullopt};
+  outcome.source_frames = {std::nullopt};
   outcome.failures = {{"frame_decode", "fewer than two visual entity frames were decoded"}};
   const std::vector<std::uint8_t> encoded =
       svp::vision::encode_visual_entity_window_outcome(outcome);

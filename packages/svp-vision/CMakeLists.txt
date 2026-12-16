@@ -28,8 +28,8 @@ add_library(svp-vision
   src/frame_plan.cpp
   src/color_observation_records.cpp
   src/color_quantization.cpp
-  src/decoder_frame_time.cpp
-  src/decoder_times_output.cpp
+  src/source_frame_id.cpp
+  src/source_frames_output.cpp
   src/depth_generation.cpp
   src/embedding_generation.cpp
   src/embedding_generation/shot_keyframe_embedding.cpp
@@ -239,7 +239,7 @@ if(BUILD_TESTING)
 
   # The source frame behind a decoded picture. The second test decodes real
   # clips and skips without ffmpeg.
-  foreach(frame_time_test decoder-frame-time source-frame-time-decode)
+  foreach(frame_time_test source-frame-id source-frame-time-decode)
     string(REPLACE "-" "_" frame_time_test_source ${frame_time_test})
     add_executable(svp-vision-${frame_time_test}-tests
       tests/${frame_time_test_source}_tests.cpp

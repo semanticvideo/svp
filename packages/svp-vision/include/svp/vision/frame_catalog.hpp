@@ -1,6 +1,6 @@
 #pragma once
 
-#include "svp/vision/decoder_frame_time.hpp"
+#include "svp/vision/source_frame_id.hpp"
 
 #include <compare>
 #include <cstdint>
@@ -25,7 +25,7 @@ inline constexpr const char* kFaceCaptureFramePurpose = "face_capture";
 // The source frame one stage decoded for a catalog entry.
 struct FrameSource {
   std::string purpose;
-  DecoderFrameTime time;
+  SourceFrameId frame;
 
   auto operator<=>(const FrameSource&) const = default;
 };
@@ -66,7 +66,7 @@ public:
   std::string register_frame(std::int64_t timestamp_us,
                              const std::string& purpose,
                              bool keyframe = false,
-                             const std::optional<DecoderFrameTime>& time = std::nullopt);
+                             const std::optional<SourceFrameId>& source = std::nullopt);
 
   // Freezes the frames registered so far as the plan. Irreversible.
   void lock_to_plan();

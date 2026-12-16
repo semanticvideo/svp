@@ -65,11 +65,12 @@ window order. The vectors that tell two faces apart end there and never reach
 the package. `multi_output_command.cpp` runs the one ffmpeg process that feeds
 both the tracker and face capture, and `visual_entity_window_reduction.cpp`
 folds both.
-`decoder_times_output.cpp` asks ffmpeg for the time of the source frame behind
-every decoded picture, and `decoder_frame_time.cpp` turns it into the source's
-own timestamp. `frame_catalog.cpp` keeps those times next to the sampling time
-a frame is known by, and svp-package's `frame_source_identity.cpp` writes them
-(RC2 §12.1).
+`source_frames_output.cpp` asks ffmpeg which source frame stands behind every
+decoded picture, from the decoder's time and the log of every packet before
+and after ffmpeg's time shifts, and `source_frame_id.cpp` gives its time in
+the primary video stream. `frame_catalog.cpp` keeps those frames next to the
+sampling time a record is known by, and svp-package's
+`frame_source_identity.cpp` writes them (RC2 §12.1).
 
 ## svp-models
 

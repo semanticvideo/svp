@@ -34,7 +34,7 @@ void FaceWindowCapture::examine(std::span<const std::uint8_t> rgb) {
     waiting_for_.push_back({.sample = index, .face = face});
   }
   outcome_.samples.push_back({.timestamp_us = sample_times_us_[index],
-                              .decoder_time = std::nullopt,
+                              .source_frame = std::nullopt,
                               .detections_over_cap = analysis.detections_over_cap,
                               .faces = std::move(analysis.faces)});
   if (waiting_rgb_.size() >= kPicturesPerBatch) encode_waiting_pictures();
@@ -53,10 +53,10 @@ void FaceWindowCapture::encode_waiting_pictures() {
 }
 
 FaceWindowOutcome FaceWindowCapture::finish(
-    std::span<const std::optional<DecoderFrameTime>> times) {
+    std::span<const std::optional<SourceFrameId>> source_frames) {
   encode_waiting_pictures();
-  for (std::size_t index = 0; index < std::min(times.size(), outcome_.samples.size()); ++index) {
-    outcome_.samples[index].decoder_time = times[index];
+  for (std::size_t index = 0; index < std::min(source_frames.size(), outcome_.samples.size()); ++index) {
+    outcome_.samples[index].source_frame = source_frames[index];
   }
   return std::move(outcome_);
 }

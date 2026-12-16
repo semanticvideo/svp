@@ -294,8 +294,8 @@ svp::vision::FrameCatalog planned_catalog() {
 
 void test_frame_catalog_deltas_replay_in_any_order() {
   // Two stages that got different source frames for one sampling time.
-  const svp::vision::DecoderFrameTime color_time{.pts = 1, .timebase = {1, 30}, .seek_us = 0};
-  const svp::vision::DecoderFrameTime ocr_time{.pts = -2, .timebase = {1, 30}, .seek_us = 1000};
+  const svp::vision::SourceFrameId color_time{.stream_index = 0, .pts = 1, .timebase = {1, 30}};
+  const svp::vision::SourceFrameId ocr_time{.stream_index = 0, .pts = -2, .timebase = {1, 30}};
   svp::vision::FrameCatalog color = planned_catalog();
   color.register_frame(1000, "color", true, color_time);
   svp::vision::FrameCatalog ocr = planned_catalog();

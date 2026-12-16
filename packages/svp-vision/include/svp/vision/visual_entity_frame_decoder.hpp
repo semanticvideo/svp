@@ -55,9 +55,9 @@ struct WindowFaceFrames {
     const std::string& purpose = kVisualEntityTrackingFramePurpose);
 
 // The window's face frames alone, byte-identical to the ones above. Returns
-// the source frame's time for each planned face frame, or nothing for one
-// that did not decode or has none.
-[[nodiscard]] std::vector<std::optional<DecoderFrameTime>> decode_window_face_frames(
+// the source frame of each planned face frame, or nothing for one that did
+// not decode or is not known.
+[[nodiscard]] std::vector<std::optional<SourceFrameId>> decode_window_face_frames(
     const std::filesystem::path& source_path,
     const std::filesystem::path& ffmpeg_path,
     const std::vector<std::int64_t>& timestamps_us,

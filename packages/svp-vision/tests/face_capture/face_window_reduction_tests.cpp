@@ -64,8 +64,8 @@ VisualEntityPipelinePlan faces_only_plan() {
   return plan;
 }
 
-DecoderFrameTime decoder_time_at(std::int64_t timestamp_us) {
-  return {.pts = timestamp_us + 1, .timebase = {1, 1'000'000}, .seek_us = 0};
+SourceFrameId source_frame_at(std::int64_t timestamp_us) {
+  return {.stream_index = 0, .pts = timestamp_us + 1, .timebase = {1, 1'000'000}};
 }
 
 // One face, in the same place in every sample of the window.
@@ -76,7 +76,7 @@ VisualEntityWindowOutcome window_outcome(const VisualEntityPipelinePlan& plan,
   outcome.faces.emplace();
   for (const FaceSample& sample : face_samples_of_window(plan.faces->sampling, window_index)) {
     outcome.faces->samples.push_back({.timestamp_us = sample.timestamp_us,
-                                      .decoder_time = decoder_time_at(sample.timestamp_us),
+                                      .source_frame = source_frame_at(sample.timestamp_us),
                                       .detections_over_cap = 0,
                                       .faces = {observation(50)}});
   }
@@ -133,7 +133,7 @@ void windows_become_one_result() {
     require(entries[index].timestamp_us == samples[index].timestamp_us &&
                 entries[index].sources ==
                     std::set<FrameSource>{{kFaceCaptureFramePurpose,
-                                           decoder_time_at(samples[index].timestamp_us)}},
+                                           source_frame_at(samples[index].timestamp_us)}},
             "and it is the sample's");
   }
 }
@@ -152,13 +152,13 @@ void a_tracked_frame_names_the_faces_too() {
         outcome.status = VisualEntityWindowStatus::tracker_failed;
         for (const std::int64_t timestamp_us : plan.windows[index].timestamps_us) {
           outcome.decoded_timestamps_us.push_back(timestamp_us);
-          outcome.decoder_times.push_back(decoder_time_at(timestamp_us));
+          outcome.source_frames.push_back(source_frame_at(timestamp_us));
         }
         return outcome;
       });
   std::size_t with_faces = 0;
   for (const auto& entry : catalog.entries()) {
-    const DecoderFrameTime time = decoder_time_at(entry.timestamp_us);
+    const SourceFrameId time = source_frame_at(entry.timestamp_us);
     require(entry.sources.contains({kVisualEntityTrackingFramePurpose, time}),
             "the tracker's frames are named");
     if (entry.sources.contains({kFaceCaptureFramePurpose, time})) ++with_faces;

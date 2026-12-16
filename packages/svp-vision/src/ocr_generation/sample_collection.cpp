@@ -31,7 +31,7 @@ std::vector<std::optional<OcrSampleFrame>> register_ocr_sample_frames(
     frame.frame_index = decoded;
     if (frame_catalog != nullptr) {
       frame.frame_id = frame_catalog->register_frame(
-          sample.timestamp_us, kOcrFramePurpose, decoded == 0, sample.decoder_time);
+          sample.timestamp_us, kOcrFramePurpose, decoded == 0, sample.source_frame);
       if (const auto index = frame_catalog->get_frame_index(sample.timestamp_us)) {
         frame.frame_index = *index;
       }

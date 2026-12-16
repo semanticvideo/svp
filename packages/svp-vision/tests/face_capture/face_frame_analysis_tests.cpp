@@ -120,12 +120,12 @@ void a_window_keeps_each_frames_time(const FaceModels& models) {
       window, "ffmpeg");
   const DrawnFrame empty = draw_frame(kFrame, {});
   for (int sample = 0; sample < 2; ++sample) capture.examine(empty.rgb);
-  const std::vector<std::optional<svp::vision::DecoderFrameTime>> times = {
-      svp::vision::DecoderFrameTime{.pts = 4, .timebase = {1, 30}, .seek_us = 0}, std::nullopt};
+  const std::vector<std::optional<svp::vision::SourceFrameId>> times = {
+      svp::vision::SourceFrameId{.stream_index = 0, .pts = 4, .timebase = {1, 30}}, std::nullopt};
   const auto outcome = capture.finish(times);
   require(outcome.samples.size() == 2 && outcome.samples[0].timestamp_us == 0 &&
               outcome.samples[1].timestamp_us == 200'000 &&
-              outcome.samples[0].decoder_time == times[0] && !outcome.samples[1].decoder_time,
+              outcome.samples[0].source_frame == times[0] && !outcome.samples[1].source_frame,
           "each examined frame has the time of its own source frame");
 }
 

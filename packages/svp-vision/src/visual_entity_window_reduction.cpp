@@ -17,7 +17,7 @@ namespace {
 void register_face_frames(FrameCatalog& catalog, const face_capture::FaceWindowOutcome& faces) {
   for (std::size_t index = 0; index < faces.samples.size(); ++index) {
     (void)catalog.register_frame(faces.samples[index].timestamp_us, kFaceCaptureFramePurpose,
-                                 index == 0, faces.samples[index].decoder_time);
+                                 index == 0, faces.samples[index].source_frame);
   }
 }
 

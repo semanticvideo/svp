@@ -15,9 +15,10 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-using svp::vision::DecoderFrameTime;
+using svp::vision::SourceFrameId;
 
 constexpr svp::media::Rational kTimebase{1, 30000};
+constexpr std::int32_t kStreamIndex = 1;
 
 void require(bool condition, const std::string& what) {
   if (!condition) throw std::runtime_error(what);
@@ -26,25 +27,26 @@ void require(bool condition, const std::string& what) {
 svp::media::MediaIngestPlan plan() {
   svp::media::MediaIngestPlan result;
   result.primary_video_stream.id = "vstream_0001";
+  result.primary_video_stream.index = kStreamIndex;
   result.primary_video_stream.timing.timebase = kTimebase;
   return result;
 }
 
-DecoderFrameTime at(std::int64_t pts, std::int64_t seek_us = 0) {
-  return {.pts = pts, .timebase = kTimebase, .seek_us = seek_us};
+SourceFrameId at(std::int64_t pts) {
+  return {.stream_index = kStreamIndex, .pts = pts, .timebase = kTimebase};
 }
 
 svp::vision::FrameCatalog catalog() {
   svp::vision::FrameCatalog frames;
   using namespace svp::vision;
-  // Two stages got one source frame through different seeks, a third another.
+  // One stage got one source frame for this time, the two others another.
   (void)frames.register_frame(100'000, kVisualEntityTrackingFramePurpose, true, at(3003));
-  (void)frames.register_frame(100'000, kOcrFramePurpose, false, at(1002, 100'000));
-  (void)frames.register_frame(100'000, kColorFramePurpose, false, at(1002, 100'000));
-  // A decoder that stated no time, and one that read another stream.
+  (void)frames.register_frame(100'000, kOcrFramePurpose, false, at(4002));
+  (void)frames.register_frame(100'000, kColorFramePurpose, false, at(4002));
+  // A frame that is not known, and one of another stream.
   (void)frames.register_frame(200'000, kOcrFramePurpose);
   (void)frames.register_frame(300'000, kOcrFramePurpose, false,
-                              DecoderFrameTime{.pts = 1, .timebase = {1, 600}, .seek_us = 0});
+                              SourceFrameId{.stream_index = 0, .pts = 9000, .timebase = kTimebase});
   return frames;
 }
 
@@ -67,7 +69,7 @@ void the_record_lists_each_source_frame_once() {
     require(svp::package::frame_source_identity(entries.at(unknown), plan())
                 .at("source_frames")
                 .empty(),
-            "an unknown time is left out");
+            "a frame that is not known to be the stream's is left out");
   }
 }
 

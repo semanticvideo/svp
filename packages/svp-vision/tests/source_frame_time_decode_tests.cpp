@@ -1,8 +1,9 @@
-// The time each decode states for a source frame, proven on real decodes: the
-// source frame found at that time has the very pixels the decode returned.
-// The clips have a seek between frames, a variable frame rate, a video that
-// starts after the container, and timebases of three containers. Needs a real
-// ffmpeg with its ffprobe ($SVP_FFMPEG or PATH), so it skips without one.
+// The source frame each decode names, proven on real decodes: a read of the
+// whole clip on the source's own clock finds a frame with that pts, and it
+// has the very pixels the decode returned. The clips have seeks between
+// frames, a variable frame rate, a video that starts after the sound, a clock
+// that jumps, and a second video stream. Needs a real ffmpeg with its ffprobe
+// ($SVP_FFMPEG or PATH), so it skips without one.
 
 #include "svp/media/media_probe.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
@@ -10,12 +11,15 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
-#include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -28,10 +32,6 @@ constexpr int kHeight = 36;
 constexpr std::int64_t kIntervalUs = 250'000;
 constexpr std::size_t kWindowFrames = 8;
 constexpr std::size_t kFaceStride = 3;
-// A seek this far before a frame's time still finds that frame and no earlier
-// one: it covers the rounding to microseconds, and is far below the distance
-// of two frames.
-constexpr std::int64_t kBeforeFrameUs = 1'000;
 
 void require(bool condition, const std::string& what) {
   if (!condition) throw std::runtime_error(what);
@@ -58,16 +58,19 @@ class Clip {
   [[nodiscard]] const svp::media::MediaIngestPlan& plan() const { return plan_; }
   [[nodiscard]] const fs::path& ffmpeg() const { return ffmpeg_; }
 
-  [[nodiscard]] SourceFrameTime source_time(const std::optional<DecoderFrameTime>& time) const {
-    require(time.has_value(), "the decoder states a time");
-    const auto source = source_frame_time(*time, plan_.probe, plan_.primary_video_stream);
-    require(source.has_value(), "and it is one of the video stream");
-    return *source;
+  [[nodiscard]] SourceFrameTime source_time(const std::optional<SourceFrameId>& frame) const {
+    require(frame.has_value(), "the decode names its source frame");
+    const auto time = source_frame_time(*frame, plan_.primary_video_stream);
+    require(time.has_value(),
+            "pts " + std::to_string(frame->pts) + " of stream " +
+                std::to_string(frame->stream_index) + " is one of the video stream in " +
+                plan_.source_path.filename().string());
+    return *time;
   }
 
   // The picture of the first source frame at or after `seek_us`.
   [[nodiscard]] std::vector<Srgb8Pixel> seek(std::int64_t seek_us,
-                                             std::optional<DecoderFrameTime>& time) const {
+                                             std::optional<SourceFrameId>& time) const {
     std::string error;
     auto pixels =
         decode_rgb_frame_at(ffmpeg_, plan_.source_path, seek_us, kWidth, kHeight, error, &time);
@@ -75,18 +78,28 @@ class Clip {
     return pixels;
   }
 
-  // Finds the frame at `time` again, by that time alone.
+  // Finds the source frame again, by its pts alone: with -copyts ffmpeg keeps
+  // the source's own clock, and nothing is sought.
   void require_frame(const SourceFrameTime& time, const std::vector<Srgb8Pixel>& pixels) const {
-    const auto& stream = plan_.primary_video_stream.timing;
-    const auto& timebase = stream.timebase;
-    const std::int64_t stream_start_us =
-        stream.start_pts * timebase.numerator * 1'000'000 / timebase.denominator;
-    const std::int64_t seek_us = stream_start_us + time.pts_us -
-                                 plan_.probe.container_start_us.value_or(0) - kBeforeFrameUs;
-    std::optional<DecoderFrameTime> found;
-    const auto again = seek(std::max<std::int64_t>(seek_us, 0), found);
-    require(source_time(found).pts == time.pts, "the same frame is at that time");
-    require(same_pixels(again, pixels), "and it has the same pixels");
+    const std::string command =
+        "'" + ffmpeg_.string() + "' -nostdin -v error -copyts -i '" + plan_.source_path.string() +
+        "' -map 0:" + std::to_string(plan_.primary_video_stream.index) + " -vf 'select=eq(pts\\," +
+        std::to_string(time.pts) + "),scale=" + std::to_string(kWidth) + ":" +
+        std::to_string(kHeight) +
+        "' -fps_mode passthrough -frames:v 1 -f rawvideo -pix_fmt rgb24 pipe:1";
+    FILE* pipe = ::popen(command.c_str(), "r");
+    require(pipe != nullptr, "the clip is read");
+    std::vector<std::uint8_t> raw(static_cast<std::size_t>(kWidth) * kHeight * 3);
+    const std::size_t count = std::fread(raw.data(), 1, raw.size(), pipe);
+    (void)::pclose(pipe);
+    require(count == raw.size(),
+            "the source has a frame with pts " + std::to_string(time.pts) + " in " +
+                plan_.source_path.filename().string());
+    for (std::size_t index = 0; index < pixels.size(); ++index) {
+      require(raw[3 * index] == pixels[index].r && raw[3 * index + 1] == pixels[index].g &&
+                  raw[3 * index + 2] == pixels[index].b,
+              "and it has the decoded picture's pixels");
+    }
   }
 
  private:
@@ -102,9 +115,31 @@ std::vector<std::int64_t> ticks(std::int64_t start_us) {
   return timestamps;
 }
 
-// How many sampling times got different frames from a window and from a seek.
-std::size_t check_clip(const Clip& clip) {
+struct ClipCheck {
+  // Sampling times for which a window and a seek gave different frames.
   std::size_t different = 0;
+  // Pictures with and without a known source frame.
+  std::size_t known = 0;
+  std::size_t unknown = 0;
+};
+
+// The time of a picture's source frame, after finding that frame again.
+std::optional<SourceFrameTime> checked_time(const Clip& clip,
+                                            const std::optional<SourceFrameId>& frame,
+                                            const std::vector<Srgb8Pixel>& pixels,
+                                            ClipCheck& check) {
+  if (!frame) {
+    ++check.unknown;
+    return std::nullopt;
+  }
+  ++check.known;
+  const auto time = clip.source_time(frame);
+  clip.require_frame(time, pixels);
+  return time;
+}
+
+ClipCheck check_clip(const Clip& clip) {
+  ClipCheck check;
   for (const std::int64_t start_us : {std::int64_t{0}, std::int64_t{1'100'000}}) {
     const auto timestamps = ticks(start_us);
     const auto window = decode_visual_entity_window(clip.plan(), clip.ffmpeg(), kWidth, kHeight,
@@ -112,15 +147,15 @@ std::size_t check_clip(const Clip& clip) {
     require(window.decoding_succeeded && window.frames.size() > 1, "the window decodes");
     std::int64_t previous_us = 0;
     for (const auto& frame : window.frames) {
-      const auto time = clip.source_time(frame.decoder_time);
-      require(time.pts_us >= previous_us, "a window's source frames are in order");
-      previous_us = time.pts_us;
-      clip.require_frame(time, frame.pixels);
-      std::optional<DecoderFrameTime> seek_time;
-      const auto pixels = clip.seek(frame.timestamp_us, seek_time);
-      const auto sought = clip.source_time(seek_time);
-      clip.require_frame(sought, pixels);
-      if (sought.pts != time.pts) ++different;
+      const auto time = checked_time(clip, frame.source_frame, frame.pixels, check);
+      if (time) {
+        require(time->pts_us >= previous_us, "a window's source frames are in order");
+        previous_us = time->pts_us;
+      }
+      std::optional<SourceFrameId> seek_frame;
+      const auto pixels = clip.seek(frame.timestamp_us, seek_frame);
+      const auto sought = checked_time(clip, seek_frame, pixels, check);
+      if (time && sought && sought->pts != time->pts) ++check.different;
     }
 
     // Asking for the times changes no picture.
@@ -146,11 +181,11 @@ std::size_t check_clip(const Clip& clip) {
          .on_frame = [&examined](std::span<const std::uint8_t>) { ++examined; }});
     require(face_times.size() == samples, "every planned face frame has an entry");
     for (std::size_t sample = 0; sample < examined; ++sample) {
-      require(face_times[sample] == window.frames.at(sample * kFaceStride).decoder_time,
+      require(face_times[sample] == window.frames.at(sample * kFaceStride).source_frame,
               "a face frame has its window frame's time");
     }
   }
-  return different;
+  return check;
 }
 
 class TemporaryFolder {
@@ -171,16 +206,53 @@ class TemporaryFolder {
   fs::path path_;
 };
 
+void run_ffmpeg(const fs::path& ffmpeg, const std::string& arguments) {
+  const std::string command = "'" + ffmpeg.string() + "' -nostdin -v error -y " + arguments;
+  require(std::system(command.c_str()) == 0, "ffmpeg writes a clip");
+}
+
+std::string quoted(const fs::path& path) { return "'" + path.string() + "'"; }
+
 // The clip with every fourth and fifth frame gone, starting 0.7 s after a
 // sound that starts at zero.
-fs::path write_uneven_clip(const fs::path& ffmpeg, const fs::path& clip, const fs::path& output) {
-  const std::string command =
-      "'" + ffmpeg.string() + "' -nostdin -v error -y -itsoffset 0.7 -i '" + clip.string() +
-      "' -f s16le -ar 8000 -ac 1 -t 4 -i /dev/zero -map 0:v:0 -map 1:a:0"
-      " -vf 'select=lt(mod(n\\,5)\\,3)' -fps_mode passthrough"
-      " -c:v mjpeg -q:v 2 -c:a pcm_s16le '" + output.string() + "'";
-  require(std::system(command.c_str()) == 0, "the uneven clip is written");
+fs::path write_uneven_clip(const fs::path& ffmpeg, const fs::path& clip, const fs::path& output,
+                           const std::string& codec) {
+  run_ffmpeg(ffmpeg, "-itsoffset 0.7 -i " + quoted(clip) +
+                         " -f s16le -ar 48000 -ac 1 -t 4 -i /dev/zero -map 0:v:0 -map 1:a:0"
+                         " -vf 'fps=25,select=lt(mod(n\\,5)\\,3)' -fps_mode passthrough"
+                         " -t 5 -c:v " + codec + " -q:v 2 " + quoted(output));
   return output;
+}
+
+// Two parts of the clip in one transport stream, the second half a minute on.
+fs::path write_jumping_clip(const fs::path& ffmpeg, const fs::path& clip, const fs::path& folder) {
+  const fs::path output = folder / "jump.ts";
+  std::ofstream joined(output, std::ios::binary);
+  for (const auto& [name, options] :
+       {std::pair{"first.ts", "-t 1.5"}, std::pair{"second.ts", "-ss 1.5 -t 3.5 -output_ts_offset 30"}}) {
+    const fs::path part = folder / name;
+    run_ffmpeg(ffmpeg, "-i " + quoted(clip) + " " + options + " -an -c:v mpeg2video -r 25 -q:v 2 " +
+                           quoted(part));
+    joined << std::ifstream(part, std::ios::binary).rdbuf();
+  }
+  return output;
+}
+
+// With two video streams ffmpeg may read another one than the primary. Its
+// frames are not the primary stream's, whatever their times are.
+void another_streams_frames_are_not_claimed(const fs::path& ffmpeg, const fs::path& ffprobe,
+                                            const fs::path& clip, const fs::path& output) {
+  run_ffmpeg(ffmpeg, "-i " + quoted(clip) +
+                         " -map 0:v:0 -map 0:v:0 -c copy -disposition:v:0 0"
+                         " -disposition:v:1 default " + quoted(output));
+  const Clip two(output, ffmpeg, ffprobe);
+  std::optional<SourceFrameId> frame;
+  (void)two.seek(0, frame);
+  require(frame.has_value(), "the frame that was read is known");
+  require(source_frame_time(*frame, two.plan().primary_video_stream).has_value() ==
+              (frame->stream_index == two.plan().primary_video_stream.index),
+          "it has a time only as a frame of the primary stream");
+  require(frame->stream_index == 1, "ffmpeg read the default stream, which is not the primary");
 }
 
 }  // namespace
@@ -197,11 +269,24 @@ int main() {
   try {
     const fs::path fixture = SVP_SOURCE_TIME_FIXTURE_CLIP;
     const TemporaryFolder folder;
-    std::size_t different = check_clip(Clip(fixture, ffmpeg, ffprobe));
-    for (const char* name : {"uneven.mov", "uneven.mkv"}) {
-      const Clip uneven(write_uneven_clip(ffmpeg, fixture, folder.path() / name), ffmpeg, ffprobe);
-      different += check_clip(uneven);
+    std::size_t different = 0;
+    const auto check = [&](const fs::path& clip) {
+      const ClipCheck result = check_clip(Clip(clip, ffmpeg, ffprobe));
+      different += result.different;
+      return result;
+    };
+    const auto uneven = [&](const char* name, const char* codec) {
+      return check(write_uneven_clip(ffmpeg, fixture, folder.path() / name, codec));
+    };
+    for (const ClipCheck& result :
+         {check(fixture), uneven("uneven.mov", "mjpeg"), uneven("uneven.mkv", "mjpeg"),
+          uneven("uneven.ts", "mpeg2video"),
+          check(write_jumping_clip(ffmpeg, fixture, folder.path()))}) {
+      require(result.unknown == 0, "every picture's source frame is known");
     }
+    // A program stream states a time for some of its frames only.
+    require(uneven("uneven.mpg", "mpeg2video").known > 0, "a stated time is known");
+    another_streams_frames_are_not_claimed(ffmpeg, ffprobe, fixture, folder.path() / "two.mp4");
     require(different > 0, "one sampling time can stand for two source frames");
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';

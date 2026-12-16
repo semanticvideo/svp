@@ -130,7 +130,7 @@ void VisualEntityWindowFold::append(std::size_t window_index,
     for (std::size_t index = 0; index < outcome.decoded_timestamps_us.size(); ++index) {
       (void)frame_catalog_->register_frame(outcome.decoded_timestamps_us[index],
                                            kVisualEntityTrackingFramePurpose, index == 0,
-                                           outcome.decoder_times.at(index));
+                                           outcome.source_frames.at(index));
     }
   }
   result_.frames_attempted += outcome.frames_attempted;

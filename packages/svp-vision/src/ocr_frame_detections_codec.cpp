@@ -101,7 +101,7 @@ void validate_record(const OcrSampleDetections& record) {
       (record.frame_width != 0 || record.frame_height != 0)) {
     fail("a decode_missed or not_started sample has no frame size");
   }
-  if (!has_frame_size(record.status) && record.decoder_time) {
+  if (!has_frame_size(record.status) && record.source_frame) {
     fail("a decode_missed or not_started sample has no decoder time");
   }
   for (const OcrTextDetection& detection : record.detections) {
@@ -215,8 +215,8 @@ Json ocr_sample_detections_to_json(const OcrSampleDetections& record) {
     value["frame_width"] = record.frame_width;
     value["frame_height"] = record.frame_height;
   }
-  if (record.decoder_time) {
-    value["decoder_time"] = decoder_frame_time_to_json(record.decoder_time);
+  if (record.source_frame) {
+    value["source_frame"] = source_frame_id_to_json(record.source_frame);
   }
   return value;
 }
@@ -235,7 +235,7 @@ OcrSampleDetections ocr_sample_detections_from_json(const Json& value) {
     fields.insert("frame_width");
     fields.insert("frame_height");
   }
-  if (value.contains("decoder_time")) fields.insert("decoder_time");
+  if (value.contains("source_frame")) fields.insert("source_frame");
   require_fields(value, fields, "record");
 
   OcrSampleDetections record;
@@ -249,11 +249,11 @@ OcrSampleDetections ocr_sample_detections_from_json(const Json& value) {
     record.frame_height =
         require_integer<int>(value.at("frame_height"), "record.frame_height");
   }
-  if (value.contains("decoder_time")) {
+  if (value.contains("source_frame")) {
     try {
-      record.decoder_time = decoder_frame_time_from_json(value.at("decoder_time"));
+      record.source_frame = source_frame_id_from_json(value.at("source_frame"));
     } catch (const std::invalid_argument& error) {
-      fail(std::string("record.decoder_time: ") + error.what());
+      fail(std::string("record.source_frame: ") + error.what());
     }
   }
   if (*status == OcrSampleStatus::ok) {

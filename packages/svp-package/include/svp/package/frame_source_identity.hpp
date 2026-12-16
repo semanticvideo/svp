@@ -26,8 +26,9 @@ inline constexpr std::array<std::string_view, 5> kFrameSamplingStages{
     svp::vision::kVisualEntityTrackingFramePurpose};
 
 // {"version","pts_us_basis","source_frames":[{"pts","timebase","pts_us",
-// "sampled_by":[...]}]}, the frames in ascending pts. A source frame whose
-// time the decoder did not state is left out, so the list may be empty.
+// "sampled_by":[...]}]}, the frames in ascending pts. A source frame that is
+// not known, or not one of the primary video stream, is left out, so the list
+// may be empty.
 [[nodiscard]] nlohmann::json frame_source_identity(const svp::vision::FrameCatalogEntry& entry,
                                                    const svp::media::MediaIngestPlan& plan);
 

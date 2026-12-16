@@ -11,7 +11,9 @@ MultiOutputCommand::MultiOutputCommand(const std::string&, std::size_t) {
 }
 MultiOutputCommand::~MultiOutputCommand() = default;
 std::size_t MultiOutputCommand::read(std::size_t, void*, std::size_t) { return 0; }
-std::string MultiOutputCommand::read_all(std::size_t) { return {}; }
+std::vector<std::string> MultiOutputCommand::read_all(const std::vector<std::size_t>&) {
+  return {};
+}
 void MultiOutputCommand::close(std::size_t) {}
 void MultiOutputCommand::stop() {}
 int MultiOutputCommand::wait() { return -1; }
@@ -20,11 +22,13 @@ int MultiOutputCommand::wait() { return -1; }
 
 #else
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -97,7 +101,7 @@ struct SpawnSetup {
 };
 
 // Bytes read at a time when the length of an output is not known.
-constexpr std::size_t kReadAllChunk = 4096;
+constexpr std::size_t kReadAllChunk = 65536;
 
 // What a shell reports for a command a signal ended.
 constexpr int kSignalExitBase = 128;
@@ -156,13 +160,33 @@ std::size_t MultiOutputCommand::read(std::size_t output, void* bytes, std::size_
   return read_fully(descriptors_.at(output), bytes, size);
 }
 
-std::string MultiOutputCommand::read_all(std::size_t output) {
-  std::string text;
-  std::array<char, kReadAllChunk> chunk{};
-  while (const std::size_t count = read(output, chunk.data(), chunk.size())) {
-    text.append(chunk.data(), count);
+std::vector<std::string> MultiOutputCommand::read_all(const std::vector<std::size_t>& outputs) {
+  std::vector<std::string> texts(outputs.size());
+  std::vector<pollfd> open;
+  for (const std::size_t output : outputs) {
+    // poll skips a descriptor that is closed, which is -1.
+    open.push_back({.fd = descriptors_.at(output), .events = POLLIN, .revents = 0});
   }
-  return text;
+  std::vector<char> chunk(kReadAllChunk);
+  const auto left = [&open] {
+    return std::any_of(open.begin(), open.end(), [](const pollfd& entry) { return entry.fd >= 0; });
+  };
+  while (left()) {
+    if (::poll(open.data(), static_cast<nfds_t>(open.size()), -1) < 0) {
+      if (errno == EINTR) continue;
+      throw_os("cannot wait for a command's output", errno);
+    }
+    for (std::size_t index = 0; index < open.size(); ++index) {
+      if (open[index].fd < 0 || open[index].revents == 0) continue;
+      const ssize_t count = ::read(open[index].fd, chunk.data(), chunk.size());
+      if (count > 0) {
+        texts[index].append(chunk.data(), static_cast<std::size_t>(count));
+      } else if (count == 0 || errno != EINTR) {
+        open[index].fd = -1;
+      }
+    }
+  }
+  return texts;
 }
 
 void MultiOutputCommand::close(std::size_t output) { close_descriptor(descriptors_.at(output)); }

@@ -299,18 +299,6 @@ std::int32_t parse_rotation_degrees(const nlohmann::json& stream) {
 }
 
 std::optional<std::int64_t> parse_decimal_seconds_to_microseconds(
-    const std::string& raw);
-
-// The same for a time that may lie before zero.
-std::optional<std::int64_t> parse_signed_seconds_to_microseconds(
-    const std::string& raw) {
-  if (raw.empty() || raw.front() != '-') return parse_decimal_seconds_to_microseconds(raw);
-  const auto magnitude = parse_decimal_seconds_to_microseconds(raw.substr(1));
-  if (!magnitude.has_value()) return std::nullopt;
-  return -*magnitude;
-}
-
-std::optional<std::int64_t> parse_decimal_seconds_to_microseconds(
     const std::string& raw) {
   const std::size_t dot = raw.find('.');
   const std::string whole = dot == std::string::npos ? raw : raw.substr(0, dot);
@@ -361,11 +349,6 @@ nlohmann::json ffprobe_json_to_probe_contract(const nlohmann::json& ffprobe,
   if (format != ffprobe.end() && format->is_object()) {
     contract["format_name"] =
         optional_string(*format, "format_name", "format").value_or("");
-    if (const auto start = optional_string(*format, "start_time", "format")) {
-      if (const auto start_us = parse_signed_seconds_to_microseconds(*start)) {
-        contract["container_start_us"] = *start_us;
-      }
-    }
     const std::optional<std::string> duration =
         optional_string(*format, "duration", "format");
     if (duration.has_value()) {
@@ -456,8 +439,6 @@ MediaProbe parse_media_probe_json(const nlohmann::json& value,
   } else if (value.contains("timebase") || value.contains("duration_pts")) {
     probe.container_timing = parse_stream_timing(value, source_name);
   }
-  probe.container_start_us =
-      optional_int64_or_string(value, "container_start_us", source_name);
 
   const auto& video_streams = require_property(value, "video_streams", source_name);
   if (!video_streams.is_array()) {
@@ -563,9 +544,6 @@ nlohmann::json media_probe_to_json(const MediaProbe& probe) {
 
   if (probe.container_timing.has_value()) {
     value["container_timing"] = stream_timing_to_json(*probe.container_timing);
-  }
-  if (probe.container_start_us.has_value()) {
-    value["container_start_us"] = *probe.container_start_us;
   }
 
   for (const VideoStreamProbe& stream : probe.video_streams) {

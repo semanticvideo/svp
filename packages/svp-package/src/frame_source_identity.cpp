@@ -19,8 +19,7 @@ nlohmann::json frame_source_identity(const svp::vision::FrameCatalogEntry& entry
   // One stream has one timebase, so its pts identifies a frame.
   std::map<std::int64_t, SourceFrame> by_pts;
   for (const svp::vision::FrameSource& source : entry.sources) {
-    const auto time =
-        svp::vision::source_frame_time(source.time, plan.probe, plan.primary_video_stream);
+    const auto time = svp::vision::source_frame_time(source.frame, plan.primary_video_stream);
     if (!time) continue;
     SourceFrame& frame = by_pts[time->pts];
     frame.time = *time;

@@ -278,10 +278,10 @@ VisualEntityWindowOutcome run_visual_entity_window(
   }
   if (!request.track_entities) {
     if (face_window) {
-      const auto times =
+      const auto source_frames =
           decode_window_face_frames(request.source_path, request.ffmpeg_path,
                                     request.window.timestamps_us, face_frames);
-      outcome.faces = face_window->finish(times);
+      outcome.faces = face_window->finish(source_frames);
     }
     measure("faces", outcome.faces ? outcome.faces->samples.size() : 0);
     outcome.status = VisualEntityWindowStatus::faces_only;
@@ -305,11 +305,11 @@ VisualEntityWindowOutcome run_visual_entity_window(
   measure("decode", decoded.frames.size());
   if (face_window) {
     // A face frame is the window frame at its stride.
-    std::vector<std::optional<DecoderFrameTime>> times;
+    std::vector<std::optional<SourceFrameId>> source_frames;
     for (std::size_t index = 0; index < decoded.frames.size(); index += face_frames.stride) {
-      times.push_back(decoded.frames[index].decoder_time);
+      source_frames.push_back(decoded.frames[index].source_frame);
     }
-    outcome.faces = face_window->finish(times);
+    outcome.faces = face_window->finish(source_frames);
     measure("faces", outcome.faces->samples.size());
   }
   apply_planned_identity(decoded.frames, identity);
@@ -318,7 +318,7 @@ VisualEntityWindowOutcome run_visual_entity_window(
   outcome.frames_missed = static_cast<std::size_t>(decoded.frames_missed);
   for (const auto& frame : decoded.frames) {
     outcome.decoded_timestamps_us.push_back(frame.timestamp_us);
-    outcome.decoder_times.push_back(frame.decoder_time);
+    outcome.source_frames.push_back(frame.source_frame);
   }
 
   if (!decoded.decoding_succeeded || decoded.frames_missed != 0 || decoded.frames.size() < 2) {
