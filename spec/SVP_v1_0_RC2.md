@@ -30,6 +30,7 @@
 | RC2 | 2026-12-14 | Settles required embedding coverage (Section 16.2): embedding record model fields, the block-local `vector_index` slot and the meaning of `block_blake3`, transcript chunk records (`transcript/chunks.jsonl`), scene and entity primary crop inputs, speaker voice embeddings and voice observation records (`transcript/speaker_voice_observations.jsonl`), the versioned text, vision and voice model contracts, the embedding coverage record (`provenance/embedding_coverage.json`), the `vec0` vector table declaration and dimension scope, sqlite-vec shadow-table handling and `rowid` in the logical row stream, input-paired equivalence for re-compressed embedding blocks, the absolute `payload_offset`, the canonical block manifest bytes, the unit-norm tolerance, blocked transcripts in coverage, and the `transcript.json` status values. Adds `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, and `speaker-voice-observation.schema.json`, with the `EMBEDDING` validation-code family. |
 | RC2 | 2026-12-14 | Approved Core exceptions recorded in Section 32: removes "Every relationship text projection" from required embedding coverage, and lets a builder skip a required embedding category only by recorded request (`omitted_by_request`). |
 | RC2 | 2026-12-15 | Approved optional layer recorded in Section 32: face appearances (Section 13.5). A builder may record where faces were detected, group them into anonymous appearances within one shot, and keep a few face pictures per appearance. The layer is off by default, names nobody, and stores no face fingerprint. `provenance/face_capture.json` (Section 18.4) states whether it ran. Adds `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json`, with the `FACE` validation-code family. |
+| RC2 | 2026-12-15 | States how a strict validator checks the transcript language of a package without words (Section 11.2), from `asr_status`, `word_count`, and `speech_regions.jsonl`, and adds `ERR_TRANSCRIPT_LANGUAGE_INVALID`. The language rules themselves are unchanged. |
 
 ## Normative artifacts for v1.0
 
@@ -1422,6 +1423,14 @@ If VAD detects speech-like regions but transcription yields no coherent conformi
 ```
 
 If the source contains no linguistic content, such as music-only media or canonical silence, `language.primary` MUST be `zxx`, `language.mode` MUST be `none`, `word_count` MUST be `0`, and `speaker_count` MUST be `0`.
+
+A strict validator checks these rules (Section 23 rules 15 to 17) from the package's own records and reports a violation as `ERR_TRANSCRIPT_LANGUAGE_INVALID`:
+
+1. Rules 16 and 17 apply to a transcript whose `asr_status` is `ran` and whose `word_count` is `0`. When `speech_regions.jsonl` has a record, its language is `und` with mode `undetermined`. When the file has none, its language is `zxx` with mode `none`.
+2. A transcript whose `asr_status` is `blocked` or `planned` is a processing failure. It says nothing about whether anyone spoke, so its language is never `zxx` or mode `none`.
+3. A transcript that does not state `asr_status` is not judged by rules 16 and 17.
+4. Whether or not the transcript completed, `zxx` and mode `none` appear only together, with `word_count` and `speaker_count` `0`.
+5. An empty `speech_regions.jsonl` in a package with words is not a violation.
 
 ### 11.3 Word timestamps
 

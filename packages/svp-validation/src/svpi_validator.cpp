@@ -15,6 +15,7 @@
 #include "face_capture/face_layer_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "svpi_embedding_validation.hpp"
+#include "transcript_language_validation.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -481,6 +482,8 @@ void add_observation_findings(ValidationReport& report,
                                 schema_root);
   }
   add_face_layer_findings(report, registry, layout, layers, schema_root);
+  // The transcript's language, which a sidecar with a transcript carries.
+  add_transcript_language_findings(report, registry, sidecar, layout);
 }
 
 }  // namespace

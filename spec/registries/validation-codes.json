@@ -524,6 +524,16 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_TRANSCRIPT_LANGUAGE_INVALID",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "11.2, 23",
+      "description": "transcript.json has no valid language object, a completed transcript without words does not report the language its speech regions call for, or a transcript reports no linguistic content although it has words, has speakers, or did not complete.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_SVPI_WRONG_MIMETYPE",
       "severity": "error",
       "report_bucket": "errors",

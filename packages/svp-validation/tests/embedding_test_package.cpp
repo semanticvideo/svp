@@ -97,7 +97,14 @@ void write_source_layers(const fs::path& staging) {
   // A completed transcript without speakers: no speaker voice sources (RC2
   // §16.2.3 rule 1). Speaker voice tests add their own speakers.
   write_text(staging / "transcript" / "transcript.json",
-             nlohmann::json{{"asr_status", "ran"}, {"diarization", {{"status", "ran"}}}}.dump());
+             nlohmann::json{{"language",
+                             {{"primary", "und"},
+                              {"detected", nlohmann::json::array()},
+                              {"mode", "undetermined"},
+                              {"confidence", 0.0}}},
+                            {"asr_status", "ran"},
+                            {"diarization", {{"status", "ran"}}}}
+                 .dump());
   write_text(staging / "transcript" / "words.jsonl", "");
   write_text(staging / "transcript" / "speakers.jsonl", "");
   write_jsonl(staging / "text" / "text_observations.jsonl",
@@ -317,7 +324,11 @@ void write_jsonl(const fs::path& path, const std::vector<nlohmann::json>& record
 
 void write_completed_empty_transcript(const fs::path& staging) {
   write_text(staging / svp::package::kTranscriptMetadataPath,
-             nlohmann::json{{"language", {{"primary", "zxx"}, {"mode", "none"}}},
+             nlohmann::json{{"language",
+                             {{"primary", "zxx"},
+                              {"detected", nlohmann::json::array()},
+                              {"mode", "none"},
+                              {"confidence", 0.0}}},
                             {"word_count", 0},
                             {"speaker_count", 0},
                             {"asr_status", svp::package::kTranscriptCompletedAsrStatus}}

@@ -11,6 +11,7 @@
 #include "block_stream_validation.hpp"
 #include "color_record_validation.hpp"
 #include "diarization_validation.hpp"
+#include "transcript_language_validation.hpp"
 #include "embedding_validation.hpp"
 #include "entity_record_validation.hpp"
 #include "face_capture/face_layer_validation.hpp"
@@ -237,6 +238,7 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
   const auto embedding_blocks =
       add_block_stream_findings(report, registry, probe.path, layout_result.value());
   add_diarization_findings(report, registry, probe.path, layout_result.value());
+  add_transcript_language_findings(report, registry, probe.path, layout_result.value());
   add_entity_record_findings(
       report, registry, probe.path, layout_result.value());
 

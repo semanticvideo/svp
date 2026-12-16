@@ -1,5 +1,7 @@
 #include "diarization_validation.hpp"
 
+#include "json_record_fields.hpp"
+#include "svp/audio/transcript_language.hpp"
 #include "svp/package/package_layout.hpp"
 
 #include <nlohmann/json.hpp>
@@ -200,6 +202,14 @@ void validate_microphone_provenance(
   }
 }
 
+// A transcript that says its audio has no linguistic content has no speakers
+// (RC2 §11.2), so a requested single speaker is not missing from it.
+bool says_no_linguistic_content(const nlohmann::json& transcript) {
+  const auto language = transcript.find("language");
+  return language != transcript.end() &&
+         json_string_field(*language, "primary") == svp::audio::kNoLinguisticContent.primary;
+}
+
 void add_diarization_findings_impl(ValidationReport& report,
                                    const ValidationCodeRegistry& registry,
                                    const std::filesystem::path& package_path,
@@ -252,7 +262,9 @@ void add_diarization_findings_impl(ValidationReport& report,
                                      "sherpa-onnx and rebuild."));
   } else if (diarization_status == "unavailable" ||
              (speaker_count == 0 && diarization_status != "ran" &&
-              diarization_status != "microphone_stream_assignment")) {
+              diarization_status != "microphone_stream_assignment" &&
+              !(diarization_status == "user_declared_single_speaker" &&
+                says_no_linguistic_content(transcript)))) {
     add_finding(report, make_finding(registry, kCodeDiarizationUnavailable,
                                      "/transcript/transcript.json",
                                      "Speaker diarization is unavailable. Package does not "

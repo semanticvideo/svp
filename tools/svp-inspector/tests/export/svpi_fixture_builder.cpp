@@ -132,7 +132,12 @@ std::string shots_jsonl() {
 }
 
 std::string transcript_json() {
-  return nlohmann::json{{"asr_status", svp::package::kTranscriptCompletedAsrStatus},
+  return nlohmann::json{{"language",
+                         {{"primary", "en"},
+                          {"detected", {"en"}},
+                          {"mode", "single"},
+                          {"confidence", 0.0}}},
+                        {"asr_status", svp::package::kTranscriptCompletedAsrStatus},
                         {"word_count", 2},
                         {"speaker_count", 1},
                         {"diarization", {{"status", kDiarizationStatus}}}}
