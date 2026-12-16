@@ -24,16 +24,18 @@ std::size_t undecodable_audio_errors(const svp::validation::ValidationReport& re
 }
 
 // What the validator says about the list in a skeleton package holding
-// `audio`, and in a sidecar of the same files.
-std::size_t findings_for(const Json& audio) {
+// `audio`, and in a sidecar of the same files. The files hold an observation
+// section (`semantic`) or none.
+std::size_t findings_for(const Json& audio, bool semantic) {
   const auto root = std::filesystem::temp_directory_path() / "svp-undecodable-audio-validation";
   std::filesystem::remove_all(root);
   const auto staging = root / "staging";
   std::filesystem::create_directories(staging / "media" / "audio");
   std::ofstream(staging / "media" / "audio" / "audio_absence.json") << audio.dump();
-  // An observation section, so that the sidecar's records are checked.
-  std::filesystem::create_directories(staging / "transcript");
-  std::ofstream(staging / "transcript" / "words.jsonl") << "";
+  if (semantic) {
+    std::filesystem::create_directories(staging / "transcript");
+    std::ofstream(staging / "transcript" / "words.jsonl") << "";
+  }
   const Json manifest = {{"svp_version", "1.0-rc.2"},
                          {"package_id", "svp_test_undecodable_audio"},
                          {"created_utc", "2026-12-15T00:00:00Z"},
@@ -63,6 +65,13 @@ std::size_t findings_for(const Json& audio) {
   assert(undecodable_audio_errors(
              svp::validation::validate_svpi_package(sidecar, sidecar_options)) == errors);
   std::filesystem::remove_all(root);
+  return errors;
+}
+
+// The list is checked whatever else the files hold.
+std::size_t findings_for(const Json& audio) {
+  const std::size_t errors = findings_for(audio, true);
+  assert(findings_for(audio, false) == errors);
   return errors;
 }
 

@@ -455,7 +455,7 @@ void add_layout_path_findings(ValidationReport& report,
 }
 
 // The checks a sidecar's observation records get as a full package's do: the
-// embeddings and undecodable audio streams of a semantic sidecar, and the
+// embeddings of a semantic sidecar, and the undecodable audio streams and the
 // optional face layer of any.
 void add_observation_findings(ValidationReport& report,
                               const ValidationCodeRegistry& registry,
@@ -481,8 +481,8 @@ void add_observation_findings(ValidationReport& report,
   if (semantic) {
     add_svpi_embedding_findings(report, registry, sidecar, layout, layers, registry_root,
                                 schema_root);
-    add_undecodable_audio_findings(report, registry, sidecar, layout, schema_root);
   }
+  add_undecodable_audio_findings(report, registry, sidecar, layout, schema_root);
   add_face_layer_findings(report, registry, layout, layers, schema_root);
 }
 
@@ -540,7 +540,8 @@ ValidationReport validate_svpi_package(
   const auto registry_root = registry_root_for(resolved_options);
   const auto schema_root = schema_root_for(resolved_options, registry_root);
   // Only a semantic sidecar's checks read the registries, and only those and
-  // the check of a face capture record read schemas.
+  // the checks of undecodable audio streams and of a face capture record read
+  // schemas.
   const bool semantic = is_semantic_svpi(layout);
   if (semantic &&
       !add_spec_asset_findings(report, registry, registry_root, schema_root)) {
