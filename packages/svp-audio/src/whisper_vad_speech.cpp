@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -21,6 +22,11 @@ constexpr std::int64_t kWhisperVadProcessedGapMilliseconds = 100;
 // A VAD mapping segment whose original span exceeds its processed span by
 // more than this is a synthetic gap covering removed silence, not speech.
 constexpr std::int64_t kVadSyntheticGapSlackCentiseconds = 5;
+
+// The samples behind each speech probability. Silero VAD takes 512 samples at
+// 16 kHz, as the pinned model file states too; whisper.cpp pads the last
+// window with silence and does not give the number to its callers.
+constexpr std::size_t kSileroWindowSamples = 512;
 
 struct WhisperVadContextDeleter {
   void operator()(whisper_vad_context* context) const noexcept {
@@ -244,22 +250,34 @@ WhisperVadSegments run_vad(whisper_vad_context* vad_context,
   return segments;
 }
 
-// Mean speech probability over [start, end) of `sample_count` samples. The
-// VAD gives one probability per equal window of the samples.
-double mean_speech_probability(whisper_vad_context* vad_context,
-                               std::int64_t sample_count, std::int64_t start,
-                               std::int64_t end) {
-  const std::int64_t window_count = whisper_vad_n_probs(vad_context);
-  if (window_count <= 0 || sample_count <= 0) return 0.0;
-  const auto window_of = [&](std::int64_t sample) {
-    return std::clamp<std::int64_t>(sample * window_count / sample_count, 0,
-                                    window_count - 1);
-  };
-  const std::int64_t first = window_of(start);
-  const std::int64_t last = std::max(first, window_of(end - 1));
-  const float* probabilities = whisper_vad_probs(vad_context);
+// The speech probabilities of `sample_count` samples, one for every window.
+// Throws when the VAD stopped before the last window: whisper.cpp 1.8.6 only
+// logs that and leaves the remaining probabilities at zero, which would read
+// as silence. A computed one is a sigmoid and never exactly zero.
+std::span<const float> complete_probabilities(whisper_vad_context* vad_context,
+                                              std::size_t sample_count) {
+  const std::span<const float> probabilities(
+      whisper_vad_probs(vad_context),
+      static_cast<std::size_t>(whisper_vad_n_probs(vad_context)));
+  const std::size_t window_count =
+      (sample_count + kSileroWindowSamples - 1) / kSileroWindowSamples;
+  if (probabilities.size() != window_count ||
+      std::find(probabilities.begin(), probabilities.end(), 0.0F) !=
+          probabilities.end()) {
+    throw std::runtime_error("whisper.cpp VAD did not analyze all of the audio");
+  }
+  return probabilities;
+}
+
+// Mean speech probability over the samples [start, end).
+double mean_speech_probability(std::span<const float> probabilities,
+                               std::size_t start, std::size_t end) {
+  const std::size_t last_window = probabilities.size() - 1;
+  const std::size_t first = std::min(start / kSileroWindowSamples, last_window);
+  const std::size_t last =
+      std::clamp((end - 1) / kSileroWindowSamples, first, last_window);
   double sum = 0.0;
-  for (std::int64_t window = first; window <= last; ++window) {
+  for (std::size_t window = first; window <= last; ++window) {
     sum += probabilities[window];
   }
   return sum / static_cast<double>(last - first + 1);
@@ -354,6 +372,8 @@ std::vector<VadSpeechSegment> detect_vad_segments(
       load_vad_context(vad_model_path, vad_threads);
   const WhisperVadSegments segments =
       run_vad(vad_context.get(), samples, vad_params);
+  const std::span<const float> probabilities =
+      complete_probabilities(vad_context.get(), samples.size());
   const int segment_count = whisper_vad_segments_n_segments(segments.get());
   for (int index = 0; index < segment_count; ++index) {
     const std::int64_t start = vad_segment_centiseconds(
@@ -364,10 +384,9 @@ std::vector<VadSpeechSegment> detect_vad_segments(
     speech.push_back({.start_centiseconds = start,
                       .end_centiseconds = end,
                       .speech_probability = mean_speech_probability(
-                          vad_context.get(),
-                          static_cast<std::int64_t>(samples.size()),
-                          centiseconds_to_samples(start),
-                          centiseconds_to_samples(end))});
+                          probabilities,
+                          static_cast<std::size_t>(centiseconds_to_samples(start)),
+                          static_cast<std::size_t>(centiseconds_to_samples(end)))});
   }
   return speech;
 }

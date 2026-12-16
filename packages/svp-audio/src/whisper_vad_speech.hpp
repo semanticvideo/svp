@@ -66,7 +66,7 @@ struct VadSpeechSegment {
 
 // Runs Silero VAD once over `samples` and returns what it hears as speech, in
 // time order; empty when it hears none. Throws std::runtime_error when the VAD
-// cannot run.
+// cannot run or stops before the end.
 [[nodiscard]] std::vector<VadSpeechSegment> detect_vad_segments(
     const std::filesystem::path& vad_model_path,
     const std::vector<float>& samples,
