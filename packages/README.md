@@ -11,6 +11,11 @@ Core data types, IDs, timestamps, hash utilities, and common enums.
 ## svp-media
 
 Media probing, canonical timing, rational timebase handling, and ingest plans.
+`audio_decoder_availability.cpp` is the one place that decides which audio
+streams can be decoded: it compares the probe with `ffmpeg -codecs` from the
+FFmpeg the build uses. The builder's `source_audio_decoders.cpp` runs it
+straight after the probe, so every plan, here and on paired Macs, starts from
+the same answer. `command_output.cpp` runs the commands both files read.
 
 ## svp-audio
 
@@ -21,6 +26,10 @@ boundaries, and diarization fallback reporting.
 The full `.svp` build path may stage extracted audio streams and analysis WAV
 files because SVP is a self-contained package. SVPI sidecars must not package
 replayable source-derived audio; that filtering happens in `svp-package`.
+`audio_extraction_plan.cpp` plans the streams that have a decoder, and
+`undecodable_audio_record.cpp` writes the others into `audio_absence.json` as
+`undecodable_audio_streams` (RC2 §10.2). A stream that has a decoder but fails
+to decode stays a failed extraction.
 In `svp-audio/tasks`, ASR calibration tasks can request chunk timings with the
 optional boolean `measure_chunks`. Ordinary ASR tasks keep their original
 parameter shape.
@@ -197,7 +206,9 @@ SVPI validation currently enforces:
   records and references, the coverage RC2 requires
   (`provenance/embedding_coverage.json` records any omission), the required
   SQLite index tables, and the embedding rows of the index. The files decide,
-  not the manifest's `sections`. A core-only sidecar needs no embeddings.
+  not the manifest's `sections`. A core-only sidecar needs no embeddings;
+- for any sidecar, the `undecodable_audio_streams` checks of a full package
+  (`undecodable_audio_validation.cpp`, RC2 §23.8).
 
 `embedding_validation.cpp` runs the embedding checks. Each category has its own
 `*_embedding_validation.cpp`, `embedding_coverage_validation.cpp` compares the

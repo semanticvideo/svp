@@ -110,6 +110,7 @@ add_library(svp-validation
   src/sqlite_index_access.cpp
   src/temporary_path.cpp
   src/text_record_validation.cpp
+  src/undecodable_audio_validation.cpp
   src/validator.cpp
   src/vec0_storage_tables.cpp
   src/svpi_embedding_validation.cpp
@@ -215,6 +216,22 @@ if(BUILD_TESTING)
   )
   target_link_libraries(svp-schema-fixture-tests PRIVATE svp::validation)
   add_test(NAME svp-schema-fixture-tests COMMAND svp-schema-fixture-tests)
+
+  add_executable(svp-undecodable-audio-validation-tests
+    tests/undecodable_audio_validation_tests.cpp
+  )
+  target_compile_features(svp-undecodable-audio-validation-tests PRIVATE cxx_std_20)
+  # Checks with assert, so it keeps it in every build type.
+  target_compile_options(svp-undecodable-audio-validation-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-undecodable-audio-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-undecodable-audio-validation-tests PRIVATE
+    svp::validation
+    svp::package
+  )
+  add_test(NAME svp-undecodable-audio-validation-tests
+           COMMAND svp-undecodable-audio-validation-tests)
 
   add_executable(svp-report-json-tests tests/report_json_tests.cpp)
   target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)

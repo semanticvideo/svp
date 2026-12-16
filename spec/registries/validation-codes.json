@@ -854,6 +854,16 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.8",
+      "description": "undecodable_audio_streams in audio_absence.json is empty, has an entry that does not validate against undecodable-audio-stream.schema.json, or contradicts the extracted audio streams.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_PROVENANCE_INVALID_CAPTURE",
       "severity": "error",
       "report_bucket": "errors",

@@ -31,6 +31,7 @@
 | RC2 | 2026-12-14 | Approved Core exceptions recorded in Section 32: removes "Every relationship text projection" from required embedding coverage, and lets a builder skip a required embedding category only by recorded request (`omitted_by_request`). |
 | RC2 | 2026-12-15 | Approved optional layer recorded in Section 32: face appearances (Section 13.5). A builder may record where faces were detected, group them into anonymous appearances within one shot, and keep a few face pictures per appearance. The layer is off by default, names nobody, and stores no face fingerprint. `provenance/face_capture.json` (Section 18.4) states whether it ran. Adds `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json`, with the `FACE` validation-code family. |
 | RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
+| RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
 
 ## Normative artifacts for v1.0
 
@@ -57,7 +58,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `undecodable-audio-stream.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -945,7 +946,7 @@ video.svp
 
 `labels/labels.jsonl` is the only non-core file tree. It MAY be absent. If present with a supported label schema version, it MUST validate against that label schema. If present with an unsupported future label schema version, it MUST be treated according to Section 19.1 and MUST NOT invalidate SVP Core.
 
-`text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
+`text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. When the builder had no decoder for an audio stream of the source, it also lists that stream in `undecodable_audio_streams` (Section 10.2). For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
 
 `transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
 
@@ -1148,7 +1149,33 @@ The package MUST NOT require the original media to exist outside the SVP file.
 
 ### 10.2 Original audio
 
-If the source contains audio, each original audio stream MUST be extracted into `media/audio/original_stream_NNN.flac` as lossless FLAC.
+If the source contains audio, each original audio stream the builder has a decoder for MUST be extracted into `media/audio/original_stream_NNN.flac` as lossless FLAC. `NNN` counts the extracted streams in source order from `000`.
+
+A source can also hold audio streams in a codec the builder has no decoder for. Such a stream is undecodable: it is not extracted, and the source audio has been analysed without it. The package MUST list every one, in source order, in `undecodable_audio_streams` of `audio_absence.json`:
+
+```json
+{
+  "source_audio_present": true,
+  "source_audio_stream_count": 2,
+  "original_audio_refs": ["media/audio/original_stream_000.flac"],
+  "original_audio_stream_ids": ["astream_0001"],
+  "undecodable_audio_streams": [
+    {
+      "source_audio_stream_id": "astream_0002",
+      "source_stream_index": 2,
+      "codec_name": "apple_apac",
+      "channels": 4,
+      "sample_rate": 48000
+    }
+  ]
+}
+```
+
+1. Each entry validates against `undecodable-audio-stream.schema.json`. `source_audio_stream_id` is the stream's canonical `astream_NNNN` ID and `source_stream_index` its index in the source container. `codec_name`, `channels`, and `sample_rate` are as the probe reports them; each is absent when the probe does not report it, and an absent `codec_name` means the probe could not identify the codec.
+2. `source_audio_stream_count` counts every audio stream of the source: the extracted ones and the undecodable ones.
+3. `undecodable_audio_streams` MUST be absent when the builder has a decoder for every audio stream.
+4. A builder decides this from the decoders it has, for every stream, before it extracts anything, and never from a failed decode. A stream that has a decoder but fails to decode is damaged, not undecodable: it MUST NOT be listed, and the extraction it fails is an error.
+5. When a builder cannot tell whether it has a decoder for a stream, or has one for none of the source's audio streams, it MUST stop with the reason. It MUST NOT publish canonical silence for a source that has audio.
 
 If the source does not contain audio, `original_stream_000.flac` MUST contain a canonical silent FLAC asset matching the source duration. `audio_absence.json` MUST state that the source had no audio.
 
@@ -1156,7 +1183,7 @@ If the source does not contain audio, `original_stream_000.flac` MUST contain a 
 
 `media/audio/analysis_mono_16k.wav` MUST be present. It is a derived mono 16 kHz PCM WAV used for VAD, transcription, and diarization.
 
-Primary audio selection rule:
+Primary audio selection rule, in which only audio streams that are not undecodable (Section 10.2) count:
 
 1. If the source has one audio stream, use that stream.
 2. If the source has multiple audio streams, use the first stream with speech detected by VAD.
@@ -4105,6 +4132,18 @@ Findings:
 
 The primary crop embedding of a face entity is checked under Section 23.6. Whether a face was missed, or two people were joined, cannot be checked from the package.
 
+### 23.8 Undecodable audio stream validation rules
+
+`undecodable_audio_streams` in `audio_absence.json` is present only when the builder had no decoder for an audio stream of the source. When it is present, a strict validator MUST check that:
+
+1. It is a non-empty array, and every entry validates against `undecodable-audio-stream.schema.json`.
+2. No `source_audio_stream_id` and no `source_stream_index` appears twice.
+3. `source_audio_present` is `true`, and `original_audio_stream_ids` names at least one extracted stream.
+4. No listed stream is in `original_audio_stream_ids`.
+5. `source_audio_stream_count` is the number of extracted streams plus the number of undecodable ones.
+
+A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3 and 23.4 already reject a loudness or spectrum record for such a stream, because its ID is not in `original_audio_stream_ids`.
+
 ## 24. Security and privacy requirements
 
 SVP packages are untrusted input.
@@ -4335,6 +4374,7 @@ index-manifest.schema.json
 model-bundle.schema.json
 model-lock.schema.json
 signature-sidecar.schema.json
+undecodable-audio-stream.schema.json
 capture.schema.json
 label.schema.json
 ```

@@ -32,6 +32,7 @@ required_files=(
   "spec/schemas/color-observation.schema.json"
   "spec/schemas/color-summary.schema.json"
   "spec/schemas/color-absence.schema.json"
+  "spec/schemas/undecodable-audio-stream.schema.json"
   "spec/schemas/capture.schema.json"
   "spec/schemas/transcript-chunk-record.schema.json"
   "spec/schemas/embedding-coverage.schema.json"

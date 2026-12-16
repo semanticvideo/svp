@@ -32,11 +32,13 @@ std::optional<std::int64_t> duration_from_probe(const svp::media::MediaProbe& pr
     return svp::media::pts_to_microseconds(*probe.container_timing->duration_pts,
                                            probe.container_timing->timebase);
   }
-  if (!probe.audio_streams.empty() &&
-      probe.audio_streams.front().timing.duration_pts.has_value()) {
-    return svp::media::pts_to_microseconds(
-        *probe.audio_streams.front().timing.duration_pts,
-        probe.audio_streams.front().timing.timebase);
+  const auto analysed =
+      std::find_if(probe.audio_streams.begin(), probe.audio_streams.end(),
+                   [](const auto& stream) { return stream.has_decoder; });
+  if (analysed != probe.audio_streams.end() &&
+      analysed->timing.duration_pts.has_value()) {
+    return svp::media::pts_to_microseconds(*analysed->timing.duration_pts,
+                                           analysed->timing.timebase);
   }
   return std::nullopt;
 }
