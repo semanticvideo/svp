@@ -90,7 +90,7 @@ std::vector<float> read_whisper_pcm16_mono_wav(
   std::vector<float> samples;
   samples.reserve(pcm.size());
   for (const std::int16_t sample : pcm) {
-    samples.push_back(static_cast<float>(sample) / 32768.0F);
+    samples.push_back(whisper_sample(sample));
   }
   return samples;
 }

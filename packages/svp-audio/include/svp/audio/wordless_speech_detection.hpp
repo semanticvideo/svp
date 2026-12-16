@@ -3,8 +3,10 @@
 // Speech evidence for a completed transcript without words: whether anyone
 // spoke at all (RC2 §11.2). The VAD inside each ASR chunk only picks what is
 // decoded and keeps no record, so this runs the same Silero VAD, with the same
-// parameters, over each whole analysis WAV and keeps the regions it finds for
-// transcript/speech_regions.jsonl.
+// parameters, over the same samples of every chunk, and keeps the regions it
+// finds for transcript/speech_regions.jsonl. The VAD can hear quiet speech in
+// one cut of the audio and not in another, so the chunks must be the ones the
+// transcript was decoded from.
 
 #include "svp/audio/asr_execution_boundary.hpp"
 #include "svp/audio/transcript_records.hpp"
@@ -20,7 +22,7 @@ namespace svp::audio {
 // processor_id of the speech region records.
 inline constexpr std::string_view kSpeechRegionProcessorId = "proc_whisper_cpp_vad_0001";
 
-// Speech the VAD heard in one analysis WAV, on media time.
+// Speech the VAD heard in one chunk of one analysis WAV, on media time.
 struct DetectedSpeech {
   TimeSpan timing;
   // Mean VAD speech probability over the interval.

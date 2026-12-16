@@ -1,5 +1,7 @@
 #include "svp/audio/wordless_speech_detection.hpp"
 
+#include "svp/audio/asr_chunk_context.hpp"
+#include "svp/audio/wav_slice.hpp"
 #include "svp/audio/whisper_cpp_model.hpp"
 #include "svp/audio/whisper_pcm_reader.hpp"
 #include "whisper_vad_speech.hpp"
@@ -29,23 +31,41 @@ std::set<std::string> analysis_wav_refs(const AsrExecutionBoundary& boundary) {
   return {boundary.input_refs.begin(), boundary.input_refs.end()};
 }
 
+// Speech in every chunk of one analysis WAV, on media time.
 std::vector<DetectedSpeech> detect_speech(const std::filesystem::path& wav,
+                                          const std::vector<AsrChunkPlan>& chunks,
+                                          const std::string& wav_ref,
                                           const std::filesystem::path& vad_model,
                                           int vad_threads) {
 #if defined(SVP_AUDIO_WHISPER_CPP_AVAILABLE)
   constexpr std::int64_t kMicrosecondsPerCentisecond = 10000;
+  const std::vector<float> samples = read_whisper_pcm16_mono_wav(wav);
   std::vector<DetectedSpeech> detected;
-  for (const VadSpeechSegment& segment :
-       detect_vad_segments(vad_model, read_whisper_pcm16_mono_wav(wav),
-                           whisper_vad_default_params(), vad_threads)) {
-    detected.push_back(
-        {.timing = {.start_us = segment.start_centiseconds * kMicrosecondsPerCentisecond,
-                    .end_us = segment.end_centiseconds * kMicrosecondsPerCentisecond},
-         .confidence = segment.speech_probability});
+  bool listened = false;
+  for (const AsrChunkPlan& chunk : chunks) {
+    if (chunk.input_ref != wav_ref) continue;
+    listened = true;
+    const AsrChunkContextPlan context = plan_asr_chunk_context(chunk);
+    for (const VadSpeechSegment& segment : detect_vad_segments(
+             vad_model,
+             slice_wav_samples(samples, context.slice_start_us, context.slice_end_us),
+             whisper_vad_default_params(), vad_threads)) {
+      detected.push_back(
+          {.timing = {.start_us = context.slice_start_us +
+                                  segment.start_centiseconds * kMicrosecondsPerCentisecond,
+                      .end_us = context.slice_start_us +
+                                segment.end_centiseconds * kMicrosecondsPerCentisecond},
+           .confidence = segment.speech_probability});
+    }
+  }
+  if (!listened) {
+    throw std::runtime_error("no transcript chunk covers the analysis audio " + wav_ref);
   }
   return detected;
 #else
   (void)wav;
+  (void)chunks;
+  (void)wav_ref;
   (void)vad_model;
   (void)vad_threads;
   throw std::runtime_error("whisper.cpp is not available in this build");
@@ -68,7 +88,8 @@ std::vector<SpeechRegion> detect_regions(const AsrExecutionBoundary& boundary,
   std::vector<DetectedSpeech> detected;
   for (const std::string& ref : wav_refs) {
     const std::vector<DetectedSpeech> heard =
-        detect_speech(staging_root / ref, *vad_model, vad_threads);
+        detect_speech(staging_root / ref, boundary.chunk_plan.chunks, ref, *vad_model,
+                      vad_threads);
     detected.insert(detected.end(), heard.begin(), heard.end());
   }
   return speech_regions_from(std::move(detected), boundary.chunk_plan.total_duration_us);

@@ -6,11 +6,14 @@
 #include "audio_test_support.hpp"
 
 #include "svp/audio/transcript_language.hpp"
+#include "svp/audio/wav_slice.hpp"
 #include "svp/audio/whisper_cpp_model.hpp"
+#include "svp/audio/whisper_pcm_reader.hpp"
 #include "svp/audio/wordless_speech_detection.hpp"
 
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <set>
@@ -210,31 +213,73 @@ std::vector<std::int16_t> chord(std::size_t seconds) {
   return samples;
 }
 
-void test_failed_detection_blocks_the_transcript() {
+// `reason`: a part of the blocker that only this failure gives.
+void require_blocked(AsrExecutionBoundary failed, const fs::path& root, const fs::path& cache,
+                     const std::string& reason) {
+  svp::audio::detect_speech_of_wordless_transcript(failed, root, cache, kVadThreads);
+  assert(failed.asr_status == AsrStatus::blocked);
+  assert(!failed.speech_regions.has_value());
+  assert(failed.blockers.size() == 1);
+  if (failed.blockers.front().find(reason) == std::string::npos) {
+    std::cerr << "expected \"" << reason << "\", got: " << failed.blockers.front() << '\n';
+    assert(false);
+  }
+  require_language(write(failed).transcript, svp::audio::kUndeterminedLanguage);
+}
+
+void test_detection_without_a_model_blocks_the_transcript() {
   const TempRoot root("heard");
-  AsrExecutionBoundary boundary = completed_boundary(2 * kSecondUs);
+  const AsrExecutionBoundary boundary = completed_boundary(2 * kSecondUs);
   write_analysis_audio(root.path(), boundary.input_refs.front(), silence(2));
-  const fs::path cache = root.path() / "cache";
+  require_blocked(boundary, root.path(), root.path() / "cache", "not in the model cache");
+}
+
+void test_failed_detection_blocks_the_transcript(const fs::path& cache) {
+  const TempRoot root("heard");
+  const AsrExecutionBoundary boundary = completed_boundary(2 * kSecondUs);
+  const std::string ref = boundary.input_refs.front();
+  write_analysis_audio(root.path(), ref, silence(2));
+  // A model file that is not one.
+  const fs::path broken_cache = root.path() / "cache";
+  const fs::path broken = broken_cache / boundary.vad_model_id;
   const fs::path bundle = cache / boundary.vad_model_id;
-  const auto require_blocked = [&](AsrExecutionBoundary failed) {
-    svp::audio::detect_speech_of_wordless_transcript(failed, root.path(), cache, kVadThreads);
-    assert(failed.asr_status == AsrStatus::blocked);
-    assert(!failed.speech_regions.has_value());
-    assert(failed.blockers.size() == 1);
-    require_language(write(failed).transcript, svp::audio::kUndeterminedLanguage);
-  };
-  // No model, and a file that is not one.
-  require_blocked(boundary);
-  fs::create_directories(bundle);
-  std::ofstream(bundle / "ggml-not-a-model.bin") << "not a model";
-  require_blocked(boundary);
-  // No audio to listen to.
+  fs::create_directories(broken);
+  fs::copy_file(bundle / "model.svpmodel.json", broken / "model.svpmodel.json");
+  const fs::path model = *svp::audio::find_whisper_ggml_vad_model(bundle);
+  const fs::path broken_model = broken / model.lexically_relative(fs::weakly_canonical(bundle));
+  fs::create_directories(broken_model.parent_path());
+  std::ofstream(broken_model) << "not a model";
+  require_blocked(boundary, root.path(), broken_cache, "Unable to initialize");
+  // No audio to listen to, and audio no chunk of the transcript covers.
   AsrExecutionBoundary without_audio = boundary;
   without_audio.input_refs.clear();
-  require_blocked(without_audio);
+  require_blocked(without_audio, root.path(), cache, "names no analysis audio");
+  AsrExecutionBoundary without_chunks = boundary;
+  without_chunks.chunk_plan.chunks.clear();
+  require_blocked(without_chunks, root.path(), cache, "no transcript chunk covers");
   // Audio without a single sample, which nothing can be heard in.
-  write_analysis_audio(root.path(), boundary.input_refs.front(), {});
-  require_blocked(boundary);
+  write_analysis_audio(root.path(), ref, {});
+  require_blocked(boundary, root.path(), cache, "no valid PCM data");
+}
+
+// The samples of a chunk are the ones recognition reads from its slice file,
+// also where the chunk reaches past the audio.
+void test_chunk_samples_are_the_recognized_ones() {
+  const TempRoot root("slices");
+  std::vector<std::int16_t> pcm = chord(3);
+  pcm.front() = std::numeric_limits<std::int16_t>::min();
+  pcm.back() = std::numeric_limits<std::int16_t>::max();
+  write_analysis_audio(root.path(), "whole.wav", pcm);
+  const fs::path whole = root.path() / "whole.wav";
+  const std::vector<float> samples = svp::audio::read_whisper_pcm16_mono_wav(whole);
+  const std::vector<svp::audio::TimeSpan> spans{
+      {0, kSecondUs}, {kSecondUs / 3, 2 * kSecondUs}, {2 * kSecondUs, 5 * kSecondUs}};
+  for (const auto& span : spans) {
+    assert(svp::audio::slice_wav_samples(samples, span.start_us, span.end_us) ==
+           svp::audio::read_whisper_pcm16_mono_wav(
+               svp::audio::slice_wav_to_temp(whole, span.start_us, span.end_us, root.path())));
+  }
+  assert(svp::audio::slice_wav_samples(samples, 3 * kSecondUs, 4 * kSecondUs).empty());
 }
 
 // Detection needs neither model nor audio here, because it must not run.
@@ -285,6 +330,10 @@ void test_detection_tells_speech_from_silence_and_music(const fs::path& cache) {
   fs::create_directories((root.path() / second_ref).parent_path());
   fs::copy_file(speech / "one-speaker.wav", root.path() / second_ref);
   boundary.input_refs.push_back(second_ref);
+  for (svp::audio::AsrChunkPlan chunk : std::vector(boundary.chunk_plan.chunks)) {
+    chunk.input_ref = second_ref;
+    boundary.chunk_plan.chunks.push_back(std::move(chunk));
+  }
   const AsrExecutionBoundary heard = detect(boundary);
   assert(!heard.speech_regions->empty());
   for (const auto& found : *heard.speech_regions) {
@@ -298,6 +347,34 @@ void test_detection_tells_speech_from_silence_and_music(const fs::path& cache) {
   assert(record.at("speech_region_count") == heard.speech_regions->size());
 }
 
+// Speech is placed on media time, not on the time of the chunk that heard it.
+void test_speech_late_in_the_audio_keeps_its_time(const fs::path& cache) {
+  const TempRoot root("heard");
+  const fs::path speech =
+      fs::path(SVP_REPO_ROOT) / "fixtures/audio/sherpa-diarization/one-speaker.wav";
+  constexpr std::size_t kQuietSeconds = 40;
+  std::vector<std::int16_t> samples = silence(kQuietSeconds);
+  for (const float sample : svp::audio::read_whisper_pcm16_mono_wav(speech)) {
+    samples.push_back(static_cast<std::int16_t>(sample * 32768.0F));
+  }
+  const auto duration_us =
+      static_cast<std::int64_t>(samples.size()) * kSecondUs / static_cast<std::int64_t>(kSampleRate);
+  AsrExecutionBoundary boundary = completed_boundary(duration_us);
+  write_analysis_audio(root.path(), boundary.input_refs.front(), samples);
+  svp::audio::detect_speech_of_wordless_transcript(boundary, root.path(), cache, kVadThreads);
+  assert(boundary.speech_regions.has_value() && !boundary.speech_regions->empty());
+  // The VAD pads speech a little.
+  constexpr std::int64_t kPaddingUs = kSecondUs / 2;
+  std::int64_t previous_end_us = 0;
+  for (const auto& found : *boundary.speech_regions) {
+    assert(found.timing.start_us >=
+           static_cast<std::int64_t>(kQuietSeconds) * kSecondUs - kPaddingUs);
+    assert(found.timing.end_us <= duration_us);
+    assert(found.timing.start_us > previous_end_us);
+    previous_end_us = found.timing.end_us;
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -307,10 +384,13 @@ int main() {
   test_transcript_with_words_reports_the_model_language();
   test_wordless_transcript_without_detected_speech_is_refused();
   test_regions_join_overlaps_and_end_with_the_media();
-  test_failed_detection_blocks_the_transcript();
+  test_detection_without_a_model_blocks_the_transcript();
+  test_chunk_samples_are_the_recognized_ones();
   test_other_transcripts_are_left_alone();
   if (const auto cache = cache_with_vad_model()) {
+    test_failed_detection_blocks_the_transcript(*cache);
     test_detection_tells_speech_from_silence_and_music(*cache);
+    test_speech_late_in_the_audio_keeps_its_time(*cache);
   } else {
     std::cout << "skipping speech detection: no model cache holds the VAD model\n";
   }

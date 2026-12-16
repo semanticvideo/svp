@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <vector>
 
 namespace svp::audio {
 
@@ -21,5 +22,13 @@ namespace svp::audio {
     std::int64_t start_us,
     std::int64_t end_us,
     const std::filesystem::path& temp_dir);
+
+// The samples read_whisper_pcm16_mono_wav gives for that slice file, without
+// writing it. `samples` are the whole WAV's, as the same reader gives them.
+// Empty when [start_us, end_us) holds none.
+[[nodiscard]] std::vector<float> slice_wav_samples(
+    const std::vector<float>& samples,
+    std::int64_t start_us,
+    std::int64_t end_us);
 
 }  // namespace svp::audio
