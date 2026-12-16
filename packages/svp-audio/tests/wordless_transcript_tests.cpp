@@ -148,6 +148,20 @@ void test_blocked_transcript_is_undetermined_whatever_was_heard() {
   }
 }
 
+// A reused staging directory holds what an earlier run heard.
+void test_earlier_speech_regions_are_not_kept() {
+  const TempRoot root("reused");
+  AsrExecutionBoundary heard = completed_boundary();
+  heard.speech_regions = {region(kSecondUs, 2 * kSecondUs)};
+  (void)svp::audio::write_transcript_artifacts(heard, root.path());
+  const fs::path regions = root.path() / "transcript/speech_regions.jsonl";
+  assert(fs::file_size(regions) > 0);
+  AsrExecutionBoundary blocked = completed_boundary();
+  blocked.asr_status = AsrStatus::blocked;
+  (void)svp::audio::write_transcript_artifacts(blocked, root.path());
+  assert(fs::file_size(regions) == 0);
+}
+
 void test_transcript_with_words_reports_the_model_language() {
   AsrExecutionBoundary boundary = completed_boundary();
   boundary.reconciled_words = {{.text = "hello", .start_us = kSecondUs, .end_us = 2 * kSecondUs}};
@@ -381,6 +395,7 @@ int main() {
   test_speech_without_words_is_undetermined();
   test_no_speech_is_no_linguistic_content_and_has_no_speakers();
   test_blocked_transcript_is_undetermined_whatever_was_heard();
+  test_earlier_speech_regions_are_not_kept();
   test_transcript_with_words_reports_the_model_language();
   test_wordless_transcript_without_detected_speech_is_refused();
   test_regions_join_overlaps_and_end_with_the_media();

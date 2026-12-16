@@ -12,6 +12,14 @@
 namespace svp::audio {
 namespace {
 
+// A full disk shows only when the last bytes leave the stream.
+void finish_writing(std::ofstream& output, const std::filesystem::path& path) {
+  output.close();
+  if (!output) {
+    throw std::runtime_error("unable to write transcript file: " + path.string());
+  }
+}
+
 void write_json_file(const std::filesystem::path& path, const nlohmann::json& value) {
   std::filesystem::create_directories(path.parent_path());
   std::ofstream output(path);
@@ -19,6 +27,7 @@ void write_json_file(const std::filesystem::path& path, const nlohmann::json& va
     throw std::runtime_error("unable to open transcript JSON: " + path.string());
   }
   output << value.dump(2) << "\n";
+  finish_writing(output, path);
 }
 
 void write_jsonl_file(const std::filesystem::path& path,
@@ -31,14 +40,11 @@ void write_jsonl_file(const std::filesystem::path& path,
   for (const nlohmann::json& record : records) {
     output << record.dump() << "\n";
   }
+  finish_writing(output, path);
 }
 
 void write_empty_jsonl(const std::filesystem::path& path) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream output(path);
-  if (!output) {
-    throw std::runtime_error("unable to open transcript JSONL: " + path.string());
-  }
+  write_jsonl_file(path, {});
 }
 
 }  // namespace
@@ -122,7 +128,8 @@ TranscriptWriteResult write_transcript_artifacts(
     }
     write_jsonl_file(speech_regions_path, region_records);
     result.speech_region_count = region_records.size();
-  } else if (!std::filesystem::exists(speech_regions_path)) {
+  } else {
+    // Also over what an earlier run left here: it says nothing about this one.
     write_empty_jsonl(speech_regions_path);
   }
   result.speech_regions_written = true;
