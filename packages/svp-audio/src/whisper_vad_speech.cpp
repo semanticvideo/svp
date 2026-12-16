@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -215,6 +216,55 @@ std::vector<float> pack_vad_speech_samples(const std::vector<float>& samples,
   return packed;
 }
 
+WhisperVadContext load_vad_context(const std::filesystem::path& vad_model_path,
+                                   int vad_threads) {
+  whisper_vad_context_params context_params =
+      whisper_vad_default_context_params();
+  context_params.n_threads = vad_threads;
+  const std::string vad_model_path_string = vad_model_path.string();
+  WhisperVadContext vad_context(
+      whisper_vad_init_from_file_with_params(
+          vad_model_path_string.c_str(), context_params));
+  if (!vad_context) {
+    throw std::runtime_error("Unable to initialize whisper.cpp VAD model: " +
+                             vad_model_path.string());
+  }
+  return vad_context;
+}
+
+WhisperVadSegments run_vad(whisper_vad_context* vad_context,
+                           const std::vector<float>& samples,
+                           const whisper_vad_params& vad_params) {
+  WhisperVadSegments segments(whisper_vad_segments_from_samples(
+      vad_context, vad_params, samples.data(),
+      static_cast<int>(samples.size())));
+  if (!segments) {
+    throw std::runtime_error("Unable to detect speech with whisper.cpp VAD");
+  }
+  return segments;
+}
+
+// Mean speech probability over [start, end) of `sample_count` samples. The
+// VAD gives one probability per equal window of the samples.
+double mean_speech_probability(whisper_vad_context* vad_context,
+                               std::int64_t sample_count, std::int64_t start,
+                               std::int64_t end) {
+  const std::int64_t window_count = whisper_vad_n_probs(vad_context);
+  if (window_count <= 0 || sample_count <= 0) return 0.0;
+  const auto window_of = [&](std::int64_t sample) {
+    return std::clamp<std::int64_t>(sample * window_count / sample_count, 0,
+                                    window_count - 1);
+  };
+  const std::int64_t first = window_of(start);
+  const std::int64_t last = std::max(first, window_of(end - 1));
+  const float* probabilities = whisper_vad_probs(vad_context);
+  double sum = 0.0;
+  for (std::int64_t window = first; window <= last; ++window) {
+    sum += probabilities[window];
+  }
+  return sum / static_cast<double>(last - first + 1);
+}
+
 }  // namespace
 
 bool VadTimeMapper::same_speech_region(std::int64_t first_centiseconds,
@@ -277,30 +327,49 @@ VadSpeechInput detect_vad_speech(const std::filesystem::path& vad_model_path,
   VadSpeechInput input;
   if (samples.empty()) return input;
 
-  whisper_vad_context_params context_params =
-      whisper_vad_default_context_params();
-  context_params.n_threads = vad_threads;
-  const std::string vad_model_path_string = vad_model_path.string();
-  WhisperVadContext vad_context(
-      whisper_vad_init_from_file_with_params(
-          vad_model_path_string.c_str(), context_params));
-  if (!vad_context) {
-    throw std::runtime_error("Unable to initialize whisper.cpp VAD model: " +
-                             vad_model_path.string());
-  }
-
-  WhisperVadSegments segments(whisper_vad_segments_from_samples(
-      vad_context.get(), vad_params, samples.data(),
-      static_cast<int>(samples.size())));
-  if (!segments) {
-    throw std::runtime_error("Unable to detect speech with whisper.cpp VAD");
-  }
+  const WhisperVadContext vad_context =
+      load_vad_context(vad_model_path, vad_threads);
+  const WhisperVadSegments segments =
+      run_vad(vad_context.get(), samples, vad_params);
 
   input.time_mapper =
       build_vad_time_mapper(samples, segments.get(), vad_params);
   input.speech_samples =
       pack_vad_speech_samples(samples, segments.get(), vad_params);
   return input;
+}
+
+std::vector<VadSpeechSegment> detect_vad_segments(
+    const std::filesystem::path& vad_model_path,
+    const std::vector<float>& samples,
+    const whisper_vad_params& vad_params,
+    int vad_threads) {
+  std::vector<VadSpeechSegment> speech;
+  if (samples.empty()) return speech;
+  if (samples.size() >
+      static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::runtime_error("VAD input exceeds the runtime sample limit");
+  }
+  const WhisperVadContext vad_context =
+      load_vad_context(vad_model_path, vad_threads);
+  const WhisperVadSegments segments =
+      run_vad(vad_context.get(), samples, vad_params);
+  const int segment_count = whisper_vad_segments_n_segments(segments.get());
+  for (int index = 0; index < segment_count; ++index) {
+    const std::int64_t start = vad_segment_centiseconds(
+        whisper_vad_segments_get_segment_t0(segments.get(), index));
+    const std::int64_t end = vad_segment_centiseconds(
+        whisper_vad_segments_get_segment_t1(segments.get(), index));
+    if (end <= start) continue;
+    speech.push_back({.start_centiseconds = start,
+                      .end_centiseconds = end,
+                      .speech_probability = mean_speech_probability(
+                          vad_context.get(),
+                          static_cast<std::int64_t>(samples.size()),
+                          centiseconds_to_samples(start),
+                          centiseconds_to_samples(end))});
+  }
+  return speech;
 }
 
 }  // namespace svp::audio

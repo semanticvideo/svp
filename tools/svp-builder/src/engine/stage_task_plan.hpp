@@ -76,9 +76,10 @@ enum class StageTaskKind {
 // builder version, so a resumed build does not reuse the old one
 // (audio_transcribe 2: word-timing change, asr.chunk_batch version 2;
 // 3: no diarization without a working voice extractor, where it used to give
-// one speaker, and another speaker note).
+// one speaker, and another speaker note; 4: the language, speakers and speech
+// regions of a transcript without words).
 [[nodiscard]] constexpr std::uint64_t stage_task_type_version(StageTaskKind kind) {
-  return kind == StageTaskKind::audio_transcribe ? 3 : 1;
+  return kind == StageTaskKind::audio_transcribe ? 4 : 1;
 }
 
 // RC2 §20.2-style task ID ("task.depth.vstream_000.canonical") and lowercase

@@ -27,6 +27,17 @@ target_link_libraries(svp-audio-voice-selection
     svp::core
 )
 
+# The language of a transcript without words (RC2 Section 23 rules 16 and 17).
+# Header only, so the transcript writer and the validator share one rule
+# without the validator linking the audio runtime.
+add_library(svp-audio-transcript-language INTERFACE)
+add_library(svp::audio_transcript_language ALIAS svp-audio-transcript-language)
+target_include_directories(svp-audio-transcript-language
+  INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_compile_features(svp-audio-transcript-language INTERFACE cxx_std_20)
+
 if(TARGET whisper::whisper)
   set(SVP_AUDIO_WHISPER_CPP_AVAILABLE TRUE)
   set(SVP_AUDIO_WHISPER_CPP_TARGET whisper::whisper)
@@ -102,6 +113,7 @@ add_library(svp-audio
   src/transcript_writer/speaker_records.cpp
   src/transcript_writer/speaker_voice_observation_records.cpp
   src/transcript_writer/status_strings.cpp
+  src/transcript_writer/transcript_language.cpp
   src/transcript_writer/transcript_metadata.cpp
   src/transcript_writer/word_records.cpp
   src/vad_execution_boundary.cpp
@@ -114,6 +126,7 @@ add_library(svp-audio
   src/whisper_pcm_reader.cpp
   src/whisper_vad_speech.cpp
   src/word_boundary_conversion.cpp
+  src/wordless_speech_detection.cpp
 )
 
 add_library(svp::audio ALIAS svp-audio)
@@ -179,6 +192,17 @@ if(BUILD_TESTING)
   )
 
   add_test(NAME svp-audio-tests COMMAND svp-audio-tests)
+
+  add_executable(svp-audio-wordless-transcript-tests tests/wordless_transcript_tests.cpp)
+  target_compile_features(svp-audio-wordless-transcript-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-wordless-transcript-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-audio-wordless-transcript-tests
+    PRIVATE
+      SVP_REPO_ROOT="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-audio-wordless-transcript-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-wordless-transcript-tests
+    COMMAND svp-audio-wordless-transcript-tests)
 
   add_executable(svp-audio-voice-selection-tests tests/voice_selection_tests.cpp)
   target_compile_features(svp-audio-voice-selection-tests PRIVATE cxx_std_20)
