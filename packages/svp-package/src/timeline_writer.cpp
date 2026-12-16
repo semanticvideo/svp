@@ -1,4 +1,5 @@
 #include "svp/package/timeline_writer.hpp"
+#include "svp/package/frame_source_identity.hpp"
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/foundation_color_staging.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
@@ -365,6 +366,7 @@ std::size_t rewrite_frames_jsonl(
     if (it != existing_by_id.end()) {
       nlohmann::json rec = it->second;
       rec["frame_index"] = entry.frame_index;
+      rec[kFrameSourceIdentityField] = frame_source_identity(entry, plan);
       new_records.push_back(std::move(rec));
     } else {
       std::ostringstream pts_sec_oss;
@@ -385,6 +387,7 @@ std::size_t rewrite_frames_jsonl(
           {"rotation_degrees_applied", rot},
           {"analysis_width", analysis_w},
           {"analysis_height", analysis_h},
+          {kFrameSourceIdentityField, frame_source_identity(entry, plan)},
       };
       new_records.push_back(std::move(rec));
     }

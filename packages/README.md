@@ -62,9 +62,14 @@ holds, `face_sampling.cpp` picks the tracker samples to look at, and
 names; the validator uses the same files. `face_window_capture.cpp` takes the
 faces of one tracking window, and `face_appearance_builder.cpp` links them in
 window order. The vectors that tell two faces apart end there and never reach
-the package. `two_output_command.cpp` runs the one ffmpeg process that feeds
+the package. `multi_output_command.cpp` runs the one ffmpeg process that feeds
 both the tracker and face capture, and `visual_entity_window_reduction.cpp`
 folds both.
+`decoder_times_output.cpp` asks ffmpeg for the time of the source frame behind
+every decoded picture, and `decoder_frame_time.cpp` turns it into the source's
+own timestamp. `frame_catalog.cpp` keeps those times next to the sampling time
+a frame is known by, and svp-package's `frame_source_identity.cpp` writes them
+(RC2 §12.1).
 
 ## svp-models
 

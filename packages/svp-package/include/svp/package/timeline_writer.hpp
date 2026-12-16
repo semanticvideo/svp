@@ -44,7 +44,8 @@ struct TimelineWriteSummary {
  * registered them with the catalog, this function overwrites the initial
  * frames.jsonl (which only contained color-sampled frames) with the full
  * catalog so that every frame ID referenced by OCR, depth, masks, entities,
- * and relationships is present in the timeline.
+ * and relationships is present in the timeline. Every record also states the
+ * source frames behind it (frame_source_identity.hpp).
  *
  * Returns the number of frames written.
  */
