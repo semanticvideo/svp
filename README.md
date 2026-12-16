@@ -187,7 +187,7 @@ Normal builds and CLI operation expect:
 
 - Git, CMake 3.24 or newer, and a C++20-capable compiler.
 - vcpkg bootstrapped from its upstream repository.
-- FFmpeg and ffprobe for media probing/extraction.
+- FFmpeg and ffprobe 6.0 or newer for media probing/extraction.
 - whisper.cpp for local ASR with word-level timestamps.
 - ONNX Runtime for OCR, depth, and embedding model paths: Microsoft's prebuilt
   library, which vcpkg installs through SVP's port in `cmake/vcpkg-ports`.
