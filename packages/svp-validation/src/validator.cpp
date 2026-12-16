@@ -22,6 +22,7 @@
 #include "spec_asset_validation.hpp"
 #include "spec_assets.hpp"
 #include "text_record_validation.hpp"
+#include "undecodable_audio_validation.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -273,6 +274,8 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
     add_spectrum_record_findings(report, registry, probe.path, layout_result.value(),
                                  spectrum_observation_schema,
                                  spectrum_summary_schema);
+    add_undecodable_audio_findings(report, registry, probe.path, layout_result.value(),
+                                   schema_root);
     add_capture_findings(report, registry, probe.path, layout_result.value(),
                          load_json_document(schema_root / "capture.schema.json"));
   } catch (const nlohmann::json::exception& error) {

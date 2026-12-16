@@ -90,6 +90,8 @@ struct AudioExtractionPlan {
   bool ffmpeg_available = false;
   bool source_audio_present = false;
   std::vector<AudioExtractionCommandPlan> original_streams;
+  // Source streams FFmpeg has no decoder for: recorded, never extracted.
+  std::vector<svp::media::AudioStreamProbe> undecodable_streams;
   std::vector<AnalysisAudioCommandPlan> microphone_analysis_streams;
   AnalysisAudioCommandPlan analysis_audio;
   AudioAbsenceArtifactPlan audio_absence;

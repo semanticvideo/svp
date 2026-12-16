@@ -1,6 +1,7 @@
 #include "svp/audio/audio_extraction_plan.hpp"
 
 #include "svp/media/canonical_timing.hpp"
+#include "undecodable_audio_record.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -110,17 +111,25 @@ std::vector<std::string> original_stream_arguments(
   };
 }
 
+// A stream that starts with the presentation needs no timeline filter.
 std::vector<std::string> single_stream_analysis_audio_arguments(
     const std::filesystem::path& ffmpeg_path,
     const std::filesystem::path& source_path,
     const svp::media::AudioStreamProbe& stream,
+    std::int64_t source_start_us,
     const std::string& output_ref) {
-  return {
+  std::vector<std::string> arguments = {
       ffmpeg_path.string(), "-hide_banner", "-nostdin", "-nostats", "-v",
       "error", "-y", "-i", source_path.string(), "-map",
-      "0:" + std::to_string(stream.index), "-vn", "-ac", "1", "-ar",
-      "16000", "-c:a", "pcm_s16le", output_ref,
+      "0:" + std::to_string(stream.index), "-vn",
   };
+  if (source_start_us != 0) {
+    arguments.insert(arguments.end(),
+                     {"-af", timeline_normalization_filter(source_start_us)});
+  }
+  arguments.insert(arguments.end(), {"-ac", "1", "-ar", "16000", "-c:a",
+                                     "pcm_s16le", output_ref});
+  return arguments;
 }
 
 std::vector<std::string> microphone_analysis_audio_arguments(
@@ -310,16 +319,12 @@ AudioExtractionPlan build_audio_extraction_plan(const std::filesystem::path& sou
   plan.source_audio_present = !probe.audio_streams.empty();
   std::vector<const svp::media::AudioStreamProbe*> analysis_streams;
   for (const auto& stream : probe.audio_streams) {
-    // Apple may expose a hidden auxiliary audio stream with no decodable codec.
-    // Keep known non-default codecs eligible because real microphone tracks are
-    // not required to carry the container's default disposition.
-    if (stream.is_default || !stream.codec_name.empty()) {
+    // Non-default streams are eligible: real microphone tracks are not
+    // required to carry the container's default disposition.
+    if (stream.has_decoder) {
       analysis_streams.push_back(&stream);
-    }
-  }
-  if (analysis_streams.empty()) {
-    for (const auto& stream : probe.audio_streams) {
-      analysis_streams.push_back(&stream);
+    } else {
+      plan.undecodable_streams.push_back(stream);
     }
   }
   std::vector<svp::media::AudioStreamProbe> analysis_stream_values;
@@ -361,6 +366,7 @@ AudioExtractionPlan build_audio_extraction_plan(const std::filesystem::path& sou
         ffmpeg_available
             ? single_stream_analysis_audio_arguments(
                   ffmpeg_path, source_path, stream,
+                  plan.analysis_audio.source_start_us,
                   plan.analysis_audio.output_ref)
             : std::vector<std::string>{};
   } else if (analysis_streams.size() > 1) {
@@ -471,7 +477,7 @@ nlohmann::json audio_extraction_plan_to_json(const AudioExtractionPlan& plan) {
     microphone_analysis_streams.push_back(analysis_command_to_json(command));
   }
 
-  return {
+  nlohmann::json value = {
       {"source_path", plan.source_path.string()},
       {"ffmpeg_path", plan.ffmpeg_path.string()},
       {"ffmpeg_available", plan.ffmpeg_available},
@@ -501,6 +507,11 @@ nlohmann::json audio_extraction_plan_to_json(const AudioExtractionPlan& plan) {
       {"extraction_run", false},
       {"analysis_audio_written", false},
   };
+  if (!plan.undecodable_streams.empty()) {
+    value[kUndecodableAudioStreamsField] =
+        undecodable_audio_streams_to_json(plan.undecodable_streams);
+  }
+  return value;
 }
 
 }  // namespace svp::audio

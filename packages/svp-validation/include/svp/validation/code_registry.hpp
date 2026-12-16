@@ -84,6 +84,8 @@ inline constexpr std::string_view kCodeMediaInvalidSpectrumTarget =
     "ERR_MEDIA_INVALID_SPECTRUM_TARGET";
 inline constexpr std::string_view kCodeMediaInvalidSpectrumSummary =
     "ERR_MEDIA_INVALID_SPECTRUM_SUMMARY";
+inline constexpr std::string_view kCodeMediaInvalidUndecodableAudio =
+    "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO";
 inline constexpr std::string_view kCodeProvenanceInvalidCapture =
     "ERR_PROVENANCE_INVALID_CAPTURE";
 inline constexpr std::string_view kCodeEmbeddingRequiredCoverageMissing =

@@ -221,7 +221,7 @@ per task type measured), and not every build emits every stage.
 | Stage id | What it covers |
 |----------|----------------|
 | `model_cache_preflight` | Verifying the authoritative model cache before builds that schedule model-backed work, including resumed builds |
-| `media_probe` | Reading the source's container and streams |
+| `media_probe` | Reading the source's container and streams. Emits a `warning` for each audio stream FFmpeg has no decoder for; the stage does not complete when it has none for any of them, or when that cannot be determined |
 | `source_fingerprint` | Hashing the whole source for the recovery journal; `stage_progress` counts `bytes` (`current` hashed of `total`): one at the start, then at most one per half second while hashing, and a last one at the end |
 | `resize` | `--max-resolution`: writing the resized video the build describes |
 | `worker_preparation` | `--distributed`: planning distributed work after `source_fingerprint` and preparing workers before `worker_supply`, including this Mac's runtime, the fleet's joinable pairings, and the model bundles. Completes with the number of workers to supply when fleet preparation runs. If workers cannot be prepared, the stage fails and the build runs on this Mac alone unless `--require-workers` fails it |

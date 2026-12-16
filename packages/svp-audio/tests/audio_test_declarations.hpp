@@ -4,6 +4,8 @@ void test_word_serialization_uses_canonical_time_strings();
 void test_zero_duration_span_is_rejected_for_core_span_records();
 void test_attached_punctuation_can_have_zero_duration();
 void test_audio_stage_plan_is_honest_about_pending_processors();
+void test_undecodable_stream_leaves_the_plan_of_the_others();
+void test_undecodable_streams_are_recorded_beside_the_extracted_ones();
 void test_audio_extraction_plan_documents_ffmpeg_commands_when_available();
 void test_multi_stream_analysis_audio_plans_each_microphone_and_canonical_mix();
 void test_waveform_envelope_generates_ten_millisecond_json_records();
