@@ -19,7 +19,7 @@ namespace svp::vision {
 // Sizing is by time, not by a frame count: a batch holds as many samples as
 // fit in target_task_seconds at the current per-sample cost estimate. Per
 // frame cost is very uneven (plan §2.4 item 4: median 562 ms, p90 5.2 s, max
-// 10.4 s on the Gator excerpt), so small batches let pull-based scheduling
+// 10.4 s on a 1080p interview excerpt), so small batches let pull-based scheduling
 // move text-heavy regions to idle workers and keep a lost lease cheap to
 // retry, while per-task overhead (lease, framing, result commit) stays small
 // relative to the work. A scheduler that observes real per-sample costs
@@ -28,7 +28,7 @@ struct OcrBatchPolicy {
   // Wall time one ocr.frame_batch task should take.
   double target_task_seconds = 10.0;
   // Prior cost of one sample (decode + PP-OCR det/rec) before any run has
-  // been observed: the measured Gator excerpt median (plan §2.2, §2.4 item 4),
+  // been observed: the measured excerpt median (plan §2.2, §2.4 item 4),
   // rounded up.
   double estimated_seconds_per_sample = 0.6;
 };

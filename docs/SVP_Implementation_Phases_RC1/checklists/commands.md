@@ -3,7 +3,7 @@
 ## Baseline
 
 ```bash
-cd /Users/domesposito/Projects/svp
+cd ~/Projects/svp
 scripts/verify-spec-files.sh
 git status
 ```

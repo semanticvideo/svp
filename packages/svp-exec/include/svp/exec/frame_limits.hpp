@@ -19,8 +19,8 @@ inline constexpr std::uint32_t kDefaultMaxFrameHeaderBytes = 4U * 1024U * 1024U;
 
 // Each payload is buffered whole and its BLAKE3 verified before any byte is
 // used (plan §4.3). Blobs larger than this travel as several BLOB_PUT chunks
-// (plan §4.3, "chunked, each chunk and the whole blob verified"); the 565 MB
-// Gator source becomes nine chunks. 64 MiB keeps per-chunk framing overhead
+// (plan §4.3, "chunked, each chunk and the whole blob verified"); a 565 MB
+// source becomes nine chunks. 64 MiB keeps per-chunk framing overhead
 // negligible while bounding what a single payload can make a receiver hold.
 inline constexpr std::uint64_t kDefaultMaxFramePayloadBytes =
     64ULL * 1024ULL * 1024ULL;

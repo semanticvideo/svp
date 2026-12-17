@@ -155,9 +155,9 @@ Required count expectations:
 | Sample | Expected speakers | Notes |
 | --- | ---: | --- |
 | intro.mp4 | 1 | Must remain stable. |
-| MONIQUE.mp4 | 2 | Premiere CSV is the current attribution reference. |
+| two-speaker-interview.mp4 | 2 | Premiere CSV is the current attribution reference. |
 | test-30.mp4 | 1 | Must remain stable. |
-| new-gator.mp4 | 20 accepted | Roughly 17 true speakers; current 20 is acceptable. |
+| long-multi-speaker.mp4 | 20 accepted | Roughly 17 true speakers; current 20 is acceptable. |
 | Existing fixtures | Existing expected counts | Must remain stable. |
 
 ## Current Scope
@@ -204,10 +204,10 @@ Memory acceptance framing:
 
 | Reference | Path | Purpose |
 | --- | --- | --- |
-| Two-speaker real sample reference | `/Users/domesposito/Projects/samples/Premiere Info/Monique/MONIQUE.csv` | Premiere Pro diarization reference for word attribution scoring. |
-| Similar-timbre fixture reference | `/Users/domesposito/Projects/samples/Premiere Info/Monique/speakers.csv` | Premiere Pro reference for the similar-timbre two-speaker fixture. |
-| Similar-timbre fixture source | `/Users/domesposito/Projects/svp/fixtures/audio/sherpa-diarization/similar-timbre-two-speaker.wav` | Full audio/ASR/diarization path fixture source. |
-| Gator diagnostic audio | `/Users/domesposito/Projects/svp/build/diagnostics/gator-analysis-mono-16k.wav` | Existing extracted diagnostic audio for long gator sample. |
+| Two-speaker real sample reference | `~/Projects/samples/two-speaker-interview/reference.csv` | Premiere Pro diarization reference for word attribution scoring. |
+| Similar-timbre fixture reference | `~/Projects/samples/similar-timbre/reference.csv` | Premiere Pro reference for the similar-timbre two-speaker fixture. |
+| Similar-timbre fixture source | `~/Projects/svp/fixtures/audio/sherpa-diarization/similar-timbre-two-speaker.wav` | Full audio/ASR/diarization path fixture source. |
+| Long multi-speaker diagnostic audio | `~/Projects/svp/build/diagnostics/long-multi-speaker-mono-16k.wav` | Existing extracted diagnostic audio for long multi-speaker sample. |
 
 ## First Bake-Off Baseline
 
@@ -264,20 +264,20 @@ using diagnostic model-cache roots that keep the existing sherpa segmentation
 model and place each candidate speaker embedding model at the filename expected
 by the current implementation.
 
-| Contestant | Model cache entry | MONIQUE speaker count | MONIQUE attribution | Result |
+| Contestant | Model cache entry | Two-speaker interview speaker count | Two-speaker interview attribution | Result |
 | --- | --- | ---: | ---: | --- |
-| Current baseline | `/Users/domesposito/Projects/svp-model-cache/model_sherpa_onnx_diarization` | 2 | 94.2925% | Baseline to beat. |
-| 3D-Speaker CAM++ VoxCeleb | `/Users/domesposito/Projects/svp-model-cache/model_3dspeaker_campplus_sv_en_voxceleb_16k` | 8 | 71.7004% best-effort majority map | Fails count gate and attribution. |
-| 3D-Speaker ERes2NetV2 zh-cn common | `/Users/domesposito/Projects/svp-model-cache/model_3dspeaker_eres2netv2_sv_zh_cn_16k_common` | 5 | 94.2331% best-effort majority map | Fails count gate and is slightly worse than baseline. |
-| WeSpeaker CAM++ VoxCeleb | `/Users/domesposito/Projects/svp-model-cache/model_wespeaker_campp_sv_en_voxceleb_16k` | 5 | 71.7004% best-effort majority map | Fails count gate and attribution. |
+| Current baseline | `~/Projects/svp-model-cache/model_sherpa_onnx_diarization` | 2 | 94.2925% | Baseline to beat. |
+| 3D-Speaker CAM++ VoxCeleb | `~/Projects/svp-model-cache/model_3dspeaker_campplus_sv_en_voxceleb_16k` | 8 | 71.7004% best-effort majority map | Fails count gate and attribution. |
+| 3D-Speaker ERes2NetV2 zh-cn common | `~/Projects/svp-model-cache/model_3dspeaker_eres2netv2_sv_zh_cn_16k_common` | 5 | 94.2331% best-effort majority map | Fails count gate and is slightly worse than baseline. |
+| WeSpeaker CAM++ VoxCeleb | `~/Projects/svp-model-cache/model_wespeaker_campp_sv_en_voxceleb_16k` | 5 | 71.7004% best-effort majority map | Fails count gate and attribution. |
 
 Diagnostic output roots:
 
 | Contestant | Output root |
 | --- | --- |
-| 3D-Speaker CAM++ VoxCeleb | `/Users/domesposito/Projects/svp/build/diagnostics/diarization-bakeoff/campplus-monique` |
-| 3D-Speaker ERes2NetV2 zh-cn common | `/Users/domesposito/Projects/svp/build/diagnostics/diarization-bakeoff/eres2netv2-monique` |
-| WeSpeaker CAM++ VoxCeleb | `/Users/domesposito/Projects/svp/build/diagnostics/diarization-bakeoff/wespeaker-campp-monique` |
+| 3D-Speaker CAM++ VoxCeleb | `~/Projects/svp/build/diagnostics/diarization-bakeoff/campplus-two-speaker` |
+| 3D-Speaker ERes2NetV2 zh-cn common | `~/Projects/svp/build/diagnostics/diarization-bakeoff/eres2netv2-two-speaker` |
+| WeSpeaker CAM++ VoxCeleb | `~/Projects/svp/build/diagnostics/diarization-bakeoff/wespeaker-campp-two-speaker` |
 
 Initial conclusion: direct embedding model swaps do not beat the current
 baseline under the existing reconciliation and word-refinement logic. The next
@@ -325,8 +325,8 @@ Measured results at that checkpoint:
 | Real ASR fixture: two speakers | 2 | Pass | Real ASR + diarization attribution test passes. | Not separately logged |
 | Real ASR fixture: three speakers | 3 | Pass | Real ASR + diarization attribution test passes. | Not separately logged |
 | Similar-timbre fixture | 2 | 2 | Speaker-side attribution remains 52/52 correct. | 0.576 GB peak RSS / 0.555 GB footprint |
-| MONIQUE.mp4 | 2 | 2 | 95.8509% against `MONIQUE.csv` quick comparison; 1594 correct, 69 wrong, 20 unmapped by strict CSV span. | 7.687 GB peak RSS / 7.571 GB footprint |
-| new-gator.mp4 | Roughly 17; 20 accepted | 20 | Count remains acceptable; no per-speaker reference yet. | 8.700 GB peak RSS / 85.717 GB footprint |
+| two-speaker-interview.mp4 | 2 | 2 | 95.8509% against the reference CSV quick comparison; 1594 correct, 69 wrong, 20 unmapped by strict CSV span. | 7.687 GB peak RSS / 7.571 GB footprint |
+| long-multi-speaker.mp4 | Roughly 17; 20 accepted | 20 | Count remains acceptable; no per-speaker reference yet. | 8.700 GB peak RSS / 85.717 GB footprint |
 | intro.mp4 | 1 | 1 | 51/51 words assigned to `speaker_0001`. | Not captured |
 | test-30.mp4 | 1 | 1 | 58/58 words assigned to `speaker_0001`. | Not captured |
 
@@ -334,20 +334,20 @@ Fresh diagnostic output roots:
 
 | Case | Output root |
 | --- | --- |
-| MONIQUE replay | `/Users/domesposito/Projects/svp/build/diagnostics/current-segment-lock-monique-v1` |
-| Similar-timbre replay | `/Users/domesposito/Projects/svp/build/diagnostics/current-segment-lock-similar-v1` |
-| Gator replay | `/Users/domesposito/Projects/svp/build/diagnostics/current-segment-lock-gator-v1` |
-| intro automatic audio stage | `/Users/domesposito/Projects/svp/build/diagnostics/current-single-speaker-intro-v2` |
-| test-30 automatic audio stage | `/Users/domesposito/Projects/svp/build/diagnostics/current-single-speaker-test30-v2` |
+| Two-speaker interview replay | `~/Projects/svp/build/diagnostics/current-segment-lock-two-speaker-v1` |
+| Similar-timbre replay | `~/Projects/svp/build/diagnostics/current-segment-lock-similar-v1` |
+| Long multi-speaker replay | `~/Projects/svp/build/diagnostics/current-segment-lock-long-multi-speaker-v1` |
+| intro automatic audio stage | `~/Projects/svp/build/diagnostics/current-single-speaker-intro-v2` |
+| test-30 automatic audio stage | `~/Projects/svp/build/diagnostics/current-single-speaker-test30-v2` |
 
 Commands run for this checkpoint:
 
 ```text
-SVP_SHERPA_DIARIZATION_MODEL_DIR=/Users/domesposito/Projects/svp-model-cache/model_sherpa_onnx_diarization \
+SVP_SHERPA_DIARIZATION_MODEL_DIR=~/Projects/svp-model-cache/model_sherpa_onnx_diarization \
   ctest --test-dir build --output-on-failure -R svp-audio-tests
 
-SVP_MODEL_CACHE_DIR=/Users/domesposito/Projects/svp-model-cache \
-SVP_SHERPA_DIARIZATION_MODEL_DIR=/Users/domesposito/Projects/svp-model-cache/model_sherpa_onnx_diarization \
+SVP_MODEL_CACHE_DIR=~/Projects/svp-model-cache \
+SVP_SHERPA_DIARIZATION_MODEL_DIR=~/Projects/svp-model-cache/model_sherpa_onnx_diarization \
   ctest --test-dir build --output-on-failure -R svp-audio-tests
 ```
 
@@ -359,22 +359,22 @@ Difference from the recorded baseline:
 
 | Metric | Baseline | Current checkpoint | Change |
 | --- | ---: | ---: | ---: |
-| MONIQUE attribution | 94.2925% | 95.8509% | +1.5584 percentage points |
-| MONIQUE correct words | 1586 | 1594 | +8 |
-| MONIQUE wrong words | 96 | 69 | -27 |
-| MONIQUE Speaker 1 recall | 95.19% | 97.57% | +2.38 points |
-| MONIQUE Speaker 2 recall | 92.02% | 91.45% | -0.57 points |
-| MONIQUE Speaker 2 precision | 88.31% | 93.65% | +5.34 points |
+| Two-speaker interview attribution | 94.2925% | 95.8509% | +1.5584 percentage points |
+| Two-speaker interview correct words | 1586 | 1594 | +8 |
+| Two-speaker interview wrong words | 96 | 69 | -27 |
+| Two-speaker interview Speaker 1 recall | 95.19% | 97.57% | +2.38 points |
+| Two-speaker interview Speaker 2 recall | 92.02% | 91.45% | -0.57 points |
+| Two-speaker interview Speaker 2 precision | 88.31% | 93.65% | +5.34 points |
 | Similar-timbre attribution | 52/52 | 52/52 | No regression |
-| Gator accepted speaker count | 20 | 20 | No regression |
+| Long multi-speaker accepted speaker count | 20 | 20 | No regression |
 
 Caveats at that checkpoint:
 
-- The MONIQUE percentage uses the current quick CSV comparison. It is useful
+- The two-speaker interview percentage uses the current quick CSV comparison. It is useful
   for branch-to-branch comparison, but the 20 unmapped words are strict CSV-span
   misses and should not be treated as speaker-attribution errors without
   reviewing their boundaries.
-- Gator footprint remains high in the diagnostic replay even though peak RSS is
+- Long multi-speaker footprint remains high in the diagnostic replay even though peak RSS is
   lower than the earlier 12.33 GB replay measurement.
 - intro.mp4 and test-30.mp4 were corrected after this checkpoint exposed that
   one-speaker segment gaps could create `speaker_unknown` as a second transcript

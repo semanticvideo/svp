@@ -9,7 +9,7 @@ RC2 is now the active implementation target. RC1 remains in the repo as review h
 Expected repo root:
 
 ```text
-/Users/domesposito/Projects/svp
+~/Projects/svp
 ```
 
 Expected setup verification command:

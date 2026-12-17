@@ -253,8 +253,8 @@ Use small generated fixtures for normal and hostile cases, including:
 Use these paired real files for application integration:
 
 ```text
-/Users/domesposito/Projects/svp/build/ASR Test/C9802.MP4
-/Users/domesposito/Projects/svp/build/ASR Test/C9802-semantic.MP4
+~/Projects/svp/build/ASR Test/C9802.MP4
+~/Projects/svp/build/ASR Test/C9802-semantic.MP4
 ```
 
 Prove that:

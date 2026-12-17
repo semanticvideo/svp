@@ -1,6 +1,6 @@
 # OCR Baseline Comparison Report
 
-**Video:** /Users/domesposito/Projects/samples/test-30.mp4
+**Video:** ~/Projects/samples/test-30.mp4
 **Date:** Sat Jun 20 15:29:07 MST 2026
 
 ## Package Validity
