@@ -40,11 +40,14 @@ using vision::OcrSampleStatus;
 using Batches = std::vector<std::vector<OcrSampleDetections>>;
 
 // Recorded payload of a real heavy-frame run: PP-OCRv6 medium on four of the
-// Gator frames with the most text boxes (one text-dense scene, 576.8-580.9 s,
-// 603 detections), captured through ocr.frame_batch with
-// SVP_OCR_TASK_TEST_FIXTURE_OUT (per-frame detection counts match the
-// builder's provenance for the same timestamps). Text repeated across the
-// frames exercises the cross-frame clustering in reconcile_detections.
+// frames with the most text boxes in a 10-minute 1080p interview (one
+// text-dense scene, 576.8-580.9 s, 603 detections), captured through
+// ocr.frame_batch with SVP_OCR_TASK_TEST_FIXTURE_OUT (per-frame detection
+// counts match the builder's provenance for the same timestamps). The
+// recognized text was then replaced with stand-in text of the same length and
+// character classes, one stand-in per distinct reading; boxes, confidences and
+// timestamps are as recorded. Text repeated across the frames exercises the
+// cross-frame clustering in reconcile_detections.
 const std::filesystem::path kHeavyFixture =
     std::filesystem::path(SVP_VISION_TEST_FIXTURES_DIR) / "ocr_frame_detections_heavy.jsonl";
 
