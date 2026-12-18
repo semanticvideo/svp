@@ -338,13 +338,13 @@ no block starts at that offset.
 Package record (shortened):
 
 ```json
-{"confidence":1.0,"evidence_crop_refs":["crop_000001"],"normalized_text":"subto","raw_text":"SUBTO","source_frame_ids":["frame_000016","frame_000023"],"text_observation_id":"text_obs_000001","text_region_id":"text_region_000001"}
+{"confidence":1.0,"evidence_crop_refs":["crop_000001"],"normalized_text":"sales","raw_text":"SALES","source_frame_ids":["frame_000016","frame_000023"],"text_observation_id":"text_obs_000001","text_region_id":"text_region_000001"}
 ```
 
 Exported record:
 
 ```json
-{"confidence":1.0,"evidence_crop_refs":["crop_000001"],"normalized_text":"subto","raw_text":"SUBTO","source_frame_ids":["frame_000016","frame_000023"],"text_observation_id":"text_obs_000001","text_region_id":"text_region_000001","svp_export":{"evidence_crop_refs":[{"file":"layers/text/evidence_crops/crop_000001.jpg","found":true,"id":"crop_000001"}],"source_frame_ids":[{"found":true,"frame_index":15,"id":"frame_000016","pts_us":0},{"found":true,"frame_index":22,"id":"frame_000023","pts_us":7235991}]}}
+{"confidence":1.0,"evidence_crop_refs":["crop_000001"],"normalized_text":"sales","raw_text":"SALES","source_frame_ids":["frame_000016","frame_000023"],"text_observation_id":"text_obs_000001","text_region_id":"text_region_000001","svp_export":{"evidence_crop_refs":[{"file":"layers/text/evidence_crops/crop_000001.jpg","found":true,"id":"crop_000001"}],"source_frame_ids":[{"found":true,"frame_index":15,"id":"frame_000016","pts_us":0},{"found":true,"frame_index":22,"id":"frame_000023","pts_us":7235991}]}}
 ```
 
 The `svp_export` object's own keys are sorted.

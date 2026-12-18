@@ -131,7 +131,7 @@ The `verify/` scripts check the bundled binaries against the reference Homebrew 
 
 ### Recorded result (2026-09-30, macOS 27.0.1 on Apple Silicon, Apple clang 21.0.0)
 
-- **Decode identity.** 204 of 204 comparisons were byte-identical against Homebrew ffmpeg 9.0.2. The inputs were a 30 s cut of the Gator fixture (H.264/AAC 1080p) and nine synthetic clips:
+- **Decode identity.** 204 of 204 comparisons were byte-identical against Homebrew ffmpeg 9.0.2. The inputs were a 30 s cut of a 10-minute interview video (H.264/AAC 1080p) and nine synthetic clips:
   - H.264/AAC;
   - H.264 with two AAC streams;
   - HEVC 8-bit/AAC;
@@ -142,6 +142,6 @@ The `verify/` scripts check the bundled binaries against the reference Homebrew 
   - AV1/Opus.
 
   Before `--optflags=-Os` was added, only the Opus rows differed (whole-clip decode and FLAC extraction).
-- **Full SVP build.** `svp-builder build` on the Gator cut, once with Homebrew ffmpeg and once with the bundled binaries, with the same bundled sherpa-onnx. `svp-validator validate --equivalent A B --ignore-build-metadata` reported `structurally_equivalent`. All five findings derive from `created_utc`: the manifest field, its copy in `index.sqlite`, and the three index digests computed over them.
+- **Full SVP build.** `svp-builder build` on that cut, once with Homebrew ffmpeg and once with the bundled binaries, with the same bundled sherpa-onnx. `svp-validator validate --equivalent A B --ignore-build-metadata` reported `structurally_equivalent`. All five findings derive from `created_utc`: the manifest field, its copy in `index.sqlite`, and the three index digests computed over them.
 - **Diarization smoke.** `svp-builder diarize --sherpa-lib <bundle>/lib/libsherpa-onnx-c-api.dylib` on the repository's two-, three-, and four-speaker fixtures found 2, 3, and 4 speakers.
 - **Relocation.** After the bundle was copied to another directory, both programs still ran, and `dlopen` loaded `libonnxruntime.1.dylib` from the new location.

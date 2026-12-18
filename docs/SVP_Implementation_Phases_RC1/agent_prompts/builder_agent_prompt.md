@@ -1,6 +1,6 @@
 # Agent Prompt - Builder Track
 
-You are working in `/Users/domesposito/Projects/svp`.
+You are working in `~/Projects/svp`.
 
 Read these first:
 

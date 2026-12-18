@@ -78,7 +78,7 @@ void test_one_build_holds_the_slot() {
 
 void test_a_free_slot_keeps_the_video_here() {
   const fs::path slot = slot_path("here");
-  auto mac = std::make_shared<ScriptedMac>("raphael", std::vector{Status::built});
+  auto mac = std::make_shared<ScriptedMac>("mac-b", std::vector{Status::built});
   bt::VideoPlacement placed = bt::place_video(options(slot, {mac}));
   require(placed.where == Where::here && placed.slot.has_value(), "coordinated here");
   require(mac->calls == 0, "no other Mac is asked while this Mac is free");
@@ -88,10 +88,10 @@ void test_a_free_slot_keeps_the_video_here() {
 void test_a_busy_mac_is_asked_again_and_the_next_one_takes_it() {
   const fs::path slot = slot_path("busy");
   const std::optional<bt::CoordinatorSlot> other_build = bt::CoordinatorSlot::try_take(slot);
-  auto busy = std::make_shared<ScriptedMac>("raphael", std::vector{Status::busy});
-  auto later = std::make_shared<ScriptedMac>("april", std::vector{Status::busy, Status::built});
+  auto busy = std::make_shared<ScriptedMac>("mac-b", std::vector{Status::busy});
+  auto later = std::make_shared<ScriptedMac>("mac-a", std::vector{Status::busy, Status::built});
   bt::VideoPlacement placed = bt::place_video(options(slot, {busy, later}));
-  require(placed.where == Where::other_mac && placed.mac == "april" &&
+  require(placed.where == Where::other_mac && placed.mac == "mac-a" &&
               placed.outcome.status == Status::built,
           "the first Mac to take it coordinates it");
   require(busy->calls == 2 && later->calls == 2, "busy Macs are asked again after a pause");
@@ -101,10 +101,10 @@ void test_a_busy_mac_is_asked_again_and_the_next_one_takes_it() {
 void test_a_failed_build_elsewhere_is_reported_not_retried() {
   const fs::path slot = slot_path("failed");
   const std::optional<bt::CoordinatorSlot> other_build = bt::CoordinatorSlot::try_take(slot);
-  auto failing = std::make_shared<ScriptedMac>("raphael", std::vector{Status::failed});
-  auto spare = std::make_shared<ScriptedMac>("april", std::vector{Status::built});
+  auto failing = std::make_shared<ScriptedMac>("mac-b", std::vector{Status::failed});
+  auto spare = std::make_shared<ScriptedMac>("mac-a", std::vector{Status::built});
   bt::VideoPlacement placed = bt::place_video(options(slot, {failing, spare}));
-  require(placed.where == Where::other_mac && placed.mac == "raphael" &&
+  require(placed.where == Where::other_mac && placed.mac == "mac-b" &&
               placed.outcome.status == Status::failed && spare->calls == 0,
           "a build that ran and failed is the video's result");
 }
@@ -112,7 +112,7 @@ void test_a_failed_build_elsewhere_is_reported_not_retried() {
 void test_with_no_mac_available_the_video_waits_for_this_mac() {
   const fs::path slot = slot_path("wait");
   std::optional<bt::CoordinatorSlot> other_build = bt::CoordinatorSlot::try_take(slot);
-  auto gone = std::make_shared<ScriptedMac>("raphael", std::vector{Status::unavailable});
+  auto gone = std::make_shared<ScriptedMac>("mac-b", std::vector{Status::unavailable});
   std::thread finish([&other_build] {
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     other_build.reset();
@@ -130,7 +130,7 @@ void test_with_no_mac_available_the_video_waits_for_this_mac() {
 void test_a_cancelled_build_is_placed_nowhere() {
   const fs::path slot = slot_path("cancel");
   const std::optional<bt::CoordinatorSlot> other_build = bt::CoordinatorSlot::try_take(slot);
-  auto busy = std::make_shared<ScriptedMac>("raphael", std::vector{Status::busy});
+  auto busy = std::make_shared<ScriptedMac>("mac-b", std::vector{Status::busy});
   svp::exec::CancellationToken cancellation;
   bt::VideoPlacementOptions cancellable = options(slot, {busy});
   cancellable.busy_backoff = std::chrono::milliseconds(2000);

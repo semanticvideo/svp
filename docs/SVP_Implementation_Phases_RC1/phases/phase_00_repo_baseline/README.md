@@ -27,7 +27,7 @@ A verified repo status baseline.
 ## Required commands
 
 ```bash
-cd /Users/domesposito/Projects/svp
+cd ~/Projects/svp
 scripts/verify-spec-files.sh
 git status
 git add .

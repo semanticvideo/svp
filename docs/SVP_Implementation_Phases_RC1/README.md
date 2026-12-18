@@ -5,7 +5,7 @@ This package is a repo-ready implementation plan for taking the existing SVP rep
 It is written for agents working inside the repository at:
 
 ```text
-/Users/domesposito/Projects/svp
+~/Projects/svp
 ```
 
 The RC1 repo foundation is complete, and SVP v1.0 RC2 is now the active implementation target. RC2 adds first-class OCR / visible-text observations and structured color observations to Core. The original first-video-package milestone has been reached; current work is now RC2/reference-completion hardening over real builder output.

@@ -27,7 +27,7 @@
 namespace svp::builder::resize {
 
 // MPEG-4 Part 2 quantizer (-q:v, 1 best..31). Measured on a 60 s 3840x2160
-// H.264 slice of the 17-minute RV Park video on an M4 Mac: q 2 wrote an 82 MB
+// H.264 slice of a 17-minute 4K presentation video on an M4 Mac: q 2 wrote an 82 MB
 // 1080p file from the 375 MB slice in 11 s, and a distributed build of it
 // lost none of the 4K build's OCR numbers.
 inline constexpr std::string_view kMpeg4Quantizer = "2";

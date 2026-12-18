@@ -50,15 +50,15 @@ std::vector<std::string> texts(const std::vector<internal::ReconciledObservation
 
 void test_clipped_and_misread_readings_of_a_line_are_one_observation() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "If someone were to buy this park today"),
-       reading(1, "f someone were to buy this park today"),       // clipped first letter
-       reading(2, "If someone were to buy this park todav"),      // misread letter
-       reading(2, "ouy this park today", Box{400, 200, 900, 240}),  // clipped, edge misread
-       reading(3, "If someone were to buy this park today"),
-       reading(3, "Level 2 Investor", kNextLine)},
+      {reading(0, "If someone were to buy this boat today"),
+       reading(1, "f someone were to buy this boat today"),       // clipped first letter
+       reading(2, "If someone were to buy this boat todav"),      // misread letter
+       reading(2, "ouy this boat today", Box{400, 200, 900, 240}),  // clipped, edge misread
+       reading(3, "If someone were to buy this boat today"),
+       reading(3, "Step 2 Member", kNextLine)},
       4);
   require(texts(reconciled) ==
-              std::vector<std::string>{"If someone were to buy this park today", "Level 2 Investor"},
+              std::vector<std::string>{"If someone were to buy this boat today", "Step 2 Member"},
           "one observation per line, named by its most-read text");
   require(reconciled[0].detection_count == 5 && reconciled[0].source_frame_ids.size() == 5,
           "every reading of the line counts as a sighting");
@@ -80,12 +80,12 @@ constexpr Box kFourthLine{100, 380, 900, 420};
 // Lines start a second apart, so observations come out in line order.
 void test_digits_read_as_lookalike_letters_join_their_line() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "Avg. Purchase Price: $2,065,512"),
-       reading(1, "Avg. Purchase Price: $2.O65.512"),  // O for 0, . for ,
-       reading(2, "Avg. Purchase Price: $2,065,512"),
-       reading(1, "Flips: 1043", kNextLine),
-       reading(2, "Flips: 1O43", kNextLine),
-       reading(3, "Flips: 1043", kNextLine),
+      {reading(0, "Avg. Purchase Price: $3,027,418"),
+       reading(1, "Avg. Purchase Price: $3.O27.418"),  // O for 0, . for ,
+       reading(2, "Avg. Purchase Price: $3,027,418"),
+       reading(1, "Items: 1052", kNextLine),
+       reading(2, "Items: 1O52", kNextLine),
+       reading(3, "Items: 1052", kNextLine),
        reading(2, "Total Profit: -$58,412,107", kThirdLine),
        reading(3, "Total Profit: -$S8,4I2,l07", kThirdLine),  // S for 5, I and l for 1
        reading(4, "Total Profit: -$58,412,107", kThirdLine),
@@ -93,8 +93,8 @@ void test_digits_read_as_lookalike_letters_join_their_line() {
        reading(4, "Avg. Gross Profit: $100,880", kFourthLine),
        reading(5, "Avg. Gross Profit: $100,880", kFourthLine)},
       6);
-  require(texts(reconciled) == std::vector<std::string>{"Avg. Purchase Price: $2,065,512",
-                                                        "Flips: 1043",
+  require(texts(reconciled) == std::vector<std::string>{"Avg. Purchase Price: $3,027,418",
+                                                        "Items: 1052",
                                                         "Total Profit: -$58,412,107",
                                                         "Avg. Gross Profit: $100,880"},
           "a digit misread as a look-alike letter is still the same line, named by its "
@@ -106,14 +106,14 @@ void test_digits_read_as_lookalike_letters_join_their_line() {
 
 void test_letters_inside_words_stay_letters() {
   const auto reconciled = internal::reconcile_detections(
-      {// "4.Benjamin": the B touches a number mark but is a word's letter, not an 8.
-       reading(0, "4. Benjamin Nordstrom 12 flips"),
-       reading(1, "4.Benjamin Nordstrorn 12 flips"),
-       reading(2, "4. Benjamin Nordstrom 12 flips"),
-       // "BOSS." has no digit: its S stays an S however close the period is.
-       reading(1, "Top flipper: BOSS 12 flips", kNextLine),
-       reading(2, "Top flipper: BOSS. 12 flipz", kNextLine),
-       reading(3, "Top flipper: BOSS 12 flips", kNextLine),
+      {// "4.Blake": the B touches a number mark but is a word's letter, not an 8.
+       reading(0, "4. Blake Morrow 12 flips"),
+       reading(1, "4.Blake Morrovv 12 flips"),
+       reading(2, "4. Blake Morrow 12 flips"),
+       // "BOOST." has no digit: its S stays an S however close the period is.
+       reading(1, "Top flipper: BOOST 12 flips", kNextLine),
+       reading(2, "Top flipper: BOOST. 12 flipz", kNextLine),
+       reading(3, "Top flipper: BOOST 12 flips", kNextLine),
        // "3.Ollie": the O touches a number mark but starts a word.
        reading(2, "3. Ollie Smith 7 flips", kThirdLine),
        reading(3, "3.Ollie Smitn 7 flips", kThirdLine),
@@ -122,8 +122,8 @@ void test_letters_inside_words_stay_letters() {
        reading(3, "Status: SOLD $250,000", kFourthLine),
        reading(4, "Status: 5010 $250,000", kFourthLine)},
       5);
-  require(texts(reconciled) == std::vector<std::string>{"4. Benjamin Nordstrom 12 flips",
-                                                        "Top flipper: BOSS 12 flips",
+  require(texts(reconciled) == std::vector<std::string>{"4. Blake Morrow 12 flips",
+                                                        "Top flipper: BOOST 12 flips",
                                                         "3. Ollie Smith 7 flips",
                                                         "Status: SOLD $250,000",
                                                         "Status: 5010 $250,000"},
@@ -133,40 +133,40 @@ void test_letters_inside_words_stay_letters() {
 
 void test_a_leading_S_may_be_a_misread_dollar_sign() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "Total Profit: $774,120"), reading(1, "Total Profit: S774,120"),
-       reading(2, "Total Profit: $774,120")},
+      {reading(0, "Total Profit: $391,120"), reading(1, "Total Profit: S391,120"),
+       reading(2, "Total Profit: $391,120")},
       3);
-  require(texts(reconciled) == std::vector<std::string>{"Total Profit: $774,120"},
+  require(texts(reconciled) == std::vector<std::string>{"Total Profit: $391,120"},
           "an S that starts a number is not read as a 5, so a misread $ still joins its line");
 }
 
 void test_numbers_that_differ_after_reading_lookalikes_stay_apart() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "Flips: 1O43"), reading(1, "Flips: 1048"), reading(2, "Flips: 1O43"),
-       reading(3, "Flips: 1048"),
-       reading(4, "Avg. Purchase Price: $2.O65.512", kNextLine),
-       reading(5, "Avg. Purchase Price: $2,065,612", kNextLine)},
+      {reading(0, "Items: 1O52"), reading(1, "Items: 1058"), reading(2, "Items: 1O52"),
+       reading(3, "Items: 1058"),
+       reading(4, "Avg. Purchase Price: $3.O27.418", kNextLine),
+       reading(5, "Avg. Purchase Price: $3,027,618", kNextLine)},
       6);
-  require(texts(reconciled) == std::vector<std::string>{"Flips: 1O43", "Flips: 1048",
-                                                        "Avg. Purchase Price: $2.O65.512",
-                                                        "Avg. Purchase Price: $2,065,612"},
+  require(texts(reconciled) == std::vector<std::string>{"Items: 1O52", "Items: 1058",
+                                                        "Avg. Purchase Price: $3.O27.418",
+                                                        "Avg. Purchase Price: $3,027,618"},
           "readings whose digits differ, look-alikes read as digits, never join");
 }
 
 void test_new_text_in_the_same_place_stays_apart() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "Level 1: buys and operates as is"),
-       reading(1, "Level 1: buys and operates as is"),
-       reading(2, "Level 3: maximum reinvestment"),  // the next slide, same spot
-       reading(3, "Level 3: maximum reinvestment")},
+      {reading(0, "Step 1: keep everything as is"),
+       reading(1, "Step 1: keep everything as is"),
+       reading(2, "Step 3: rebuild from scratch"),  // the next slide, same spot
+       reading(3, "Step 3: rebuild from scratch")},
       4);
   require(texts(reconciled).size() == 2, "different text in the same place is its own line");
 }
 
 void test_near_identical_text_far_apart_in_time_is_not_merged() {
   const auto reconciled = internal::reconcile_detections(
-      {reading(0, "Buy this park today"), reading(1, "Buy this park today"),
-       reading(30, "Buy this park todav"), reading(31, "Buy this park todav")},
+      {reading(0, "Buy this boat today"), reading(1, "Buy this boat today"),
+       reading(30, "Buy this boat todav"), reading(31, "Buy this boat todav")},
       40);
   require(texts(reconciled).size() == 2,
           "near-identical readings join only within a few seconds of each other");

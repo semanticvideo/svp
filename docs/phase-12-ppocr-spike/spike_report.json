@@ -4,8 +4,8 @@
   "models": {
     "ppocr": {
       "name": "PP-OCRv6_medium",
-      "det_model": "/Users/domesposito/.paddlex/official_models/PP-OCRv6_medium_det",
-      "rec_model": "/Users/domesposito/.paddlex/official_models/PP-OCRv6_medium_rec",
+      "det_model": "~/.paddlex/official_models/PP-OCRv6_medium_det",
+      "rec_model": "~/.paddlex/official_models/PP-OCRv6_medium_rec",
       "det_model_sha256": "85218d2e3d98f5a21c58b4220627be923a97aee5db3cc71f39536ab31ac53960",
       "rec_model_sha256": "1b01c79a914587933f615569e75de54f2e638ebb5d3f3b3c1b38c24ede8c7319"
     },

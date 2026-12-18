@@ -566,6 +566,10 @@ time span, box): the box was detected on that frame. Confidence, the
 single-sighting filter, and the +0.1 repeated-reading bonus count only
 recognized readings, so a copied reading never corroborates itself.
 
+On-screen text quoted from here to the end of this document is stand-in text
+with the same shape as the real readings (the same misread characters and
+number formats); the counts and timings are as measured.
+
 Validation builds (local, non-distributed, fixed downstream settings, Apple M4 with
 16 GB, run one at a time; the baseline is the parent commit):
 
@@ -581,8 +585,8 @@ Validation builds (local, non-distributed, fixed downstream settings, Apple M4 w
 Time saved follows recognition's share of OCR time, which is high only on
 text-heavy video: where there is little text, per-sample decoding and
 detection dominate and reuse saves little. The readings only the baseline had
-were OCR variants of text the branch still read (for example `su8to` for
-`subto`, `elips:544` for `flips:544`) or junk. The downstream comparison with fixed settings kept every on-screen comment it made on the baseline packages
+were OCR variants of text the branch still read (for example `5tore` for
+`store`, `elips:512` for `clips:512`) or junk. The downstream comparison with fixed settings kept every on-screen comment it made on the baseline packages
 (17 over the five videos) and every flagged on-screen line was still in the
 branch packages; it also made a few comments on the branch packages that it
 did not make on the baseline.
@@ -594,14 +598,14 @@ Three fixes so a reading holds what the screen says, once:
 - **Spaces.** PP-OCR recognizers trained with `use_space_char` output the
   space as one class past the character list (blank, the 18,708 characters of
   `inference.yml`, then the space: 18,710 classes). The CTC decoder only knew
-  the list, so every space was dropped ("Level2Investor:SplitBetweenIncome").
+  the list, so every space was dropped ("Step2Member:SplitBetweenAccounts").
   It now decodes that class as a space and trims spaces at either end.
 - **Apostrophes.** The list writes an apostrophe inside single quotes as two
   (`''''`), and the loader kept both, so every apostrophe came out doubled
   ("you''re").
 - **One observation per line.** Readings were grouped by exact text, so each
-  clipped or misread reading of the same line ("nvestor do to the park",
-  "ouy this park today") became its own observation with its own evidence
+  clipped or misread reading of the same line ("ember can do on the site",
+  "ouy this one today") became its own observation with its own evidence
   crop. Readings in the same place (box IoU > 0.3) within 5 s whose text is
   near-identical now join one observation: one is a piece of the other
   (ignoring up to 2 garbled characters at each end of the piece) or they are
@@ -627,14 +631,14 @@ read (the one gone is a map-pin label string).
 ## Digit Look-Alikes
 
 On app screens the recognizer reads some digits as letters that look like
-them (`$2.O65.512` for `$2,065,512`, `Flips: 1O43`), and such a reading never
+them (`$3.O27.418` for `$3,027,418`, `Items: 1O52`), and such a reading never
 joined the line's other readings because their digits differed. Before
 readings are compared, letters that look like digits (O and o as 0, I and l as
 1, S as 5, B as 8) are now read as those digits, but only inside a number: a
 run of digits, number marks (`$ , .`) and those letters that has at least one
 digit. A run with any other letter is a word and keeps its letters (`SOLD`,
-`4.Benjamin`), and so does a run without a digit (`BOSS.`). An S that starts a
-number stays an S, because it is as often a misread `$` (`S774` for `$774`) as
+`4.Station`), and so does a run without a digit (`BOOST.`). An S that starts a
+number stays an S, because it is as often a misread `$` (`S391` for `$391`) as
 a 5. Everything else is unchanged: a merge still needs the same place, 5 s and
 near-identical text, the digits must still match, and the most-read text names
 the line (`read_digit_lookalikes` in `ocr_generation/reconciliation.cpp`).
@@ -648,11 +652,11 @@ main):
 | Long webinar A 9:00-10:00 (app screens) | 503 → 498 | 20 → 15 | 0 |
 
 Every other observation is identical (text and frames). Five lines joined
-(for example `Avg. Gross Profit: $48.O45` with `$48.045`), and every number
-read before is still read; `$1O 464.439`, whose misread space split the
-number, joined `$10.464.439`. One joined line is still named by a look-alike
+(for example `Avg. Total: $36.O27` with `$36.027`), and every number
+read before is still read; `$2O 318.506`, whose misread space split the
+number, joined `$20.318.506`. One joined line is still named by a look-alike
 reading, because that line was never read correctly in that place
-(`Total Profit:-$1.1O8.018.113` in 8 frames, `-$11O8 O18 113` in 4). The other
+(`Net Total:-$4.3O7.215.902` in 8 frames, `-$43O7 2I5 902` in 4). The other
 look-alike readings on the slice have no other reading in the same place
 within 5 s: the leaderboard scrolls, so each reading of a line is in a
 different place, and the same-place rule keeps them apart.
