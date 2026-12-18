@@ -42,7 +42,7 @@ double bbox_iou(const FrameDetection& a, const FrameDetection& b) {
 }
 
 // Readings of one line on screen differ when the recognizer clips a letter at
-// the box edge or misreads one ("nvestor" for "investor", "evervbody" for
+// the box edge or misreads one ("ember" for "member", "evervbody" for
 // "everybody"). Each different reading used to become its own observation with
 // its own evidence crop, all of the same line. Readings in the same place within
 // a few seconds whose text is near-identical are now one observation.
@@ -62,13 +62,13 @@ std::string digits_of(const std::string& key) {
   return digits;
 }
 
-// The recognizer reads a digit as the letter it looks like ("$2.O65.512" for
-// "$2,065,512", "Flips: 1O43" for "Flips: 1043"), so before readings are
+// The recognizer reads a digit as the letter it looks like ("$3.O27.418" for
+// "$3,027,418", "Items: 1O52" for "Items: 1052"), so before readings are
 // compared those letters are read back as digits, but only inside a number: a
 // run of digits, number marks ($ , .) and look-alike letters with at least one
 // digit. A run with any other letter is a word and keeps its letters ("SOLD",
-// "4.Benjamin"); so does a run without a digit ("BOSS."). An S that starts a
-// number stays: it is as often a misread $ ("S774" for "$774") as a 5.
+// "4.Blake"); so does a run without a digit ("BOOST."). An S that starts a
+// number stays: it is as often a misread $ ("S391" for "$391") as a 5.
 char digit_lookalike(char c) {
   switch (c) {
     case 'O':
@@ -133,8 +133,8 @@ double similarity(const std::string& a, const std::string& b, double floor) {
 
 // Two readings of one line (as read_digit_lookalikes reads them): the same
 // digits, and one is a clipped piece of the other or they differ by a few
-// letters. A clipped piece often has its edge letters misread ("ouy this park"
-// for "buy this park"), so up to kClippedEdgeChars at each end of it are
+// letters. A clipped piece often has its edge letters misread ("ouy this boat"
+// for "buy this boat"), so up to kClippedEdgeChars at each end of it are
 // ignored. Different digits never merge, so a changed number stays its own
 // observation.
 constexpr std::size_t kClippedEdgeChars = 2;
