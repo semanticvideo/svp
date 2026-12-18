@@ -566,8 +566,8 @@ time span, box): the box was detected on that frame. Confidence, the
 single-sighting filter, and the +0.1 repeated-reading bonus count only
 recognized readings, so a copied reading never corroborates itself.
 
-On-screen text quoted from here to the end of the next section is stand-in
-text with the same shape as the real readings (the same misread characters and
+On-screen text quoted from here to the end of this document is stand-in text
+with the same shape as the real readings (the same misread characters and
 number formats); the counts and timings are as measured.
 
 Validation builds (local, non-distributed, fixed downstream settings, Apple M4 with
