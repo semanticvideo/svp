@@ -325,7 +325,7 @@ SvpiFixture make_svpi_fixture() {
       // entity crop vector is required (RC2 §16.2.3 rule 1).
       {"entities/entities.jsonl", ""},
       {"text/text_observations.jsonl",
-       "{\"evidence_crop_refs\":[\"crop_000001\"],\"raw_text\":\"SUBTO\","
+       "{\"evidence_crop_refs\":[\"crop_000001\"],\"raw_text\":\"SALES\","
        "\"source_frame_ids\":[\"frame_000002\",\"frame_000001\","
        "\"frame_000002\"],\"text_observation_id\":\"text_obs_000001\"}\n"
        "  {\"confidence\":1.0,\"raw_text\":\"x\",\"source_frame_ids\":"

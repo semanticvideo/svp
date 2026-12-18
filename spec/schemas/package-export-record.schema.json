@@ -189,7 +189,7 @@
     {
       "text_observation_id": "text_obs_000001",
       "text_region_id": "text_region_000001",
-      "raw_text": "SUBTO",
+      "raw_text": "SALES",
       "source_frame_ids": ["frame_000016", "frame_999999"],
       "evidence_crop_refs": ["crop_000001"],
       "svp_export": {
