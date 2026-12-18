@@ -12,6 +12,13 @@ Historically the tools were built in this order:
 The validator remains the spine of the project. Builder output is not complete
 until it is inspectable and validator-clean for the target artifact type.
 
+## svp-bench
+
+The [fast performance benchmark](svp-bench/README.md) records full builds,
+re-executes affected tasks against the capture, and scores sealed scheduler
+predictions against real builds. It supports a single Mac and eligible paired
+workers. The benchmark is a developer tool with its own Python driver.
+
 ## svp-validator
 
 Validates package structure, schemas, binary blocks, hashes, SQLite logical row streams, validation code usage, and equivalence behavior.
@@ -156,6 +163,10 @@ launchd-managed agent, set it in the job's `EnvironmentVariables` and reload the
 job. Job runtimes inherit the agent's environment. Timing lines start with
 `SVP_MEASURE ` and go to stderr, including in quiet or JSON progress mode. On
 launchd-managed workers they appear in the agent log.
+
+`SVP_MEASURE_CAPACITY=1` logs calibration cache decisions on the coordinator
+without enabling scheduler or payload measurements. The benchmark uses this
+option to verify matching warm calibration during distributed scoring.
 
 For a private diagnostic capture, also set `SVP_MEASURE_DIR` on the coordinator
 to an existing absolute directory owned by the effective user. Use mode

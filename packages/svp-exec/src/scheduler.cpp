@@ -4,6 +4,8 @@
 #include "scheduler_measurement.hpp"
 #include "svp/exec/exec_error.hpp"
 
+#include <atomic>
+#include <cstdlib>
 #include <set>
 #include <string>
 
@@ -58,15 +60,22 @@ BuildOutcome Scheduler::run(const TaskGraph& graph, std::span<Executor* const> e
   validate_executors(executors);
   std::unique_ptr<detail::SchedulerMeasurement> capture;
   AttemptObserver measured;
-  if (progress::MeasurementFile::available()) {
+  // Announce the graph independently of the bounded payload writer. This
+  // lets capture consumers detect a stream that never managed to open.
+  if (progress::measurement_enabled() && std::getenv("SVP_MEASURE_DIR")) {
     try {
-      capture = std::make_unique<detail::SchedulerMeasurement>(sink);
-      if (!capture->begin(graph, policy_, executors, resumed)) capture.reset();
-      if (capture) {
-        measured = [&](const AttemptEvent& event) {
-          capture->observe(event);
-          if (observer) observer(event);
-        };
+      static std::atomic_uint64_t next_graph_id{0};
+      const auto graph_id = next_graph_id.fetch_add(1, std::memory_order_relaxed);
+      progress::measurement_log("graph_started", nlohmann::json{{"graph_id", graph_id}}.dump());
+      if (progress::MeasurementFile::available()) {
+        capture = std::make_unique<detail::SchedulerMeasurement>(sink);
+        if (!capture->begin(graph_id, graph, policy_, executors, resumed)) capture.reset();
+        if (capture) {
+          measured = [&](const AttemptEvent& event) {
+            capture->observe(event);
+            if (observer) observer(event);
+          };
+        }
       }
     } catch (...) { capture.reset(); }
   }

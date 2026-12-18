@@ -1,5 +1,9 @@
 # OCR Performance Notes
 
+For whole-build forecasts of OCR code changes, use the
+[SVP fast performance benchmark](../tools/svp-bench/README.md). The measurements
+below describe individual OCR experiments and their original command lines.
+
 This note records OCR performance experiments for the SVP builder. The goal is to make OCR meaningfully faster without changing OCR behavior, reducing quality, running ASR, or allowing memory use to drift outside a conservative runtime envelope.
 
 ## Evidence crop extraction
