@@ -157,7 +157,7 @@ Required count expectations:
 | intro.mp4 | 1 | Must remain stable. |
 | two-speaker-interview.mp4 | 2 | Premiere CSV is the current attribution reference. |
 | test-30.mp4 | 1 | Must remain stable. |
-| long-multi-speaker.mp4 | 20 accepted | Roughly 17 true speakers; current 20 is acceptable. |
+| long-webinar.mp4 | 20 accepted | Roughly 17 true speakers; current 20 is acceptable. |
 | Existing fixtures | Existing expected counts | Must remain stable. |
 
 ## Current Scope
@@ -207,7 +207,7 @@ Memory acceptance framing:
 | Two-speaker real sample reference | `~/Projects/samples/two-speaker-interview/reference.csv` | Premiere Pro diarization reference for word attribution scoring. |
 | Similar-timbre fixture reference | `~/Projects/samples/similar-timbre/reference.csv` | Premiere Pro reference for the similar-timbre two-speaker fixture. |
 | Similar-timbre fixture source | `~/Projects/svp/fixtures/audio/sherpa-diarization/similar-timbre-two-speaker.wav` | Full audio/ASR/diarization path fixture source. |
-| Long multi-speaker diagnostic audio | `~/Projects/svp/build/diagnostics/long-multi-speaker-mono-16k.wav` | Existing extracted diagnostic audio for long multi-speaker sample. |
+| Long webinar diagnostic audio | `~/Projects/svp/build/diagnostics/long-webinar-mono-16k.wav` | Existing extracted diagnostic audio for long webinar sample. |
 
 ## First Bake-Off Baseline
 
@@ -326,7 +326,7 @@ Measured results at that checkpoint:
 | Real ASR fixture: three speakers | 3 | Pass | Real ASR + diarization attribution test passes. | Not separately logged |
 | Similar-timbre fixture | 2 | 2 | Speaker-side attribution remains 52/52 correct. | 0.576 GB peak RSS / 0.555 GB footprint |
 | two-speaker-interview.mp4 | 2 | 2 | 95.8509% against the reference CSV quick comparison; 1594 correct, 69 wrong, 20 unmapped by strict CSV span. | 7.687 GB peak RSS / 7.571 GB footprint |
-| long-multi-speaker.mp4 | Roughly 17; 20 accepted | 20 | Count remains acceptable; no per-speaker reference yet. | 8.700 GB peak RSS / 85.717 GB footprint |
+| long-webinar.mp4 | Roughly 17; 20 accepted | 20 | Count remains acceptable; no per-speaker reference yet. | 8.700 GB peak RSS / 85.717 GB footprint |
 | intro.mp4 | 1 | 1 | 51/51 words assigned to `speaker_0001`. | Not captured |
 | test-30.mp4 | 1 | 1 | 58/58 words assigned to `speaker_0001`. | Not captured |
 
@@ -336,7 +336,7 @@ Fresh diagnostic output roots:
 | --- | --- |
 | Two-speaker interview replay | `~/Projects/svp/build/diagnostics/current-segment-lock-two-speaker-v1` |
 | Similar-timbre replay | `~/Projects/svp/build/diagnostics/current-segment-lock-similar-v1` |
-| Long multi-speaker replay | `~/Projects/svp/build/diagnostics/current-segment-lock-long-multi-speaker-v1` |
+| Long webinar replay | `~/Projects/svp/build/diagnostics/current-segment-lock-long-webinar-v1` |
 | intro automatic audio stage | `~/Projects/svp/build/diagnostics/current-single-speaker-intro-v2` |
 | test-30 automatic audio stage | `~/Projects/svp/build/diagnostics/current-single-speaker-test30-v2` |
 
@@ -366,7 +366,7 @@ Difference from the recorded baseline:
 | Two-speaker interview Speaker 2 recall | 92.02% | 91.45% | -0.57 points |
 | Two-speaker interview Speaker 2 precision | 88.31% | 93.65% | +5.34 points |
 | Similar-timbre attribution | 52/52 | 52/52 | No regression |
-| Long multi-speaker accepted speaker count | 20 | 20 | No regression |
+| Long webinar accepted speaker count | 20 | 20 | No regression |
 
 Caveats at that checkpoint:
 
@@ -374,7 +374,7 @@ Caveats at that checkpoint:
   for branch-to-branch comparison, but the 20 unmapped words are strict CSV-span
   misses and should not be treated as speaker-attribution errors without
   reviewing their boundaries.
-- Long multi-speaker footprint remains high in the diagnostic replay even though peak RSS is
+- Long webinar footprint remains high in the diagnostic replay even though peak RSS is
   lower than the earlier 12.33 GB replay measurement.
 - intro.mp4 and test-30.mp4 were corrected after this checkpoint exposed that
   one-speaker segment gaps could create `speaker_unknown` as a second transcript

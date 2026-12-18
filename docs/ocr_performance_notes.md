@@ -566,6 +566,10 @@ time span, box): the box was detected on that frame. Confidence, the
 single-sighting filter, and the +0.1 repeated-reading bonus count only
 recognized readings, so a copied reading never corroborates itself.
 
+On-screen text quoted from here to the end of the next section is stand-in
+text with the same shape as the real readings (the same misread characters and
+number formats); the counts and timings are as measured.
+
 Validation builds (local, non-distributed, fixed downstream settings, Apple M4 with
 16 GB, run one at a time; the baseline is the parent commit):
 
@@ -588,10 +592,6 @@ branch packages; it also made a few comments on the branch packages that it
 did not make on the baseline.
 
 ## Readable Text
-
-On-screen text quoted in this section and the next is stand-in text with the
-same shape as the real readings (the same misread characters and number
-formats); the counts and timings are as measured.
 
 Three fixes so a reading holds what the screen says, once:
 
