@@ -44,7 +44,7 @@ validator coverage.
 | Path | Purpose |
 | --- | --- |
 | `spec/` | SVP v1.0 RC1/RC2 specs, schemas, registries, review notes, and companion specs. |
-| `docs/` | Implementation plans, SVPI draft spec, roadmap notes, glossary, OCR baseline notes, and orchestration plan. |
+| `docs/` | Implementation plans, SVPI draft spec, roadmap notes, glossary, OCR baseline notes, orchestration plan, and [benchmarks](docs/benchmarks/README.md). |
 | `packages/svp-core/` | Core shared types and helpers. |
 | `packages/svp-media/` | Media probing, canonical timing, and source media planning. |
 | `packages/svp-audio/` | Audio extraction, Whisper ASR, transcript writing, speaker records, and diarization. |
