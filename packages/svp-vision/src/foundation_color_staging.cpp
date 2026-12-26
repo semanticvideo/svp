@@ -33,17 +33,18 @@ nlohmann::json make_real_processor_provenance(
       {"rounding_and_precision_rules",
        "coverage ratios are exact sample-count fractions serialized as JSON numbers"},
       {"target_types", {"frame", "scene", "shot"}},
-      {"scene_segmentation_method", "deterministic_color_distribution_change_v2"},
+      {"shot_sampling_basis", "first_and_last_frame_of_each_shot"},
+      {"scene_sampling_basis", "first_and_last_frame_of_each_shot_in_the_scene"},
       {"quality_metrics",
-       {{"quality_score", "1.0 for non-empty deterministic foundation samples"},
-        {"scene_segmentation", "foundation_heuristic_color_distribution_change"}}},
+       {{"quality_score", "1.0 for non-empty deterministic foundation samples"}}},
   };
 }
 
 nlohmann::json make_real_manifest(const ColorObservationRecordPlan& records,
                                   const std::string& provenance_id,
                                   const media::MediaIngestPlan& plan,
-                                  const RealFrameSamplingResult& sampling_result) {
+                                  const RealFrameSamplingResult& sampling_result,
+                                  const ColorFrameSamplingInput& input) {
   // Two execution states, both over frames decoded from the source:
   //
   //  real_frame_decoding_partial
@@ -78,9 +79,9 @@ nlohmann::json make_real_manifest(const ColorObservationRecordPlan& records,
       {"source_path", plan.source_path.string()},
       {"canonical_raster_width", plan.canonical_raster.width},
       {"canonical_raster_height", plan.canonical_raster.height},
-      {"scene_count", static_cast<int>(sampling_result.input.scenes.size())},
-      {"shot_count", static_cast<int>(sampling_result.input.shots.size())},
-      {"scene_segmentation_method", "deterministic_color_distribution_change_v2"},
+      {"frame_count", static_cast<int>(input.frames.size())},
+      {"scene_count", static_cast<int>(input.scenes.size())},
+      {"shot_count", static_cast<int>(input.shots.size())},
       {"package_writer_run", false},
       {"valid_svp_package_written", false},
       {"color_observation_count", records.records.size()},
@@ -110,32 +111,37 @@ nlohmann::json foundation_color_staging_artifact_to_json(
   };
 }
 
-FoundationColorStagingArtifact build_real_frame_color_staging_artifact(
+RealFrameSamplingResult sample_source_colors(
     const media::MediaIngestPlan& plan,
     const std::filesystem::path& ffmpeg_path,
     FrameCatalog* frame_catalog,
     FrameProgressCallback on_progress) {
-  constexpr const char* provenance_id = "processor_color_quantizer_0001";
-
-  const RealFrameSamplingResult sampling_result =
-      build_real_frame_color_sampling_input(plan, ffmpeg_path, frame_catalog,
-                                            on_progress);
-  if (!sampling_result.real_decoding_succeeded) {
+  RealFrameSamplingResult sampled =
+      build_real_frame_color_sampling_input(plan, ffmpeg_path, frame_catalog, on_progress);
+  if (!sampled.real_decoding_succeeded) {
     throw std::runtime_error(
         "color sampling read no video frame at its sampled times from " +
         plan.source_path.string() +
-        ": " + sampling_result.skipped_reason);
+        ": " + sampled.skipped_reason);
   }
+  return sampled;
+}
+
+FoundationColorStagingArtifact build_color_staging_artifact(
+    const media::MediaIngestPlan& plan,
+    const RealFrameSamplingResult& sampled,
+    ColorFrameSamplingInput input) {
+  constexpr const char* provenance_id = "processor_color_quantizer_0001";
 
   FoundationColorStagingArtifact artifact;
-  artifact.sampling_input = sampling_result.input;
+  artifact.sampling_input = std::move(input);
   artifact.records = build_foundation_color_observations(
       artifact.sampling_input,
       FoundationColorObservationOptions{provenance_id, 1});
   artifact.processor_provenance =
       make_real_processor_provenance(provenance_id, plan);
-  artifact.manifest =
-      make_real_manifest(artifact.records, provenance_id, plan, sampling_result);
+  artifact.manifest = make_real_manifest(artifact.records, provenance_id, plan, sampled,
+                                         artifact.sampling_input);
   return artifact;
 }
 

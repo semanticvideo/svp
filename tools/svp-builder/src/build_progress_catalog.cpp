@@ -22,7 +22,7 @@ constexpr StageCatalogEntry stage_catalog[] = {
     {ProgressStageId::diarization, "diarization", "Diarization"},
     {ProgressStageId::vision_plan, "vision_plan", "Vision Plan"},
     {ProgressStageId::color, "color", "Color Observations"},
-    {ProgressStageId::picture_health, "picture_health", "Picture Health"},
+    {ProgressStageId::frame_scan, "frame_scan", "Frame Scan"},
     {ProgressStageId::ocr, "ocr", "OCR"},
     {ProgressStageId::ocr_evidence_crops, "ocr_evidence_crops", "OCR Evidence Crops"},
     {ProgressStageId::depth, "depth", "Depth"},

@@ -2,7 +2,7 @@
 #include "primary_media.hpp"
 #include "processor_provenance.hpp"
 
-#include "svp/vision/picture_health/picture_health_analysis.hpp"
+#include "svp/vision/every_frame_analysis.hpp"
 #include "svp/vision/picture_health/picture_health_record_names.hpp"
 #include "svp/vision/picture_health/picture_health_records.hpp"
 
@@ -27,7 +27,7 @@ class ScanProgressReporter {
     const std::size_t percent = scanned * kPercent / stated;
     if (percent == reported_percent_) return;
     reported_percent_ = percent;
-    emit_stage_progress(context_, ProgressStageId::picture_health,
+    emit_stage_progress(context_, ProgressStageId::frame_scan,
                         static_cast<std::uint64_t>(scanned),
                         static_cast<std::uint64_t>(stated), "frames");
   }
@@ -37,20 +37,8 @@ class ScanProgressReporter {
   std::size_t reported_percent_ = 0;
 };
 
-}  // namespace
-
-void run_picture_health_stage(BuildPipelineContext& context, std::string_view task_id) {
-  ScanProgressReporter reporter(context);
-  picture_health::PictureHealthResult result;
-  try {
-    result = picture_health::analyze_picture_health(
-        context.plan, context.options.ffmpeg_path,
-        [&reporter](std::size_t scanned, std::size_t stated) { reporter(scanned, stated); });
-  } catch (const std::exception& error) {
-    emit_stage_failed(context, ProgressStageId::picture_health, error.what());
-    throw;
-  }
-
+void write_picture_health(BuildPipelineContext& context, std::string_view task_id,
+                          const picture_health::PictureHealthResult& result) {
   const std::string& target_id = context.plan.primary_video_stream.id;
   const std::filesystem::path records_path =
       context.staging_dir / picture_health::kPictureHealthEntry;
@@ -65,10 +53,6 @@ void run_picture_health_stage(BuildPipelineContext& context, std::string_view ta
   write_stage_processor_fragment(
       context.staging_dir, processor_fragment::kPictureHealth,
       {picture_health::picture_health_processor_record(result, primary_media_ref(), task_id)});
-  if (result.status == svp::vision::dense_scan::DenseScanStatus::partial) {
-    emit_warning(context, ProgressStageId::picture_health,
-                 "the picture health scan stopped early: " + result.scan_error);
-  }
 
   context.output["picture_health"] = {
       {"frames_decoded", result.frames_decoded},
@@ -79,6 +63,30 @@ void run_picture_health_stage(BuildPipelineContext& context, std::string_view ta
        {{"picture_health_jsonl", records_path.string()},
         {"picture_health_summary_json", summary_path.string()}}},
   };
+}
+
+}  // namespace
+
+svp::vision::shot_detection::ShotDetectionResult run_frame_scan_stage(
+    BuildPipelineContext& context, std::string_view task_id) {
+  ScanProgressReporter reporter(context);
+  svp::vision::EveryFrameAnalysis analysis;
+  try {
+    analysis = svp::vision::analyze_every_frame(
+        context.plan, context.options.ffmpeg_path,
+        [&reporter](std::size_t scanned, std::size_t stated) { reporter(scanned, stated); });
+  } catch (const std::exception& error) {
+    emit_stage_failed(context, ProgressStageId::frame_scan, error.what());
+    throw;
+  }
+
+  write_picture_health(context, task_id, analysis.picture_health);
+  if (analysis.picture_health.status == svp::vision::dense_scan::DenseScanStatus::partial) {
+    emit_warning(context, ProgressStageId::frame_scan,
+                 "the frame scan stopped early: " + analysis.picture_health.scan_error);
+  }
+  context.output["shot_detection"] = {{"shots_detected", analysis.shots.shots.size()}};
+  return std::move(analysis.shots);
 }
 
 }  // namespace svp::builder

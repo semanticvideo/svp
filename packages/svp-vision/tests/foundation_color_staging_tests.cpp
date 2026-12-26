@@ -13,6 +13,9 @@
 #include "svp/vision/foundation_color_staging.hpp"
 #include "svp/vision/frame_catalog.hpp"
 #include "svp/vision/real_frame_color_sampling.hpp"
+#include "svp/vision/shot_detection/shot_frames.hpp"
+#include "svp/vision/shot_detection/shot_scenes.hpp"
+#include "svp/vision/shot_detection/timeline_color_input.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -61,7 +64,7 @@ void require_no_artifact(svp::media::MediaIngestPlan plan, const fs::path& ffmpe
   svp::vision::FrameCatalog catalog;
   std::string error;
   try {
-    (void)svp::vision::build_real_frame_color_staging_artifact(plan, ffmpeg, &catalog);
+    (void)svp::vision::sample_source_colors(plan, ffmpeg, &catalog);
   } catch (const std::runtime_error& failure) {
     error = failure.what();
   }
@@ -85,11 +88,26 @@ void test_no_decoded_frame_yields_no_artifact() {
   require_no_artifact(std::move(unknown_duration), "/usr/bin/true", "unknown duration");
 }
 
+// The color records of the sampled frames, under one shot that stands for the
+// whole source, as the timeline stage writes them when no shot is detected.
+svp::vision::FoundationColorStagingArtifact whole_source_artifact(
+    const svp::media::MediaIngestPlan& plan, const fs::path& ffmpeg,
+    svp::vision::FrameCatalog& catalog) {
+  namespace shots = svp::vision::shot_detection;
+  const svp::vision::RealFrameSamplingResult sampled =
+      svp::vision::sample_source_colors(plan, ffmpeg, &catalog);
+  const std::vector<shots::TimelineShot> timeline_shots = shots::name_shot_frames(
+      {}, sampled.input.frames, svp::vision::compute_media_duration_us(plan));
+  const std::vector<shots::TimelineScene> scenes =
+      shots::group_shots_into_scenes(timeline_shots, sampled.input.frames);
+  return svp::vision::build_color_staging_artifact(
+      plan, sampled, shots::timeline_color_input(sampled.input.frames, timeline_shots, scenes));
+}
+
 void test_artifact_names_only_decoded_frames(const fs::path& ffmpeg) {
   svp::vision::FrameCatalog catalog;
   const svp::vision::FoundationColorStagingArtifact artifact =
-      svp::vision::build_real_frame_color_staging_artifact(fixture_clip_plan(), ffmpeg,
-                                                           &catalog);
+      whole_source_artifact(fixture_clip_plan(), ffmpeg, catalog);
   std::set<std::string> decoded;
   for (const auto& entry : catalog.entries()) decoded.insert(entry.frame_id);
   const auto all_decoded = [&](const auto& frame_ids) {

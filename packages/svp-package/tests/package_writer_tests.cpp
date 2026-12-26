@@ -1364,19 +1364,22 @@ void test_package_skeleton_includes_placeholders_and_validation_report() {
   std::filesystem::remove_all(root);
 }
 
-// Two shots of one scene over a one-second source, sharing their middle frame.
-svp::vision::ColorFrameSamplingInput two_shot_sampling_input() {
-  const auto frame = [](std::string id, std::int64_t timestamp_us, bool keyframe) {
+// Two shots of one scene over a one-second source.
+std::vector<svp::vision::ColorRasterFrame> two_shot_frames() {
+  const auto frame = [](std::string id, std::int64_t timestamp_us) {
     return svp::vision::ColorRasterFrame{
-        std::move(id), timestamp_us, 1, 1, keyframe, {{255, 128, 0}}};
+        std::move(id), timestamp_us, 1, 1, false, {{255, 128, 0}}};
   };
-  return svp::vision::ColorFrameSamplingInput{
-      {frame("frame_000001", 0, true), frame("frame_000002", 500000, false),
-       frame("frame_000003", 1000000, true)},
-      {{"scene_000001", 0, 1000000, {"frame_000001", "frame_000002", "frame_000003"}}},
-      {{"shot_000001", 0, 500000, {"frame_000001", "frame_000002"}},
-       {"shot_000002", 500000, 1000000, {"frame_000002", "frame_000003"}}},
-  };
+  return {frame("frame_000001", 0), frame("frame_000002", 500000),
+          frame("frame_000003", 999000)};
+}
+
+std::vector<svp::vision::shot_detection::TimelineShot> two_shots() {
+  using svp::vision::shot_detection::CutType;
+  return {{"shot_000001", 0, 500000, "frame_000001", "frame_000001", CutType::source_start,
+           CutType::hard_cut, 0.0, 0.0},
+          {"shot_000002", 500000, 1000000, "frame_000002", "frame_000003", CutType::hard_cut,
+           CutType::source_end, 40.0, 0.0}};
 }
 
 void test_timeline_writer() {
@@ -1402,12 +1405,15 @@ void test_timeline_writer() {
   plan.canonical_raster.display.oriented_width = 1080;
   plan.canonical_raster.display.oriented_height = 1920;
 
-  svp::vision::FoundationColorStagingArtifact color_artifact;
-  color_artifact.sampling_input = two_shot_sampling_input();
+  const std::vector<svp::vision::ColorRasterFrame> frames_in = two_shot_frames();
+  const std::vector<svp::vision::shot_detection::TimelineShot> shots_in = two_shots();
+  const std::vector<svp::vision::shot_detection::TimelineScene> scenes_in{
+      {"scene_000001", 0, 1000000, {0, 1}, 1.0}};
+  const nlohmann::json shot_detection = nlohmann::json::object();
 
   // Write timeline
-  svp::package::TimelineWriteSummary summary =
-      svp::package::write_timeline_artifacts(staging_dir, plan, color_artifact);
+  svp::package::TimelineWriteSummary summary = svp::package::write_timeline_artifacts(
+      staging_dir, plan, {frames_in, shots_in, scenes_in, shot_detection});
 
   assert(summary.frames_written);
   assert(summary.shots_written);

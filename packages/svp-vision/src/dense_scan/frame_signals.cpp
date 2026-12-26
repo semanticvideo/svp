@@ -13,7 +13,9 @@ namespace {
 // Hue in turns (0..1) of the six sectors of the HSV hexcone.
 constexpr double kHueSectors = 6.0;
 
-HsvComponents to_hsv(std::uint8_t red, std::uint8_t green, std::uint8_t blue) {
+}  // namespace
+
+HsvComponents hsv_components(std::uint8_t red, std::uint8_t green, std::uint8_t blue) {
   const int high = std::max({red, green, blue});
   const int low = std::min({red, green, blue});
   const int chroma = high - low;
@@ -34,13 +36,10 @@ HsvComponents to_hsv(std::uint8_t red, std::uint8_t green, std::uint8_t blue) {
   return cell;
 }
 
-// Distance between two hues on the hue circle, 0..0.5 turns, scaled to 0..1.
 double hue_distance(double left, double right) {
   const double turn = std::abs(left - right);
   return 2.0 * std::min(turn, 1.0 - turn);
 }
-
-}  // namespace
 
 std::uint32_t cells_at_or_below(const std::array<std::uint32_t, kLumaHistogramBins>& histogram,
                                 int code) {
@@ -91,7 +90,7 @@ FrameSignals FrameSignalExtractor::measure(const DenseScanFrame& frame) {
     luma_high = std::max(luma_high, luma);
     ++signals.luma_histogram[static_cast<std::size_t>(luma)];
 
-    const HsvComponents components = to_hsv(red, green, blue);
+    const HsvComponents components = hsv_components(red, green, blue);
     hsv[cell] = components;
     hue_sum += components.hue;
     saturation_sum += components.saturation;

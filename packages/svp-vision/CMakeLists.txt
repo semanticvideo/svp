@@ -6,6 +6,8 @@ add_library(svp-vision
   src/color_frame_sampling.cpp
   src/dense_scan/dense_frame_scan.cpp
   src/dense_scan/frame_signals.cpp
+  src/dense_scan/scan_coverage.cpp
+  src/every_frame_analysis.cpp
   src/face_capture/best_snapshots.cpp
   src/face_capture/face_appearance_builder.cpp
   src/face_capture/face_capture_parameters.cpp
@@ -87,6 +89,20 @@ add_library(svp-vision
   src/pp_ocr.cpp
   src/real_frame_color_sampling.cpp
   src/scene_segmentation.cpp
+  src/shot_detection/blend_windows.cpp
+  src/shot_detection/change_runs.cpp
+  src/shot_detection/dark_transitions.cpp
+  src/shot_detection/detected_shots.cpp
+  src/shot_detection/frame_comparison.cpp
+  src/shot_detection/scan_history.cpp
+  src/shot_detection/shot_boundaries.cpp
+  src/shot_detection/shot_boundary_detector.cpp
+  src/shot_detection/shot_detection_policy.cpp
+  src/shot_detection/shot_detection_result.cpp
+  src/shot_detection/shot_frames.cpp
+  src/shot_detection/shot_scenes.cpp
+  src/shot_detection/timeline_color_input.cpp
+  src/shot_detection/transition.cpp
   src/bert_text_normalizer.cpp
   src/text_normalization_tables.cpp
   src/text_tokenizer.cpp
@@ -242,6 +258,11 @@ if(BUILD_TESTING)
   target_compile_features(svp-vision-picture-health-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-vision-picture-health-tests PRIVATE svp::vision)
   add_test(NAME svp-vision-picture-health-tests COMMAND svp-vision-picture-health-tests)
+
+  add_executable(svp-vision-shot-detection-tests tests/shot_detection_tests.cpp)
+  target_compile_features(svp-vision-shot-detection-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-shot-detection-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-shot-detection-tests COMMAND svp-vision-shot-detection-tests)
 
   add_executable(svp-vision-piped-process-tests tests/piped_process_tests.cpp)
   target_compile_features(svp-vision-piped-process-tests PRIVATE cxx_std_20)

@@ -147,7 +147,7 @@ void test_windows_are_spliced_before_the_fold() {
       const std::string& id = whole.node(index).spec.task_id;
       std::set<std::string> expected = deps_of(whole, id);
       if (id == fold) {
-        if (!serial) expected = {std::string(stage_task_id(StageTaskKind::color))};
+        if (!serial) expected = {std::string(stage_task_id(StageTaskKind::timeline))};
         expected.insert(window_ids.begin(), window_ids.end());
       }
       require(deps_of(graph, id) == expected,

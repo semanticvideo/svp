@@ -1,7 +1,6 @@
 #include "svp/package/timeline_writer.hpp"
 #include "svp/package/frame_source_identity.hpp"
 #include "svp/media/media_ingest_plan.hpp"
-#include "svp/vision/foundation_color_staging.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
 #include "svp/vision/frame_catalog.hpp"
 #include <fstream>
@@ -49,6 +48,12 @@ void write_jsonl(const std::filesystem::path& path,
   }
 }
 
+constexpr const char* kProcessorId = "processor_timeline_generator_0001";
+// Shots from the every-frame scan (svp/vision/shot_detection).
+constexpr const char* kDetectedShotMethod = "dense_scan_shot_detection";
+// One shot over the whole source, when the scan detected none.
+constexpr const char* kWholeSourceShotMethod = "whole_source_single_shot";
+
 std::string string_value(const nlohmann::json& record, const char* key) {
   const auto iterator = record.find(key);
   if (iterator == record.end() || !iterator->is_string()) {
@@ -62,174 +67,92 @@ std::string string_value(const nlohmann::json& record, const char* key) {
 TimelineWriteSummary write_timeline_artifacts(
     const std::filesystem::path& staging_dir,
     const svp::media::MediaIngestPlan& plan,
-    const svp::vision::FoundationColorStagingArtifact& color_artifact) {
-
+    const TimelineRecords& records) {
+  namespace shots = svp::vision::shot_detection;
   TimelineWriteSummary summary;
 
-  const auto& sampling = color_artifact.sampling_input;
-
   // Shots run from zero to the probed duration: the video stream's, or the
-  // container's when the stream has none. Color sampling reads no frame, and
-  // so yields no artifact, when neither is known, so a missing duration here
-  // is the caller's error.
+  // container's when the stream has none. Color sampling reads no frame when
+  // neither is known, so a missing duration here is the caller's error.
   const std::int64_t duration_us = svp::vision::compute_media_duration_us(plan);
   if (duration_us <= 0) {
     throw std::invalid_argument("timeline needs the source's video duration");
   }
+  if (records.shots.empty() || records.shots.front().start_us != 0 ||
+      records.shots.back().end_us != duration_us) {
+    throw std::invalid_argument("timeline shots must cover the source from 0 to its duration");
+  }
 
-  // 1. Generate non-overlapping, contiguous shot intervals
   std::vector<nlohmann::json> shot_records;
-  shot_records.reserve(sampling.shots.size());
-
-  const std::size_t num_shots = sampling.shots.size();
-
-  // Create a map from frame_id to timestamp_us for quick lookup
-  std::map<std::string, std::int64_t> frame_ts_map;
-  for (const auto& f : sampling.frames) {
-    frame_ts_map[f.frame_id] = f.timestamp_us;
-  }
-
-  // Helper to get shot frame timestamps
-  auto get_shot_timestamps = [&](const auto& shot) -> std::pair<std::int64_t, std::int64_t> {
-    std::int64_t min_ts = -1;
-    std::int64_t max_ts = -1;
-    for (const auto& fid : shot.frame_ids) {
-      auto it = frame_ts_map.find(fid);
-      if (it != frame_ts_map.end()) {
-        if (min_ts == -1 || it->second < min_ts) min_ts = it->second;
-        if (max_ts == -1 || it->second > max_ts) max_ts = it->second;
-      }
-    }
-    if (min_ts == -1) {
-      return {shot.start_us, shot.end_us};
-    }
-    return {min_ts, max_ts};
-  };
-
-  std::vector<std::int64_t> B(num_shots + 1, 0);
-  B[0] = 0;
-  B[num_shots] = duration_us;
-
-  for (std::size_t i = 1; i < num_shots; ++i) {
-    auto prev_range = get_shot_timestamps(sampling.shots[i - 1]);
-    auto curr_range = get_shot_timestamps(sampling.shots[i]);
-    B[i] = (prev_range.second + curr_range.first) / 2;
-  }
-
-  // Enforce monotonicity
-  std::int64_t delta = (duration_us >= static_cast<std::int64_t>(num_shots)) ? 1 : 0;
-  for (std::size_t i = 1; i <= num_shots; ++i) {
-    if (B[i] < B[i - 1] + delta) {
-      B[i] = B[i - 1] + delta;
-    }
-  }
-  if (B[num_shots] > duration_us) {
-    B[num_shots] = duration_us;
-    for (std::size_t i = num_shots; i > 0; --i) {
-      if (B[i - 1] > B[i] - delta) {
-        B[i - 1] = B[i] - delta;
-      }
-    }
-  }
-
-  for (std::size_t i = 0; i < num_shots; ++i) {
-    const auto& shot = sampling.shots[i];
-    std::string start_frame = shot.frame_ids.empty() ? "" : shot.frame_ids.front();
-    std::string end_frame = shot.frame_ids.empty() ? "" : shot.frame_ids.back();
-
-    std::int64_t start_us = B[i];
-    std::int64_t end_us = B[i + 1];
-
-    std::string cut_in = "hard_cut";
-    std::string cut_out = "hard_cut";
-
-    if (i == 0) {
-      cut_in = "source_start";
-    }
-    if (i + 1 == num_shots) {
-      cut_out = "source_end";
-    }
-
+  shot_records.reserve(records.shots.size());
+  for (const shots::TimelineShot& shot : records.shots) {
     nlohmann::json shot_rec = {
-        {"id", shot.target_id},
-        {"start_us", start_us},
-        {"end_us", end_us},
-        {"start_frame_id", start_frame},
-        {"end_frame_id", end_frame},
-        {"cut_type_in", cut_in},
-        {"cut_type_out", cut_out},
-        {"visual_change_score", 0.0},
-        {"dominant_motion", "static"},
-        {"black_frame_ratio", 0.0},
-        {"processor_id", "processor_timeline_generator_0001"},
-        {"method", "honest conservative color-segmentation-derived shot grouping"}
-    };
+        {"id", shot.id},
+        {"start_us", shot.start_us},
+        {"end_us", shot.end_us},
+        {"start_frame_id", shot.start_frame_id},
+        {"end_frame_id", shot.end_frame_id},
+        {"cut_type_in", shots::cut_type_name(shot.cut_in)},
+        {"cut_type_out", shots::cut_type_name(shot.cut_out)},
+        {"processor_id", kProcessorId},
+        {"method", records.shot_detection.is_null() ? kWholeSourceShotMethod
+                                                    : kDetectedShotMethod}};
+    // dominant_motion is left out: nothing measures camera motion
+    // (RC2 §12.2).
+    if (shot.visual_change_score.has_value()) {
+      shot_rec["visual_change_score"] = *shot.visual_change_score;
+    }
+    if (shot.black_frame_ratio.has_value()) {
+      shot_rec["black_frame_ratio"] = *shot.black_frame_ratio;
+    }
     shot_records.push_back(std::move(shot_rec));
   }
 
-  // 2. Write shots.jsonl
   const std::filesystem::path timeline_dir = staging_dir / "timeline";
   write_jsonl(timeline_dir / "shots.jsonl", shot_records);
   summary.shots_written = true;
   summary.shot_count = shot_records.size();
 
-  // 3. Write scenes.jsonl (intervals coherently containing shot intervals)
   std::vector<nlohmann::json> scene_records;
-  scene_records.reserve(sampling.scenes.size());
-
-  for (std::size_t i = 0; i < sampling.scenes.size(); ++i) {
-    const auto& scene = sampling.scenes[i];
-
+  scene_records.reserve(records.scenes.size());
+  for (const shots::TimelineScene& scene : records.scenes) {
     std::vector<std::string> shot_ids;
-    std::vector<std::size_t> shot_indices;
-    for (std::size_t k = 0; k < num_shots; ++k) {
-      const auto& shot_item = sampling.shots[k];
-      bool overlaps = false;
-      for (const auto& fid : shot_item.frame_ids) {
-        if (std::find(scene.frame_ids.begin(), scene.frame_ids.end(), fid) != scene.frame_ids.end()) {
-          overlaps = true;
-          break;
-        }
-      }
-      if (overlaps) {
-        shot_ids.push_back(shot_item.target_id);
-        shot_indices.push_back(k);
-      }
+    for (const std::size_t member : scene.shots) {
+      shot_ids.push_back(records.shots.at(member).id);
     }
-
-    std::int64_t scene_start = scene.start_us;
-    std::int64_t scene_end = scene.end_us;
-
-    if (!shot_indices.empty()) {
-      std::size_t min_idx = *std::min_element(shot_indices.begin(), shot_indices.end());
-      std::size_t max_idx = *std::max_element(shot_indices.begin(), shot_indices.end());
-      scene_start = shot_records[min_idx]["start_us"].get<std::int64_t>();
-      scene_end = shot_records[max_idx]["end_us"].get<std::int64_t>();
-    }
-
-    nlohmann::json scene_rec = {
-        {"id", scene.target_id},
-        {"start_us", scene_start},
-        {"end_us", scene_end},
+    scene_records.push_back({
+        {"id", scene.id},
+        {"start_us", scene.start_us},
+        {"end_us", scene.end_us},
         {"shot_ids", shot_ids},
         {"dominant_color_summary_ref", "colors/color_summary.json"},
         {"audio_continuity_score", 1.0},
-        {"visual_continuity_score", 1.0},
+        {"visual_continuity_score", scene.visual_continuity_score},
         {"transcript_topic_shift_score", 0.0},
-        {"processor_id", "processor_timeline_generator_0001"},
-        {"method", "honest conservative color-segmentation-derived scene grouping"}
-    };
-
-    scene_records.push_back(std::move(scene_rec));
+        {"processor_id", kProcessorId},
+        {"method", shots::kSceneGroupingMethod}});
   }
 
   write_jsonl(timeline_dir / "scenes.jsonl", scene_records);
   summary.scenes_written = true;
   summary.scene_count = scene_records.size();
 
+  const auto shot_at = [&](std::int64_t time_us) -> std::string {
+    for (const shots::TimelineShot& shot : records.shots) {
+      if (time_us >= shot.start_us && time_us < shot.end_us) return shot.id;
+    }
+    return {};
+  };
+  const auto scene_at = [&](std::int64_t time_us) -> std::string {
+    for (const shots::TimelineScene& scene : records.scenes) {
+      if (time_us >= scene.start_us && time_us < scene.end_us) return scene.id;
+    }
+    return {};
+  };
+
   // 4. Write frames.jsonl
   std::vector<nlohmann::json> frame_records;
-  frame_records.reserve(sampling.frames.size());
+  frame_records.reserve(records.frames.size());
 
   const std::string stream_id = plan.primary_video_stream.id.empty() ? "vstream_0001" : plan.primary_video_stream.id;
 
@@ -251,24 +174,10 @@ TimelineWriteSummary write_timeline_artifacts(
           std::to_string(plan.primary_video_stream.pixel_aspect_ratio.denominator);
   }
 
-  for (std::size_t i = 0; i < sampling.frames.size(); ++i) {
-    const auto& frame = sampling.frames[i];
-
-    std::string shot_id;
-    for (const auto& shot : sampling.shots) {
-      if (std::find(shot.frame_ids.begin(), shot.frame_ids.end(), frame.frame_id) != shot.frame_ids.end()) {
-        shot_id = shot.target_id;
-        break;
-      }
-    }
-
-    std::string scene_id;
-    for (const auto& scene : sampling.scenes) {
-      if (std::find(scene.frame_ids.begin(), scene.frame_ids.end(), frame.frame_id) != scene.frame_ids.end()) {
-        scene_id = scene.target_id;
-        break;
-      }
-    }
+  for (std::size_t i = 0; i < records.frames.size(); ++i) {
+    const auto& frame = records.frames[i];
+    const std::string shot_id = shot_at(frame.timestamp_us);
+    const std::string scene_id = scene_at(frame.timestamp_us);
 
     std::ostringstream pts_sec_oss;
     pts_sec_oss << std::fixed << std::setprecision(6) << (static_cast<double>(frame.timestamp_us) / 1000000.0);
@@ -302,11 +211,11 @@ TimelineWriteSummary write_timeline_artifacts(
   summary.frames_written = true;
   summary.frame_count = frame_records.size();
 
-  // 5. Processor provenance with honest limitations, for the caller to stage
+  // Processor provenance, for the caller to stage
   summary.processor = {
-      {"id", "processor_timeline_generator_0001"},
+      {"id", kProcessorId},
       {"name", "svp timeline generator"},
-      {"version", "svp-timeline-generator-v1"},
+      {"version", "svp-timeline-generator-v2"},
       {"input_refs", {"media/media_000001"}},
       {"output_refs", {
           "timeline/frames.jsonl",
@@ -314,8 +223,19 @@ TimelineWriteSummary write_timeline_artifacts(
           "timeline/scenes.jsonl"
       }},
       {"parameters", {
-          {"method", "color_segmentation_derived"},
-          {"limitations", "honest frame sampling and color-based grouping rather than cinematic shot detection"}
+          {"shot_method", records.shot_detection.is_null() ? kWholeSourceShotMethod
+                                                           : kDetectedShotMethod},
+          {"shot_detection", records.shot_detection},
+          {"shot_frames", "each shot's first and last frames, decoded at their own presentation times"},
+          {"scene_method", shots::kSceneGroupingMethod},
+          {"visual_continuity_score",
+           "1 minus the mean registered color bucket coverage L1 distance between the first "
+           "frames of consecutive shots in the scene, divided by its maximum of 2; 1 for a "
+           "one-shot scene"},
+          {"limitations",
+           "dominant_motion is not written: the every-frame scan is too small a raster to "
+           "measure camera motion. Scenes group shots by color only. audio_continuity_score "
+           "and transcript_topic_shift_score are fixed values, not measurements."}
       }}
   };
 
