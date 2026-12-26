@@ -29,13 +29,16 @@ struct PictureFrameMeasure {
   // Every cell of at least one visual field placement is crushed, or clipped.
   bool crushed_field = false;
   bool clipped_field = false;
-  // Mean absolute difference from the frame before; empty for the first.
-  std::optional<double> delta;
+  // Mean absolute difference from the held picture the frame repeats
+  // (held_picture.hpp); empty when it repeats none.
+  std::optional<double> held_delta;
 };
 
-// `signals` are the signals of `frame`.
+// `signals` are the signals of `frame`, and `held_delta` its difference from
+// the held picture.
 [[nodiscard]] PictureFrameMeasure measure_picture(const dense_scan::DenseScanFrame& frame,
-                                                  const dense_scan::FrameSignals& signals);
+                                                  const dense_scan::FrameSignals& signals,
+                                                  std::optional<double> held_delta);
 
 // When each scanned frame is presented: [start, end) in microseconds from the
 // primary presentation start. A frame without a source time has none and

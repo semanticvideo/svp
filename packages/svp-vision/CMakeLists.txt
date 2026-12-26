@@ -75,6 +75,7 @@ add_library(svp-vision
   src/multi_output_command.cpp
   src/piped_process.cpp
   src/picture_health/flash_transitions.cpp
+  src/picture_health/held_picture.cpp
   src/picture_health/picture_health_analysis.cpp
   src/picture_health/picture_health_policy.cpp
   src/picture_health/picture_health_records.cpp

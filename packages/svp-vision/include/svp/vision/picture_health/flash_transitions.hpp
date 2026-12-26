@@ -11,15 +11,24 @@
 // since it last rose, now below the ceiling. A change spread over several
 // frames therefore counts as soon as its total reaches the threshold.
 //
-// The picture makes a transition when, within one 10-degree visual field
-// (visual_field.hpp), at least kFlashFieldCells cells have changed in the
-// same direction since the picture's own last transition and still hold that
-// direction, each within the last coincidence_frames() frames. That frame
-// count is kFlashCoincidenceUs in whole nominal frame durations of the
+// Each placement of the 10-degree visual field (visual_field.hpp) follows its
+// own area of the picture: it makes a transition when at least
+// kFlashFieldCells of its cells have changed in the same direction, the
+// opposite of its own last transition, since that transition, and still hold
+// that direction, each within the last coincidence_frames() frames, and the
+// field's mean luminance has moved that way by at least
+// kFlashFieldMeanChange since its last transition or, when that is longer
+// ago, since the frame before the oldest counted change. That
+// frame count is kFlashCoincidenceUs in whole nominal frame durations of the
 // stream, so at a constant frame rate no counted change is older than
 // kFlashCoincidenceUs; at a variable frame rate the age follows the nominal
-// rate, not each frame's time. Picture transitions alternate direction, so
-// each pair is one flash.
+// rate, not each frame's time. A placement's transitions alternate
+// direction, so each pair is one flash of that area. Following each area on
+// its own, and asking the area as a whole to change, keeps motion from
+// counting as flashing: an object moving across the picture darkens and
+// brightens different areas in turn, and a pan over a detailed picture
+// darkens some cells of an area while it brightens others, while a flash
+// darkens and brightens the same area.
 //
 // What can be missed: a flash covering no more than a quarter of a visual
 // field or within one raster cell, a flash whose light and dark states last
@@ -27,22 +36,25 @@
 // coincidence frames to cover a field.
 
 #include "svp/vision/dense_scan/dense_frame_scan.hpp"
+#include "svp/vision/picture_health/visual_field.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <vector>
 
 namespace svp::vision::picture_health {
 
+// A frame at which at least one field placement made a transition.
 struct FlashTransition {
   std::size_t frame_index = 0;
-  // +1 brighter, -1 darker.
-  int direction = 0;
-  // Mean luminance change of the counted cells in the field that counted most
-  // of them, in relative luminance (0..1).
+  // Which placements (visual_field.hpp numbering) made one, by placement.
+  std::vector<bool> placements;
+  // The largest mean luminance change of the counted cells of one of those
+  // placements, in relative luminance (0..1).
   double luminance_change = 0.0;
-  // The counted cells' share of that field, 0..1.
+  // The largest share of its field that one of them counted, 0..1.
   double field_area = 0.0;
 };
 
@@ -72,15 +84,20 @@ class FlashTransitionTracker {
     std::size_t changed_at = 0;
     double change = 0.0;
   };
+  struct Placement {
+    int direction = 0;
+    // Cells count toward the placement's next transition only when they
+    // changed after its last one.
+    std::optional<std::size_t> last_transition;
+  };
 
   std::vector<Cell> cells_;
+  std::vector<Placement> placements_;
+  // Field sums of each cell's luminance for the latest frames, oldest first,
+  // back to the frame before the oldest change that can still count.
+  std::deque<FieldSums> luminance_;
   std::size_t coincidence_frames_ = 0;
   bool started_ = false;
-  int direction_ = 0;
-  // Cells count toward the picture's next transition only when they changed
-  // after its last one.
-  bool any_transition_ = false;
-  std::size_t last_transition_frame_ = 0;
   std::vector<FlashTransition> transitions_;
 };
 

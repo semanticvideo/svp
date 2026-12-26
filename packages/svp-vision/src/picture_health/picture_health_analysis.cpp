@@ -2,6 +2,7 @@
 
 #include "svp/vision/dense_scan/frame_signals.hpp"
 #include "svp/vision/picture_health/flash_transitions.hpp"
+#include "svp/vision/picture_health/held_picture.hpp"
 
 #include <algorithm>
 
@@ -21,12 +22,13 @@ PictureHealthResult analyze_picture_health(const media::MediaIngestPlan& plan,
       coincidence_frames(dense_scan::nominal_frame_duration_us(plan.primary_video_stream));
 
   dense_scan::FrameSignalExtractor signals;
+  HeldPictureTracker held;
   FlashTransitionTracker flashes(result.flash_coincidence_frames);
   std::vector<PictureFrameMeasure> frames;
   if (stated > 0) frames.reserve(stated);
   const dense_scan::DenseScanResult scan = dense_scan::scan_every_frame(
       plan, ffmpeg_path, [&](const dense_scan::DenseScanFrame& frame) {
-        frames.push_back(measure_picture(frame, signals.measure(frame)));
+        frames.push_back(measure_picture(frame, signals.measure(frame), held.measure(frame)));
         flashes.add(frame);
         if (progress) progress(frame.index + 1, stated);
       });

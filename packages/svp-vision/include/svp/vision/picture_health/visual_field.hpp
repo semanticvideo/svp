@@ -5,21 +5,33 @@
 // Area rules that name "one visual field" mean one such contiguous placement,
 // not the same number of cells scattered over the picture.
 
+#include "svp/vision/dense_scan/dense_scan_policy.hpp"
+#include "svp/vision/picture_health/picture_health_policy.hpp"
+
+#include <cstddef>
 #include <vector>
 
 namespace svp::vision::picture_health {
 
-struct FieldCount {
-  int cells = 0;
-  // Sum of the weights of the marked cells in the placement.
-  double weight = 0.0;
-};
+// Every position the field's top-left cell can take with the whole field on
+// the raster, numbered row by row.
+inline constexpr int kFieldPlacementsWide = dense_scan::kRasterWidth - kFieldCellsWide + 1;
+inline constexpr int kFieldPlacementsHigh = dense_scan::kRasterHeight - kFieldCellsHigh + 1;
+inline constexpr std::size_t kFieldPlacements =
+    static_cast<std::size_t>(kFieldPlacementsWide) * kFieldPlacementsHigh;
 
-// The placement holding the most marked cells of a raster-sized mask, with
-// the sum of their weights. The first such placement in raster order wins a
-// tie.
-[[nodiscard]] FieldCount best_field(const std::vector<int>& marked,
-                                    const std::vector<double>& weight);
+// Sums of a raster-sized mask, and of per-cell weights, over any placement.
+class FieldSums {
+ public:
+  FieldSums(const std::vector<int>& marked, const std::vector<double>& weight);
+
+  [[nodiscard]] int cells(std::size_t placement) const;
+  [[nodiscard]] double weight(std::size_t placement) const;
+
+ private:
+  std::vector<int> cell_sums_;
+  std::vector<double> weight_sums_;
+};
 
 // Whether some placement has every cell marked.
 [[nodiscard]] bool any_full_field(const std::vector<int>& marked);

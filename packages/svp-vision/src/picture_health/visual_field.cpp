@@ -1,9 +1,5 @@
 #include "svp/vision/picture_health/visual_field.hpp"
 
-#include "svp/vision/dense_scan/dense_scan_policy.hpp"
-#include "svp/vision/picture_health/picture_health_policy.hpp"
-
-#include <cstddef>
 #include <stdexcept>
 
 namespace svp::vision::picture_health {
@@ -18,8 +14,15 @@ constexpr int kStride = kRasterWidth + 1;
 
 std::size_t at(int column, int row) { return static_cast<std::size_t>(row * kStride + column); }
 
+void require_raster(std::size_t size) {
+  if (size != kRasterCells) {
+    throw std::invalid_argument("a visual field mask must cover one scan raster");
+  }
+}
+
 template <typename Value>
 std::vector<Value> summed_area(const std::vector<Value>& values) {
+  require_raster(values.size());
   std::vector<Value> sums(static_cast<std::size_t>(kStride * (kRasterHeight + 1)), Value{});
   for (int y = 0; y < kRasterHeight; ++y) {
     for (int x = 0; x < kRasterWidth; ++x) {
@@ -31,41 +34,28 @@ std::vector<Value> summed_area(const std::vector<Value>& values) {
 }
 
 template <typename Value>
-Value field_sum(const std::vector<Value>& sums, int x, int y) {
+Value field_sum(const std::vector<Value>& sums, std::size_t placement) {
+  const int x = static_cast<int>(placement % kFieldPlacementsWide);
+  const int y = static_cast<int>(placement / kFieldPlacementsWide);
   return sums[at(x + kFieldCellsWide, y + kFieldCellsHigh)] -
          sums[at(x, y + kFieldCellsHigh)] - sums[at(x + kFieldCellsWide, y)] + sums[at(x, y)];
 }
 
-void require_raster(std::size_t size) {
-  if (size != kRasterCells) {
-    throw std::invalid_argument("a visual field mask must cover one scan raster");
-  }
-}
-
 }  // namespace
 
-FieldCount best_field(const std::vector<int>& marked, const std::vector<double>& weight) {
-  require_raster(marked.size());
-  require_raster(weight.size());
-  const std::vector<int> cell_sums = summed_area(marked);
-  const std::vector<double> weight_sums = summed_area(weight);
-  FieldCount best;
-  for (int y = 0; y + kFieldCellsHigh <= kRasterHeight; ++y) {
-    for (int x = 0; x + kFieldCellsWide <= kRasterWidth; ++x) {
-      const int cells = field_sum(cell_sums, x, y);
-      if (cells > best.cells) best = FieldCount{cells, field_sum(weight_sums, x, y)};
-    }
-  }
-  return best;
+FieldSums::FieldSums(const std::vector<int>& marked, const std::vector<double>& weight)
+    : cell_sums_(summed_area(marked)), weight_sums_(summed_area(weight)) {}
+
+int FieldSums::cells(std::size_t placement) const { return field_sum(cell_sums_, placement); }
+
+double FieldSums::weight(std::size_t placement) const {
+  return field_sum(weight_sums_, placement);
 }
 
 bool any_full_field(const std::vector<int>& marked) {
-  require_raster(marked.size());
   const std::vector<int> sums = summed_area(marked);
-  for (int y = 0; y + kFieldCellsHigh <= kRasterHeight; ++y) {
-    for (int x = 0; x + kFieldCellsWide <= kRasterWidth; ++x) {
-      if (field_sum(sums, x, y) == kFieldCells) return true;
-    }
+  for (std::size_t placement = 0; placement < kFieldPlacements; ++placement) {
+    if (field_sum(sums, placement) == kFieldCells) return true;
   }
   return false;
 }

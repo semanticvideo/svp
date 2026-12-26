@@ -36,9 +36,13 @@ inline constexpr int kBlackAreaPercent = 98;
 inline constexpr std::int64_t kBlackMinimumDurationUs = 0;
 
 // --- Freeze ----------------------------------------------------------------
-// FFmpeg freezedetect's defaults: consecutive frames are the same picture when
-// their mean absolute difference is at most -60 dB of full scale (0.001), and
-// a freeze lasts at least 2 seconds. Shorter runs of repeated frames are normal
+// FFmpeg freezedetect's defaults: a frame repeats the held picture when its
+// mean absolute difference from the held picture's first frame is at most
+// -60 dB of full scale (0.001), and a freeze lasts at least 2 seconds. The
+// difference is measured on the scan raster, whose area averaging hides
+// changes within a raster cell, so a picture whose only change is fine detail
+// or a small moving inset can measure as held where freezedetect at full
+// resolution sees a change. Shorter runs of repeated frames are normal
 // (frame-rate conversion, animation on twos). A still picture and a frozen one
 // measure the same: the span records that the picture did not change.
 inline constexpr double kFreezeDeltaCeiling = 0.001;
@@ -53,7 +57,7 @@ inline constexpr double kFlashLuminanceChange = 0.10;
 inline constexpr double kFlashDarkerLuminanceCeiling = 0.80;
 inline constexpr std::int64_t kFlashWindowUs = 1'000'000;
 inline constexpr int kFlashTransitionsAllowed = 6;
-// The cells of one picture transition must all change within this long. More
+// The cells of one field transition must all change within this long. More
 // than kFlashTransitionsAllowed transitions fit in one window only if they
 // are on average less than window / (allowed + 1) apart, so a change that
 // takes longer than that to spread over a field cannot be one of them; a
@@ -81,6 +85,14 @@ inline constexpr int kFieldCellsHigh =
 inline constexpr int kFieldCells = kFieldCellsWide * kFieldCellsHigh;
 // The fewest cells that make more than 25% of a field.
 inline constexpr int kFlashFieldCells = kFieldCells * kFlashFieldAreaPercent / 100 + 1;
+// A field's transition must also move the field's mean relative luminance, in
+// its direction, at least as far as the smallest counted flash moves it:
+// kFlashFieldCells cells by kFlashLuminanceChange, the rest unchanged. When
+// the camera pans over a detailed picture, or an object moves through the
+// field, some cells darken while others brighten, so the field as a whole
+// does not; a flash darkens or brightens the field.
+inline constexpr double kFlashFieldMeanChange =
+    kFlashFieldCells * kFlashLuminanceChange / kFieldCells;
 
 // --- Exposure ----------------------------------------------------------------
 // Crushed and clipped cells sit within two codes of the 8-bit floor or

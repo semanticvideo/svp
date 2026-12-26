@@ -4,6 +4,7 @@
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 #include "svp/vision/dense_scan/frame_signals.hpp"
 #include "svp/vision/picture_health/flash_transitions.hpp"
+#include "svp/vision/picture_health/held_picture.hpp"
 #include "svp/vision/picture_health/picture_health_policy.hpp"
 #include "svp/vision/picture_health/picture_spans.hpp"
 
@@ -60,10 +61,12 @@ Frame textured(std::size_t seed) {
   return frame;
 }
 
-// `frame` with the top-left `cells_wide` x `cells_high` cells set to `level`.
-Frame with_block(Frame frame, int cells_wide, int cells_high, std::uint8_t level) {
+// `frame` with a `cells_wide` x `cells_high` block of cells set to `level`,
+// at the top, from column `left`; columns off the raster are left out.
+Frame with_block(Frame frame, int cells_wide, int cells_high, std::uint8_t level, int left = 0) {
   for (int y = 0; y < cells_high; ++y) {
-    for (int x = 0; x < cells_wide; ++x) {
+    for (int x = std::max(left, 0); x < std::min(left + cells_wide, dense_scan::kRasterWidth);
+         ++x) {
       const auto cell = static_cast<std::size_t>(y * dense_scan::kRasterWidth + x);
       for (std::size_t channel = 0; channel < dense_scan::kBytesPerPixel; ++channel) {
         frame[cell * dense_scan::kBytesPerPixel + channel] = level;
@@ -85,12 +88,14 @@ Frame with_rows(Frame frame, int first_row, int rows, std::uint8_t level) {
 
 std::vector<picture_health::PictureSpan> spans_of(const std::vector<Frame>& frames) {
   dense_scan::FrameSignalExtractor signals;
+  picture_health::HeldPictureTracker held;
   picture_health::FlashTransitionTracker flashes(picture_health::coincidence_frames(kFrameUs));
   std::vector<picture_health::PictureFrameMeasure> measures;
   std::vector<std::optional<std::int64_t>> times;
   for (std::size_t index = 0; index < frames.size(); ++index) {
     const dense_scan::DenseScanFrame frame{.index = index, .rgb = frames[index]};
-    measures.push_back(picture_health::measure_picture(frame, signals.measure(frame)));
+    measures.push_back(
+        picture_health::measure_picture(frame, signals.measure(frame), held.measure(frame)));
     flashes.add(frame);
     times.emplace_back(static_cast<std::int64_t>(index) * kFrameUs);
   }
@@ -188,6 +193,60 @@ void test_small_flashes_are_not_counted() {
           "flashes within a quarter of a field are not counted");
 }
 
+void test_a_slowly_changing_picture_is_not_frozen() {
+  // One more cell turns bright each frame, as a drawing grows: each frame
+  // differs from the one before by far less than the freeze ceiling, but the
+  // picture keeps changing.
+  std::vector<Frame> frames;
+  append(frames, frames_in(3 * picture_health::kFreezeMinimumDurationUs),
+         [](std::size_t index) {
+           Frame frame = still(kNoiseCodes);
+           std::fill_n(frame.begin(), (index + 1) * dense_scan::kBytesPerPixel, 255);
+           return frame;
+         });
+  require(of_kind(spans_of(frames), SpanKind::freeze).empty(),
+          "a picture that keeps changing slowly is not frozen");
+}
+
+void test_motion_is_not_a_flash() {
+  // A dark object a field high crosses the detailed picture again and again,
+  // darkening and then brightening each area it passes, once per crossing.
+  constexpr int kObjectWide = 16;
+  constexpr int kCellsPerFrame = 2;
+  constexpr int kPath = dense_scan::kRasterWidth + kObjectWide;
+  std::vector<Frame> frames;
+  append(frames, frames_in(3 * kSecondUs), [](std::size_t index) {
+    const int left = static_cast<int>(index) * kCellsPerFrame % kPath - kObjectWide;
+    return with_block(textured(index), kObjectWide, picture_health::kFieldCellsHigh, 0, left);
+  });
+  require(of_kind(spans_of(frames), SpanKind::flash).empty(),
+          "an object moving across the picture is not a flash");
+}
+
+void test_a_pan_is_not_a_flash() {
+  // High-contrast vertical stripes slide sideways a cell a frame, as a pan
+  // over a detailed picture: every cell keeps darkening and brightening, but
+  // each field always holds the same share of dark and light.
+  constexpr int kPeriod = picture_health::kFieldCellsWide / 3;
+  static_assert(picture_health::kFieldCellsWide % kPeriod == 0);
+  constexpr int kDarkColumns = kPeriod / 2;
+  std::vector<Frame> frames;
+  append(frames, frames_in(3 * kSecondUs), [](std::size_t index) {
+    Frame frame = flat(0);
+    for (int y = 0; y < dense_scan::kRasterHeight; ++y) {
+      for (int x = 0; x < dense_scan::kRasterWidth; ++x) {
+        const bool dark = (x + static_cast<int>(index)) % kPeriod < kDarkColumns;
+        const auto cell = static_cast<std::size_t>(y * dense_scan::kRasterWidth + x);
+        std::fill_n(frame.begin() + static_cast<std::ptrdiff_t>(cell * dense_scan::kBytesPerPixel),
+                    dense_scan::kBytesPerPixel, dark ? 20 : 220);
+      }
+    }
+    return frame;
+  });
+  require(of_kind(spans_of(frames), SpanKind::flash).empty(),
+          "a pan over a detailed picture is not a flash");
+}
+
 void test_exposure_needs_a_field_for_its_duration() {
   const int wide = picture_health::kFieldCellsWide;
   const int high = picture_health::kFieldCellsHigh;
@@ -240,6 +299,9 @@ int main() {
     test_freeze_needs_its_minimum_duration();
     test_flash_threshold();
     test_small_flashes_are_not_counted();
+    test_a_slowly_changing_picture_is_not_frozen();
+    test_motion_is_not_a_flash();
+    test_a_pan_is_not_a_flash();
     test_exposure_needs_a_field_for_its_duration();
     test_untimed_frames_belong_to_no_span();
   } catch (const std::exception& error) {

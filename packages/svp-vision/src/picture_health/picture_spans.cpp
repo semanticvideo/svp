@@ -28,7 +28,7 @@ bool is_black(const PictureFrameMeasure& frame) {
 }
 
 bool is_frozen(const PictureFrameMeasure& frame) {
-  return frame.delta && *frame.delta <= kFreezeDeltaCeiling;
+  return frame.held_delta && *frame.held_delta <= kFreezeDeltaCeiling;
 }
 
 bool is_crushed(const PictureFrameMeasure& frame) {
@@ -101,7 +101,7 @@ void add_freeze_spans(const Scan& scan, std::vector<PictureSpan>& spans) {
   for (auto [first, last] : runs(scan, is_frozen)) {
     double largest = 0.0;
     for (std::size_t frame = first; frame <= last; ++frame) {
-      largest = std::max(largest, *scan.frames[frame].delta);
+      largest = std::max(largest, *scan.frames[frame].held_delta);
     }
     // The first repeat matches the frame before it, where the held picture
     // starts.
@@ -138,52 +138,83 @@ void add_exposure_spans(const Scan& scan, SpanKind kind, std::vector<PictureSpan
   }
 }
 
-// Every window of kFlashWindowUs from one transition that holds more than
-// kFlashTransitionsAllowed transitions belongs to a flash span; windows that
-// share a transition belong to the same span.
+// A field placement flashes in every window of kFlashWindowUs, from one of
+// its transitions, that holds more than kFlashTransitionsAllowed of its
+// transitions; its windows that share a transition form one run. Runs of
+// any placements that share a frame form one flash span.
 void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
                      std::vector<PictureSpan>& spans) {
-  std::vector<FlashTransition> timed;
+  std::vector<const FlashTransition*> timed;
   for (const FlashTransition& transition : all) {
-    if (scan.intervals[transition.frame_index]) timed.push_back(transition);
+    if (scan.intervals[transition.frame_index]) timed.push_back(&transition);
   }
   const auto start_of = [&](std::size_t transition) {
-    return scan.intervals[timed[transition].frame_index]->start_us;
+    return scan.intervals[timed[transition]->frame_index]->start_us;
   };
 
+  // A run of one placement, as positions in `timed`.
   struct Run {
     std::size_t first = 0;
     std::size_t last = 0;
+    std::size_t transitions = 0;
     std::size_t window_max = 0;
   };
-  std::vector<Run> found;
-  std::size_t window_end = 0;
-  for (std::size_t first = 0; first < timed.size(); ++first) {
-    window_end = std::max(window_end, first);
-    while (window_end + 1 < timed.size() &&
-           start_of(window_end + 1) - start_of(first) < kFlashWindowUs) {
-      ++window_end;
+  std::vector<Run> runs;
+  std::vector<std::size_t> own;
+  for (std::size_t placement = 0; placement < kFieldPlacements; ++placement) {
+    own.clear();
+    for (std::size_t transition = 0; transition < timed.size(); ++transition) {
+      if (timed[transition]->placements[placement]) own.push_back(transition);
     }
-    const std::size_t count = window_end - first + 1;
-    if (count <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
-    if (!found.empty() && first <= found.back().last) {
-      found.back().last = std::max(found.back().last, window_end);
-      found.back().window_max = std::max(found.back().window_max, count);
-    } else {
-      found.push_back(Run{first, window_end, count});
+    if (own.size() <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
+    // Runs of this placement, as positions in `own`.
+    std::vector<Run> placement_runs;
+    std::size_t window_end = 0;
+    for (std::size_t first = 0; first < own.size(); ++first) {
+      window_end = std::max(window_end, first);
+      while (window_end + 1 < own.size() &&
+             start_of(own[window_end + 1]) - start_of(own[first]) < kFlashWindowUs) {
+        ++window_end;
+      }
+      const std::size_t count = window_end - first + 1;
+      if (count <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
+      if (!placement_runs.empty() && first <= placement_runs.back().last) {
+        placement_runs.back().last = window_end;
+        placement_runs.back().window_max = std::max(placement_runs.back().window_max, count);
+      } else {
+        placement_runs.push_back(Run{first, window_end, 0, count});
+      }
+    }
+    for (const Run& run : placement_runs) {
+      runs.push_back(Run{own[run.first], own[run.last], run.last - run.first + 1,
+                         run.window_max});
     }
   }
 
-  for (const Run& run : found) {
-    PictureSpan span = span_over(scan, SpanKind::flash, timed[run.first].frame_index,
-                                 timed[run.last].frame_index);
+  std::sort(runs.begin(), runs.end(),
+            [](const Run& left, const Run& right) { return left.first < right.first; });
+  std::vector<Run> merged;
+  for (const Run& run : runs) {
+    if (!merged.empty() && run.first <= merged.back().last) {
+      Run& span = merged.back();
+      span.last = std::max(span.last, run.last);
+      span.transitions = std::max(span.transitions, run.transitions);
+      span.window_max = std::max(span.window_max, run.window_max);
+    } else {
+      merged.push_back(run);
+    }
+  }
+
+  for (const Run& run : merged) {
+    PictureSpan span = span_over(scan, SpanKind::flash, timed[run.first]->frame_index,
+                                 timed[run.last]->frame_index);
     double change = 0.0;
     double field = 0.0;
     for (std::size_t transition = run.first; transition <= run.last; ++transition) {
-      change = std::max(change, timed[transition].luminance_change);
-      field = std::max(field, timed[transition].field_area);
+      change = std::max(change, timed[transition]->luminance_change);
+      field = std::max(field, timed[transition]->field_area);
     }
-    span.measurements = {{"transition_count", run.last - run.first + 1},
+    span.measurements = {{"transition_count", run.transitions},
                          {"transitions_per_window_max", run.window_max},
                          {"luminance_change_max", change},
                          {"field_area_max", field}};
@@ -194,7 +225,8 @@ void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
 }  // namespace
 
 PictureFrameMeasure measure_picture(const dense_scan::DenseScanFrame& frame,
-                                    const dense_scan::FrameSignals& signals) {
+                                    const dense_scan::FrameSignals& signals,
+                                    std::optional<double> held_delta) {
   PictureFrameMeasure measure;
   measure.luma_mean = signals.luma_mean;
   measure.luma_min = signals.luma_min;
@@ -205,7 +237,7 @@ PictureFrameMeasure measure_picture(const dense_scan::DenseScanFrame& frame,
                                                         kCrushedLumaCeilingCode);
   measure.clipped_cells = dense_scan::cells_at_or_above(signals.luma_histogram,
                                                         kClippedLumaFloorCode);
-  if (signals.change) measure.delta = signals.change->rgb_delta_mean;
+  measure.held_delta = held_delta;
   if (measure.crushed_cells > 0 || measure.clipped_cells > 0) {
     std::vector<int> crushed(kRasterCells, 0);
     std::vector<int> clipped(kRasterCells, 0);

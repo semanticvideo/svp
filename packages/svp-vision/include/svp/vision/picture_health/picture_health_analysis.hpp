@@ -35,6 +35,7 @@ struct PictureHealthResult {
   double luma_mean = 0.0;
   double luma_min = 0.0;
   double luma_max = 0.0;
+  // Frames at which some field placement made a flash transition.
   std::size_t flash_transitions = 0;
   std::vector<PictureSpan> spans;
 };
