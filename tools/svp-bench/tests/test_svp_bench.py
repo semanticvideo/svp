@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from svp_bench.identity import Equivalence, same_differences  # noqa: E402
 from svp_bench.schedule import BASELINE, CANDIDATE, plan_runs  # noqa: E402
 from svp_bench.stages import read_timings, stage_order  # noqa: E402
 from svp_bench.verdict import (  # noqa: E402
@@ -87,6 +88,32 @@ class StageTests(unittest.TestCase):
         self.assertEqual(timings.total_ms, 900)
         self.assertEqual(timings.cpu_ms, 113)
         self.assertEqual(stage_order([timings]), ["audio", "ocr"])
+        self.assertEqual(timings.worker_busy_ms, 0)
+
+    def test_worker_busy_time_counts_only_other_macs(self):
+        report = {
+            "total_wall_ms": 900,
+            "process": {"peak_rss_bytes": 7},
+            "stages": [],
+            "workers": [{"this_mac": True, "busy_ms": 500},
+                        {"this_mac": False, "busy_ms": 300},
+                        {"this_mac": False, "busy_ms": 200}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text(json.dumps(report))
+            self.assertEqual(read_timings(path).worker_busy_ms, 500)
+
+
+class IdentityTests(unittest.TestCase):
+    def test_matching_differences_mean_unchanged(self):
+        first = Equivalence("structurally_equivalent", [{"entry": "manifest.json", "rule": "r"}])
+        second = Equivalence("structurally_equivalent", [{"entry": "manifest.json", "rule": "r"}])
+        self.assertTrue(same_differences(first, second))
+
+    def test_failed_comparisons_never_mean_unchanged(self):
+        failed = Equivalence("comparison failed (exit 2)", [{"detail": "x"}], compared=False)
+        self.assertFalse(same_differences(failed, failed))
 
 
 if __name__ == "__main__":

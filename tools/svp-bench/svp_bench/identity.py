@@ -16,6 +16,8 @@ from .install import Install
 class Equivalence:
     classification: str
     findings: list[dict]
+    # False when the validator did not produce a comparison report.
+    compared: bool = True
 
 
 def same_differences(first: Equivalence, second: Equivalence) -> bool:
@@ -24,8 +26,10 @@ def same_differences(first: Equivalence, second: Equivalence) -> bool:
     Repeat builds of the same code are not always byte-identical (the index
     and manifest record build details), so the candidate's output counts as
     unchanged when it differs from the baseline exactly as the baseline differs
-    from its own repeat.
+    from its own repeat. A comparison that did not run proves nothing.
     """
+    if not (first.compared and second.compared):
+        return False
     def shape(equivalence: Equivalence):
         return (equivalence.classification,
                 sorted({(str(f.get("entry")), str(f.get("rule"))) for f in equivalence.findings}))
@@ -42,5 +46,6 @@ def compare_packages(validator_install: Install, left: Path, right: Path) -> Equ
         report = json.loads(result.stdout)
     except json.JSONDecodeError:
         detail = (result.stderr or result.stdout).strip().splitlines()
-        return Equivalence(f"comparison failed (exit {result.returncode})", [{"detail": d} for d in detail[-5:]])
+        return Equivalence(f"comparison failed (exit {result.returncode})", [{"detail": d} for d in detail[-5:]],
+                           compared=False)
     return Equivalence(report["classification"], report.get("findings", []))

@@ -15,8 +15,11 @@ TOTAL = "total"
 class RunTimings:
     stage_ms: dict[str, int]
     total_ms: int
+    # This Mac's process and its child processes; worker Macs are not included.
     peak_rss_bytes: int
     cpu_ms: int
+    # Time worker Macs spent on this build's tasks; zero for a local build.
+    worker_busy_ms: int
 
 
 def read_timings(report_path: Path) -> RunTimings:
@@ -28,7 +31,9 @@ def read_timings(report_path: Path) -> RunTimings:
     process = report["process"]
     cpu_ms = sum(process.get(key, 0) for key in (
         "user_cpu_ms", "system_cpu_ms", "children_user_cpu_ms", "children_system_cpu_ms"))
-    return RunTimings(stage_ms, report["total_wall_ms"], process["peak_rss_bytes"], cpu_ms)
+    worker_busy_ms = sum(worker.get("busy_ms", 0) for worker in report.get("workers", [])
+                         if not worker.get("this_mac"))
+    return RunTimings(stage_ms, report["total_wall_ms"], process["peak_rss_bytes"], cpu_ms, worker_busy_ms)
 
 
 def stage_order(timings: list[RunTimings]) -> list[str]:

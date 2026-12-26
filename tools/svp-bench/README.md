@@ -21,8 +21,11 @@ Arguments after `--` are passed to every `svp-builder build`:
 - `-- --stop-after foundation-color` times only the stages up to that point,
   for a faster loop on early-stage work. Partial builds skip validation and
   package comparison.
-- `-- --distributed` builds across this Mac's paired workers.
-- `-- --output-format svpi` builds sidecars instead of full packages.
+- `-- --distributed` builds across this Mac's paired workers. Peak memory
+  and CPU time cover this Mac only; worker Macs' time is reported separately
+  as busy time.
+- `-- --output-format svpi` builds sidecars instead of full packages, and
+  `embedded-svpi` writes into a copy of each clip under the clip's own suffix.
 
 Only one benchmark or build should run on a Mac at a time: a second one
 changes the timings of both.
@@ -35,7 +38,7 @@ changes the timings of both.
    baseline, ...), so a slow drift of the machine during the session lands on
    both installs equally.
 3. Reads each build's run report (`--run-report`) for per-stage wall time,
-   peak memory, and CPU time.
+   this Mac's peak memory and CPU time, and worker Macs' busy time.
 4. Validates every measured package in strict mode.
 5. Compares packages with `svp-validator validate --equivalent
    --ignore-build-metadata`: the candidate against the baseline, and the
@@ -58,7 +61,8 @@ changes the timings of both.
 - **Output unchanged** means the candidate differs from the baseline in
   exactly the entries and rules the baseline differs from its own repeat.
   Repeat builds are not always byte-identical because the index and manifest
-  record build details.
+  record build details. **Output unknown** means a package comparison did not
+  run; its detail line says why.
 
 ## Tests
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from svp_bench.identity import compare_packages  # noqa: E402
 from svp_bench.install import open_install  # noqa: E402
+from svp_bench.package_output import COMPLETE_BUILD_STOPS, package_suffix  # noqa: E402
 from svp_bench.runner import run_build  # noqa: E402
 from svp_bench.schedule import BASELINE, CANDIDATE, plan_runs  # noqa: E402
 from svp_bench.stages import TOTAL, read_timings, stage_order  # noqa: E402
@@ -62,13 +63,14 @@ def main() -> int:
         if not clip.is_file():
             parser.error(f"{clip} does not exist")
     out_dir = Path(args.out).expanduser().resolve()
+    if out_dir.exists() and not out_dir.is_dir():
+        parser.error(f"{out_dir} is not a directory")
     if out_dir.exists() and any(out_dir.iterdir()):
         parser.error(f"{out_dir} is not empty; use a new directory for each comparison")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    partial = option_value(builder_args, "--stop-after") is not None
-    extension = option_value(builder_args, "--output-format") or "svp"
-    extension = "svpi" if extension == "svpi" else "svp"
+    partial = option_value(builder_args, "--stop-after") not in COMPLETE_BUILD_STOPS
+    output_format = option_value(builder_args, "--output-format") or "svp"
     runs = plan_runs(len(clips), args.repeats, args.warmups)
 
     outcomes: dict[tuple[int, str], list] = {}
@@ -76,7 +78,7 @@ def main() -> int:
     for number, run in enumerate(runs, 1):
         clip = clips[run.clip_index]
         kind = "r" if run.measured else "w"
-        package = out_dir / f"{run.clip_index + 1:02d}-{clip.stem}" / run.arm / f"{kind}{run.repeat + 1}.{extension}"
+        package = out_dir / f"{run.clip_index + 1:02d}-{clip.stem}" / run.arm / f"{kind}{run.repeat + 1}{package_suffix(output_format, clip)}"
         print(f"[{number}/{len(runs)}] {clip.name} {run.arm} {'measured' if run.measured else 'warm-up'} {run.repeat + 1}",
               flush=True)
         run_started = time.monotonic()
@@ -105,6 +107,8 @@ def main() -> int:
             rows=rows,
             peak_rss=compare([t.peak_rss_bytes for t in base_timings], [t.peak_rss_bytes for t in cand_timings]),
             cpu=compare([t.cpu_ms for t in base_timings], [t.cpu_ms for t in cand_timings]),
+            worker_busy=compare([t.worker_busy_ms for t in base_timings],
+                                [t.worker_busy_ms for t in cand_timings]),
             validation=validation,
             candidate_vs_baseline=None if partial else compare_packages(
                 installs[CANDIDATE], base_runs[0].package, cand_runs[0].package),

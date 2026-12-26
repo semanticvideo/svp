@@ -15,6 +15,7 @@ class ClipResult:
     rows: list[tuple[str, Comparison]]
     peak_rss: Comparison
     cpu: Comparison
+    worker_busy: Comparison
     validation: dict[str, list[str]]
     candidate_vs_baseline: Optional[Equivalence]
     baseline_vs_baseline: Optional[Equivalence]
@@ -58,16 +59,22 @@ def render_markdown(header: list[str], clips: list[ClipResult]) -> str:
                 f"| {stage} | {_seconds(row.baseline_median)} | {_seconds(row.candidate_median)} | "
                 f"{_signed_seconds(row.delta)} | {_seconds(row.noise)} | {row.verdict} |")
         lines += ["",
-                  f"- Peak memory GiB: baseline {_gib(clip.peak_rss.baseline_median)}, "
+                  f"- Peak memory GiB on this Mac: baseline {_gib(clip.peak_rss.baseline_median)}, "
                   f"candidate {_gib(clip.peak_rss.candidate_median)} ({_amount_verdict(clip.peak_rss)})",
-                  f"- CPU s: baseline {_seconds(clip.cpu.baseline_median)}, "
+                  f"- CPU s on this Mac: baseline {_seconds(clip.cpu.baseline_median)}, "
                   f"candidate {_seconds(clip.cpu.candidate_median)} ({_amount_verdict(clip.cpu)})"]
+        if clip.worker_busy.baseline_median or clip.worker_busy.candidate_median:
+            lines.append(f"- Worker Mac busy s: baseline {_seconds(clip.worker_busy.baseline_median)}, "
+                         f"candidate {_seconds(clip.worker_busy.candidate_median)} "
+                         f"({_amount_verdict(clip.worker_busy)})")
         for arm, statuses in clip.validation.items():
             lines.append(f"- Strict validation, {arm}: {', '.join(statuses) or 'not run (partial build)'}")
         lines += [_equivalence_line("Candidate vs baseline", clip.candidate_vs_baseline),
                   _equivalence_line("Baseline vs baseline repeat", clip.baseline_vs_baseline)]
         if clip.candidate_vs_baseline is not None and clip.baseline_vs_baseline is not None:
-            if same_differences(clip.candidate_vs_baseline, clip.baseline_vs_baseline):
+            if not (clip.candidate_vs_baseline.compared and clip.baseline_vs_baseline.compared):
+                lines.append("- Output: **unknown** (a package comparison failed; read its detail above)")
+            elif same_differences(clip.candidate_vs_baseline, clip.baseline_vs_baseline):
                 lines.append("- Output: **unchanged** (differs from the baseline only as the baseline differs from itself)")
             else:
                 lines.append("- Output: **changed** (read the candidate findings above)")
