@@ -41,7 +41,8 @@ struct TimelineRecords {
 /**
  * Writes timeline/frames.jsonl, timeline/shots.jsonl and
  * timeline/scenes.jsonl to staging. A frame record names the shot and the
- * scene whose time range holds its time.
+ * scene whose time range holds the presentation time of the source frame its
+ * decode found, or its requested time when that frame is unknown.
  *
  * Returns the timeline generator's processor record in the summary.
  */

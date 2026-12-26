@@ -11,6 +11,7 @@
 #include "svp/package/validation_report_storage.hpp"
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/foundation_color_staging.hpp"
+#include "svp/vision/source_frame_id.hpp"
 #include <nlohmann/json.hpp>
 #include <sqlite3.h>
 #include <zip.h>
@@ -1382,6 +1383,42 @@ std::vector<svp::vision::shot_detection::TimelineShot> two_shots() {
            CutType::source_end, 40.0, 0.0}};
 }
 
+// A frame requested just before the cut whose decode found the cut's first
+// frame holds the second shot's picture, and says so.
+void test_frame_names_the_shot_of_its_decoded_picture() {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / "svp-timeline-decoded-shot-test";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "staging");
+
+  svp::media::MediaIngestPlan plan;
+  plan.primary_video_stream.timing.timebase = {1, 1000000};
+  plan.primary_video_stream.timing.duration_pts = 1000000;
+  const std::vector<svp::vision::shot_detection::TimelineShot> shots_in = two_shots();
+  const std::int64_t cut_us = shots_in[1].start_us;
+  constexpr std::int64_t kBeforeCutUs = 1000;
+
+  std::vector<svp::vision::ColorRasterFrame> frames_in = two_shot_frames();
+  frames_in[1].timestamp_us = cut_us - kBeforeCutUs;
+  frames_in[1].source_frame = svp::vision::SourceFrameId{
+      .stream_index = plan.primary_video_stream.index,
+      .pts = cut_us,
+      .timebase = plan.primary_video_stream.timing.timebase};
+  frames_in[2].source_frame.reset();
+  const std::vector<svp::vision::shot_detection::TimelineScene> scenes_in{
+      {"scene_000001", 0, 1000000, {0, 1}, 1.0}};
+  const nlohmann::json shot_detection = nlohmann::json::object();
+  (void)svp::package::write_timeline_artifacts(root / "staging", plan,
+                                               {frames_in, shots_in, scenes_in, shot_detection});
+
+  const auto frames = read_jsonl_records(root / "staging" / "timeline" / "frames.jsonl");
+  assert(frames.size() == 3);
+  assert(frames[1].value("pts_us", -1) == cut_us - kBeforeCutUs);
+  assert(frames[1].value("shot_id", "") == shots_in[1].id);
+  assert(frames[2].value("shot_id", "") == shots_in[1].id);
+  std::filesystem::remove_all(root);
+}
+
 void test_timeline_writer() {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() / "svp-timeline-writer-test";
@@ -2362,6 +2399,7 @@ int main() {
   test_write_index_foundation();
   test_spatial_embedding_placeholders();
   test_timeline_writer();
+  test_frame_names_the_shot_of_its_decoded_picture();
   test_validation_report_storage();
   test_package_skeleton_includes_placeholders_and_validation_report();
   test_entity_writer_basic();

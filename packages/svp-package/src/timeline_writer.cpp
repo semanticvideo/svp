@@ -3,6 +3,7 @@
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
 #include "svp/vision/frame_catalog.hpp"
+#include "svp/vision/source_frame_id.hpp"
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -137,6 +138,18 @@ TimelineWriteSummary write_timeline_artifacts(
   summary.scenes_written = true;
   summary.scene_count = scene_records.size();
 
+  // A frame record names the shot and scene of the picture it holds: the
+  // source frame its decode found (RC2 §12.1), which a seek can place after
+  // the requested time, or the requested time when that frame is unknown.
+  const auto picture_time = [&](const svp::vision::ColorRasterFrame& frame) {
+    if (frame.source_frame) {
+      if (const auto time =
+              svp::vision::source_frame_time(*frame.source_frame, plan.primary_video_stream)) {
+        return time->pts_us;
+      }
+    }
+    return frame.timestamp_us;
+  };
   const auto shot_at = [&](std::int64_t time_us) -> std::string {
     for (const shots::TimelineShot& shot : records.shots) {
       if (time_us >= shot.start_us && time_us < shot.end_us) return shot.id;
@@ -176,8 +189,8 @@ TimelineWriteSummary write_timeline_artifacts(
 
   for (std::size_t i = 0; i < records.frames.size(); ++i) {
     const auto& frame = records.frames[i];
-    const std::string shot_id = shot_at(frame.timestamp_us);
-    const std::string scene_id = scene_at(frame.timestamp_us);
+    const std::string shot_id = shot_at(picture_time(frame));
+    const std::string scene_id = scene_at(picture_time(frame));
 
     std::ostringstream pts_sec_oss;
     pts_sec_oss << std::fixed << std::setprecision(6) << (static_cast<double>(frame.timestamp_us) / 1000000.0);
