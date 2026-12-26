@@ -96,6 +96,7 @@ add_library(svp-validation
   src/json_schema_subset.cpp
   src/json_text_encoding.cpp
   src/loudness_record_validation.cpp
+  src/picture_health_validation.cpp
   src/spatial_block_record_validation.cpp
   src/spectrum_record_validation.cpp
   src/ocr_color_spec.cpp
@@ -250,6 +251,22 @@ if(BUILD_TESTING)
   )
   add_test(NAME svp-undecodable-audio-validation-tests
            COMMAND svp-undecodable-audio-validation-tests)
+
+  add_executable(svp-picture-health-validation-tests
+    tests/picture_health_validation_tests.cpp
+  )
+  target_compile_features(svp-picture-health-validation-tests PRIVATE cxx_std_20)
+  # Checks with assert, so it keeps it in every build type.
+  target_compile_options(svp-picture-health-validation-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-picture-health-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-picture-health-validation-tests PRIVATE
+    svp::validation
+    svp::package
+  )
+  add_test(NAME svp-picture-health-validation-tests
+           COMMAND svp-picture-health-validation-tests)
 
   add_executable(svp-report-json-tests tests/report_json_tests.cpp)
   target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)

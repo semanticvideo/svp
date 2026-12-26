@@ -21,6 +21,7 @@
 #include "loudness_record_validation.hpp"
 #include "spectrum_record_validation.hpp"
 #include "ocr_color_spec.hpp"
+#include "picture_health_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "spec_assets.hpp"
 #include "text_record_validation.hpp"
@@ -280,6 +281,10 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
                                  spectrum_summary_schema);
     add_undecodable_audio_findings(report, registry, probe.path, layout_result.value(),
                                    schema_root);
+    add_picture_health_findings(
+        report, registry, probe.path, layout_result.value(),
+        load_json_document(schema_root / "picture-health-span.schema.json"),
+        load_json_document(schema_root / "picture-health-summary.schema.json"));
     add_capture_findings(report, registry, probe.path, layout_result.value(),
                          load_json_document(schema_root / "capture.schema.json"));
   } catch (const nlohmann::json::exception& error) {
