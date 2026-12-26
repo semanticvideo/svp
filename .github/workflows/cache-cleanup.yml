@@ -1,0 +1,32 @@
+name: Cache cleanup
+
+# A pull request's caches can only ever be restored by that pull request, so
+# they are dead once it closes. Deleting them keeps the repository under its
+# Actions cache limit, where GitHub would otherwise evict the shared main and
+# develop caches that every new pull request starts from.
+#
+# pull_request_target runs this workflow's own code from the base branch and
+# never checks out the pull request, so it can hold the write permission
+# safely for pull requests from forks too.
+on:
+  pull_request_target:
+    types:
+      - closed
+
+permissions:
+  actions: write
+
+jobs:
+  delete-pull-request-caches:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete this pull request's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CACHE_REF: refs/pull/${{ github.event.pull_request.number }}/merge
+        run: |
+          gh cache list --ref "$CACHE_REF" --limit 100 --json id --jq '.[].id' |
+            while read -r id; do
+              gh cache delete "$id"
+            done
