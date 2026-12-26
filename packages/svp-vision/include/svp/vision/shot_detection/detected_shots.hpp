@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace svp::vision::shot_detection {
@@ -29,6 +30,9 @@ struct DetectedShot {
   // The shot's scanned frames, and how many of them are dark.
   std::size_t scanned_frames = 0;
   std::size_t dark_frames = 0;
+  // The camera's dominant motion over the shot (camera_shake/
+  // shot_camera_motion.hpp); empty when it was not measured.
+  std::optional<std::string> dominant_motion;
 };
 
 // Share of the shot's scanned frames that are dark; 0 when none was scanned.

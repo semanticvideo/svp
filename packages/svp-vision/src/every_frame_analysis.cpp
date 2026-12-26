@@ -1,5 +1,6 @@
 #include "svp/vision/every_frame_analysis.hpp"
 
+#include "svp/vision/camera_shake/camera_shake_analysis.hpp"
 #include "svp/vision/canonical_frame_input.hpp"
 #include "svp/vision/dense_scan/frame_signals.hpp"
 #include "svp/vision/dense_scan/scan_coverage.hpp"
@@ -20,11 +21,13 @@ EveryFrameAnalysis analyze_every_frame(const media::MediaIngestPlan& plan,
   dense_scan::FrameSignalExtractor signals;
   picture_health::PictureHealthAnalyzer picture_health(stream);
   shot_detection::ShotBoundaryDetector shots(frame_duration_us);
+  camera_shake::CameraShakeAnalyzer camera(plan);
   const dense_scan::DenseScanResult scan = dense_scan::scan_every_frame(
       plan, ffmpeg_path, [&](const dense_scan::DenseScanFrame& frame) {
         const dense_scan::FrameSignals measured = signals.measure(frame);
         picture_health.add(frame, measured);
         shots.add(frame, measured);
+        camera.add(frame);
         if (progress) progress(frame.index + 1, stated);
       });
 
@@ -38,6 +41,15 @@ EveryFrameAnalysis analyze_every_frame(const media::MediaIngestPlan& plan,
   if (duration_us > 0) {
     analysis.shots.shots =
         shot_detection::make_shots(boundaries, scan.frame_pts_us, shots.dark_frames(), duration_us);
+  }
+  analysis.camera_shake =
+      camera.finish(scan, analysis.shots.shots, boundaries, shots.dark_frames());
+  for (std::size_t i = 0; i < analysis.shots.shots.size(); ++i) {
+    if (const std::optional<camera_shake::CameraMotion> motion =
+            analysis.camera_shake.shot_motions[i]) {
+      analysis.shots.shots[i].dominant_motion =
+          std::string(camera_shake::camera_motion_name(*motion));
+    }
   }
   return analysis;
 }

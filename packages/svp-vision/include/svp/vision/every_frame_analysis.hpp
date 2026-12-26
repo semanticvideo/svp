@@ -2,10 +2,12 @@
 
 // One dense scan of every frame of the primary video stream
 // (dense_frame_scan.hpp), read by every analysis that needs each frame: picture
-// health (RC2 §10.8) and shot boundaries (RC2 §5.4). The source is decoded
-// once for both.
+// health (RC2 §10.8), shot boundaries (RC2 §5.4), and camera shake and each
+// shot's camera motion (RC2 §10.9, §12.2). The source is decoded once for all
+// of them.
 
 #include "svp/media/media_ingest_plan.hpp"
+#include "svp/vision/camera_shake/camera_shake_analysis.hpp"
 #include "svp/vision/dense_scan/dense_frame_scan.hpp"
 #include "svp/vision/picture_health/picture_health_analysis.hpp"
 #include "svp/vision/shot_detection/shot_detection_result.hpp"
@@ -19,6 +21,7 @@ namespace svp::vision {
 struct EveryFrameAnalysis {
   picture_health::PictureHealthResult picture_health;
   shot_detection::ShotDetectionResult shots;
+  camera_shake::CameraShakeResult camera_shake;
 };
 
 // Frames scanned so far, and the frame count the source states (0 when it

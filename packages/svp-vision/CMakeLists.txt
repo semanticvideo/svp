@@ -77,6 +77,15 @@ add_library(svp-vision
   src/parallel_group_memory.cpp
   src/multi_output_command.cpp
   src/piped_process.cpp
+  src/camera_shake/camera_path.cpp
+  src/camera_shake/camera_shake_analysis.cpp
+  src/camera_shake/camera_shake_policy.cpp
+  src/camera_shake/camera_shake_records.cpp
+  src/camera_shake/frame_motion.cpp
+  src/camera_shake/jitter_frequency.cpp
+  src/camera_shake/motion_batches.cpp
+  src/camera_shake/shake_spans.cpp
+  src/camera_shake/shot_camera_motion.cpp
   src/picture_health/flash_transitions.cpp
   src/picture_health/held_picture.cpp
   src/picture_health/picture_health_analysis.cpp
@@ -260,6 +269,11 @@ if(BUILD_TESTING)
   target_compile_features(svp-vision-picture-health-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-vision-picture-health-tests PRIVATE svp::vision)
   add_test(NAME svp-vision-picture-health-tests COMMAND svp-vision-picture-health-tests)
+
+  add_executable(svp-vision-camera-shake-tests tests/camera_shake_tests.cpp)
+  target_compile_features(svp-vision-camera-shake-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-camera-shake-tests PRIVATE svp::vision opencv_core opencv_imgproc)
+  add_test(NAME svp-vision-camera-shake-tests COMMAND svp-vision-camera-shake-tests)
 
   add_executable(svp-vision-shot-detection-tests tests/shot_detection_tests.cpp)
   target_compile_features(svp-vision-shot-detection-tests PRIVATE cxx_std_20)

@@ -131,6 +131,7 @@ std::vector<TimelineShot> name_shot_frames(const std::vector<DetectedShot>& shot
     shot.cut_out = entry.shot.cut_out;
     shot.visual_change_score = entry.shot.visual_change_score;
     shot.black_frame_ratio = black_frame_ratio(entry.shot);
+    shot.dominant_motion = entry.shot.dominant_motion;
     timeline.push_back(std::move(shot));
   }
   return timeline;
