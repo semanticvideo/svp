@@ -20,6 +20,8 @@ enum class ProgressStageId {
   diarization,
   vision_plan,
   color,
+  // The dense scan of every frame and its picture health spans (RC2 §10.7).
+  picture_health,
   ocr,
   ocr_evidence_crops,
   depth,

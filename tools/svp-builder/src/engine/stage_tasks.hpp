@@ -17,6 +17,8 @@ namespace svp::builder::engine {
 [[nodiscard]] StageStates run_color_task(const StageTaskEnvironment& environment);
 [[nodiscard]] StageStates run_vision_plan_task(const StageTaskEnvironment& environment);
 [[nodiscard]] StageStates run_foundation_ocr_task(const StageTaskEnvironment& environment);
+// Picture health (stage_tasks_picture_health.cpp).
+[[nodiscard]] StageStates run_picture_health_task(const StageTaskEnvironment& environment);
 
 [[nodiscard]] StageStates run_audio_extract_task(const StageTaskEnvironment& environment);
 // Throws StageExitError when the audio lane must end the build.

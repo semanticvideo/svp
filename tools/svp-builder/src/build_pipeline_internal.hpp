@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace svp::builder {
@@ -72,6 +73,9 @@ bool executable_exists(const std::filesystem::path& executable_path);
 void run_vision_plan_stage(BuildPipelineContext& context);
 void run_foundation_color_stage(BuildPipelineContext& context);
 void run_foundation_ocr_stage(BuildPipelineContext& context);
+// Picture health of the primary video stream (RC2 §10.7), run by the build
+// task `task_id`.
+void run_picture_health_stage(BuildPipelineContext& context, std::string_view task_id);
 void print_build_progress(const BuildPipelineContext& context,
                           const PackageSkeletonStageResult& package_result);
 

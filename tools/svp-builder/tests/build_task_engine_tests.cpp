@@ -81,11 +81,14 @@ bool depends_on(const std::vector<PlannedStageTask>& tasks, StageTaskKind task,
 
 void test_package_plan_overlaps_lanes() {
   const auto tasks = plan_stage_tasks(package_inputs());
-  require(tasks.size() == 15, "package build plans 15 stage tasks");
+  require(tasks.size() == 16, "package build plans 16 stage tasks");
   require(tasks.front().kind == StageTaskKind::inventory, "inventory runs first");
   require(tasks.back().kind == StageTaskKind::package_write, "package write runs last");
-  // Audio lane, depth beside OCR: three tasks can run at once.
-  require(stage_task_graph_width(tasks) == 3, "overlapping lanes give width 3");
+  // Audio lane, depth beside OCR, and picture health: four tasks can run at once.
+  require(stage_task_graph_width(tasks) == 4, "overlapping lanes give width 4");
+  require(depends_on(tasks, StageTaskKind::picture_health, StageTaskKind::color) &&
+              depends_on(tasks, StageTaskKind::entities, StageTaskKind::picture_health),
+          "picture health runs beside both lanes and joins before entities");
   require(!depends_on(tasks, StageTaskKind::tracking, StageTaskKind::audio_extract),
           "tracking does not wait for audio extraction: no lane writes processors.jsonl");
   require(!depends_on(tasks, StageTaskKind::canonical_frames,
@@ -140,6 +143,7 @@ void test_only_entities_composes_processors_jsonl() {
             "entities composes processors.jsonl");
     const std::vector<std::pair<StageTaskKind, std::string_view>> writers{
         {StageTaskKind::color, svp::builder::processor_fragment::kColor},
+        {StageTaskKind::picture_health, svp::builder::processor_fragment::kPictureHealth},
         {StageTaskKind::audio_extract, svp::builder::processor_fragment::kAudioExtract}};
     for (const auto& [kind, stage] : writers) {
       const std::string fragment = svp::builder::stage_processor_fragment_ref(stage);
@@ -202,7 +206,7 @@ void test_svpi_and_stop_after_plans() {
   StageTaskPlanInputs inputs = package_inputs();
   inputs.svpi_publication = true;
   const auto svpi = plan_stage_tasks(inputs);
-  require(svpi.size() == 17 && svpi.back().kind == StageTaskKind::svpi_write,
+  require(svpi.size() == 18 && svpi.back().kind == StageTaskKind::svpi_write,
           "interlace create adds binding and SVPI write");
 
   StageTaskPlanInputs audio;
