@@ -33,6 +33,7 @@
 | RC2 | 2026-12-15 | States how a strict validator checks the transcript language of a package without words (Section 11.2), from `asr_status`, `word_count`, and `speech_regions.jsonl`, and adds `ERR_TRANSCRIPT_LANGUAGE_INVALID`. The language rules themselves are unchanged. |
 | RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
+| RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.7): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.9 validation rules. |
 
 ## Normative artifacts for v1.0
 
@@ -59,7 +60,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `undecodable-audio-stream.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `undecodable-audio-stream.schema.json`, `picture-health-span.schema.json`, `picture-health-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -877,6 +878,9 @@ video.svp
       spectrum.jsonl
       spectrum_summary.json
       audio_absence.json
+    video/
+      picture_health.jsonl
+      picture_health_summary.json
 
   transcript/
     speech_regions.jsonl
@@ -948,6 +952,8 @@ video.svp
 `labels/labels.jsonl` is the only non-core file tree. It MAY be absent. If present with a supported label schema version, it MUST validate against that label schema. If present with an unsupported future label schema version, it MUST be treated according to Section 19.1 and MUST NOT invalidate SVP Core.
 
 `text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. When the builder had no decoder for an audio stream of the source, it also lists that stream in `undecodable_audio_streams` (Section 10.2). For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
+
+`media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` MUST exist (Section 10.7). The span file holds zero records when no scanned frame meets a span condition.
 
 `transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
 
@@ -1347,6 +1353,119 @@ Summary rules:
 5. The spectrum processor MUST record a processor record in `provenance/processors.jsonl` identifying input refs, output refs, the measurement standard, the window length, the band table, the runtime, and the processor version.
 
 Because band energy is additive, consumers MAY compute an approximate mean band level over any subrange `[T1, T2)` by energy-averaging stored window band values. Range integrations derived from stored windows MUST be described as approximations of a fresh measurement over the exact range.
+
+### 10.7 Picture health
+
+`media/video/picture_health.jsonl` stores measured picture health spans of the primary video stream. `media/video/picture_health_summary.json` stores what was scanned and the policy that decided which spans were written. Both files MUST exist.
+
+Picture health is measured on a dense scan: one decode of every frame of the primary video stream, in presentation order and at the source frame rate, with no frame dropped or repeated to reach a constant rate. Each frame is scaled with area averaging to a 64 x 36 raster of 8-bit full-range RGB (`rgb24`), converted from the source's own colour matrix and range. The raster measures whole-picture statistics; a detail smaller than one raster cell cannot be measured from it. Each scanned frame takes its time from the source's own presentation timestamp by the rules of Section 7, and lasts until the next timed frame starts; the last frame lasts the source's nominal frame duration. A frame the decoder cannot output is not scanned, and a frame without a usable timestamp belongs to no span.
+
+A span is a run of consecutive scanned frames that all meet one measured condition. It is an observation of the packaged picture, not a judgment of it: every span records what was measured inside it, and the summary records every threshold. Spans of one kind never overlap; spans of different kinds may, such as a black picture that is also frozen.
+
+| Kind | Condition | Minimum duration | `measurements` |
+| --- | --- | --- | --- |
+| `black` | At least 98% of the raster has luma at or below code 25 (10% of full scale). | none | `black_area_min`, `luma_max` |
+| `freeze` | Each frame's mean absolute RGB difference from the frame before is at most 0.001 of full scale. The span starts at the first frame of the held picture. A still picture measures the same as a frozen one. | 2 s | `delta_max` |
+| `flash` | More than 6 luminance transitions, that is more than three flashes, within some 1 s window, under the general flash threshold of WCAG 2.3.1. | none | `transition_count`, `transitions_per_window_max`, `luminance_change_max`, `field_area_max` |
+| `crushed` | The picture is not black, and every cell of at least one placement of the 10-degree visual field (21 x 12 contiguous raster cells) has luma at or below code 2. | 1 s | `crushed_area_max`, `crushed_area_mean` |
+| `clipped` | Every cell of at least one placement of the 10-degree visual field (21 x 12 contiguous raster cells) has luma at or above code 253. | 1 s | `clipped_area_max`, `clipped_area_mean` |
+
+Luma is the BT.709 weighting (0.2126, 0.7152, 0.0722) of the gamma-encoded raster, as an 8-bit code. Flash transitions use WCAG relative luminance, the same weighting of linearised sRGB. A raster cell makes a transition once its relative luminance has moved at least 0.10 from its extreme since its last transition in the other direction, with the darker state below 0.80. The picture makes a transition when more than 25% of the cells of one placement of the 10-degree visual field (WCAG's 341 x 256 field of a 1024 x 768 screen, 21 x 12 contiguous raster cells) have changed in the same direction since the picture's own last transition, each within the last `scan.flash_coincidence_frames` frames; picture transitions alternate direction. `flash_coincidence_frames` is `coincidence_us` (the 1 s window divided by 7: more than 6 transitions fit in one window only if they are on average closer than that) in whole nominal frame durations of the stream, or 0, so that only changes in the same frame count, when the nominal frame duration is unknown or longer than `coincidence_us`; at a variable frame rate the age of a change follows the nominal rate. Red flashes, flashes covering no more than a quarter of a visual field, light or dark states shorter than one decoded frame, and changes that take longer than the coincidence frames to cover a field are not measured. Crushed and clipped areas also count only within one contiguous field placement, so the bars of letterboxed or pillarboxed video, narrower than a field, make no crushed span.
+
+`picture_health.jsonl` stores one record per span, ordered by `start_us`, then by kind in the order of the table, then by `end_us`:
+
+```json
+{
+  "id": "pich_00000001",
+  "start_us": 0,
+  "end_us": 1001000,
+  "start_sec": "0.000",
+  "end_sec": "1.001",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "kind": "black",
+  "frame_count": 30,
+  "starts_at_head": true,
+  "ends_at_tail": false,
+  "luma_mean": 0.0,
+  "measurements": {"black_area_min": 1.0, "luma_max": 0.0},
+  "processor_id": "proc_picture_health_0001"
+}
+```
+
+Rules:
+
+1. `start_us` is inclusive, `end_us` is exclusive, and both follow Section 7. `start_us` is the start of the span's first frame and `end_us` the end of its last.
+2. `target_type` is `video_stream` and `target_id` is the canonical ID of the primary video stream, the same as the summary's.
+3. `starts_at_head` is true exactly when the span starts with the first timed frame of the scan, and `ends_at_tail` exactly when it ends with the last; black at the head or tail of the video is a `black` span with the flag set.
+4. `frame_count` counts the scanned frames in the span.
+5. `luma_mean` is the mean luma of the span's frames as a fraction of full scale.
+6. `measurements` holds exactly the values its kind names in the table. Areas are fractions of the raster (`field_area_max` of one visual field), luma and luminance are fractions of full scale, `delta_max` is the largest frame-to-frame difference inside the span, `luminance_change_max` the largest mean change of a counted transition, and the transition counts are integers. Measured values are rounded to six decimal places.
+7. Records are observations of the packaged picture, not editorial or compliance decisions.
+
+`media/video/picture_health_summary.json`:
+
+```json
+{
+  "schema_version": "svp-picture-health-summary-v1",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "scan": {
+    "policy_version": "svp-dense-scan-v1",
+    "raster_width": 64,
+    "raster_height": 36,
+    "pixel_format": "rgb24",
+    "scale_algorithm": "area",
+    "status": "complete",
+    "frames_decoded": 210,
+    "frames_timed": 210,
+    "frames_stated": 210,
+    "start_us": 0,
+    "end_us": 7007000,
+    "flash_coincidence_frames": 4
+  },
+  "policy": {
+    "version": "svp-picture-health-v1",
+    "luma": "bt709_luma_8bit_full_range",
+    "black": {"luma_ceiling_code": 25, "area_percent": 98, "minimum_duration_us": 0},
+    "freeze": {"delta_ceiling": 0.001, "minimum_duration_us": 2000000},
+    "flash": {
+      "standard": "WCAG 2.3.1 general flash threshold",
+      "luminance": "wcag_relative_luminance",
+      "luminance_change": 0.1,
+      "darker_luminance_ceiling": 0.8,
+      "window_us": 1000000,
+      "transitions_allowed": 6,
+      "coincidence_us": 142857,
+      "field_cells_wide": 21,
+      "field_cells_high": 12,
+      "field_area_percent": 25,
+      "field_cells_counted": 64
+    },
+    "exposure": {
+      "crushed_luma_ceiling_code": 2,
+      "clipped_luma_floor_code": 253,
+      "field_cells": 252,
+      "minimum_duration_us": 1000000
+    }
+  },
+  "luma_mean": 0.412873,
+  "luma_min": 0.0,
+  "luma_max": 1.0,
+  "flash_transition_count": 0,
+  "span_counts": {"black": 1, "freeze": 0, "flash": 0, "crushed": 0, "clipped": 0},
+  "processor_id": "proc_picture_health_0001"
+}
+```
+
+Summary rules:
+
+1. `scan.status` is `complete` when the decoder read the stream to its end and `partial` when it stopped with an error after at least one frame; the spans then cover the frames before the error.
+2. `frames_decoded` counts the scanned frames, `frames_timed` those with a usable timestamp, and `frames_stated` is the frame count the source states, or `null`. `start_us` and `end_us` bound the timed frames, and are `null` when no frame is timed. `flash_coincidence_frames` is the coincidence limit applied to this stream's flash transitions.
+3. `policy` records every threshold that decided which spans were written. A builder that writes other values MUST record them here and in its processor record.
+4. `luma_mean`, `luma_min`, and `luma_max` are the mean of the frames' mean luma, the darkest raster cell, and the brightest, over the whole scan. `flash_transition_count` counts every picture transition found, inside a flash span or not.
+5. `span_counts` holds the number of span records of each kind.
+6. The picture health processor MUST record a processor record in `provenance/processors.jsonl` identifying the scanned media, the output refs, the scan raster, pixel format, and scale algorithm, the policy, the runtime, and the processor version.
 
 ## 11. Transcript section
 
@@ -4155,6 +4274,30 @@ The primary crop embedding of a face entity is checked under Section 23.6. Wheth
 
 A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3 and 23.4 already reject a loudness or spectrum record for such a stream, because its ID is not in `original_audio_stream_ids`.
 
+### 23.9 Picture health validation rules
+
+A strict validator MUST validate picture health records (Section 10.7) with these checks:
+
+1. `media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` exist.
+2. Every span record validates against `picture-health-span.schema.json`, and `picture_health_summary.json` validates against `picture-health-summary.schema.json`.
+3. Span IDs are unique. Every span's `measurements` holds exactly the values its kind names, and `transitions_per_window_max` is not larger than `transition_count`.
+4. Every span has `end_us` greater than `start_us` and `start_sec` and `end_sec` that state them (Section 7). Spans are ordered by `start_us`, kind, and `end_us`, and no span overlaps an earlier span of its kind.
+5. Every span lies within the summary's `scan.start_us` and `scan.end_us` (so no span exists when they are `null`), and `starts_at_head` and `ends_at_tail` are true exactly when the span starts at `scan.start_us` or ends at `scan.end_us`.
+6. Every span's `target_id` is the summary's `target_id`.
+7. `scan.frames_timed` is not larger than `scan.frames_decoded`; `scan.start_us` and `scan.end_us` are integers, with `end_us` after a non-negative `start_us`, exactly when `frames_timed` is not zero, and `null` otherwise; `scan.frames_stated` is an integer or `null`.
+8. `span_counts` agrees with the number of span records of each kind.
+9. The `processor_id` of every span and of the summary references a record in `provenance/processors.jsonl`.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD` | A span fails its schema, its measurements do not match its kind, its ID repeats, or its `target_id` or `processor_id` does not resolve (checks 2, 3, 6, 9). |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING` | A span's timing, order, overlap, range, or head and tail flags are invalid (checks 4 and 5). |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY` | The summary fails its schema, its scan counts or range are inconsistent, its span counts disagree with the records, or its `processor_id` does not resolve (checks 2, 7, 8, 9). |
+
+A missing file is reported as a missing required package entry. Whether a frame was decoded wrongly, or a span missed, cannot be checked from the package.
+
 ## 24. Security and privacy requirements
 
 SVP packages are untrusted input.
@@ -4386,6 +4529,8 @@ model-bundle.schema.json
 model-lock.schema.json
 signature-sidecar.schema.json
 undecodable-audio-stream.schema.json
+picture-health-span.schema.json
+picture-health-summary.schema.json
 capture.schema.json
 label.schema.json
 ```

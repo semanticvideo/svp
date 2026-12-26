@@ -1,0 +1,62 @@
+{
+  "schema_version": "svp-picture-health-summary-v1",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "scan": {
+    "policy_version": "svp-dense-scan-v1",
+    "raster_width": 64,
+    "raster_height": 36,
+    "pixel_format": "rgb24",
+    "scale_algorithm": "area",
+    "status": "complete",
+    "frames_decoded": 210,
+    "frames_timed": 210,
+    "frames_stated": 210,
+    "start_us": 0,
+    "end_us": 7007000,
+    "flash_coincidence_frames": 4
+  },
+  "policy": {
+    "version": "svp-picture-health-v1",
+    "luma": "bt709_luma_8bit_full_range",
+    "black": {
+      "luma_ceiling_code": 25,
+      "area_percent": 98,
+      "minimum_duration_us": 0
+    },
+    "freeze": {
+      "delta_ceiling": 0.001,
+      "minimum_duration_us": 2000000
+    },
+    "flash": {
+      "standard": "WCAG 2.3.1 general flash threshold",
+      "luminance": "wcag_relative_luminance",
+      "luminance_change": 0.1,
+      "darker_luminance_ceiling": 0.8,
+      "window_us": 1000000,
+      "transitions_allowed": 6,
+      "coincidence_us": 142857,
+      "field_cells_wide": 21,
+      "field_cells_high": 12,
+      "field_area_percent": 25,
+      "field_cells_counted": 64
+    },
+    "exposure": {
+      "crushed_luma_ceiling_code": 2,
+      "clipped_luma_floor_code": 253,
+      "field_cells": 252,
+      "minimum_duration_us": 1000000
+    }
+  },
+  "luma_mean": 0.412873,
+  "luma_min": 0.0,
+  "luma_max": 1.0,
+  "flash_transition_count": 0,
+  "span_counts": {
+    "black": 1,
+    "freeze": 0,
+    "crushed": 0,
+    "clipped": 0
+  },
+  "processor_id": "proc_picture_health_0001"
+}

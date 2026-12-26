@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/picture-health-span.schema.json",
+  "title": "picture-health-span",
+  "description": "One record of media/video/picture_health.jsonl (SVP RC2 Section 10.7): a span of the primary video stream whose scanned frames all meet one measured condition, with what was measured inside it. measurements holds exactly the values its kind names (Section 10.7); the validator checks that pairing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "start_us",
+    "end_us",
+    "start_sec",
+    "end_sec",
+    "target_type",
+    "target_id",
+    "kind",
+    "frame_count",
+    "starts_at_head",
+    "ends_at_tail",
+    "luma_mean",
+    "measurements",
+    "processor_id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^pich_[0-9]{8,}$"
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "start_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "end_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "video_stream"
+      ]
+    },
+    "target_id": {
+      "type": "string",
+      "pattern": "^vstream_[0-9]+$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "black",
+        "freeze",
+        "flash",
+        "crushed",
+        "clipped"
+      ]
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "starts_at_head": {
+      "type": "boolean"
+    },
+    "ends_at_tail": {
+      "type": "boolean"
+    },
+    "luma_mean": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "measurements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "black_area_min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "luma_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "delta_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "transition_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transitions_per_window_max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "luminance_change_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "field_area_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "crushed_area_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "crushed_area_mean": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "clipped_area_max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "clipped_area_mean": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    }
+  },
+  "examples": [
+    {
+      "id": "pich_00000001",
+      "start_us": 0,
+      "end_us": 1001000,
+      "start_sec": "0.000",
+      "end_sec": "1.001",
+      "target_type": "video_stream",
+      "target_id": "vstream_0001",
+      "kind": "black",
+      "frame_count": 30,
+      "starts_at_head": true,
+      "ends_at_tail": false,
+      "luma_mean": 0.0,
+      "measurements": {
+        "black_area_min": 1.0,
+        "luma_max": 0.0
+      },
+      "processor_id": "proc_picture_health_0001"
+    },
+    {
+      "id": "pich_00000002",
+      "start_us": 4004000,
+      "end_us": 5505500,
+      "start_sec": "4.004",
+      "end_sec": "5.5055",
+      "target_type": "video_stream",
+      "target_id": "vstream_0001",
+      "kind": "flash",
+      "frame_count": 45,
+      "starts_at_head": false,
+      "ends_at_tail": false,
+      "luma_mean": 0.512331,
+      "measurements": {
+        "transition_count": 15,
+        "transitions_per_window_max": 10,
+        "luminance_change_max": 0.912264,
+        "field_area_max": 1.0
+      },
+      "processor_id": "proc_picture_health_0001"
+    }
+  ]
+}
