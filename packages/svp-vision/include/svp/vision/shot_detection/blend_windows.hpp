@@ -2,8 +2,9 @@
 
 // Gradual transitions: windows of frames whose middle frames are mixes of the
 // frames at the two ends (shot_detection_policy.hpp). Every frame is tested as
-// the end of windows of a few lengths; the windows one dissolve passes are
-// grouped by their boundary frame into one transition.
+// the end of windows of a few lengths, once the frames after the window are
+// scanned too; the windows one dissolve passes are grouped by their boundary
+// frame into one transition.
 
 #include "svp/vision/shot_detection/scan_history.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
@@ -33,6 +34,9 @@ class BlendWindows {
   };
 
   [[nodiscard]] bool blends(std::size_t start, std::size_t end) const;
+  // Whether the window's change stands out from the change beside it.
+  [[nodiscard]] bool stands_out(std::size_t start, std::size_t end, double change) const;
+  void test_window(std::size_t start, std::size_t end);
 
   const ScanHistory& history_;
   SourceFrameCounts counts_;

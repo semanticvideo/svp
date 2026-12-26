@@ -204,6 +204,34 @@ void test_dissolve_is_one_transition_at_its_middle() {
           "the dissolve's boundary is its middle frame, not " + std::to_string(boundary));
 }
 
+void test_gentle_steady_change_is_one_shot() {
+  // The picture drifts from one look to the next without pause, slowly enough
+  // that no frame changes like a cut, as people moving and talking or light
+  // changing do: each stretch of the drift is a mix of its ends, but the
+  // change beside it is as large, so it is no dissolve.
+  constexpr std::size_t kLegs = 12;
+  constexpr std::size_t kLegFrames = 12;
+  std::vector<Frame> frames;
+  for (std::size_t leg = 0; leg < kLegs; ++leg) {
+    for (std::size_t k = 0; k < kLegFrames; ++k) {
+      const double share = static_cast<double>(k) / kLegFrames;
+      frames.push_back(mix(picture(leg + 1, frames.size()), picture(leg + 2, frames.size()), share));
+    }
+  }
+  const std::size_t window = shots::source_frame_counts(kFrameUs).blend_windows.front();
+  const Frame& start = frames[0];
+  const Frame& end = frames[window];
+  dense_scan::FrameSignalExtractor signals;
+  (void)signals.measure({.index = 0, .rgb = start});
+  const double window_change = shots::content_change(signals.measure({.index = 1, .rgb = end}));
+  require(window_change >= shots::kBlendMinContent, "the drift changes enough to be tested");
+  const Detected detected = detect(frames);
+  require(detected.boundaries.empty(),
+          "a gentle steady change has no boundary, not " +
+              std::to_string(detected.boundaries.size()));
+  require(detected.shots.size() == 1, "a gentle steady change is one shot");
+}
+
 void test_fade_through_black() {
   constexpr std::size_t kFadeFrames = 15;
   std::vector<Frame> frames;
@@ -311,6 +339,7 @@ int main() {
       {"steady pan", test_steady_pan_is_one_shot},
       {"cuts beside fast motion", test_cut_into_and_out_of_fast_motion},
       {"dissolve", test_dissolve_is_one_transition_at_its_middle},
+      {"gentle steady change", test_gentle_steady_change_is_one_shot},
       {"fade through black", test_fade_through_black},
       {"cut through black", test_cut_through_black},
       {"long black", test_long_black_is_a_shot_of_its_own},

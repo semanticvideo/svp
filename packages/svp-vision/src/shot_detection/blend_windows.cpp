@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <tuple>
 
 namespace svp::vision::shot_detection {
@@ -32,23 +33,47 @@ bool BlendWindows::blends(std::size_t start, std::size_t end) const {
          std::is_sorted(shares.begin(), shares.end());
 }
 
+bool BlendWindows::stands_out(std::size_t start, std::size_t end, double change) const {
+  const std::size_t length = end - start;
+  std::optional<double> steadier;
+  const auto measure = [&](std::size_t from, std::size_t to) {
+    if (history_.dark(from) || history_.dark(to)) return;
+    const double side = content_between(history_.kept(from), history_.kept(to));
+    steadier = steadier ? std::min(*steadier, side) : side;
+  };
+  if (start >= length) measure(start - length, start);
+  if (end + length < history_.size()) measure(end, end + length);
+  return !steadier || change >= kAdaptiveRatio * *steadier;
+}
+
+void BlendWindows::test_window(std::size_t start, std::size_t end) {
+  if (history_.dark(start) || history_.dark(end)) return;
+  const double change = content_between(history_.kept(start), history_.kept(end));
+  if (change < kBlendMinContent || !blends(start, end) || !stands_out(start, end, change)) return;
+  windows_.push_back({.boundary = blend_boundary(history_, start, end),
+                      .start = start,
+                      .end = end,
+                      .change = change});
+}
+
 void BlendWindows::frame_added() {
-  const std::size_t end = history_.size() - 1;
-  if (history_.dark(end)) return;
+  // A window is tested once the window after it has been scanned too.
+  const std::size_t newest = history_.size() - 1;
   for (const std::size_t length : counts_.blend_windows) {
-    if (end < length) continue;
-    const std::size_t start = end - length;
-    if (history_.dark(start)) continue;
-    const double change = content_between(history_.kept(start), history_.kept(end));
-    if (change < kBlendMinContent || !blends(start, end)) continue;
-    windows_.push_back({.boundary = blend_boundary(history_, start, end),
-                        .start = start,
-                        .end = end,
-                        .change = change});
+    if (newest < 2 * length) continue;
+    test_window(newest - 2 * length, newest - length);
   }
 }
 
 void BlendWindows::finish() {
+  // Windows that end within one window of the source's end have no window
+  // after them.
+  const std::size_t size = history_.size();
+  for (const std::size_t length : counts_.blend_windows) {
+    for (std::size_t end = std::max(length, size > length ? size - length : 0); end < size; ++end) {
+      test_window(end - length, end);
+    }
+  }
   std::sort(windows_.begin(), windows_.end(), [](const Window& left, const Window& right) {
     return std::tie(left.boundary, left.start, left.end) <
            std::tie(right.boundary, right.start, right.end);

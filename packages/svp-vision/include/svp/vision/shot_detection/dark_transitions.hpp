@@ -44,7 +44,6 @@ class DarkTransitions {
 
   const ScanHistory& history_;
   SourceFrameCounts counts_;
-  // Fades are measured over frames the history still keeps.
   std::size_t longest_fade_ = 0;
   bool in_head_run_ = false;
   std::optional<DarkRun> run_;

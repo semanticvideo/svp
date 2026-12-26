@@ -113,6 +113,14 @@ inline constexpr double kBlendMaxResidual = 0.35;
 // three fifths of a dissolve still passes.
 inline constexpr double kBlendMinMiddleShare = 0.2;
 inline constexpr double kBlendMaxMiddleShare = 0.8;
+// A window's change must also stand out from the picture around it: at least
+// kAdaptiveRatio times the change over a window of the same length just
+// before it or just after it, whichever is steadier, as a cut stands out from
+// its surroundings. In a shot that keeps moving a little, such as people
+// talking and gesturing, a short window can fit a mix by chance; the change
+// beside it is about as large, while the shots beside a dissolve are steady
+// next to the dissolve itself. A side that starts or ends on a dark frame, or
+// runs past the source, is not measured; a window with neither side is kept.
 
 // A blended transition's boundary, the first frame of the incoming shot, is
 // the first frame that holds more of the incoming picture than of the
@@ -138,9 +146,12 @@ struct SourceFrameCounts {
   std::size_t max_black_transition = 0;
   std::array<std::size_t, kBlendWindowReferenceFrames.size()> blend_windows{};
   std::size_t min_shot = 0;
+  // Longest fade ramp measured: with the frame before it, a ramp spans at most
+  // the longest blend window, the longest gradual change the policy reads.
+  std::size_t longest_fade = 0;
   // Recent frames the detector keeps whole: enough for the longest blend
-  // window and for a change run with its surroundings. A fade is measured over
-  // at most kept_frames - 2 frames.
+  // window with a window of the same length on each side, and for a change
+  // run with its surroundings.
   std::size_t kept_frames = 0;
 };
 [[nodiscard]] SourceFrameCounts source_frame_counts(std::optional<std::int64_t> frame_duration_us);

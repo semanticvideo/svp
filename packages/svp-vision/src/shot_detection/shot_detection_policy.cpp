@@ -27,9 +27,13 @@ SourceFrameCounts source_frame_counts(std::optional<std::int64_t> frame_duration
     counts.blend_windows[i] = frames_at_source_rate(kBlendWindowReferenceFrames[i], frame_duration_us);
     longest = std::max(longest, counts.blend_windows[i]);
   }
-  // A blend window spans longest + 1 frames; a change run needs the frame
-  // before it, itself, and its surroundings after it.
-  counts.kept_frames = std::max(longest + 1, counts.max_run + counts.adaptive_window + 2);
+  counts.longest_fade = longest > 1 ? longest - 1 : 0;
+  // A blend window and the windows beside it span 3 * longest + 1 frames; a
+  // change run needs the frame before it, itself, and its surroundings after
+  // it.
+  constexpr std::size_t kBlendWindowSpans = 3;
+  counts.kept_frames =
+      std::max(kBlendWindowSpans * longest + 1, counts.max_run + counts.adaptive_window + 2);
   return counts;
 }
 
@@ -58,6 +62,7 @@ nlohmann::json policy_to_json() {
         {"max_residual", kBlendMaxResidual},
         {"min_middle_share", kBlendMinMiddleShare},
         {"max_middle_share", kBlendMaxMiddleShare},
+        {"min_ratio_to_steadier_side", kAdaptiveRatio},
         {"boundary_share", kBlendBoundaryShare}}},
       {"min_shot_reference_frames", kMinShotReferenceFrames},
   };

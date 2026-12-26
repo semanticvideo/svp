@@ -1,19 +1,11 @@
 #include "svp/vision/shot_detection/dark_transitions.hpp"
 
 namespace svp::vision::shot_detection {
-namespace {
-
-// Two frames of the kept history are not fade: the frame before the fade and
-// the frame being added.
-constexpr std::size_t kFramesBesideFade = 2;
-
-}  // namespace
 
 DarkTransitions::DarkTransitions(const ScanHistory& history, const SourceFrameCounts& counts)
     : history_(history),
       counts_(counts),
-      longest_fade_(counts.kept_frames > kFramesBesideFade ? counts.kept_frames - kFramesBesideFade
-                                                           : 0) {}
+      longest_fade_(counts.longest_fade) {}
 
 void DarkTransitions::frame_added() {
   const std::size_t frame = history_.size() - 1;
