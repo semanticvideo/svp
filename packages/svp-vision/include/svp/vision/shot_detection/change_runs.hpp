@@ -4,7 +4,9 @@
 // at least kRunMinContent, read against their surroundings (adaptive rolling
 // delta) and confirmed by content or luma histogram change between the frames
 // on either side (shot_detection_policy.hpp). A run longer than a transition
-// is motion, read frame by frame for a cut inside it.
+// is motion, read frame by frame for a cut inside it. Black frames have runs
+// of their own, so a cut between two dark pictures is found; a change between
+// a black frame and one that is not is left to dark_transitions.hpp.
 
 #include "svp/vision/shot_detection/scan_history.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"

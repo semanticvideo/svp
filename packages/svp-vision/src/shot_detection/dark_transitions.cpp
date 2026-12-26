@@ -23,8 +23,6 @@ void DarkTransitions::frame_added() {
   }
 
   if (dark) {
-    if (frame == 0) in_head_run_ = true;
-    if (in_head_run_) return;
     if (in_run_) {
       run_->last = frame;
     } else {
@@ -32,7 +30,6 @@ void DarkTransitions::frame_added() {
     }
     return;
   }
-  in_head_run_ = false;
   if (in_run_) {
     in_run_ = false;
     fade_in_last_ = run_->last;
@@ -42,11 +39,30 @@ void DarkTransitions::frame_added() {
 void DarkTransitions::finish() {
   // A dark run still open is the tail of the source.
   if (run_ && !in_run_) end_brightening();
+  if (run_ && in_run_ && !run_->at_head && long_run(*run_)) add_entry(*run_);
   run_.reset();
   in_run_ = false;
 }
 
+bool DarkTransitions::long_run(const DarkRun& run) const {
+  return run.last - run.first + 1 > counts_.max_black_transition;
+}
+
+void DarkTransitions::add_entry(const DarkRun& run) {
+  transitions_.push_back({.first = run.fade_out_first,
+                          .last = run.first,
+                          .boundary = run.first,
+                          .out = run.out,
+                          .in = run.out,
+                          .change = content_between(run.before, run.first_dark)});
+}
+
 void DarkTransitions::start_run(std::size_t first) {
+  if (first == 0) {
+    run_ = DarkRun{.first = 0, .last = 0, .at_head = true, .fade_out_first = 0};
+    in_run_ = true;
+    return;
+  }
   // Walk back over the frames that darkened steadily into the run.
   std::size_t fade_first = first;
   while (fade_first - 1 > 0 &&
@@ -74,20 +90,16 @@ void DarkTransitions::end_brightening() {
   if (!fade) fade_last = run.last;
   const CutType in = fade ? CutType::fade : CutType::black;
   const KeptFrame& after = history_.kept(fade_last + 1);
-  if (run.last - run.first + 1 > counts_.max_black_transition) {
-    transitions_.push_back({.first = run.fade_out_first,
-                            .last = run.first,
-                            .boundary = run.first,
-                            .out = run.out,
-                            .in = run.out,
-                            .change = content_between(run.before, run.first_dark)});
+  if (long_run(run)) {
+    if (!run.at_head) add_entry(run);
     transitions_.push_back({.first = run.last,
                             .last = fade_last,
                             .boundary = run.last + 1,
                             .out = in,
                             .in = in,
                             .change = content_between(history_.kept(run.last), after)});
-  } else {
+  } else if (!run.at_head) {
+    // Shorter black before the first picture belongs to the first shot.
     transitions_.push_back({.first = run.fade_out_first,
                             .last = fade_last,
                             .boundary = (run.first + run.last + 1) / 2,

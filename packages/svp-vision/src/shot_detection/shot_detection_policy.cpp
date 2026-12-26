@@ -1,5 +1,7 @@
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
 
+#include "svp/vision/dense_scan/black_picture.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -43,6 +45,7 @@ nlohmann::json policy_to_json() {
       {"families", {"hsv_content_delta", "adaptive_rolling_delta", "rgb_intensity_threshold",
                     "y_histogram_correlation", "minimum_shot_length", "blend_fit"}},
       {"content_scale", kContentScale},
+      {"content_cells", "every cell but those black in both frames, unless all are"},
       {"reference_frame_rate", kReferenceFrameRate},
       {"cuts",
        {{"run_min_content", kRunMinContent},
@@ -52,7 +55,9 @@ nlohmann::json policy_to_json() {
         {"cut_histogram_correlation", kCutHistogramCorrelation},
         {"max_run_reference_frames", kMaxRunReferenceFrames}}},
       {"fades",
-       {{"dark_intensity", kDarkIntensity},
+       {{"black",
+         {{"luma_ceiling_code", dense_scan::kBlackLumaCeilingCode},
+          {"area_percent", dense_scan::kBlackAreaPercent}}},
         {"fade_min_reference_frames", kFadeMinReferenceFrames},
         {"fade_floor", kFadeFloor},
         {"max_black_transition_reference_frames", kMaxBlackTransitionReferenceFrames}}},

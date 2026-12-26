@@ -9,8 +9,9 @@ ChangeRuns::ChangeRuns(const ScanHistory& history, const SourceFrameCounts& coun
 
 void ChangeRuns::frame_added() {
   const std::size_t frame = history_.size() - 1;
+  // A change into or out of black is a dark transition's (dark_transitions.hpp).
   const bool changing = frame > 0 && history_.content(frame) >= kRunMinContent &&
-                        !history_.dark(frame) && !history_.dark(frame - 1);
+                        history_.dark(frame) == history_.dark(frame - 1);
   if (changing) {
     if (open_) {
       open_->last = frame;

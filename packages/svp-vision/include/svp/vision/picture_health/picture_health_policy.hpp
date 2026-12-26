@@ -12,6 +12,7 @@
 // counted in scan raster cells (dense_scan_policy.hpp). Durations are
 // microseconds.
 
+#include "svp/vision/dense_scan/black_picture.hpp"
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,11 +25,8 @@ namespace svp::vision::picture_health {
 inline constexpr std::string_view kPolicyVersion = "svp-picture-health-v1";
 
 // --- Black -----------------------------------------------------------------
-// FFmpeg blackdetect's defaults: a pixel is black at or below 10% of the luma
-// range (pix_th 0.10; 10% of 255 is 25.5, so codes up to 25) and a picture is
-// black when 98% of it is (pic_th 0.98).
-inline constexpr int kBlackLumaCeilingCode = 25;
-inline constexpr int kBlackAreaPercent = 98;
+// A black picture is the dense scan's (dense_scan/black_picture.hpp), which
+// shot detection shares.
 // Every black run is reported, however short: a single black frame between two
 // shots and black at the head or tail are the observations this layer exists
 // for, and black frames, unlike repeated ones, do not arise from normal frame

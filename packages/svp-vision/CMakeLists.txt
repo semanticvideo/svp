@@ -4,6 +4,7 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d)
 add_library(svp-vision
   src/canonical_frame_input.cpp
   src/color_frame_sampling.cpp
+  src/dense_scan/black_picture.cpp
   src/dense_scan/dense_frame_scan.cpp
   src/dense_scan/frame_signals.cpp
   src/dense_scan/scan_coverage.cpp

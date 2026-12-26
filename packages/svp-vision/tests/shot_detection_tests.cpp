@@ -2,6 +2,7 @@
 // test builds the edit a detector family is about and checks the shots it
 // yields.
 
+#include "svp/vision/dense_scan/black_picture.hpp"
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 #include "svp/vision/dense_scan/frame_signals.hpp"
 #include "svp/vision/shot_detection/detected_shots.hpp"
@@ -59,6 +60,51 @@ Frame picture(std::size_t seed, std::size_t noise, std::size_t shift = 0) {
 }
 
 Frame black() { return Frame(dense_scan::kFrameBytes, 0); }
+
+// Content change between two frames, as the detector measures it.
+double content(const Frame& left, const Frame& right) {
+  dense_scan::FrameSignalExtractor signals;
+  const dense_scan::DenseScanFrame first{.index = 0, .rgb = left};
+  const dense_scan::DenseScanFrame second{.index = 1, .rgb = right};
+  const shots::KeptFrame kept_first = shots::keep_frame(first, signals.measure(first));
+  const shots::KeptFrame kept_second = shots::keep_frame(second, signals.measure(second));
+  return shots::content_between(kept_first, kept_second);
+}
+
+// Whether the dense scan calls a frame black.
+bool is_black(const Frame& frame) {
+  dense_scan::FrameSignalExtractor signals;
+  return dense_scan::is_black_picture(
+      dense_scan::black_cells(signals.measure({.index = 0, .rgb = frame})));
+}
+
+// Picture `seed` dimmed to a night scene too dark to tell from black, with a
+// code or two of noise that changes with `noise`.
+Frame dark_picture(std::size_t seed, std::size_t noise) {
+  constexpr double kDimming = 0.06;
+  constexpr std::size_t kNoiseCodes = 2;
+  Frame frame = picture(seed, 0);
+  for (std::size_t at = 0; at < frame.size(); ++at) {
+    const std::size_t grain = (at / dense_scan::kBytesPerPixel + noise) % kNoiseCodes;
+    frame[at] = static_cast<std::uint8_t>(std::lround(kDimming * frame[at]) + grain);
+  }
+  return frame;
+}
+
+// White title lines on black: `lines` raster rows from `row`, each the middle
+// half of the raster wide.
+Frame title_card(std::size_t row, std::size_t lines) {
+  constexpr std::uint8_t kWhite = 255;
+  Frame frame = black();
+  const std::size_t width = static_cast<std::size_t>(dense_scan::kRasterWidth);
+  for (std::size_t y = row; y < row + lines; ++y) {
+    for (std::size_t x = width / 4; x < 3 * width / 4; ++x) {
+      const std::size_t at = (y * width + x) * dense_scan::kBytesPerPixel;
+      for (std::size_t c = 0; c < dense_scan::kBytesPerPixel; ++c) frame[at + c] = kWhite;
+    }
+  }
+  return frame;
+}
 
 Frame mix(const Frame& from, const Frame& to, double share) {
   Frame frame(from.size());
@@ -161,10 +207,9 @@ std::vector<Frame> fast_pan(std::size_t frames) {
     }
     pan.push_back(std::move(frame));
   }
-  dense_scan::FrameSignalExtractor signals;
   for (std::size_t i = 0; i < pan.size(); ++i) {
-    const double change = shots::content_change(signals.measure({.index = i, .rgb = pan[i]}));
-    require(i == 0 || change >= shots::kRunMinContent, "the test pan changes enough");
+    require(i == 0 || content(pan[i - 1], pan[i]) >= shots::kRunMinContent,
+            "the test pan changes enough");
   }
   return pan;
 }
@@ -219,12 +264,8 @@ void test_gentle_steady_change_is_one_shot() {
     }
   }
   const std::size_t window = shots::source_frame_counts(kFrameUs).blend_windows.front();
-  const Frame& start = frames[0];
-  const Frame& end = frames[window];
-  dense_scan::FrameSignalExtractor signals;
-  (void)signals.measure({.index = 0, .rgb = start});
-  const double window_change = shots::content_change(signals.measure({.index = 1, .rgb = end}));
-  require(window_change >= shots::kBlendMinContent, "the drift changes enough to be tested");
+  require(content(frames[0], frames[window]) >= shots::kBlendMinContent,
+          "the drift changes enough to be tested");
   const Detected detected = detect(frames);
   require(detected.boundaries.empty(),
           "a gentle steady change has no boundary, not " +
@@ -296,6 +337,53 @@ void test_black_head_and_tail_belong_to_the_shot() {
   require(shots::black_frame_ratio(detected.shots[0]) == expected, "the shot's black frames are counted");
 }
 
+void test_long_black_at_head_and_tail_is_a_shot_of_its_own() {
+  const std::size_t black_frames =
+      shots::frames_at_source_rate(shots::kMaxBlackTransitionReferenceFrames, kFrameUs) + 1;
+  std::vector<Frame> frames;
+  for (std::size_t k = 0; k < black_frames; ++k) frames.push_back(black());
+  append_shot(frames, 1, kShotFrames);
+  for (std::size_t k = 0; k < black_frames; ++k) frames.push_back(black());
+  const Detected detected = detect(frames);
+  require(detected.boundaries.size() == 2,
+          "long black at the head and tail has a boundary each, not " +
+              std::to_string(detected.boundaries.size()));
+  require(detected.boundaries[0].boundary == black_frames &&
+              detected.boundaries[1].boundary == black_frames + kShotFrames,
+          "each boundary is between the black and the picture");
+  require(detected.shots.size() == 3 && shots::black_frame_ratio(detected.shots[0]) == 1.0 &&
+              shots::black_frame_ratio(detected.shots[1]) == 0.0 &&
+              shots::black_frame_ratio(detected.shots[2]) == 1.0,
+          "the black at each end is a shot of its own");
+}
+
+void test_cut_between_dark_pictures() {
+  std::vector<Frame> frames;
+  for (std::size_t k = 0; k < kShotFrames; ++k) frames.push_back(dark_picture(1, frames.size()));
+  for (std::size_t k = 0; k < kShotFrames; ++k) frames.push_back(dark_picture(2, frames.size()));
+  require(is_black(frames.front()) && is_black(frames.back()),
+          "the pictures are too dark to tell from black");
+  const Detected detected = detect(frames);
+  require_one_boundary(detected, CutType::hard_cut, CutType::hard_cut);
+  require(detected.boundaries[0].boundary == kShotFrames, "the cut is the first frame of shot 2");
+}
+
+void test_cut_between_titles_on_black() {
+  // One line of title is a black picture, three are not; neither changes
+  // much of the raster.
+  constexpr std::size_t kFirstRow = 10;
+  constexpr std::size_t kSecondRow = 24;
+  for (const std::size_t lines : {std::size_t{1}, std::size_t{3}}) {
+    std::vector<Frame> frames;
+    for (std::size_t k = 0; k < kShotFrames; ++k) frames.push_back(title_card(kFirstRow, lines));
+    for (std::size_t k = 0; k < kShotFrames; ++k) frames.push_back(title_card(kSecondRow, lines));
+    const Detected detected = detect(frames);
+    require_one_boundary(detected, CutType::hard_cut, CutType::hard_cut);
+    require(detected.boundaries[0].boundary == kShotFrames,
+            std::to_string(lines) + " title line(s): the cut is the first frame of the second title");
+  }
+}
+
 void test_no_shot_is_shorter_than_the_minimum() {
   const std::size_t short_shot =
       shots::frames_at_source_rate(shots::kMinShotReferenceFrames, kFrameUs) / 2;
@@ -344,6 +432,9 @@ int main() {
       {"cut through black", test_cut_through_black},
       {"long black", test_long_black_is_a_shot_of_its_own},
       {"black head and tail", test_black_head_and_tail_belong_to_the_shot},
+      {"long black head and tail", test_long_black_at_head_and_tail_is_a_shot_of_its_own},
+      {"cut between dark pictures", test_cut_between_dark_pictures},
+      {"cut between titles on black", test_cut_between_titles_on_black},
       {"minimum shot", test_no_shot_is_shorter_than_the_minimum},
       {"untimed boundary", test_boundary_moves_to_the_next_timed_frame},
   };

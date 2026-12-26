@@ -12,8 +12,13 @@
 //
 // Content values are on PySceneDetect's 0..255 scale: the mean, over the scan
 // raster, of the absolute hue, saturation and value differences, averaged
-// over the three components (hue on its circle). Intensities are mean 8-bit
-// RGB codes of the scan raster.
+// over the three components (hue on its circle). The mean leaves out cells
+// that are black in both frames (dense_scan/black_picture.hpp), unless every
+// cell is: a title on black, or a picture inside black bars, changes as much
+// as what is shown changes, however little of the raster it covers. A
+// picture with no black cells is measured over the whole raster, as
+// PySceneDetect measures it. Intensities are mean 8-bit RGB codes of the scan
+// raster.
 //
 // Frame counts are given at kReferenceFrameRate, the rate PySceneDetect's
 // frame-based defaults were set for, and scaled to the source's own frame
@@ -72,9 +77,11 @@ inline constexpr std::size_t kMaxRunReferenceFrames = 9;
 // standing out, applied inside the run, for one cut with motion beside it.
 
 // --- Fades and black: RGB intensity thresholding ------------------------------
-// A frame is dark when its mean RGB intensity is at or below ThresholdDetector's
-// default threshold. black_frame_ratio counts these frames.
-inline constexpr double kDarkIntensity = 12.0;
+// A frame is dark when it is a black picture, the dense scan's one definition
+// that picture health shares (dense_scan/black_picture.hpp).
+// black_frame_ratio counts these frames. Cuts and blends between two dark
+// frames are found like any other: a dark picture, such as a title on black
+// or a night scene, still changes.
 // The frames just before a dark run fade out when they darken steadily for at
 // least this many frames and the last of them keeps at most kFadeFloor of the
 // brightness the darkening started from; otherwise the picture cut to black.
@@ -84,9 +91,11 @@ inline constexpr double kDarkIntensity = 12.0;
 // only dims a little before a cut to black from counting as a fade.
 inline constexpr std::size_t kFadeMinReferenceFrames = 4;
 inline constexpr double kFadeFloor = 0.5;
-// Black between two pictures held longer than this (2 s) is a shot of its own,
-// such as a black slate or a picture too dark to tell from black, with one
-// boundary where it starts and one where it ends. Editors hold black between
+// Black held longer than this (2 s) is a shot of its own, such as a black
+// slate or a picture too dark to tell from black, with a boundary where it
+// starts and one where it ends; at the head or tail of the source, the one
+// boundary between it and the picture. A search for what is shown then finds
+// the first and last pictures as shots of their own, and black as black. Editors hold black between
 // shots for up to about a second; the margin leaves room for a held fade.
 // Shorter black is the middle of one transition.
 inline constexpr std::size_t kMaxBlackTransitionReferenceFrames = 60;
@@ -119,8 +128,10 @@ inline constexpr double kBlendMaxMiddleShare = 0.8;
 // its surroundings. In a shot that keeps moving a little, such as people
 // talking and gesturing, a short window can fit a mix by chance; the change
 // beside it is about as large, while the shots beside a dissolve are steady
-// next to the dissolve itself. A side that starts or ends on a dark frame, or
-// runs past the source, is not measured; a window with neither side is kept.
+// next to the dissolve itself. A side between a dark frame and one that is
+// not, or that runs past the source, is not measured; a window with neither
+// side is kept. A window between a dark frame and one that is not is a fade,
+// not a blend.
 
 // A blended transition's boundary, the first frame of the incoming shot, is
 // the first frame that holds more of the incoming picture than of the

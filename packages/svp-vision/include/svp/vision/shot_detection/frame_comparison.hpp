@@ -18,6 +18,8 @@ struct KeptFrame {
   std::size_t index = 0;
   std::vector<std::uint8_t> rgb;
   std::vector<dense_scan::HsvComponents> hsv;
+  // Whether each raster cell is black (dense_scan/black_picture.hpp).
+  std::vector<bool> black_cells;
   std::array<std::uint32_t, dense_scan::kLumaHistogramBins> luma_histogram{};
 };
 
@@ -27,11 +29,9 @@ struct KeptFrame {
 // Mean RGB code of a scanned frame, 0..255.
 [[nodiscard]] double mean_intensity(const dense_scan::DenseScanFrame& frame);
 
-// Content change between neighbouring frames, from the scan's own signals
-// (shot_detection_policy.hpp); 0 for the first frame.
-[[nodiscard]] double content_change(const dense_scan::FrameSignals& signals);
-
-// The same content change between any two kept frames.
+// Content change between two kept frames (shot_detection_policy.hpp), over
+// the cells that are not black in either frame, or over every cell when all
+// of them are black in both.
 [[nodiscard]] double content_between(const KeptFrame& left, const KeptFrame& right);
 
 // Pearson correlation of two luma histograms (1 when they match, and when

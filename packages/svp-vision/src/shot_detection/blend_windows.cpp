@@ -37,7 +37,7 @@ bool BlendWindows::stands_out(std::size_t start, std::size_t end, double change)
   const std::size_t length = end - start;
   std::optional<double> steadier;
   const auto measure = [&](std::size_t from, std::size_t to) {
-    if (history_.dark(from) || history_.dark(to)) return;
+    if (history_.dark(from) != history_.dark(to)) return;
     const double side = content_between(history_.kept(from), history_.kept(to));
     steadier = steadier ? std::min(*steadier, side) : side;
   };
@@ -47,7 +47,8 @@ bool BlendWindows::stands_out(std::size_t start, std::size_t end, double change)
 }
 
 void BlendWindows::test_window(std::size_t start, std::size_t end) {
-  if (history_.dark(start) || history_.dark(end)) return;
+  // A blend between black and a picture is a fade (dark_transitions.hpp).
+  if (history_.dark(start) != history_.dark(end)) return;
   const double change = content_between(history_.kept(start), history_.kept(end));
   if (change < kBlendMinContent || !blends(start, end) || !stands_out(start, end, change)) return;
   windows_.push_back({.boundary = blend_boundary(history_, start, end),

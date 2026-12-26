@@ -1,5 +1,6 @@
 #include "svp/vision/picture_health/picture_spans.hpp"
 
+#include "svp/vision/dense_scan/black_picture.hpp"
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 #include "svp/vision/picture_health/picture_health_policy.hpp"
 #include "svp/vision/picture_health/visual_field.hpp"
@@ -23,8 +24,7 @@ double area(std::uint32_t cells) {
 }
 
 bool is_black(const PictureFrameMeasure& frame) {
-  return static_cast<std::uint64_t>(frame.black_cells) * 100 >=
-         static_cast<std::uint64_t>(kBlackAreaPercent) * kRasterCells;
+  return dense_scan::is_black_picture(frame.black_cells);
 }
 
 bool is_frozen(const PictureFrameMeasure& frame) {
@@ -278,8 +278,7 @@ PictureFrameMeasure measure_picture(const dense_scan::DenseScanFrame& frame,
   measure.luma_mean = signals.luma_mean;
   measure.luma_min = signals.luma_min;
   measure.luma_max = signals.luma_max;
-  measure.black_cells = dense_scan::cells_at_or_below(signals.luma_histogram,
-                                                      kBlackLumaCeilingCode);
+  measure.black_cells = dense_scan::black_cells(signals);
   measure.crushed_cells = dense_scan::cells_at_or_below(signals.luma_histogram,
                                                         kCrushedLumaCeilingCode);
   measure.clipped_cells = dense_scan::cells_at_or_above(signals.luma_histogram,

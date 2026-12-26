@@ -2,8 +2,7 @@
 
 // What the shot detector remembers of the scan: a few numbers for every frame
 // (content and luma histogram change from the frame before, mean intensity,
-// dark or not), and the
-// last few frames whole, for comparisons between frames that are not
+// black or not, dense_scan/black_picture.hpp), and the last few frames whole, for comparisons between frames that are not
 // neighbours. Memory stays bounded however long the source is.
 
 #include "svp/vision/shot_detection/frame_comparison.hpp"

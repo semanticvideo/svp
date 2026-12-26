@@ -1,5 +1,6 @@
 #include "svp/vision/shot_detection/scan_history.hpp"
 
+#include "svp/vision/dense_scan/black_picture.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
 
 #include <stdexcept>
@@ -11,11 +12,10 @@ ScanHistory::ScanHistory(std::size_t kept_frames) : kept_frames_(kept_frames) {}
 
 void ScanHistory::add(const dense_scan::DenseScanFrame& frame,
                       const dense_scan::FrameSignals& signals) {
-  const double intensity = mean_intensity(frame);
-  content_.push_back(content_change(signals));
-  intensity_.push_back(intensity);
-  dark_.push_back(intensity <= kDarkIntensity);
   KeptFrame kept = keep_frame(frame, signals);
+  content_.push_back(kept_.empty() ? 0.0 : content_between(kept_.back(), kept));
+  intensity_.push_back(mean_intensity(frame));
+  dark_.push_back(dense_scan::is_black_picture(dense_scan::black_cells(signals)));
   histogram_correlation_.push_back(kept_.empty() ? 1.0 : shot_detection::histogram_correlation(
                                                              kept_.back(), kept));
   kept_.push_back(std::move(kept));
