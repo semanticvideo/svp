@@ -354,7 +354,7 @@ Minimum scene length enforcement
 
 Shot boundaries are low-level visual edits. Scene boundaries group shots into larger units using shot adjacency, visual similarity, audio continuity, speaker continuity, and transcript embedding changes.
 
-The reference builder runs these detectors on the same scan of every frame that measures picture health (Section 10.8), so the source is decoded once for both. It then decodes the first and last frame of each shot at the canonical analysis raster for the frame records that the shot names (Section 12.2).
+The reference builder runs these detectors on the same scan of every frame that measures picture health (Section 10.8), so the source is decoded once for both, and both call a frame black by the same rule, the one Section 10.8 states. It then decodes the first and last frame of each shot at the canonical analysis raster for the frame records that the shot names (Section 12.2).
 
 ### 5.5 Speech detection
 
@@ -1817,9 +1817,9 @@ Shot fields:
 
 1. Shots cover the source in order, without gaps or overlaps. The first starts at `0`. Each later shot starts at the presentation time of its first frame, and each shot ends where the next one starts. The last ends at the video duration.
 2. `start_frame_id` and `end_frame_id` name the frame records of the shot's first and last frames.
-3. `cut_type_in` and `cut_type_out` name the transition at each end of the shot, and both shots of a boundary name the same transition from their own side. `hard_cut` changes the picture from one frame to the next. `fade` ramps the picture to or from black. `black` cuts to or from black frames without a ramp. `cross_dissolve` blends one picture into the next. `unknown_transition` is a gradual change that is none of these. `source_start` and `source_end` mark the start of the first shot and the end of the last. A transition through black places the boundary in the middle of the black frames. Black held longer than a transition, such as a black slate, is a shot of its own, from its first black frame to its last.
+3. `cut_type_in` and `cut_type_out` name the transition at each end of the shot, and both shots of a boundary name the same transition from their own side. `hard_cut` changes the picture from one frame to the next. `fade` ramps the picture to or from black. `black` cuts to or from black frames without a ramp. `cross_dissolve` blends one picture into the next. `unknown_transition` is a gradual change that is none of these. `source_start` and `source_end` mark the start of the first shot and the end of the last. A transition through black places the boundary in the middle of the black frames. Black held longer than a transition, such as a black slate, is a shot of its own, from its first black frame to its last, at the start or end of the source too, so the first and last pictures are shots of their own. A cut or a blend between two dark pictures, such as two titles on black or two night scenes, is a boundary like any other.
 4. `visual_change_score` measures how much the picture changes across the shot's incoming transition, and is `0` for the first shot. Its scale belongs to the processor, which records it.
-5. `black_frame_ratio` is the share of the shot's frames that are black, from `0` to `1`.
+5. `black_frame_ratio` is the share of the shot's frames that are black, from `0` to `1`. A frame is black when its picture is, as Section 10.8 defines a `black` span.
 6. `dominant_motion` describes camera motion. A builder that does not measure camera motion leaves the field out rather than estimating it.
 
 ### 12.3 Scenes
