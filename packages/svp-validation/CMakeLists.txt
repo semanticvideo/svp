@@ -269,6 +269,22 @@ if(BUILD_TESTING)
   add_test(NAME svp-picture-health-validation-tests
            COMMAND svp-picture-health-validation-tests)
 
+  add_executable(svp-camera-shake-validation-tests
+    tests/camera_shake_validation_tests.cpp
+  )
+  target_compile_features(svp-camera-shake-validation-tests PRIVATE cxx_std_20)
+  # Checks with assert, so it keeps it in every build type.
+  target_compile_options(svp-camera-shake-validation-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-camera-shake-validation-tests PRIVATE
+    SVP_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-camera-shake-validation-tests PRIVATE
+    svp::validation
+    svp::package
+  )
+  add_test(NAME svp-camera-shake-validation-tests
+           COMMAND svp-camera-shake-validation-tests)
+
   add_executable(svp-report-json-tests tests/report_json_tests.cpp)
   target_compile_features(svp-report-json-tests PRIVATE cxx_std_20)
   target_link_libraries(svp-report-json-tests PRIVATE svp::validation)

@@ -114,7 +114,8 @@
         "viewing",
         "path",
         "shake_limit_arcmin",
-        "deliberate_motion_arcmin_per_second"
+        "deliberate_motion_arcmin_per_second",
+        "minimum_move_us"
       ],
       "properties": {
         "version": {
@@ -130,6 +131,8 @@
             "grid_cells_wide",
             "grid_cells_high",
             "points_per_cell",
+            "corner_method",
+            "corner_block_px",
             "corner_quality",
             "point_spacing_px"
           ],
@@ -143,6 +146,16 @@
               "minimum": 1
             },
             "points_per_cell": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "corner_method": {
+              "type": "string",
+              "enum": [
+                "shi_tomasi"
+              ]
+            },
+            "corner_block_px": {
               "type": "integer",
               "minimum": 1
             },
@@ -164,6 +177,9 @@
             "method",
             "window_px",
             "pyramid_levels",
+            "iterations",
+            "precision_px",
+            "min_eigenvalue",
             "round_trip_limit_px"
           ],
           "properties": {
@@ -181,6 +197,18 @@
               "type": "integer",
               "minimum": 0
             },
+            "iterations": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "precision_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "min_eigenvalue": {
+              "type": "number",
+              "minimum": 0
+            },
             "round_trip_limit_px": {
               "type": "number",
               "minimum": 0
@@ -194,6 +222,9 @@
             "model",
             "fit",
             "fit_tolerance_px",
+            "fit_iterations",
+            "fit_confidence",
+            "fit_refine_iterations",
             "background_span_us",
             "agreement_tolerance_px",
             "agreement_share",
@@ -214,6 +245,19 @@
             },
             "fit_tolerance_px": {
               "type": "number",
+              "minimum": 0
+            },
+            "fit_iterations": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fit_confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "fit_refine_iterations": {
+              "type": "integer",
               "minimum": 0
             },
             "background_span_us": {
@@ -297,6 +341,10 @@
         "deliberate_motion_arcmin_per_second": {
           "type": "number",
           "minimum": 0
+        },
+        "minimum_move_us": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },

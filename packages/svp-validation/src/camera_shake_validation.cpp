@@ -5,6 +5,7 @@
 
 #include "svp/media/canonical_timing.hpp"
 #include "svp/vision/camera_shake/camera_shake_record_names.hpp"
+#include "svp/vision/camera_shake/jitter_frequency.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -175,11 +176,43 @@ SummaryFacts check_summary(Checks& checks, const std::filesystem::path& package_
   return facts;
 }
 
+// The jitter's frequencies are both null or both numbers above 0, and null
+// when the span has too few frames for a spectrum (§10.9 rule 6).
+void check_frequencies(Checks& checks, const nlohmann::json& record,
+                       const nlohmann::json& jitter, const std::string& path) {
+  bool any_null = false;
+  bool any_number = false;
+  for (const std::string_view key : {"dominant_frequency_hz", "mean_frequency_hz"}) {
+    const auto it = jitter.find(std::string{key});
+    if (it == jitter.end()) continue;
+    if (it->is_null()) {
+      any_null = true;
+    } else if (it->is_number() && it->get<double>() > 0.0) {
+      any_number = true;
+    } else {
+      checks.add(kCodeMediaInvalidCameraShakeRecord, path,
+                 "jitter." + std::string{key} + " is neither a number above 0 nor null.");
+    }
+  }
+  if (any_null && any_number) {
+    checks.add(kCodeMediaInvalidCameraShakeRecord, path,
+               "jitter.dominant_frequency_hz and mean_frequency_hz are not both null or both "
+               "numbers.");
+  }
+  const auto frames = integer_at(record, "frame_count");
+  if (any_number && frames &&
+      *frames < static_cast<std::int64_t>(camera_shake::kMinimumSpectrumFrames)) {
+    checks.add(kCodeMediaInvalidCameraShakeRecord, path,
+               "jitter frequencies are given for a span too short to have a spectrum.");
+  }
+}
+
 // The span's own measurements agree with each other and with its mark.
 void check_jitter(Checks& checks, const nlohmann::json& record, const SummaryFacts& facts,
                   const std::string& path) {
   const auto jitter = record.find("jitter");
   if (jitter == record.end() || !jitter->is_object()) return;
+  check_frequencies(checks, record, *jitter, path);
   const auto rms = number_at(*jitter, "rms_arcmin");
   const auto peak = number_at(*jitter, "peak_arcmin");
   if (rms && peak && *rms > *peak + kRoundingStep) {
