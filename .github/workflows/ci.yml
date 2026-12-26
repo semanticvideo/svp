@@ -183,7 +183,10 @@ jobs:
           SVP_MODEL_CACHE_DIR: ""
           SVP_MODEL_CACHE_ROOT: ${{ runner.temp }}/svp-no-model-assets
           SVP_SHERPA_DIARIZATION_MODEL_DIR: ""
-        run: ctest --preset "${{ matrix.preset }}"
+        # Tests are independent processes; run as many at once as the runner
+        # has cores. Tests that must run alone are marked RUN_SERIAL.
+        shell: bash
+        run: ctest --preset "${{ matrix.preset }}" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)"
 
       - name: Verify specification files
         shell: bash
