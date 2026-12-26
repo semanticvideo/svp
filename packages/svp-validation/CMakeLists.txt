@@ -97,6 +97,7 @@ add_library(svp-validation
   src/json_text_encoding.cpp
   src/loudness_record_validation.cpp
   src/picture_health_validation.cpp
+  src/camera_shake_validation.cpp
   src/spatial_block_record_validation.cpp
   src/spectrum_record_validation.cpp
   src/ocr_color_spec.cpp

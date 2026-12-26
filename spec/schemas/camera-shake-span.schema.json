@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/camera-shake-span.schema.json",
+  "title": "camera-shake-span",
+  "description": "One record of media/video/camera_shake.jsonl (SVP RC2 Section 10.9): a run of frames of one continuous view of the primary video stream whose windowed camera jitter is all at or above the summary's shake limit, or all below it, with the jitter measured inside it. The validator checks exceeds_limit against the window values and the limit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "start_us",
+    "end_us",
+    "start_sec",
+    "end_sec",
+    "target_type",
+    "target_id",
+    "frame_count",
+    "exceeds_limit",
+    "measured_share",
+    "jitter",
+    "processor_id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cshk_[0-9]{8,}$"
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "start_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "end_sec": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]{3,6}$"
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "video_stream"
+      ]
+    },
+    "target_id": {
+      "type": "string",
+      "pattern": "^vstream_[0-9]+$"
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "exceeds_limit": {
+      "type": "boolean"
+    },
+    "measured_share": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "jitter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rms_x",
+        "rms_y",
+        "peak_x",
+        "peak_y",
+        "rms_arcmin",
+        "peak_arcmin",
+        "window_rms_arcmin_min",
+        "window_rms_arcmin_max",
+        "dominant_frequency_hz",
+        "mean_frequency_hz"
+      ],
+      "properties": {
+        "rms_x": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rms_y": {
+          "type": "number",
+          "minimum": 0
+        },
+        "peak_x": {
+          "type": "number",
+          "minimum": 0
+        },
+        "peak_y": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rms_arcmin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "peak_arcmin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "window_rms_arcmin_min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "window_rms_arcmin_max": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dominant_frequency_hz": {
+          "description": "A number above 0, or null when the span has too few frames for a spectrum or its jitter is zero."
+        },
+        "mean_frequency_hz": {
+          "description": "A number above 0, or null exactly when dominant_frequency_hz is."
+        }
+      }
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "schema_version": "svp-camera-shake-summary-v0",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "scan": {
+    "policy_version": "svp-dense-scan-v1",
+    "raster_width": 320,
+    "raster_height": 180,
+    "pixel_format": "gray",
+    "scale_algorithm": "area",
+    "status": "complete",
+    "frames_decoded": 325,
+    "frames_timed": 325,
+    "start_us": 0,
+    "end_us": 13000000
+  },
+  "policy": {
+    "version": "svp-camera-shake-v1",
+    "points": {
+      "grid_cells_wide": 16,
+      "grid_cells_high": 9,
+      "points_per_cell": 3,
+      "corner_quality": 0.002,
+      "point_spacing_px": 5.0
+    },
+    "tracking": {
+      "method": "pyramidal_lucas_kanade",
+      "window_px": 15,
+      "pyramid_levels": 3,
+      "round_trip_limit_px": 0.5
+    },
+    "frame_motion": {
+      "model": "similarity",
+      "fit": "ransac",
+      "fit_tolerance_px": 0.25,
+      "background_span_us": 333333,
+      "agreement_tolerance_px": 1.0,
+      "agreement_share": 0.6666666666666666,
+      "minimum_tracked_points": 16
+    },
+    "viewing": {
+      "geometry": "WCAG 2.3.1 visual field",
+      "picture_width_degrees": 30.029325513196483
+    },
+    "path": {
+      "smoothing": "tricube_local_regression",
+      "smoothing_degree": 2,
+      "smoothing_window_us": 1500000,
+      "rms_window_us": 1000000,
+      "minimum_stretch_us": 1000000
+    },
+    "shake_limit_arcmin": 1.0,
+    "deliberate_motion_arcmin_per_second": 20.0
+  },
+  "display_aspect_ratio": 1.777778,
+  "background_span_frames": 8,
+  "frames_measured": 325,
+  "frame_pairs_measured": 324,
+  "frame_pairs_filled": 0,
+  "span_counts": {
+    "exceeds_limit": 1,
+    "within_limit": 2
+  },
+  "exceeds_limit_us": 6720000,
+  "window_rms_arcmin_max": 3.414624,
+  "processor_id": "proc_camera_shake_0001"
+}

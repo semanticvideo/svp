@@ -21,6 +21,7 @@
 #include "loudness_record_validation.hpp"
 #include "spectrum_record_validation.hpp"
 #include "ocr_color_spec.hpp"
+#include "camera_shake_validation.hpp"
 #include "picture_health_validation.hpp"
 #include "spec_asset_validation.hpp"
 #include "spec_assets.hpp"
@@ -285,6 +286,10 @@ ValidationReport validate_package(const std::filesystem::path& package_path,
         report, registry, probe.path, layout_result.value(),
         load_json_document(schema_root / "picture-health-span.schema.json"),
         load_json_document(schema_root / "picture-health-summary.schema.json"));
+    add_camera_shake_findings(
+        report, registry, probe.path, layout_result.value(),
+        load_json_document(schema_root / "camera-shake-span.schema.json"),
+        load_json_document(schema_root / "camera-shake-summary.schema.json"));
     add_capture_findings(report, registry, probe.path, layout_result.value(),
                          load_json_document(schema_root / "capture.schema.json"));
   } catch (const nlohmann::json::exception& error) {

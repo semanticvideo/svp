@@ -1,0 +1,354 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/camera-shake-summary.schema.json",
+  "title": "camera-shake-summary",
+  "description": "media/video/camera_shake_summary.json (SVP RC2 Section 10.9): what the dense scan's motion raster covered, the policy that measured camera motion and marks shake, how much of the video was measured, and the span counts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "target_type",
+    "target_id",
+    "scan",
+    "policy",
+    "display_aspect_ratio",
+    "background_span_frames",
+    "frames_measured",
+    "frame_pairs_measured",
+    "frame_pairs_filled",
+    "span_counts",
+    "exceeds_limit_us",
+    "window_rms_arcmin_max",
+    "processor_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "svp-camera-shake-summary-v1"
+      ]
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "video_stream"
+      ]
+    },
+    "target_id": {
+      "type": "string",
+      "pattern": "^vstream_[0-9]+$"
+    },
+    "scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_version",
+        "raster_width",
+        "raster_height",
+        "pixel_format",
+        "scale_algorithm",
+        "status",
+        "frames_decoded",
+        "frames_timed",
+        "start_us",
+        "end_us"
+      ],
+      "properties": {
+        "policy_version": {
+          "type": "string",
+          "enum": [
+            "svp-dense-scan-v1"
+          ]
+        },
+        "raster_width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "raster_height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pixel_format": {
+          "type": "string",
+          "enum": [
+            "gray"
+          ]
+        },
+        "scale_algorithm": {
+          "type": "string",
+          "enum": [
+            "area"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "frames_decoded": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frames_timed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "start_us": {
+          "description": "An integer, or null when no frame is timed; the validator checks the value."
+        },
+        "end_us": {
+          "description": "An integer, or null when no frame is timed; the validator checks the value."
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "points",
+        "tracking",
+        "frame_motion",
+        "viewing",
+        "path",
+        "shake_limit_arcmin",
+        "deliberate_motion_arcmin_per_second"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "enum": [
+            "svp-camera-shake-v1"
+          ]
+        },
+        "points": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "grid_cells_wide",
+            "grid_cells_high",
+            "points_per_cell",
+            "corner_quality",
+            "point_spacing_px"
+          ],
+          "properties": {
+            "grid_cells_wide": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "grid_cells_high": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "points_per_cell": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "corner_quality": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "point_spacing_px": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "tracking": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "method",
+            "window_px",
+            "pyramid_levels",
+            "round_trip_limit_px"
+          ],
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "pyramidal_lucas_kanade"
+              ]
+            },
+            "window_px": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "pyramid_levels": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "round_trip_limit_px": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "frame_motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "fit",
+            "fit_tolerance_px",
+            "background_span_us",
+            "agreement_tolerance_px",
+            "agreement_share",
+            "minimum_tracked_points"
+          ],
+          "properties": {
+            "model": {
+              "type": "string",
+              "enum": [
+                "similarity"
+              ]
+            },
+            "fit": {
+              "type": "string",
+              "enum": [
+                "ransac"
+              ]
+            },
+            "fit_tolerance_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "background_span_us": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "agreement_tolerance_px": {
+              "type": "number",
+              "minimum": 0
+            },
+            "agreement_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minimum_tracked_points": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "viewing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "geometry",
+            "picture_width_degrees"
+          ],
+          "properties": {
+            "geometry": {
+              "type": "string",
+              "enum": [
+                "WCAG 2.3.1 visual field"
+              ]
+            },
+            "picture_width_degrees": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "path": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "smoothing",
+            "smoothing_degree",
+            "smoothing_window_us",
+            "rms_window_us",
+            "minimum_stretch_us"
+          ],
+          "properties": {
+            "smoothing": {
+              "type": "string",
+              "enum": [
+                "tricube_local_regression"
+              ]
+            },
+            "smoothing_degree": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "smoothing_window_us": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "rms_window_us": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minimum_stretch_us": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "shake_limit_arcmin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "deliberate_motion_arcmin_per_second": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "display_aspect_ratio": {
+      "type": "number",
+      "minimum": 0
+    },
+    "background_span_frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "frames_measured": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "frame_pairs_measured": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "frame_pairs_filled": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "span_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "within_limit",
+        "exceeds_limit"
+      ],
+      "properties": {
+        "within_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exceeds_limit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "exceeds_limit_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "window_rms_arcmin_max": {
+      "type": "number",
+      "minimum": 0
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    }
+  }
+}
