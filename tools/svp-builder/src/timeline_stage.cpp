@@ -30,7 +30,7 @@ void write_color_files(const std::filesystem::path& staging_dir,
 svp::vision::DecodedCanonicalFrames decode_shot_frames(BuildPipelineContext& context,
                                                        const std::vector<std::int64_t>& times) {
   context.frame_catalog.extend_plan(times, svp::vision::kShotBoundaryFramePurpose);
-  return svp::vision::decode_frames_at_timestamps(
+  return svp::vision::decode_frames_at_source_times(
       context.plan, context.options.ffmpeg_path, context.plan.canonical_raster.width,
       context.plan.canonical_raster.height, times, &context.frame_catalog,
       svp::vision::kShotBoundaryFramePurpose, [&context](int current, int total) {

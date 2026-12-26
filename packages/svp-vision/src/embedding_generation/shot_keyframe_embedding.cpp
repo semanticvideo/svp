@@ -99,11 +99,13 @@ class KeyframeInputQueue {
   bool cancelled_ = false;
 };
 
-KeyframeEmbeddingItem embedding_item(const ShotKeyframe& keyframe) {
+KeyframeEmbeddingItem embedding_item(const ShotKeyframe& keyframe,
+                                     const svp::media::MediaIngestPlan& plan) {
   return KeyframeEmbeddingItem{.shot_id = keyframe.shot_id,
                                .pts_us = keyframe.pts_us,
                                .width = keyframe.analysis_width,
-                               .height = keyframe.analysis_height};
+                               .height = keyframe.analysis_height,
+                               .video_start_us = video_start_us(plan)};
 }
 
 // Loads and verifies the vision model into `session`, or sets
@@ -165,7 +167,7 @@ std::optional<ShotKeyframeEmbeddings> embed_dispatched_keyframes(
   std::vector<KeyframeEmbeddingItem> items;
   items.reserve(keyframes.size());
   for (const ShotKeyframe& keyframe : keyframes) {
-    items.push_back(embedding_item(keyframe));
+    items.push_back(embedding_item(keyframe, *request.media_plan));
   }
   std::optional<std::vector<KeyframeEmbeddingOutcome>> outcomes = request.dispatcher(
       items,
@@ -281,7 +283,7 @@ ShotKeyframeEmbeddings embed_shot_keyframes(
       try {
         item.input = keyframe_model_input(request.ffmpeg_path,
                                           request.media_plan->source_path,
-                                          embedding_item(keyframe));
+                                          embedding_item(keyframe, *request.media_plan));
       } catch (...) {
         item.input.clear();
       }

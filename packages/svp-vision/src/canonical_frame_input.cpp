@@ -4,11 +4,14 @@
 #include "multi_output_command.hpp"
 #include "svp/media/canonical_timing.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace svp::vision {
 namespace {
@@ -80,21 +83,54 @@ constexpr std::size_t kPixelsOutput = 0;
 constexpr detail::SourceFramesOutputs kSourceFramesOutputs{.pictures = 1, .packets = 2};
 constexpr std::size_t kOutputs = 3;
 
+// A seek to a presentation time (RC2 §7). ffmpeg reads -ss from the start of
+// the whole file, the earliest start of any of its streams, which is earlier
+// than the presentation start when the video starts after another stream, and
+// its -seek_timestamp still adds that start for some containers. So the seek
+// goes that far into the file, which never passes the frame because no stream
+// starts after the video, keeps the source's own timestamps (-copyts), and
+// selects the first frame at or after the video stream's start plus that
+// time. The margin covers rounding the stream start and the time to whole
+// microseconds, at most half a microsecond each; neighbouring frames are much
+// further apart.
+constexpr std::int64_t kFrameTimeMarginUs = 2;
+
+std::string signed_seconds(std::int64_t us) {
+  return (us < 0 ? "-" : "") + microseconds_to_seek_string(us < 0 ? -us : us);
+}
+
+struct SeekOptions {
+  std::string input;
+  std::string filter_prefix;
+};
+
+// `select_from_us`, when given, is the time on the source's own clock of the
+// first frame to take.
+SeekOptions seek_options(std::int64_t seek_us, std::optional<std::int64_t> select_from_us) {
+  SeekOptions options{.input = " -ss " + microseconds_to_seek_string(seek_us)};
+  if (!select_from_us) return options;
+  options.input = " -copyts" + options.input;
+  options.filter_prefix =
+      "select=gte(t\\," + signed_seconds(*select_from_us - kFrameTimeMarginUs) + "),";
+  return options;
+}
+
 std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path,
                                          const std::filesystem::path& source_path,
                                          std::int64_t seek_us,
                                          int width,
                                          int height,
                                          std::string& out_error,
-                                         std::optional<SourceFrameId>* out_source_frame) {
-  const std::string seek = microseconds_to_seek_string(seek_us);
-
+                                         std::optional<SourceFrameId>* out_source_frame,
+                                         std::optional<std::int64_t> select_from_us = {}) {
+  const SeekOptions seek = seek_options(seek_us, select_from_us);
   const std::string cmd =
       shell_quote(ffmpeg_path) +
       detail::source_frames_input_options() +
-      " -ss " + seek +
+      seek.input +
       " -i " + shell_quote(source_path) +
-      " -vf scale=" + std::to_string(width) + ":" + std::to_string(height) +
+      " -vf " + shell_quote(seek.filter_prefix + "scale=" + std::to_string(width) + ":" +
+                            std::to_string(height)) +
       " -vframes 1" +
       detail::source_frames_output_options(kSourceFramesOutputs) +
       " -f rawvideo"
@@ -140,6 +176,48 @@ std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path
   return pixels;
 }
 
+// A frame's time on the source's own clock, in microseconds.
+std::optional<std::int64_t> source_clock_us(const std::optional<SourceFrameId>& frame) {
+  if (!frame || frame->timebase.numerator <= 0 || frame->timebase.denominator <= 0) {
+    return std::nullopt;
+  }
+  const std::int64_t magnitude =
+      media::pts_to_microseconds(frame->pts < 0 ? -frame->pts : frame->pts, frame->timebase);
+  return frame->pts < 0 ? -magnitude : magnitude;
+}
+
+// A seek into a file without an index, such as an MPEG transport or program
+// stream, can land past the keyframe before a frame, so decoding starts at a
+// later keyframe and the frame is skipped. When the frame found is later than
+// the one asked for, the seek starts this much earlier, then twice as far each
+// time, until it finds the frame or starts at the beginning of the file.
+constexpr std::int64_t kSeekBackoffUs = 1'000'000;
+
+std::vector<Srgb8Pixel> decode_frame_at_source_time(const std::filesystem::path& ffmpeg_path,
+                                                     const std::filesystem::path& source_path,
+                                                     std::int64_t video_start,
+                                                     std::int64_t pts_us,
+                                                     int width,
+                                                     int height,
+                                                     std::string& out_error,
+                                                     std::optional<SourceFrameId>* out_source_frame) {
+  const std::int64_t wanted = video_start + pts_us;
+  std::int64_t seek_us = pts_us;
+  std::int64_t backoff_us = kSeekBackoffUs;
+  for (;;) {
+    std::optional<SourceFrameId> found;
+    std::vector<Srgb8Pixel> pixels = decode_frame_at(ffmpeg_path, source_path, seek_us, width,
+                                                     height, out_error, &found, wanted);
+    const std::optional<std::int64_t> found_us = source_clock_us(found);
+    if (pixels.empty() || !found_us || *found_us <= wanted + kFrameTimeMarginUs || seek_us == 0) {
+      if (out_source_frame != nullptr) *out_source_frame = found;
+      return pixels;
+    }
+    seek_us = std::max<std::int64_t>(pts_us - backoff_us, 0);
+    backoff_us *= 2;
+  }
+}
+
 }  // namespace
 
 bool ffmpeg_executable_available(const std::filesystem::path& ffmpeg_path) {
@@ -156,6 +234,27 @@ std::vector<Srgb8Pixel> decode_rgb_frame_at(
     std::optional<SourceFrameId>* out_source_frame) {
   return decode_frame_at(ffmpeg_path, source_path, seek_us, width, height,
                          out_error, out_source_frame);
+}
+
+std::int64_t video_start_us(const media::MediaIngestPlan& plan) {
+  const media::StreamTiming& timing = plan.primary_video_stream.timing;
+  if (timing.start_pts == 0) return 0;
+  const std::int64_t magnitude = media::pts_to_microseconds(
+      timing.start_pts < 0 ? -timing.start_pts : timing.start_pts, timing.timebase);
+  return timing.start_pts < 0 ? -magnitude : magnitude;
+}
+
+std::vector<Srgb8Pixel> decode_rgb_frame_at_source_time(
+    const std::filesystem::path& ffmpeg_path,
+    const std::filesystem::path& source_path,
+    std::int64_t video_start,
+    std::int64_t pts_us,
+    int width,
+    int height,
+    std::string& out_error,
+    std::optional<SourceFrameId>* out_source_frame) {
+  return decode_frame_at_source_time(ffmpeg_path, source_path, video_start, pts_us, width, height,
+                                     out_error, out_source_frame);
 }
 
 std::vector<std::int64_t> deterministic_seek_timestamps_us(
@@ -254,15 +353,17 @@ DecodedCanonicalFrames decode_frames_at_resolution(
                                       frame_catalog, purpose, on_progress);
 }
 
-DecodedCanonicalFrames decode_frames_at_timestamps(
-    const media::MediaIngestPlan& plan,
-    const std::filesystem::path& ffmpeg_path,
-    int target_width,
-    int target_height,
-    const std::vector<std::int64_t>& timestamps_us,
-    FrameCatalog* frame_catalog,
-    const std::string& purpose,
-    FrameProgressCallback on_progress) {
+namespace {
+
+DecodedCanonicalFrames decode_frames_at(const media::MediaIngestPlan& plan,
+                                        const std::filesystem::path& ffmpeg_path,
+                                        int target_width,
+                                        int target_height,
+                                        const std::vector<std::int64_t>& timestamps_us,
+                                        FrameCatalog* frame_catalog,
+                                        const std::string& purpose,
+                                        const FrameProgressCallback& on_progress,
+                                        std::optional<std::int64_t> video_start) {
   DecodedCanonicalFrames result;
 
   if (!ffmpeg_is_available(ffmpeg_path)) {
@@ -288,13 +389,13 @@ DecodedCanonicalFrames decode_frames_at_timestamps(
     }
     std::string decode_error;
     std::optional<SourceFrameId> source_frame;
-    std::vector<Srgb8Pixel> pixels = decode_frame_at(ffmpeg_path,
-                                                      plan.source_path,
-                                                      timestamps_us[static_cast<std::size_t>(i)],
-                                                      width,
-                                                      height,
-                                                      decode_error,
-                                                      &source_frame);
+    const std::int64_t timestamp_us = timestamps_us[static_cast<std::size_t>(i)];
+    std::vector<Srgb8Pixel> pixels =
+        video_start ? decode_frame_at_source_time(ffmpeg_path, plan.source_path, *video_start,
+                                                  timestamp_us, width, height, decode_error,
+                                                  &source_frame)
+                    : decode_frame_at(ffmpeg_path, plan.source_path, timestamp_us, width, height,
+                                      decode_error, &source_frame);
     if (pixels.empty()) {
       ++result.frames_missed;
       if (result.skipped_reason.empty()) {
@@ -345,6 +446,34 @@ DecodedCanonicalFrames decode_frames_at_timestamps(
 
   result.decoding_succeeded = true;
   return result;
+}
+
+}  // namespace
+
+DecodedCanonicalFrames decode_frames_at_timestamps(
+    const media::MediaIngestPlan& plan,
+    const std::filesystem::path& ffmpeg_path,
+    int target_width,
+    int target_height,
+    const std::vector<std::int64_t>& timestamps_us,
+    FrameCatalog* frame_catalog,
+    const std::string& purpose,
+    FrameProgressCallback on_progress) {
+  return decode_frames_at(plan, ffmpeg_path, target_width, target_height, timestamps_us,
+                          frame_catalog, purpose, on_progress, std::nullopt);
+}
+
+DecodedCanonicalFrames decode_frames_at_source_times(
+    const media::MediaIngestPlan& plan,
+    const std::filesystem::path& ffmpeg_path,
+    int target_width,
+    int target_height,
+    const std::vector<std::int64_t>& pts_us,
+    FrameCatalog* frame_catalog,
+    const std::string& purpose,
+    FrameProgressCallback on_progress) {
+  return decode_frames_at(plan, ffmpeg_path, target_width, target_height, pts_us, frame_catalog,
+                          purpose, on_progress, video_start_us(plan));
 }
 
 DecodedCanonicalFrames decode_frames_at_timestamps_streaming(

@@ -106,6 +106,37 @@ struct DecodedCanonicalFrames {
     std::string& out_error,
     std::optional<SourceFrameId>* out_source_frame = nullptr);
 
+// The video stream's start on the source's own clock, in microseconds: the
+// origin of the presentation timeline (RC2 §7).
+[[nodiscard]] std::int64_t video_start_us(const media::MediaIngestPlan& plan);
+
+// The frame presented at `pts_us` on the presentation timeline (RC2 §7, the
+// time the dense scan and frame records give a source frame), scaled to
+// width x height. The seeks above count from the start of the whole file,
+// which differs when the video starts after another stream; use these where
+// a frame must be exactly the one at a known source time, such as a time
+// the dense scan gave. A time between frames finds the next frame, but may
+// decode from far earlier in a file without an index. `video_start` is
+// video_start_us() of the source's plan.
+[[nodiscard]] std::vector<Srgb8Pixel> decode_rgb_frame_at_source_time(
+    const std::filesystem::path& ffmpeg_path,
+    const std::filesystem::path& source_path,
+    std::int64_t video_start,
+    std::int64_t pts_us,
+    int width,
+    int height,
+    std::string& out_error,
+    std::optional<SourceFrameId>* out_source_frame = nullptr);
+[[nodiscard]] DecodedCanonicalFrames decode_frames_at_source_times(
+    const media::MediaIngestPlan& plan,
+    const std::filesystem::path& ffmpeg_path,
+    int target_width,
+    int target_height,
+    const std::vector<std::int64_t>& pts_us,
+    FrameCatalog* frame_catalog = nullptr,
+    const std::string& purpose = kCanonicalFramePurpose,
+    FrameProgressCallback on_progress = {});
+
 // Extract the media duration in microseconds from the MediaIngestPlan.
 // Returns 0 if the duration cannot be determined.
 [[nodiscard]] std::int64_t compute_media_duration_us(

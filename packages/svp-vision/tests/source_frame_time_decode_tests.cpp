@@ -1,6 +1,7 @@
 // The source frame each decode names, proven on real decodes: a read of the
 // whole clip on the source's own clock finds a frame with that pts, and it
-// has the very pixels the decode returned. The clips have seeks between
+// has the very pixels the decode returned, and a decode at that frame's
+// presentation time finds it again. The clips have seeks between
 // frames, a variable frame rate, a video that starts after the sound, a clock
 // that jumps, and a second video stream. Needs a real ffmpeg with its ffprobe
 // ($SVP_FFMPEG or PATH), so it skips without one.
@@ -78,6 +79,21 @@ class Clip {
     return pixels;
   }
 
+  // A decode at the frame's presentation time (RC2 §7) returns that frame.
+  void require_found_at_its_time(const SourceFrameTime& time,
+                                 const std::vector<Srgb8Pixel>& pixels) const {
+    std::optional<SourceFrameId> found;
+    std::string error;
+    const auto decoded = decode_rgb_frame_at_source_time(
+        ffmpeg_, plan_.source_path, video_start_us(plan_), time.pts_us, kWidth, kHeight, error,
+        &found);
+    require(!decoded.empty(), "the clip decodes at a presentation time: " + error);
+    require(found.has_value() && found->pts == time.pts,
+            "the frame presented at " + std::to_string(time.pts_us) + " us in " +
+                plan_.source_path.filename().string() + " is found at that time");
+    require(same_pixels(decoded, pixels), "with its own pixels");
+  }
+
   // Finds the source frame again, by its pts alone: with -copyts ffmpeg keeps
   // the source's own clock, and nothing is sought.
   void require_frame(const SourceFrameTime& time, const std::vector<Srgb8Pixel>& pixels) const {
@@ -148,6 +164,7 @@ ClipCheck check_clip(const Clip& clip) {
     std::int64_t previous_us = 0;
     for (const auto& frame : window.frames) {
       const auto time = checked_time(clip, frame.source_frame, frame.pixels, check);
+      if (time) clip.require_found_at_its_time(*time, frame.pixels);
       if (time) {
         require(time->pts_us >= previous_us, "a window's source frames are in order");
         previous_us = time->pts_us;
