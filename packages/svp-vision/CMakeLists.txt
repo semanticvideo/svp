@@ -96,6 +96,7 @@ add_library(svp-vision
   src/shot_detection/detected_shots.cpp
   src/shot_detection/frame_comparison.cpp
   src/shot_detection/scan_history.cpp
+  src/shot_detection/short_dark_runs.cpp
   src/shot_detection/shot_boundaries.cpp
   src/shot_detection/shot_boundary_detector.cpp
   src/shot_detection/shot_detection_policy.cpp

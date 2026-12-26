@@ -39,7 +39,16 @@ void DarkTransitions::frame_added() {
 void DarkTransitions::finish() {
   // A dark run still open is the tail of the source.
   if (run_ && !in_run_) end_brightening();
-  if (run_ && in_run_ && !run_->at_head && long_run(*run_)) add_entry(*run_);
+  if (run_ && in_run_) {
+    const DarkRun& run = *run_;
+    if (long_run(run)) {
+      if (!run.at_head) transitions_.push_back(entry(run));
+    } else {
+      short_runs_.push_back({.first = run.first,
+                             .last = run.last,
+                             .entry = run.at_head ? std::nullopt : std::optional(entry(run))});
+    }
+  }
   run_.reset();
   in_run_ = false;
 }
@@ -48,13 +57,13 @@ bool DarkTransitions::long_run(const DarkRun& run) const {
   return run.last - run.first + 1 > counts_.max_black_transition;
 }
 
-void DarkTransitions::add_entry(const DarkRun& run) {
-  transitions_.push_back({.first = run.fade_out_first,
-                          .last = run.first,
-                          .boundary = run.first,
-                          .out = run.out,
-                          .in = run.out,
-                          .change = content_between(run.before, run.first_dark)});
+Transition DarkTransitions::entry(const DarkRun& run) const {
+  return {.first = run.fade_out_first,
+          .last = run.first,
+          .boundary = run.first,
+          .out = run.out,
+          .in = run.out,
+          .change = content_between(run.before, run.first_dark)};
 }
 
 void DarkTransitions::start_run(std::size_t first) {
@@ -90,22 +99,28 @@ void DarkTransitions::end_brightening() {
   if (!fade) fade_last = run.last;
   const CutType in = fade ? CutType::fade : CutType::black;
   const KeptFrame& after = history_.kept(fade_last + 1);
+  const Transition exit{.first = run.last,
+                        .last = fade_last,
+                        .boundary = run.last + 1,
+                        .out = in,
+                        .in = in,
+                        .change = content_between(history_.kept(run.last), after)};
   if (long_run(run)) {
-    if (!run.at_head) add_entry(run);
-    transitions_.push_back({.first = run.last,
-                            .last = fade_last,
-                            .boundary = run.last + 1,
-                            .out = in,
-                            .in = in,
-                            .change = content_between(history_.kept(run.last), after)});
-  } else if (!run.at_head) {
-    // Shorter black before the first picture belongs to the first shot.
-    transitions_.push_back({.first = run.fade_out_first,
-                            .last = fade_last,
-                            .boundary = (run.first + run.last + 1) / 2,
-                            .out = run.out,
-                            .in = in,
-                            .change = content_between(run.before, after)});
+    if (!run.at_head) transitions_.push_back(entry(run));
+    transitions_.push_back(exit);
+  } else if (run.at_head) {
+    short_runs_.push_back({.first = run.first, .last = run.last, .exit = exit});
+  } else {
+    short_runs_.push_back({.first = run.first,
+                           .last = run.last,
+                           .entry = entry(run),
+                           .exit = exit,
+                           .through = Transition{.first = run.fade_out_first,
+                                                 .last = fade_last,
+                                                 .boundary = (run.first + run.last + 1) / 2,
+                                                 .out = run.out,
+                                                 .in = in,
+                                                 .change = content_between(run.before, after)}});
   }
   run_.reset();
 }

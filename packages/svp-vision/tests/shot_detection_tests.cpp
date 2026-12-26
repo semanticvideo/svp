@@ -384,6 +384,81 @@ void test_cut_between_titles_on_black() {
   }
 }
 
+std::vector<std::size_t> boundary_frames(const Detected& detected) {
+  std::vector<std::size_t> frames;
+  for (const shots::Transition& transition : detected.boundaries) frames.push_back(transition.boundary);
+  return frames;
+}
+
+std::string listed(const std::vector<std::size_t>& frames) {
+  std::string text;
+  for (const std::size_t frame : frames) text += " " + std::to_string(frame);
+  return text;
+}
+
+// Two dark pictures between two pictures, together no longer than a black
+// transition, are shots of their own: the cut between them is a boundary like
+// any other.
+void test_cuts_inside_a_short_dark_stretch() {
+  const std::size_t transition =
+      shots::frames_at_source_rate(shots::kMaxBlackTransitionReferenceFrames, kFrameUs);
+  constexpr std::size_t kFirstRow = 10;
+  constexpr std::size_t kSecondRow = 24;
+  const std::vector<std::pair<std::string, std::function<Frame(std::size_t, std::size_t)>>> kinds{
+      {"titles", [&](std::size_t which, std::size_t) {
+         return title_card(which == 0 ? kFirstRow : kSecondRow, 1);
+       }},
+      {"dark scenes", [](std::size_t which, std::size_t noise) {
+         return dark_picture(which + 1, noise);
+       }}};
+  for (const auto& [kind, dark] : kinds) {
+    for (const std::size_t each : {transition / 3, (transition - 1) / 2}) {
+      std::vector<Frame> frames;
+      append_shot(frames, 1, kShotFrames);
+      for (std::size_t which = 0; which < 2; ++which) {
+        for (std::size_t k = 0; k < each; ++k) frames.push_back(dark(which, frames.size()));
+      }
+      require(is_black(frames[kShotFrames]) && is_black(frames[kShotFrames + each]),
+              kind + " are too dark to tell from black");
+      append_shot(frames, 2, kShotFrames);
+      const std::vector<std::size_t> expected{kShotFrames, kShotFrames + each,
+                                              kShotFrames + 2 * each};
+      const Detected detected = detect(frames);
+      require(boundary_frames(detected) == expected,
+              "two " + kind + " of " + std::to_string(each) + " frames: boundaries" +
+                  listed(boundary_frames(detected)) + ", not" + listed(expected));
+      require(detected.boundaries[1].out == CutType::hard_cut,
+              "the cut between the " + kind + " is a hard cut");
+    }
+  }
+}
+
+// Black at the head or tail shorter than a transition stays with the title
+// beside it, and the cut between the title and the picture is found.
+void test_short_black_beside_a_title_stays_with_it() {
+  const std::size_t transition =
+      shots::frames_at_source_rate(shots::kMaxBlackTransitionReferenceFrames, kFrameUs);
+  const std::size_t black_frames = transition / 2;
+  const std::size_t title_frames = transition / 3;
+  constexpr std::size_t kRow = 10;
+
+  std::vector<Frame> head;
+  for (std::size_t k = 0; k < black_frames; ++k) head.push_back(black());
+  for (std::size_t k = 0; k < title_frames; ++k) head.push_back(title_card(kRow, 1));
+  append_shot(head, 1, kShotFrames);
+  const Detected from_head = detect(head);
+  require(boundary_frames(from_head) == std::vector<std::size_t>{black_frames + title_frames},
+          "black, a title, then a picture: boundaries" + listed(boundary_frames(from_head)));
+
+  std::vector<Frame> tail;
+  append_shot(tail, 1, kShotFrames);
+  for (std::size_t k = 0; k < title_frames; ++k) tail.push_back(title_card(kRow, 1));
+  for (std::size_t k = 0; k < black_frames; ++k) tail.push_back(black());
+  const Detected to_tail = detect(tail);
+  require(boundary_frames(to_tail) == std::vector<std::size_t>{kShotFrames},
+          "a picture, a title, then black: boundaries" + listed(boundary_frames(to_tail)));
+}
+
 void test_no_shot_is_shorter_than_the_minimum() {
   const std::size_t short_shot =
       shots::frames_at_source_rate(shots::kMinShotReferenceFrames, kFrameUs) / 2;
@@ -435,6 +510,8 @@ int main() {
       {"long black head and tail", test_long_black_at_head_and_tail_is_a_shot_of_its_own},
       {"cut between dark pictures", test_cut_between_dark_pictures},
       {"cut between titles on black", test_cut_between_titles_on_black},
+      {"cuts inside a short dark stretch", test_cuts_inside_a_short_dark_stretch},
+      {"short black beside a title", test_short_black_beside_a_title_stays_with_it},
       {"minimum shot", test_no_shot_is_shorter_than_the_minimum},
       {"untimed boundary", test_boundary_moves_to_the_next_timed_frame},
   };

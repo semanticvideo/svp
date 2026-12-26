@@ -5,11 +5,12 @@
 // and brightening after them that make a fade (shot_detection_policy.hpp). A
 // dark run longer than a transition is a shot of its own, between a transition
 // into it and one out of it; at the head or tail of the source it has only the
-// one. A shorter dark run at the head or tail is part of the first or last
-// shot. Changes inside a dark run are cuts and blends (change_runs.hpp,
-// blend_windows.hpp).
+// one. A shorter dark run is kept apart, with the transitions into and out of
+// it, until the changes inside it are known (short_dark_runs.hpp). Changes
+// inside a dark run are cuts and blends (change_runs.hpp, blend_windows.hpp).
 
 #include "svp/vision/shot_detection/scan_history.hpp"
+#include "svp/vision/shot_detection/short_dark_runs.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
 #include "svp/vision/shot_detection/transition.hpp"
 
@@ -26,7 +27,9 @@ class DarkTransitions {
   void frame_added();
   void finish();
 
+  // The transitions of dark runs longer than a black transition.
   [[nodiscard]] const std::vector<Transition>& transitions() const { return transitions_; }
+  [[nodiscard]] const std::vector<ShortDarkRun>& short_runs() const { return short_runs_; }
 
  private:
   // A dark run, and how the picture before it went into it.
@@ -46,8 +49,8 @@ class DarkTransitions {
   void start_run(std::size_t frame);
   void end_brightening();
   [[nodiscard]] bool long_run(const DarkRun& run) const;
-  // The transition from the picture into a long run, at its first frame.
-  void add_entry(const DarkRun& run);
+  // The transition from the picture into a run, at its first frame.
+  [[nodiscard]] Transition entry(const DarkRun& run) const;
 
   const ScanHistory& history_;
   SourceFrameCounts counts_;
@@ -57,6 +60,7 @@ class DarkTransitions {
   // The last frame of the brightening after the current run so far.
   std::size_t fade_in_last_ = 0;
   std::vector<Transition> transitions_;
+  std::vector<ShortDarkRun> short_runs_;
 };
 
 }  // namespace svp::vision::shot_detection

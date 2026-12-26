@@ -1,5 +1,6 @@
 #include "svp/vision/shot_detection/shot_boundary_detector.hpp"
 
+#include "svp/vision/shot_detection/short_dark_runs.hpp"
 #include "svp/vision/shot_detection/shot_boundaries.hpp"
 
 namespace svp::vision::shot_detection {
@@ -23,9 +24,12 @@ std::vector<Transition> ShotBoundaryDetector::finish() {
   runs_.finish();
   darks_.finish();
   blends_.finish();
+  std::vector<Transition> others = runs_.transitions();
+  others.insert(others.end(), blends_.transitions().begin(), blends_.transitions().end());
   std::vector<Transition> found = darks_.transitions();
-  found.insert(found.end(), runs_.transitions().begin(), runs_.transitions().end());
-  found.insert(found.end(), blends_.transitions().begin(), blends_.transitions().end());
+  const std::vector<Transition> short_darks = place_short_dark_runs(darks_.short_runs(), others, counts_.min_shot);
+  found.insert(found.end(), short_darks.begin(), short_darks.end());
+  found.insert(found.end(), others.begin(), others.end());
   return resolve_boundaries(std::move(found), counts_.min_shot, history_.size());
 }
 

@@ -97,7 +97,8 @@ inline constexpr double kFadeFloor = 0.5;
 // boundary between it and the picture. A search for what is shown then finds
 // the first and last pictures as shots of their own, and black as black. Editors hold black between
 // shots for up to about a second; the margin leaves room for a held fade.
-// Shorter black is the middle of one transition.
+// Shorter black is the middle of one transition, unless a cut or blend
+// inside it shows dark pictures of their own (short_dark_runs.hpp).
 inline constexpr std::size_t kMaxBlackTransitionReferenceFrames = 60;
 
 // --- Gradual transitions: blends ----------------------------------------------
