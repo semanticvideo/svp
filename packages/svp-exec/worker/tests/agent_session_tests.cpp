@@ -317,7 +317,9 @@ void test_admission_rejects_a_task_that_does_not_fit() {
   (void)client.hello(hello_for(runtime));
   TransferStats stats;
   client.ensure_runtime(runtime, stats);
-  agent.set_available(3 * kGiB);
+  // The reserve grows with this Mac's memory, so room is measured past it:
+  // a fixed amount would leave nothing free on a Mac with more memory.
+  agent.set_available(agent.core().ledger().reserve_bytes() + 3 * kGiB);
   TaskSpec big = toy_spec("task.toy.a_001", 8);
   big.resources.est_peak_rss_mb = 4096;
   agent.writer().write(make_leased_assign_frame(big, lease("lease-big")));
