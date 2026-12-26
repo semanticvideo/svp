@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://svp.dev/schemas/picture-health-span.schema.json",
   "title": "picture-health-span",
-  "description": "One record of media/video/picture_health.jsonl (SVP RC2 Section 10.7): a span of the primary video stream whose scanned frames all meet one measured condition, with what was measured inside it. measurements holds exactly the values its kind names (Section 10.7); the validator checks that pairing.",
+  "description": "One record of media/video/picture_health.jsonl (SVP RC2 Section 10.8): a span of the primary video stream whose scanned frames all meet one measured condition, with what was measured inside it. measurements holds exactly the values its kind names (Section 10.8); the validator checks that pairing.",
   "type": "object",
   "additionalProperties": false,
   "required": [

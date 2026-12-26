@@ -1,4 +1,4 @@
-// Picture health spans (RC2 §10.7) from synthetic scan frames: each test
+// Picture health spans (RC2 §10.8) from synthetic scan frames: each test
 // builds the frames a policy rule is about and checks the spans it yields.
 
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"

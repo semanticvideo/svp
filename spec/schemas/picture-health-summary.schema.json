@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://svp.dev/schemas/picture-health-summary.schema.json",
   "title": "picture-health-summary",
-  "description": "media/video/picture_health_summary.json (SVP RC2 Section 10.7): what the dense scan covered, the policy that decided which spans were written, overall luma, and the span count of each kind.",
+  "description": "media/video/picture_health_summary.json (SVP RC2 Section 10.8): what the dense scan covered, the policy that decided which spans were written, overall luma, and the span count of each kind.",
   "type": "object",
   "additionalProperties": false,
   "required": [

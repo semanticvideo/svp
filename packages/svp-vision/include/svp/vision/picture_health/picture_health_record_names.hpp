@@ -1,6 +1,6 @@
 #pragma once
 
-// Package names of the picture health layer (RC2 §10.7), shared by the
+// Package names of the picture health layer (RC2 §10.8), shared by the
 // builder that writes it, the package contract that requires it, and the
 // validator that checks it.
 

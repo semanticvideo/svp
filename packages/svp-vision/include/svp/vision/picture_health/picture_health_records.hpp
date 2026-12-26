@@ -1,6 +1,6 @@
 #pragma once
 
-// The package records of a picture health analysis (RC2 §10.7): one
+// The package records of a picture health analysis (RC2 §10.8): one
 // media/video/picture_health.jsonl record per span, the
 // media/video/picture_health_summary.json summary, and the processor record.
 

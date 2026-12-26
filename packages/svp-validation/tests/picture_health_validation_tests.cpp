@@ -1,4 +1,4 @@
-// RC2 §23.9: picture health spans agree with their schema, their kind, each
+// RC2 §23.10: picture health spans agree with their schema, their kind, each
 // other, the summary, and provenance.
 
 #include "svp/package/package_writer.hpp"

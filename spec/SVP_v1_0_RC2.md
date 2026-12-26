@@ -33,7 +33,7 @@
 | RC2 | 2026-12-15 | States how a strict validator checks the transcript language of a package without words (Section 11.2), from `asr_status`, `word_count`, and `speech_regions.jsonl`, and adds `ERR_TRANSCRIPT_LANGUAGE_INVALID`. The language rules themselves are unchanged. |
 | RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
-| RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.7): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.9 validation rules. |
+| RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.8): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.10 validation rules. |
 
 ## Normative artifacts for v1.0
 
@@ -953,7 +953,7 @@ video.svp
 
 `text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. When the builder had no decoder for an audio stream of the source, it also lists that stream in `undecodable_audio_streams` (Section 10.2). For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
 
-`media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` MUST exist (Section 10.7). The span file holds zero records when no scanned frame meets a span condition.
+`media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` MUST exist (Section 10.8). The span file holds zero records when no scanned frame meets a span condition.
 
 `transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
 
@@ -1354,7 +1354,7 @@ Summary rules:
 
 Because band energy is additive, consumers MAY compute an approximate mean band level over any subrange `[T1, T2)` by energy-averaging stored window band values. Range integrations derived from stored windows MUST be described as approximations of a fresh measurement over the exact range.
 
-### 10.7 Picture health
+### 10.8 Picture health
 
 `media/video/picture_health.jsonl` stores measured picture health spans of the primary video stream. `media/video/picture_health_summary.json` stores what was scanned and the policy that decided which spans were written. Both files MUST exist.
 
@@ -4275,9 +4275,9 @@ The primary crop embedding of a face entity is checked under Section 23.6. Wheth
 
 A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3 and 23.4 already reject a loudness or spectrum record for such a stream, because its ID is not in `original_audio_stream_ids`.
 
-### 23.9 Picture health validation rules
+### 23.10 Picture health validation rules
 
-A strict validator MUST validate picture health records (Section 10.7) with these checks:
+A strict validator MUST validate picture health records (Section 10.8) with these checks:
 
 1. `media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` exist.
 2. Every span record validates against `picture-health-span.schema.json`, and `picture_health_summary.json` validates against `picture-health-summary.schema.json`.

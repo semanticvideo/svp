@@ -1,6 +1,6 @@
 #pragma once
 
-// Picture health spans (RC2 §10.7) found in the per-frame measurements of one
+// Picture health spans (RC2 §10.8) found in the per-frame measurements of one
 // dense scan, under picture_health_policy.hpp. A span is a run of decoded
 // frames that all meet one measured condition; it records where it lies and
 // what was measured inside it. It is an observation, not a verdict.

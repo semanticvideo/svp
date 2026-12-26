@@ -1,6 +1,6 @@
 #pragma once
 
-// Every threshold of the picture health observations (RC2 §10.7), with the
+// Every threshold of the picture health observations (RC2 §10.8), with the
 // reason for its value. They decide which measured spans are written, never a
 // verdict about the picture: each span carries its own measured values, and
 // the whole policy is recorded in picture_health_summary.json and in the

@@ -23,7 +23,7 @@
 // lane. Relationships then read the committed embeddings and number their
 // embedding_source_is support edges after every base relationship.
 //
-// picture_health decodes every frame once, small (RC2 §10.7), and runs beside
+// picture_health decodes every frame once, small (RC2 §10.8), and runs beside
 // both lanes. It follows color so that a video nothing can decode fails at
 // color, as before, whichever task the scheduler starts first. It is one task
 // on the coordinator whatever the build's workers, so its output does not

@@ -1,6 +1,6 @@
 #pragma once
 
-// Picture health of the primary video stream (RC2 §10.7): one dense scan of
+// Picture health of the primary video stream (RC2 §10.8): one dense scan of
 // every frame, its per-frame signals, and the spans found in them.
 
 #include "svp/media/media_ingest_plan.hpp"
