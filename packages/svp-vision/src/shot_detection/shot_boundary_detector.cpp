@@ -26,7 +26,7 @@ std::vector<Transition> ShotBoundaryDetector::finish() {
   std::vector<Transition> found = darks_.transitions();
   found.insert(found.end(), runs_.transitions().begin(), runs_.transitions().end());
   found.insert(found.end(), blends_.transitions().begin(), blends_.transitions().end());
-  return resolve_boundaries(std::move(found), counts_.min_shot);
+  return resolve_boundaries(std::move(found), counts_.min_shot, history_.size());
 }
 
 }  // namespace svp::vision::shot_detection

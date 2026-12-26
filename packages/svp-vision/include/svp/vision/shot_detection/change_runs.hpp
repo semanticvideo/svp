@@ -3,7 +3,8 @@
 // Cuts and quick transitions: runs of consecutive frames that each changed by
 // at least kRunMinContent, read against their surroundings (adaptive rolling
 // delta) and confirmed by content or luma histogram change between the frames
-// on either side (shot_detection_policy.hpp).
+// on either side (shot_detection_policy.hpp). A run longer than a transition
+// is motion, read frame by frame for a cut inside it.
 
 #include "svp/vision/shot_detection/scan_history.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
@@ -33,6 +34,9 @@ class ChangeRuns {
   };
 
   void evaluate(const Run& run);
+  void evaluate_long(const Run& run);
+  // The mean change of the adaptive window on each side of first..last.
+  [[nodiscard]] double surroundings(std::size_t first, std::size_t last) const;
   void close_open_run();
 
   const ScanHistory& history_;
@@ -40,6 +44,7 @@ class ChangeRuns {
   std::optional<Run> open_;
   // Closed runs waiting for the frames after them.
   std::vector<Run> waiting_;
+  std::vector<Run> long_waiting_;
   std::vector<Transition> transitions_;
 };
 

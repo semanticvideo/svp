@@ -15,7 +15,10 @@ void ScanHistory::add(const dense_scan::DenseScanFrame& frame,
   content_.push_back(content_change(signals));
   intensity_.push_back(intensity);
   dark_.push_back(intensity <= kDarkIntensity);
-  kept_.push_back(keep_frame(frame, signals));
+  KeptFrame kept = keep_frame(frame, signals);
+  histogram_correlation_.push_back(kept_.empty() ? 1.0 : shot_detection::histogram_correlation(
+                                                             kept_.back(), kept));
+  kept_.push_back(std::move(kept));
   if (kept_.size() > kept_frames_) kept_.pop_front();
 }
 

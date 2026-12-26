@@ -4,7 +4,8 @@
 // thresholding) between two pictures, with the steady darkening before them
 // and brightening after them that make a fade (shot_detection_policy.hpp). A
 // dark run at the head or tail of the source is part of the first or last
-// shot, not a transition.
+// shot, not a transition. A dark run longer than a transition is a shot of its
+// own, between a transition into it and one out of it.
 
 #include "svp/vision/shot_detection/scan_history.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
@@ -32,8 +33,10 @@ class DarkTransitions {
     std::size_t last = 0;
     std::size_t fade_out_first = 0;
     CutType out = CutType::black;
-    // The frame before the transition, kept for its content change.
+    // The frame before the transition and the run's first frame, kept for
+    // their content change.
     KeptFrame before;
+    KeptFrame first_dark;
   };
 
   void start_run(std::size_t frame);

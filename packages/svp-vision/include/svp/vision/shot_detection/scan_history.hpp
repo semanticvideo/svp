@@ -1,7 +1,8 @@
 #pragma once
 
 // What the shot detector remembers of the scan: a few numbers for every frame
-// (content change from the frame before, mean intensity, dark or not), and the
+// (content and luma histogram change from the frame before, mean intensity,
+// dark or not), and the
 // last few frames whole, for comparisons between frames that are not
 // neighbours. Memory stays bounded however long the source is.
 
@@ -25,6 +26,10 @@ class ScanHistory {
   [[nodiscard]] double content(std::size_t frame) const { return content_.at(frame); }
   [[nodiscard]] double intensity(std::size_t frame) const { return intensity_.at(frame); }
   [[nodiscard]] bool dark(std::size_t frame) const { return dark_.at(frame); }
+  // Luma histogram correlation with the frame before; 1 for the first frame.
+  [[nodiscard]] double histogram_correlation(std::size_t frame) const {
+    return histogram_correlation_.at(frame);
+  }
   [[nodiscard]] const std::vector<bool>& dark_frames() const { return dark_; }
 
   // A frame still kept whole. Throws std::logic_error for one that is not: a
@@ -36,6 +41,7 @@ class ScanHistory {
   std::vector<double> content_;
   std::vector<double> intensity_;
   std::vector<bool> dark_;
+  std::vector<double> histogram_correlation_;
   std::deque<KeptFrame> kept_;
 };
 

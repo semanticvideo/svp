@@ -62,11 +62,14 @@ inline constexpr double kCutContent = 27.0;
 inline constexpr double kCutHistogramCorrelation = 0.95;
 // Longest run read as one transition: about 0.3 s, which holds the quick
 // cross-fades and whip transitions of fast-cut video (3 to 6 frames). Longer
-// change is motion or a gradual transition, which the blend test below reads.
+// change is motion or a gradual transition, which the blend test below reads;
+// inside it, each frame is a hard cut when its own change stands out from the
+// frames around it by kAdaptiveRatio and differs as a cut does, as
+// AdaptiveDetector tests every frame: a cut into or out of fast motion.
 inline constexpr std::size_t kMaxRunReferenceFrames = 9;
 // A run is a hard cut at its largest change when that change is at least
-// kAdaptiveRatio times every other change in the run: one cut with motion
-// beside it.
+// kAdaptiveRatio times every other change in the run: the same test of
+// standing out, applied inside the run, for one cut with motion beside it.
 
 // --- Fades and black: RGB intensity thresholding ------------------------------
 // A frame is dark when its mean RGB intensity is at or below ThresholdDetector's
@@ -75,9 +78,18 @@ inline constexpr double kDarkIntensity = 12.0;
 // The frames just before a dark run fade out when they darken steadily for at
 // least this many frames and the last of them keeps at most kFadeFloor of the
 // brightness the darkening started from; otherwise the picture cut to black.
-// The same rule, mirrored, tells a fade in from a cut from black.
+// The same rule, mirrored, tells a fade in from a cut from black. Four frames
+// (about 0.13 s) is a ramp the eye follows, longer than the frame or two a
+// codec takes to settle on a cut; halving the brightness keeps a picture that
+// only dims a little before a cut to black from counting as a fade.
 inline constexpr std::size_t kFadeMinReferenceFrames = 4;
 inline constexpr double kFadeFloor = 0.5;
+// Black between two pictures held longer than this (2 s) is a shot of its own,
+// such as a black slate or a picture too dark to tell from black, with one
+// boundary where it starts and one where it ends. Editors hold black between
+// shots for up to about a second; the margin leaves room for a held fade.
+// Shorter black is the middle of one transition.
+inline constexpr std::size_t kMaxBlackTransitionReferenceFrames = 60;
 
 // --- Gradual transitions: blends ----------------------------------------------
 // Each frame is tested as the end of windows of these lengths, about 0.27,
@@ -89,11 +101,16 @@ inline constexpr double kBlendMinContent = kCutContent;
 // The frames at a quarter, half and three quarters of the window must each be
 // a mix (1 - a) * start + a * end of the end frames: the mean absolute error
 // of the best mix is at most this fraction of the mean difference between the
-// ends. Motion fails this: a moved picture is not a mix of two pictures.
+// ends, so the mix explains about two thirds of that difference or more. A
+// dissolve frame is such a mix up to compression noise and the scan's area
+// averaging; motion fails it, because a moved picture is not a mix of two
+// pictures, and its error stays near the whole difference.
 inline constexpr double kBlendMaxResidual = 0.35;
 // The middle frame must mix the ends substantially, and the mix must not run
-// backwards; a window that holds a hard cut has a middle frame equal to one
-// end.
+// backwards. A window that holds a hard cut has a middle frame equal to one
+// end (a share of 0 or 1); a fifth of margin on each side keeps such windows,
+// and noise around them, out, while a window placed anywhere over the middle
+// three fifths of a dissolve still passes.
 inline constexpr double kBlendMinMiddleShare = 0.2;
 inline constexpr double kBlendMaxMiddleShare = 0.8;
 
@@ -103,8 +120,9 @@ inline constexpr double kBlendMaxMiddleShare = 0.8;
 inline constexpr double kBlendBoundaryShare = 0.5;
 
 // --- Shots ----------------------------------------------------------------------
-// Transitions closer than this are one transition, and no shot is shorter:
-// PySceneDetect's min_scene_len (15 frames, 0.5 s at 30 fps).
+// Transitions closer than this are one transition, and no shot is shorter,
+// the first and last included: PySceneDetect's min_scene_len (15 frames,
+// 0.5 s at 30 fps).
 inline constexpr std::size_t kMinShotReferenceFrames = 15;
 
 // Frames covering the time `reference_frames` covers at kReferenceFrameRate,
@@ -117,6 +135,7 @@ struct SourceFrameCounts {
   std::size_t adaptive_window = 0;
   std::size_t max_run = 0;
   std::size_t fade_min = 0;
+  std::size_t max_black_transition = 0;
   std::array<std::size_t, kBlendWindowReferenceFrames.size()> blend_windows{};
   std::size_t min_shot = 0;
   // Recent frames the detector keeps whole: enough for the longest blend

@@ -16,6 +16,7 @@ nlohmann::json counts_to_json(const SourceFrameCounts& counts) {
   return {{"adaptive_window", counts.adaptive_window},
           {"max_run", counts.max_run},
           {"fade_min", counts.fade_min},
+          {"max_black_transition", counts.max_black_transition},
           {"blend_windows", counts.blend_windows},
           {"min_shot", counts.min_shot},
           {"kept_frames", counts.kept_frames}};
@@ -64,6 +65,7 @@ ShotDetectionResult shot_detection_from_json(const nlohmann::json& value) {
   result.counts.adaptive_window = counts.at("adaptive_window").get<std::size_t>();
   result.counts.max_run = counts.at("max_run").get<std::size_t>();
   result.counts.fade_min = counts.at("fade_min").get<std::size_t>();
+  result.counts.max_black_transition = counts.at("max_black_transition").get<std::size_t>();
   result.counts.blend_windows =
       counts.at("blend_windows").get<decltype(result.counts.blend_windows)>();
   result.counts.min_shot = counts.at("min_shot").get<std::size_t>();

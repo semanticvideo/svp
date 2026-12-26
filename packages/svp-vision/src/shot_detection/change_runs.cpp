@@ -21,45 +21,77 @@ void ChangeRuns::frame_added() {
     close_open_run();
   }
   // A run is read once the frames after it that make its surroundings exist.
-  std::vector<Run> still_waiting;
-  for (const Run& run : waiting_) {
-    if (run.last + counts_.adaptive_window <= frame) {
-      evaluate(run);
-    } else {
-      still_waiting.push_back(run);
+  const auto read_ready = [&](std::vector<Run>& runs, void (ChangeRuns::*read)(const Run&)) {
+    std::vector<Run> still_waiting;
+    for (const Run& run : runs) {
+      if (run.last + counts_.adaptive_window <= frame) {
+        (this->*read)(run);
+      } else {
+        still_waiting.push_back(run);
+      }
     }
-  }
-  waiting_ = std::move(still_waiting);
+    runs = std::move(still_waiting);
+  };
+  read_ready(waiting_, &ChangeRuns::evaluate);
+  read_ready(long_waiting_, &ChangeRuns::evaluate_long);
 }
 
 void ChangeRuns::finish() {
   close_open_run();
   for (const Run& run : waiting_) evaluate(run);
+  for (const Run& run : long_waiting_) evaluate_long(run);
   waiting_.clear();
+  long_waiting_.clear();
 }
 
 void ChangeRuns::close_open_run() {
   if (!open_) return;
   // Longer change is motion or a gradual transition (blend_windows.hpp).
-  if (open_->last - open_->first + 1 <= counts_.max_run) waiting_.push_back(*open_);
+  if (open_->last - open_->first + 1 <= counts_.max_run) {
+    waiting_.push_back(*open_);
+  } else {
+    long_waiting_.push_back(*open_);
+  }
   open_.reset();
 }
 
-void ChangeRuns::evaluate(const Run& run) {
+double ChangeRuns::surroundings(std::size_t first, std::size_t last) const {
   const std::size_t frames = history_.size();
   const std::size_t window = counts_.adaptive_window;
-
   double around = 0.0;
   std::size_t around_frames = 0;
-  const std::size_t before = run.first > window ? run.first - window : 1;
-  for (std::size_t frame = std::max<std::size_t>(before, 1); frame < run.first; ++frame) {
+  const std::size_t before = first > window ? first - window : 1;
+  for (std::size_t frame = std::max<std::size_t>(before, 1); frame < first; ++frame) {
     around += history_.content(frame);
     ++around_frames;
   }
-  for (std::size_t frame = run.last + 1; frame <= run.last + window && frame < frames; ++frame) {
+  for (std::size_t frame = last + 1; frame <= last + window && frame < frames; ++frame) {
     around += history_.content(frame);
     ++around_frames;
   }
+  return around_frames == 0 ? 0.0 : around / static_cast<double>(around_frames);
+}
+
+void ChangeRuns::evaluate_long(const Run& run) {
+  // Each frame against the frames beside it, inside the run or not; its own
+  // change compares the frame with the one before, so it is a cut's change.
+  for (std::size_t frame = run.first; frame <= run.last; ++frame) {
+    const double change = history_.content(frame);
+    const double around = surroundings(frame, frame);
+    const bool stands_out = around == 0.0 || change >= kAdaptiveRatio * around;
+    const bool differs = change >= kCutContent ||
+                         history_.histogram_correlation(frame) <= kCutHistogramCorrelation;
+    if (!stands_out || !differs) continue;
+    transitions_.push_back({.first = frame,
+                            .last = frame,
+                            .boundary = frame,
+                            .out = CutType::hard_cut,
+                            .in = CutType::hard_cut,
+                            .change = change});
+  }
+}
+
+void ChangeRuns::evaluate(const Run& run) {
   double within = 0.0;
   std::size_t peak = run.first;
   for (std::size_t frame = run.first; frame <= run.last; ++frame) {
@@ -67,7 +99,7 @@ void ChangeRuns::evaluate(const Run& run) {
     if (history_.content(frame) > history_.content(peak)) peak = frame;
   }
   const double run_mean = within / static_cast<double>(run.last - run.first + 1);
-  const double around_mean = around_frames == 0 ? 0.0 : around / around_frames;
+  const double around_mean = surroundings(run.first, run.last);
   // Surroundings that did not change at all make any run stand out.
   const bool stands_out = around_mean == 0.0 || run_mean >= kAdaptiveRatio * around_mean;
   if (!stands_out) return;

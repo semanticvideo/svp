@@ -5,9 +5,11 @@
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 #include "svp/vision/dense_scan/frame_signals.hpp"
 #include "svp/vision/shot_detection/detected_shots.hpp"
+#include "svp/vision/shot_detection/frame_comparison.hpp"
 #include "svp/vision/shot_detection/shot_boundary_detector.hpp"
 #include "svp/vision/shot_detection/shot_detection_policy.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -134,6 +136,57 @@ void test_steady_pan_is_one_shot() {
   require(detected.shots.size() == 1, "a pan is one shot");
 }
 
+// A pan over smooth colour waves, a cell a frame: every frame changes by at
+// least kRunMinContent, steadily, so its frames make one change run longer
+// than a transition, as a fast camera move does.
+std::vector<Frame> fast_pan(std::size_t frames) {
+  constexpr double kPeriodCells = 16.0;
+  constexpr double kMid = 128.0;
+  constexpr double kAmplitude = 100.0;
+  constexpr std::array<double, 3> kChannelPhase{0.0, 2.1, 4.2};
+  const double turn = 2.0 * std::acos(-1.0);
+  std::vector<Frame> pan;
+  for (std::size_t i = 0; i < frames; ++i) {
+    Frame frame(dense_scan::kFrameBytes);
+    for (std::size_t y = 0; y < static_cast<std::size_t>(dense_scan::kRasterHeight); ++y) {
+      for (std::size_t x = 0; x < static_cast<std::size_t>(dense_scan::kRasterWidth); ++x) {
+        const double phase = turn * (static_cast<double>(x + i) / kPeriodCells +
+                                     static_cast<double>(y) / (2.0 * kPeriodCells));
+        const std::size_t at = (y * dense_scan::kRasterWidth + x) * dense_scan::kBytesPerPixel;
+        for (std::size_t c = 0; c < kChannelPhase.size(); ++c) {
+          frame[at + c] = static_cast<std::uint8_t>(
+              std::lround(kMid + kAmplitude * std::sin(phase + kChannelPhase[c])));
+        }
+      }
+    }
+    pan.push_back(std::move(frame));
+  }
+  dense_scan::FrameSignalExtractor signals;
+  for (std::size_t i = 0; i < pan.size(); ++i) {
+    const double change = shots::content_change(signals.measure({.index = i, .rgb = pan[i]}));
+    require(i == 0 || change >= shots::kRunMinContent, "the test pan changes enough");
+  }
+  return pan;
+}
+
+void test_cut_into_and_out_of_fast_motion() {
+  constexpr std::size_t kPanFrames = 60;
+  std::vector<Frame> frames;
+  append_shot(frames, 1, kShotFrames);
+  const std::size_t into = frames.size();
+  for (Frame& frame : fast_pan(kPanFrames)) frames.push_back(std::move(frame));
+  const std::size_t out_of = frames.size();
+  append_shot(frames, 3, kShotFrames);
+  const Detected detected = detect(frames);
+  require(detected.boundaries.size() == 2,
+          "two cuts beside the motion, not " + std::to_string(detected.boundaries.size()));
+  require(detected.boundaries[0].boundary == into && detected.boundaries[1].boundary == out_of,
+          "each cut is the first frame of its shot");
+  require(detected.boundaries[0].out == CutType::hard_cut &&
+              detected.boundaries[1].out == CutType::hard_cut,
+          "both are hard cuts");
+}
+
 void test_dissolve_is_one_transition_at_its_middle() {
   constexpr std::size_t kDissolveFrames = 30;
   std::vector<Frame> frames;
@@ -185,6 +238,23 @@ void test_cut_through_black() {
           "a black gap's boundary is its middle frame");
 }
 
+void test_long_black_is_a_shot_of_its_own() {
+  const std::size_t black_frames =
+      shots::frames_at_source_rate(shots::kMaxBlackTransitionReferenceFrames, kFrameUs) + 1;
+  std::vector<Frame> frames;
+  append_shot(frames, 1, kShotFrames);
+  for (std::size_t k = 0; k < black_frames; ++k) frames.push_back(black());
+  append_shot(frames, 2, kShotFrames);
+  const Detected detected = detect(frames);
+  require(detected.boundaries.size() == 2, "black longer than a transition has two boundaries");
+  require(detected.boundaries[0].boundary == kShotFrames &&
+              detected.boundaries[1].boundary == kShotFrames + black_frames,
+          "the black shot runs from its first black frame to its last");
+  require(detected.shots.size() == 3 && shots::black_frame_ratio(detected.shots[1]) == 1.0 &&
+              shots::black_frame_ratio(detected.shots[0]) == 0.0,
+          "the black is its own shot");
+}
+
 void test_black_head_and_tail_belong_to_the_shot() {
   constexpr std::size_t kBlackFrames = 10;
   std::vector<Frame> frames;
@@ -207,6 +277,11 @@ void test_no_shot_is_shorter_than_the_minimum() {
   append_shot(frames, 3, kShotFrames);
   const Detected detected = detect(frames);
   require(detected.boundaries.size() == 1, "cuts closer than the minimum shot are one");
+
+  std::vector<Frame> short_tail;
+  append_shot(short_tail, 1, kShotFrames);
+  append_shot(short_tail, 2, short_shot);
+  require(detect(short_tail).boundaries.empty(), "the last shot is not shorter than the minimum");
 }
 
 void test_boundary_moves_to_the_next_timed_frame() {
@@ -234,9 +309,11 @@ int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests{
       {"hard cut", test_hard_cut_starts_a_shot_at_its_frame},
       {"steady pan", test_steady_pan_is_one_shot},
+      {"cuts beside fast motion", test_cut_into_and_out_of_fast_motion},
       {"dissolve", test_dissolve_is_one_transition_at_its_middle},
       {"fade through black", test_fade_through_black},
       {"cut through black", test_cut_through_black},
+      {"long black", test_long_black_is_a_shot_of_its_own},
       {"black head and tail", test_black_head_and_tail_belong_to_the_shot},
       {"minimum shot", test_no_shot_is_shorter_than_the_minimum},
       {"untimed boundary", test_boundary_moves_to_the_next_timed_frame},

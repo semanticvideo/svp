@@ -19,6 +19,8 @@ SourceFrameCounts source_frame_counts(std::optional<std::int64_t> frame_duration
   counts.adaptive_window = frames_at_source_rate(kAdaptiveWindowReferenceFrames, frame_duration_us);
   counts.max_run = frames_at_source_rate(kMaxRunReferenceFrames, frame_duration_us);
   counts.fade_min = frames_at_source_rate(kFadeMinReferenceFrames, frame_duration_us);
+  counts.max_black_transition =
+      frames_at_source_rate(kMaxBlackTransitionReferenceFrames, frame_duration_us);
   counts.min_shot = frames_at_source_rate(kMinShotReferenceFrames, frame_duration_us);
   std::size_t longest = 0;
   for (std::size_t i = 0; i < kBlendWindowReferenceFrames.size(); ++i) {
@@ -48,7 +50,8 @@ nlohmann::json policy_to_json() {
       {"fades",
        {{"dark_intensity", kDarkIntensity},
         {"fade_min_reference_frames", kFadeMinReferenceFrames},
-        {"fade_floor", kFadeFloor}}},
+        {"fade_floor", kFadeFloor},
+        {"max_black_transition_reference_frames", kMaxBlackTransitionReferenceFrames}}},
       {"blends",
        {{"window_reference_frames", kBlendWindowReferenceFrames},
         {"min_content", kBlendMinContent},

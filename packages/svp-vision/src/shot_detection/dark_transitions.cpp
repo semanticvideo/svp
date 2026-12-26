@@ -69,7 +69,8 @@ void DarkTransitions::start_run(std::size_t first) {
                  .last = first,
                  .fade_out_first = fade_first,
                  .out = fade ? CutType::fade : CutType::black,
-                 .before = history_.kept(fade_first - 1)};
+                 .before = history_.kept(fade_first - 1),
+                 .first_dark = history_.kept(first)};
   in_run_ = true;
 }
 
@@ -79,12 +80,29 @@ void DarkTransitions::end_brightening() {
   const bool fade = fade_last - run.last >= counts_.fade_min &&
                     history_.intensity(run.last + 1) <= kFadeFloor * history_.intensity(fade_last);
   if (!fade) fade_last = run.last;
-  transitions_.push_back({.first = run.fade_out_first,
-                          .last = fade_last,
-                          .boundary = (run.first + run.last + 1) / 2,
-                          .out = run.out,
-                          .in = fade ? CutType::fade : CutType::black,
-                          .change = content_between(run.before, history_.kept(fade_last + 1))});
+  const CutType in = fade ? CutType::fade : CutType::black;
+  const KeptFrame& after = history_.kept(fade_last + 1);
+  if (run.last - run.first + 1 > counts_.max_black_transition) {
+    transitions_.push_back({.first = run.fade_out_first,
+                            .last = run.first,
+                            .boundary = run.first,
+                            .out = run.out,
+                            .in = run.out,
+                            .change = content_between(run.before, run.first_dark)});
+    transitions_.push_back({.first = run.last,
+                            .last = fade_last,
+                            .boundary = run.last + 1,
+                            .out = in,
+                            .in = in,
+                            .change = content_between(history_.kept(run.last), after)});
+  } else {
+    transitions_.push_back({.first = run.fade_out_first,
+                            .last = fade_last,
+                            .boundary = (run.first + run.last + 1) / 2,
+                            .out = run.out,
+                            .in = in,
+                            .change = content_between(run.before, after)});
+  }
   run_.reset();
 }
 

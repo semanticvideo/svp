@@ -22,7 +22,8 @@ Transition name_group(const std::vector<Transition>& group) {
 }  // namespace
 
 std::vector<Transition> resolve_boundaries(std::vector<Transition> transitions,
-                                           std::size_t min_shot_frames) {
+                                           std::size_t min_shot_frames,
+                                           std::size_t frame_count) {
   std::stable_sort(transitions.begin(), transitions.end(),
                    [](const Transition& left, const Transition& right) {
                      return left.boundary < right.boundary;
@@ -49,6 +50,9 @@ std::vector<Transition> resolve_boundaries(std::vector<Transition> transitions,
     if (named.boundary - previous < min_shot_frames) continue;
     boundaries.push_back(named);
     previous = named.boundary;
+  }
+  while (!boundaries.empty() && frame_count - boundaries.back().boundary < min_shot_frames) {
+    boundaries.pop_back();
   }
   return boundaries;
 }
