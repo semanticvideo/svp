@@ -46,7 +46,8 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
     case StageTaskKind::foundation_ocr:
       return {{"text/", records_of(fragment::kFoundationOcr)}};
     case StageTaskKind::frame_scan:
-      return {{"media/video/", records_of(fragment::kPictureHealth)}};
+      return {{"media/video/", records_of(fragment::kPictureHealth),
+               records_of(fragment::kCameraShake)}};
     case StageTaskKind::audio_extract:
       return {{"media/audio/", records_of(fragment::kAudioExtract)}};
     case StageTaskKind::audio_transcribe:

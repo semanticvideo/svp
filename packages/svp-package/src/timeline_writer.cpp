@@ -98,8 +98,7 @@ TimelineWriteSummary write_timeline_artifacts(
         {"processor_id", kProcessorId},
         {"method", records.shot_detection.is_null() ? kWholeSourceShotMethod
                                                     : kDetectedShotMethod}};
-    // dominant_motion is left out: nothing measures camera motion
-    // (RC2 §12.2).
+    if (shot.dominant_motion.has_value()) shot_rec["dominant_motion"] = *shot.dominant_motion;
     if (shot.visual_change_score.has_value()) {
       shot_rec["visual_change_score"] = *shot.visual_change_score;
     }
@@ -246,9 +245,9 @@ TimelineWriteSummary write_timeline_artifacts(
            "frames of consecutive shots in the scene, divided by its maximum of 2; 1 for a "
            "one-shot scene"},
           {"limitations",
-           "dominant_motion is not written: the every-frame scan is too small a raster to "
-           "measure camera motion. Scenes group shots by color only. audio_continuity_score "
-           "and transcript_topic_shift_score are fixed values, not measurements."}
+           "dominant_motion is left out of a shot with no stretch of measured camera motion. "
+           "Scenes group shots by color only. audio_continuity_score and "
+           "transcript_topic_shift_score are fixed values, not measurements."}
       }}
   };
 
