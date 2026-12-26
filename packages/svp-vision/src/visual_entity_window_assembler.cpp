@@ -158,6 +158,11 @@ void VisualEntityWindowAssembler::append_window(
     std::int64_t overlap_start_us,
     std::int64_t emit_after_us,
     const std::vector<std::int64_t>& discontinuity_timestamps_us) {
+  // Window samples are uniform (the decoder rejects anything else), so the
+  // first step is the window's cadence.
+  const std::int64_t sample_interval_us = sampled_timestamps_us.size() > 1
+      ? sampled_timestamps_us[1] - sampled_timestamps_us[0]
+      : 0;
   for (const auto timestamp_us : sampled_timestamps_us) {
     if (timestamp_us > latest_sampled_timestamp_us_) {
       ++sampled_timestamp_count_;
@@ -262,7 +267,7 @@ void VisualEntityWindowAssembler::append_window(
     for (const auto& [local_id, regions] : local_regions) {
       for (const auto& [global_id, state] : entities_) {
         const double spatial_score = identity_reconciliation::overlap_score(
-            state.regions, regions, overlap_start_us);
+            state.regions, regions, overlap_start_us, sample_interval_us);
         if (spatial_score >= options_.minimum_overlap_iou) {
           candidates.push_back(
               {local_id, global_id, 2.0 + spatial_score, true});
