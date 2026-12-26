@@ -57,14 +57,15 @@ inline constexpr double kFlashLuminanceChange = 0.10;
 inline constexpr double kFlashDarkerLuminanceCeiling = 0.80;
 inline constexpr std::int64_t kFlashWindowUs = 1'000'000;
 inline constexpr int kFlashTransitionsAllowed = 6;
-// The cells of one field transition must all change within this long. More
-// than kFlashTransitionsAllowed transitions fit in one window only if they
-// are on average less than window / (allowed + 1) apart, so a change that
-// takes longer than that to spread over a field cannot be one of them; a
-// limit keeps motion across a detailed picture, whose cells change at
-// unrelated moments, from adding up to a transition.
-inline constexpr std::int64_t kFlashCoincidenceUs =
-    kFlashWindowUs / (kFlashTransitionsAllowed + 1);
+// The cells of one field transition must all change within this long. A
+// window holds the transitions that start less than one window after its
+// first, so kFlashTransitionsAllowed + 1 transitions fit in one window only
+// if the kFlashTransitionsAllowed gaps between them add up to less than the
+// window: on average less than window / allowed apart. A change that takes
+// longer than that to spread over a field cannot be one of them; a limit
+// keeps motion across a detailed picture, whose cells change at unrelated
+// moments, from adding up to a transition.
+inline constexpr std::int64_t kFlashCoincidenceUs = kFlashWindowUs / kFlashTransitionsAllowed;
 // WCAG's 10-degree visual field: 341 x 256 pixels of a 1024 x 768 screen,
 // one third of the picture each way. WCAG allows flashes that cover no more
 // than 25% of any such field, so a transition counts when it covers more.

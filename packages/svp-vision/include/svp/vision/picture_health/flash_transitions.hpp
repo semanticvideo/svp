@@ -17,12 +17,13 @@
 // opposite of its own last transition, since that transition, and still hold
 // that direction, each within the last coincidence_frames() frames, and the
 // field's mean luminance has moved that way by at least
-// kFlashFieldMeanChange since the frame before the oldest counted change.
-// That
-// frame count is kFlashCoincidenceUs in whole nominal frame durations of the
-// stream, so at a constant frame rate no counted change is older than
-// kFlashCoincidenceUs; at a variable frame rate the age follows the nominal
-// rate, not each frame's time. A placement's transitions alternate
+// kFlashFieldMeanChange from its extreme since the field's last transition
+// the other way: the cells' own rule, applied to the field as a whole, so
+// that whether the field changed does not depend on how many frames the
+// change was spread over. The coincidence frame count is kFlashCoincidenceUs
+// in whole nominal frame durations of the stream, so at a constant frame rate
+// no counted change is older than kFlashCoincidenceUs; at a variable frame
+// rate the age follows the nominal rate, not each frame's time. A placement's transitions alternate
 // direction, so each pair is one flash of that area. Following each area on
 // its own, and asking the area as a whole to change, keeps motion from
 // counting as flashing: an object moving across the picture darkens and
@@ -40,7 +41,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <vector>
 
@@ -92,6 +92,9 @@ class FlashTransitionTracker {
     double change = 0.0;
   };
   struct Placement {
+    // The field's mean luminance extremes, followed as a cell's are.
+    double lowest = 0.0;
+    double highest = 0.0;
     int direction = 0;
     // Cells count toward the placement's next transition only when they
     // changed after its last one.
@@ -100,9 +103,6 @@ class FlashTransitionTracker {
 
   std::vector<Cell> cells_;
   std::vector<Placement> placements_;
-  // Field sums of each cell's luminance for the latest frames, oldest first,
-  // back to the frame before the oldest change that can still count.
-  std::deque<FieldSums> luminance_;
   std::size_t coincidence_frames_ = 0;
   bool started_ = false;
   std::vector<FlashTransition> transitions_;

@@ -9,6 +9,7 @@
 #include "svp/vision/picture_health/picture_spans.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -86,21 +87,33 @@ Frame with_rows(Frame frame, int first_row, int rows, std::uint8_t level) {
   return frame;
 }
 
-std::vector<picture_health::PictureSpan> spans_of(const std::vector<Frame>& frames) {
+// The spans of `frames` presented at `times`, from a stream whose nominal
+// frame duration is `frame_us`.
+std::vector<picture_health::PictureSpan> spans_at(
+    const std::vector<Frame>& frames, const std::vector<std::optional<std::int64_t>>& times,
+    std::int64_t frame_us) {
   dense_scan::FrameSignalExtractor signals;
   picture_health::HeldPictureTracker held;
-  picture_health::FlashTransitionTracker flashes(picture_health::coincidence_frames(kFrameUs));
+  picture_health::FlashTransitionTracker flashes(picture_health::coincidence_frames(frame_us));
   std::vector<picture_health::PictureFrameMeasure> measures;
-  std::vector<std::optional<std::int64_t>> times;
   for (std::size_t index = 0; index < frames.size(); ++index) {
     const dense_scan::DenseScanFrame frame{.index = index, .rgb = frames[index]};
     measures.push_back(
         picture_health::measure_picture(frame, signals.measure(frame), held.measure(frame)));
     flashes.add(frame);
-    times.emplace_back(static_cast<std::int64_t>(index) * kFrameUs);
   }
   return picture_health::find_picture_spans(
-      measures, picture_health::frame_intervals(times, kFrameUs), flashes.transitions());
+      measures, picture_health::frame_intervals(times, frame_us), flashes.transitions());
+}
+
+// The spans of `frames` at a constant rate of one frame per `frame_us`.
+std::vector<picture_health::PictureSpan> spans_of(const std::vector<Frame>& frames,
+                                                  std::int64_t frame_us = kFrameUs) {
+  std::vector<std::optional<std::int64_t>> times;
+  for (std::size_t index = 0; index < frames.size(); ++index) {
+    times.emplace_back(static_cast<std::int64_t>(index) * frame_us);
+  }
+  return spans_at(frames, times, frame_us);
 }
 
 std::vector<picture_health::PictureSpan> of_kind(
@@ -178,6 +191,49 @@ void test_flash_threshold() {
           "the span records the transitions it counted");
   require(spans[0].measurements.at("field_area_max").get<double>() == 1.0,
           "a full-picture flash covers whole fields");
+}
+
+// A grey frame of WCAG relative luminance close to `luminance`.
+Frame grey_of_luminance(double luminance) {
+  constexpr double kSrgbKnee = 0.0031308;
+  constexpr double kSrgbLinearSlope = 12.92;
+  constexpr double kSrgbOffset = 0.055;
+  constexpr double kSrgbGamma = 2.4;
+  const double encoded =
+      luminance <= kSrgbKnee
+          ? luminance * kSrgbLinearSlope
+          : (1.0 + kSrgbOffset) * std::pow(luminance, 1.0 / kSrgbGamma) - kSrgbOffset;
+  return flat(static_cast<std::uint8_t>(std::lround(encoded * 255.0)));
+}
+
+void test_flash_counts_do_not_depend_on_frame_rate() {
+  // A smooth full-picture flicker faster than three flashes a second, each
+  // swing a little above the transition threshold: the picture flashes the
+  // same however many frames sample it.
+  constexpr double kFlickerHz = 3.6;
+  constexpr double kMiddle = 0.36;
+  constexpr double kHalfSwing = 0.06;
+  constexpr std::int64_t kFlickerUs = 3 * kSecondUs;
+  require(2 * kHalfSwing > picture_health::kFlashLuminanceChange,
+          "each swing is a transition");
+  const double turn = 2.0 * std::acos(-1.0);
+  std::optional<std::size_t> counted;
+  for (const std::int64_t frame_us : {kFrameUs, std::int64_t{16'667}, std::int64_t{8'333},
+                                      std::int64_t{4'167}}) {
+    std::vector<Frame> frames;
+    for (std::int64_t at = 0; at < kFlickerUs; at += frame_us) {
+      const double seconds = static_cast<double>(at) / static_cast<double>(kSecondUs);
+      frames.push_back(grey_of_luminance(kMiddle - kHalfSwing * std::cos(turn * kFlickerHz * seconds)));
+    }
+    const auto spans = of_kind(spans_of(frames, frame_us), SpanKind::flash);
+    const std::string rate = std::to_string(kSecondUs / frame_us) + " fps";
+    require(spans.size() == 1, "the flicker is one flash span at " + rate + ", not " +
+                                   std::to_string(spans.size()));
+    const auto transitions = spans[0].measurements.at("transition_count").get<std::size_t>();
+    require(!counted || *counted == transitions,
+            "the flicker makes as many transitions at " + rate + " as at the first rate");
+    counted = transitions;
+  }
 }
 
 void test_small_flashes_are_not_counted() {
@@ -282,6 +338,54 @@ void test_exposure_needs_a_field_for_its_duration() {
           "a crushed field too short and bars narrower than a field are no span");
 }
 
+// What the package validator checks of every span: it lies inside the
+// scanned range, its head and tail flags say whether it starts or ends where
+// that range does, and no two spans of one kind overlap.
+void require_spans_agree_with_range(const std::vector<picture_health::PictureSpan>& spans,
+                                    const std::vector<std::optional<std::int64_t>>& times) {
+  const auto range = picture_health::scan_range(picture_health::frame_intervals(times, kFrameUs));
+  require(range.has_value(), "the scan has a range");
+  for (const auto& span : spans) {
+    require(span.start_us >= range->start_us && span.end_us <= range->end_us &&
+                span.start_us < span.end_us,
+            "a span lies inside the scanned range");
+    require(span.starts_at_head == (span.start_us == range->start_us) &&
+                span.ends_at_tail == (span.end_us == range->end_us),
+            "the head and tail flags follow the span's times");
+    for (const auto& other : spans) {
+      if (&other == &span || other.kind != span.kind) continue;
+      require(other.end_us <= span.start_us || other.start_us >= span.end_us,
+              "spans of one kind do not overlap");
+    }
+  }
+}
+
+void test_spans_follow_time_when_timestamps_repeat_or_reverse() {
+  std::vector<Frame> frames;
+  append(frames, 1, textured);
+  append(frames, 4, [](std::size_t) { return flat(0); });
+  // The first two frames share a time: the black after the picture starts
+  // where the scan starts.
+  const std::vector<std::optional<std::int64_t>> repeated{0, 0, kFrameUs, 2 * kFrameUs,
+                                                          3 * kFrameUs};
+  const auto repeated_spans = spans_at(frames, repeated, kFrameUs);
+  const auto black = of_kind(repeated_spans, SpanKind::black);
+  require(black.size() == 1 && black[0].start_us == 0 && black[0].starts_at_head,
+          "black that starts at the scan's first time starts at its head");
+  require_spans_agree_with_range(repeated_spans, repeated);
+
+  // Black frames decoded around a picture whose time is later than theirs.
+  std::vector<Frame> mixed{flat(0), textured(0), flat(0), textured(1), flat(0), textured(2)};
+  const std::vector<std::optional<std::int64_t>> reversed{
+      kFrameUs, 3 * kFrameUs, 0, 2 * kFrameUs, 5 * kFrameUs, 4 * kFrameUs};
+  const auto reversed_spans = spans_at(mixed, reversed, kFrameUs);
+  const auto reversed_black = of_kind(reversed_spans, SpanKind::black);
+  require(reversed_black.size() == 2 && reversed_black[0].frame_count == 2 &&
+              reversed_black[0].starts_at_head,
+          "black frames next to each other in time make one span");
+  require_spans_agree_with_range(reversed_spans, reversed);
+}
+
 void test_untimed_frames_belong_to_no_span() {
   const std::vector<std::optional<std::int64_t>> times{0, kFrameUs, std::nullopt, 3 * kFrameUs};
   const auto intervals = picture_health::frame_intervals(times, std::nullopt);
@@ -298,12 +402,14 @@ int main() {
     test_black_at_head_and_tail();
     test_freeze_needs_its_minimum_duration();
     test_flash_threshold();
+    test_flash_counts_do_not_depend_on_frame_rate();
     test_small_flashes_are_not_counted();
     test_a_slowly_changing_picture_is_not_frozen();
     test_motion_is_not_a_flash();
     test_a_pan_is_not_a_flash();
     test_exposure_needs_a_field_for_its_duration();
     test_untimed_frames_belong_to_no_span();
+    test_spans_follow_time_when_timestamps_repeat_or_reverse();
   } catch (const std::exception& error) {
     std::cerr << "picture health test failed: " << error.what() << "\n";
     return 1;

@@ -38,15 +38,10 @@ PictureHealthResult analyze_picture_health(const media::MediaIngestPlan& plan,
   result.frames_decoded = scan.frames_decoded;
   const std::vector<std::optional<FrameInterval>> intervals =
       frame_intervals(scan.frame_pts_us, scan.nominal_frame_duration_us);
-  for (const std::optional<FrameInterval>& interval : intervals) {
-    if (!interval) continue;
-    ++result.frames_timed;
-    if (!result.coverage) {
-      result.coverage = interval;
-    } else {
-      result.coverage->end_us = interval->end_us;
-    }
-  }
+  result.frames_timed = static_cast<std::size_t>(
+      std::count_if(intervals.begin(), intervals.end(),
+                    [](const std::optional<FrameInterval>& interval) { return interval.has_value(); }));
+  result.coverage = scan_range(intervals);
 
   double luma = 0.0;
   result.luma_min = 1.0;

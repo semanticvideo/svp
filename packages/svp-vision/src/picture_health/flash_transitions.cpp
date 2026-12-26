@@ -79,12 +79,18 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
   }
   // Only cell sums of luminance are read from these; the mask is empty.
   static const std::vector<int> kNoCells(kRasterCells, 0);
-  luminance_.emplace_back(kNoCells, luminances);
-  if (luminance_.size() > coincidence_frames_ + 2) luminance_.pop_front();
+  const FieldSums field_luminance(kNoCells, luminances);
+  const auto field_mean = [&](std::size_t placement) {
+    return field_luminance.weight(placement) / kFieldCells;
+  };
   if (!started_) {
     for (std::size_t cell = 0; cell < kRasterCells; ++cell) {
       cells_[cell].lowest = luminances[cell];
       cells_[cell].highest = luminances[cell];
+    }
+    for (std::size_t index = 0; index < kFieldPlacements; ++index) {
+      placements_[index].lowest = field_mean(index);
+      placements_[index].highest = field_mean(index);
     }
     started_ = true;
     return;
@@ -136,6 +142,9 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
   FlashTransition found{.frame_index = frame.index};
   for (std::size_t index = 0; index < kFieldPlacements; ++index) {
     Placement& placement = placements_[index];
+    const double mean = field_mean(index);
+    placement.lowest = std::min(placement.lowest, mean);
+    placement.highest = std::max(placement.highest, mean);
     int chosen_direction = 0;
     int chosen_cells = 0;
     double chosen_change = 0.0;
@@ -144,7 +153,6 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
       const auto& sums = direction == 1 ? rising : falling;
       int cells = 0;
       double change = 0.0;
-      std::size_t oldest_age = 0;
       for (std::size_t age = 0; age < ages; ++age) {
         if (!sums[age]) continue;
         if (placement.last_transition && frame.index - age <= *placement.last_transition) break;
@@ -152,17 +160,11 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
         if (counted == 0) continue;
         cells += counted;
         change += sums[age]->weight(index);
-        oldest_age = age;
       }
       if (cells < kFlashFieldCells || cells <= chosen_cells) continue;
-      // The field's mean luminance now and on the frame before its oldest
-      // counted change, which `luminance_` still holds. Cells do not change
-      // on the first frame, which only sets their starting values, so that
-      // frame before exists.
-      const std::size_t reference = frame.index - oldest_age - 1;
-      const FieldSums& then = luminance_[luminance_.size() - 1 - (frame.index - reference)];
-      const double moved =
-          direction * (luminance_.back().weight(index) - then.weight(index)) / kFieldCells;
+      // The field's mean luminance follows the cells' rule: it has moved
+      // from its extreme since the field's last transition the other way.
+      const double moved = direction == 1 ? mean - placement.lowest : placement.highest - mean;
       if (moved >= kFlashFieldMeanChange) {
         chosen_direction = direction;
         chosen_cells = cells;
@@ -170,6 +172,11 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
       }
     }
     if (chosen_direction == 0) continue;
+    if (chosen_direction == 1) {
+      placement.highest = mean;
+    } else {
+      placement.lowest = mean;
+    }
     placement.direction = chosen_direction;
     placement.last_transition = frame.index;
     found.fields.push_back(FieldTransition{

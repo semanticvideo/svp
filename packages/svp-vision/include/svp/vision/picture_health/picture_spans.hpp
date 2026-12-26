@@ -48,19 +48,30 @@ struct FrameInterval {
   std::int64_t end_us = 0;
 };
 
-// A frame lasts until the next timed frame starts; the last timed frame lasts
-// the source's nominal frame duration, else the gap before it.
+// Frames are placed by their times, not their decode order: a frame lasts
+// until the next later time a timed frame starts, so frames that share a time
+// share an interval and no two intervals partly overlap, even when the source
+// repeats or reverses timestamps. The latest frames last the source's nominal
+// frame duration, else the last gap between two times, else the shortest
+// time a span may last.
 [[nodiscard]] std::vector<std::optional<FrameInterval>> frame_intervals(
     const std::vector<std::optional<std::int64_t>>& frame_pts_us,
     std::optional<std::int64_t> nominal_frame_duration_us);
+
+// The scanned range: from the earliest timed frame's start to the latest
+// one's end; empty when no frame is timed.
+[[nodiscard]] std::optional<FrameInterval> scan_range(
+    const std::vector<std::optional<FrameInterval>>& intervals);
 
 struct PictureSpan {
   SpanKind kind = SpanKind::black;
   std::int64_t start_us = 0;
   std::int64_t end_us = 0;
+  // The decode index of the span's earliest frame.
   std::size_t first_frame = 0;
   std::size_t frame_count = 0;
-  // The span starts at the first scanned frame, or ends with the last.
+  // The span starts where the scanned range starts, or ends where it ends
+  // (scan_range).
   bool starts_at_head = false;
   bool ends_at_tail = false;
   // Mean luma of the span's frames, 0..1.
@@ -69,7 +80,9 @@ struct PictureSpan {
   nlohmann::json measurements = nlohmann::json::object();
 };
 
-// Every span of every kind, ordered by start, then kind, then end.
+// Every span of every kind, ordered by start, then kind, then end. A span is
+// a run of frames in time order, so spans of one kind never overlap and every
+// span lies inside the scanned range.
 [[nodiscard]] std::vector<PictureSpan> find_picture_spans(
     const std::vector<PictureFrameMeasure>& frames,
     const std::vector<std::optional<FrameInterval>>& intervals,

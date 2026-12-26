@@ -38,43 +38,74 @@ bool is_crushed(const PictureFrameMeasure& frame) {
 
 bool is_clipped(const PictureFrameMeasure& frame) { return frame.clipped_field; }
 
+// The timed frames in time order, ties in decode order; spans are runs of
+// these positions.
 struct Scan {
   const std::vector<PictureFrameMeasure>& frames;
   const std::vector<std::optional<FrameInterval>>& intervals;
-  std::size_t first_timed = 0;
-  std::size_t last_timed = 0;
+  std::vector<std::size_t> order;
+  // Each frame's place in `order`; empty for an untimed frame.
+  std::vector<std::optional<std::size_t>> position;
+  FrameInterval range;
+
+  [[nodiscard]] const PictureFrameMeasure& at(std::size_t place) const {
+    return frames[order[place]];
+  }
+  [[nodiscard]] const FrameInterval& interval(std::size_t place) const {
+    return *intervals[order[place]];
+  }
 };
 
-// Frames [first, last] as a span of `kind`, without its measurements.
+Scan scan_in_time_order(const std::vector<PictureFrameMeasure>& frames,
+                        const std::vector<std::optional<FrameInterval>>& intervals,
+                        const FrameInterval& range) {
+  Scan scan{frames, intervals, {}, std::vector<std::optional<std::size_t>>(intervals.size()),
+            range};
+  for (std::size_t frame = 0; frame < intervals.size(); ++frame) {
+    if (intervals[frame]) scan.order.push_back(frame);
+  }
+  std::stable_sort(scan.order.begin(), scan.order.end(), [&](std::size_t left, std::size_t right) {
+    return intervals[left]->start_us < intervals[right]->start_us;
+  });
+  for (std::size_t place = 0; place < scan.order.size(); ++place) {
+    scan.position[scan.order[place]] = place;
+  }
+  return scan;
+}
+
+// Positions [first, last] as a span of `kind`, without its measurements.
 PictureSpan span_over(const Scan& scan, SpanKind kind, std::size_t first, std::size_t last) {
   PictureSpan span;
   span.kind = kind;
-  span.start_us = scan.intervals[first]->start_us;
-  span.end_us = scan.intervals[last]->end_us;
-  span.first_frame = first;
+  span.start_us = scan.interval(first).start_us;
+  span.end_us = scan.interval(first).end_us;
+  span.first_frame = scan.order[first];
   span.frame_count = last - first + 1;
-  span.starts_at_head = first == scan.first_timed;
-  span.ends_at_tail = last == scan.last_timed;
   double luma = 0.0;
-  for (std::size_t frame = first; frame <= last; ++frame) luma += scan.frames[frame].luma_mean;
+  for (std::size_t place = first; place <= last; ++place) {
+    span.end_us = std::max(span.end_us, scan.interval(place).end_us);
+    luma += scan.at(place).luma_mean;
+  }
   span.luma_mean = luma / static_cast<double>(span.frame_count);
+  span.starts_at_head = span.start_us == scan.range.start_us;
+  span.ends_at_tail = span.end_us == scan.range.end_us;
   return span;
 }
 
-// Runs of timed frames that all meet `condition`, as [first, last] pairs.
+// Runs of positions whose frames all meet `condition`, as [first, last] pairs.
 std::vector<std::pair<std::size_t, std::size_t>> runs(
     const Scan& scan, const std::function<bool(const PictureFrameMeasure&)>& condition) {
   std::vector<std::pair<std::size_t, std::size_t>> found;
   std::optional<std::size_t> open;
-  for (std::size_t frame = 0; frame < scan.frames.size(); ++frame) {
-    const bool member = scan.intervals[frame].has_value() && condition(scan.frames[frame]);
-    if (member && !open) open = frame;
+  for (std::size_t place = 0; place < scan.order.size(); ++place) {
+    const bool member = condition(scan.at(place));
+    if (member && !open) open = place;
     if (!member && open) {
-      found.emplace_back(*open, frame - 1);
+      found.emplace_back(*open, place - 1);
       open.reset();
     }
   }
-  if (open) found.emplace_back(*open, scan.frames.size() - 1);
+  if (open) found.emplace_back(*open, scan.order.size() - 1);
   return found;
 }
 
@@ -88,9 +119,9 @@ void add_black_spans(const Scan& scan, std::vector<PictureSpan>& spans) {
     if (!long_enough(span, kBlackMinimumDurationUs)) continue;
     std::uint32_t fewest_black = static_cast<std::uint32_t>(kRasterCells);
     double brightest = 0.0;
-    for (std::size_t frame = first; frame <= last; ++frame) {
-      fewest_black = std::min(fewest_black, scan.frames[frame].black_cells);
-      brightest = std::max(brightest, scan.frames[frame].luma_max);
+    for (std::size_t place = first; place <= last; ++place) {
+      fewest_black = std::min(fewest_black, scan.at(place).black_cells);
+      brightest = std::max(brightest, scan.at(place).luma_max);
     }
     span.measurements = {{"black_area_min", area(fewest_black)}, {"luma_max", brightest}};
     spans.push_back(std::move(span));
@@ -100,12 +131,12 @@ void add_black_spans(const Scan& scan, std::vector<PictureSpan>& spans) {
 void add_freeze_spans(const Scan& scan, std::vector<PictureSpan>& spans) {
   for (auto [first, last] : runs(scan, is_frozen)) {
     double largest = 0.0;
-    for (std::size_t frame = first; frame <= last; ++frame) {
-      largest = std::max(largest, *scan.frames[frame].held_delta);
+    for (std::size_t place = first; place <= last; ++place) {
+      largest = std::max(largest, *scan.at(place).held_delta);
     }
-    // The first repeat matches the frame before it, where the held picture
-    // starts.
-    if (first > 0 && scan.intervals[first - 1]) --first;
+    // The first repeat matches the frame decoded before it, where the held
+    // picture starts.
+    if (first > 0 && scan.order[first - 1] + 1 == scan.order[first]) --first;
     PictureSpan span = span_over(scan, SpanKind::freeze, first, last);
     if (!long_enough(span, kFreezeMinimumDurationUs)) continue;
     span.measurements = {{"delta_max", largest}};
@@ -123,9 +154,9 @@ void add_exposure_spans(const Scan& scan, SpanKind kind, std::vector<PictureSpan
     if (!long_enough(span, kExposureMinimumDurationUs)) continue;
     std::uint32_t most = 0;
     std::uint64_t total = 0;
-    for (std::size_t frame = first; frame <= last; ++frame) {
-      most = std::max(most, cells_of(scan.frames[frame]));
-      total += cells_of(scan.frames[frame]);
+    for (std::size_t place = first; place <= last; ++place) {
+      most = std::max(most, cells_of(scan.at(place)));
+      total += cells_of(scan.at(place));
     }
     const double mean = static_cast<double>(total) /
                         (static_cast<double>(span.frame_count) * static_cast<double>(kRasterCells));
@@ -145,24 +176,28 @@ void add_exposure_spans(const Scan& scan, SpanKind kind, std::vector<PictureSpan
 // its runs' own transitions measured.
 void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
                      std::vector<PictureSpan>& spans) {
-  // Each placement's timed transitions, in frame order.
+  // Each placement's timed transitions, in time order.
   struct Own {
-    std::size_t frame = 0;
+    std::size_t place = 0;
     std::int64_t start_us = 0;
     std::uint8_t cells = 0;
     float luminance_change = 0.0F;
   };
   std::vector<std::vector<Own>> own(kFieldPlacements);
   for (const FlashTransition& transition : all) {
-    const auto& interval = scan.intervals[transition.frame_index];
-    if (!interval) continue;
+    const auto& place = scan.position[transition.frame_index];
+    if (!place) continue;
     for (const FieldTransition& field : transition.fields) {
-      own[field.placement].push_back(
-          Own{transition.frame_index, interval->start_us, field.cells, field.luminance_change});
+      own[field.placement].push_back(Own{*place, scan.interval(*place).start_us, field.cells,
+                                         field.luminance_change});
     }
   }
+  for (std::vector<Own>& transitions : own) {
+    std::sort(transitions.begin(), transitions.end(),
+              [](const Own& left, const Own& right) { return left.place < right.place; });
+  }
 
-  // A run, or a span of merged runs, as frames.
+  // A run, or a span of merged runs, as positions.
   struct Run {
     std::size_t first = 0;
     std::size_t last = 0;
@@ -200,8 +235,8 @@ void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
                                                       transitions[at].luminance_change);
         }
         run.transitions = run.last - run.first + 1;
-        run.first = transitions[run.first].frame;
-        run.last = transitions[run.last].frame;
+        run.first = transitions[run.first].place;
+        run.last = transitions[run.last].place;
         runs.push_back(run);
       }
     }
@@ -268,30 +303,51 @@ PictureFrameMeasure measure_picture(const dense_scan::DenseScanFrame& frame,
 std::vector<std::optional<FrameInterval>> frame_intervals(
     const std::vector<std::optional<std::int64_t>>& frame_pts_us,
     std::optional<std::int64_t> nominal_frame_duration_us) {
-  const std::size_t count = frame_pts_us.size();
-  // The time of the next timed frame after each frame.
-  std::vector<std::optional<std::int64_t>> next_start(count);
-  for (std::size_t frame = count; frame-- > 1;) {
-    next_start[frame - 1] = frame_pts_us[frame] ? frame_pts_us[frame] : next_start[frame];
+  std::vector<std::size_t> timed;
+  for (std::size_t frame = 0; frame < frame_pts_us.size(); ++frame) {
+    if (frame_pts_us[frame]) timed.push_back(frame);
   }
-  std::vector<std::optional<FrameInterval>> intervals(count);
+  std::stable_sort(timed.begin(), timed.end(), [&](std::size_t left, std::size_t right) {
+    return *frame_pts_us[left] < *frame_pts_us[right];
+  });
+  // The next later time after each position, found from the end.
+  std::vector<std::optional<std::int64_t>> next_later(timed.size());
+  for (std::size_t place = timed.size(); place-- > 1;) {
+    const std::int64_t later = *frame_pts_us[timed[place]];
+    next_later[place - 1] =
+        later > *frame_pts_us[timed[place - 1]] ? std::optional(later) : next_later[place];
+  }
+  std::vector<std::optional<FrameInterval>> intervals(frame_pts_us.size());
   std::optional<std::int64_t> last_gap;
-  for (std::size_t frame = 0; frame < count; ++frame) {
-    if (!frame_pts_us[frame]) continue;
-    const std::int64_t start = *frame_pts_us[frame];
-    const std::optional<std::int64_t> next = next_start[frame];
+  for (std::size_t place = 0; place < timed.size(); ++place) {
+    const std::int64_t start = *frame_pts_us[timed[place]];
     std::int64_t end = 0;
-    if (next && *next > start) {
-      end = *next;
+    if (next_later[place]) {
+      end = *next_later[place];
       last_gap = end - start;
     } else if (nominal_frame_duration_us) {
       end = start + *nominal_frame_duration_us;
     } else {
       end = start + last_gap.value_or(kShortestFrameUs);
     }
-    intervals[frame] = FrameInterval{start, end};
+    intervals[timed[place]] = FrameInterval{start, end};
   }
   return intervals;
+}
+
+std::optional<FrameInterval> scan_range(
+    const std::vector<std::optional<FrameInterval>>& intervals) {
+  std::optional<FrameInterval> range;
+  for (const std::optional<FrameInterval>& interval : intervals) {
+    if (!interval) continue;
+    if (!range) {
+      range = interval;
+      continue;
+    }
+    range->start_us = std::min(range->start_us, interval->start_us);
+    range->end_us = std::max(range->end_us, interval->end_us);
+  }
+  return range;
 }
 
 std::vector<PictureSpan> find_picture_spans(
@@ -299,14 +355,9 @@ std::vector<PictureSpan> find_picture_spans(
     const std::vector<std::optional<FrameInterval>>& intervals,
     const std::vector<FlashTransition>& transitions) {
   std::vector<PictureSpan> spans;
-  const auto first_timed =
-      std::find_if(intervals.begin(), intervals.end(), [](const auto& at) { return at.has_value(); });
-  if (first_timed == intervals.end()) return spans;
-  const auto last_timed =
-      std::find_if(intervals.rbegin(), intervals.rend(), [](const auto& at) { return at.has_value(); });
-  const Scan scan{frames, intervals,
-                  static_cast<std::size_t>(first_timed - intervals.begin()),
-                  static_cast<std::size_t>(intervals.rend() - last_timed - 1)};
+  const std::optional<FrameInterval> range = scan_range(intervals);
+  if (!range) return spans;
+  const Scan scan = scan_in_time_order(frames, intervals, *range);
 
   add_black_spans(scan, spans);
   add_freeze_spans(scan, spans);
