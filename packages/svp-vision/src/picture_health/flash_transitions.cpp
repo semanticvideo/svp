@@ -133,9 +133,7 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
     }
   }
 
-  FlashTransition found{.frame_index = frame.index,
-                        .placements = std::vector<bool>(kFieldPlacements, false)};
-  bool any_transition = false;
+  FlashTransition found{.frame_index = frame.index};
   for (std::size_t index = 0; index < kFieldPlacements; ++index) {
     Placement& placement = placements_[index];
     int chosen_direction = 0;
@@ -146,18 +144,22 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
       const auto& sums = direction == 1 ? rising : falling;
       int cells = 0;
       double change = 0.0;
+      std::size_t oldest_age = 0;
       for (std::size_t age = 0; age < ages; ++age) {
         if (!sums[age]) continue;
         if (placement.last_transition && frame.index - age <= *placement.last_transition) break;
-        cells += sums[age]->cells(index);
+        const int counted = sums[age]->cells(index);
+        if (counted == 0) continue;
+        cells += counted;
         change += sums[age]->weight(index);
+        oldest_age = age;
       }
       if (cells < kFlashFieldCells || cells <= chosen_cells) continue;
-      // The field's mean luminance then and now. The reference frame is in
-      // `luminance_`: no older than the frame before the oldest counted age.
-      const std::size_t oldest = frame.index - std::min(frame.index, ages);
-      const std::size_t reference =
-          placement.last_transition ? std::max(*placement.last_transition, oldest) : oldest;
+      // The field's mean luminance now and on the frame before its oldest
+      // counted change, which `luminance_` still holds. Cells do not change
+      // on the first frame, which only sets their starting values, so that
+      // frame before exists.
+      const std::size_t reference = frame.index - oldest_age - 1;
       const FieldSums& then = luminance_[luminance_.size() - 1 - (frame.index - reference)];
       const double moved =
           direction * (luminance_.back().weight(index) - then.weight(index)) / kFieldCells;
@@ -170,13 +172,12 @@ void FlashTransitionTracker::add(const dense_scan::DenseScanFrame& frame) {
     if (chosen_direction == 0) continue;
     placement.direction = chosen_direction;
     placement.last_transition = frame.index;
-    found.placements[index] = true;
-    found.luminance_change = std::max(found.luminance_change, chosen_change / chosen_cells);
-    found.field_area =
-        std::max(found.field_area, static_cast<double>(chosen_cells) / kFieldCells);
-    any_transition = true;
+    found.fields.push_back(FieldTransition{
+        .placement = static_cast<std::uint16_t>(index),
+        .cells = static_cast<std::uint8_t>(chosen_cells),
+        .luminance_change = static_cast<float>(chosen_change / chosen_cells)});
   }
-  if (any_transition) transitions_.push_back(std::move(found));
+  if (!found.fields.empty()) transitions_.push_back(std::move(found));
 }
 
 }  // namespace svp::vision::picture_health

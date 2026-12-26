@@ -17,8 +17,8 @@
 // opposite of its own last transition, since that transition, and still hold
 // that direction, each within the last coincidence_frames() frames, and the
 // field's mean luminance has moved that way by at least
-// kFlashFieldMeanChange since its last transition or, when that is longer
-// ago, since the frame before the oldest counted change. That
+// kFlashFieldMeanChange since the frame before the oldest counted change.
+// That
 // frame count is kFlashCoincidenceUs in whole nominal frame durations of the
 // stream, so at a constant frame rate no counted change is older than
 // kFlashCoincidenceUs; at a variable frame rate the age follows the nominal
@@ -46,16 +46,23 @@
 
 namespace svp::vision::picture_health {
 
-// A frame at which at least one field placement made a transition.
+// One field placement's transition.
+struct FieldTransition {
+  // visual_field.hpp numbering.
+  std::uint16_t placement = 0;
+  // Counted cells, at most kFieldCells.
+  std::uint8_t cells = 0;
+  // Mean luminance change of the counted cells, in relative luminance (0..1).
+  float luminance_change = 0.0F;
+};
+static_assert(kFieldPlacements <= UINT16_MAX + 1 && kFieldCells <= UINT8_MAX);
+
+// A frame at which at least one field placement made a transition. Memory
+// grows with the number of field transitions, a few bytes each.
 struct FlashTransition {
   std::size_t frame_index = 0;
-  // Which placements (visual_field.hpp numbering) made one, by placement.
-  std::vector<bool> placements;
-  // The largest mean luminance change of the counted cells of one of those
-  // placements, in relative luminance (0..1).
-  double luminance_change = 0.0;
-  // The largest share of its field that one of them counted, 0..1.
-  double field_area = 0.0;
+  // Ordered by placement.
+  std::vector<FieldTransition> fields;
 };
 
 // The whole frames of `frame_duration_us` that fit in kFlashCoincidenceUs: a

@@ -141,54 +141,71 @@ void add_exposure_spans(const Scan& scan, SpanKind kind, std::vector<PictureSpan
 // A field placement flashes in every window of kFlashWindowUs, from one of
 // its transitions, that holds more than kFlashTransitionsAllowed of its
 // transitions; its windows that share a transition form one run. Runs of
-// any placements that share a frame form one flash span.
+// any placements that share a frame form one flash span, which records what
+// its runs' own transitions measured.
 void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
                      std::vector<PictureSpan>& spans) {
-  std::vector<const FlashTransition*> timed;
-  for (const FlashTransition& transition : all) {
-    if (scan.intervals[transition.frame_index]) timed.push_back(&transition);
-  }
-  const auto start_of = [&](std::size_t transition) {
-    return scan.intervals[timed[transition]->frame_index]->start_us;
+  // Each placement's timed transitions, in frame order.
+  struct Own {
+    std::size_t frame = 0;
+    std::int64_t start_us = 0;
+    std::uint8_t cells = 0;
+    float luminance_change = 0.0F;
   };
+  std::vector<std::vector<Own>> own(kFieldPlacements);
+  for (const FlashTransition& transition : all) {
+    const auto& interval = scan.intervals[transition.frame_index];
+    if (!interval) continue;
+    for (const FieldTransition& field : transition.fields) {
+      own[field.placement].push_back(
+          Own{transition.frame_index, interval->start_us, field.cells, field.luminance_change});
+    }
+  }
 
-  // A run of one placement, as positions in `timed`.
+  // A run, or a span of merged runs, as frames.
   struct Run {
     std::size_t first = 0;
     std::size_t last = 0;
     std::size_t transitions = 0;
     std::size_t window_max = 0;
+    std::uint8_t cells_max = 0;
+    double luminance_change_max = 0.0;
   };
   std::vector<Run> runs;
-  std::vector<std::size_t> own;
-  for (std::size_t placement = 0; placement < kFieldPlacements; ++placement) {
-    own.clear();
-    for (std::size_t transition = 0; transition < timed.size(); ++transition) {
-      if (timed[transition]->placements[placement]) own.push_back(transition);
-    }
-    if (own.size() <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
-    // Runs of this placement, as positions in `own`.
-    std::vector<Run> placement_runs;
-    std::size_t window_end = 0;
-    for (std::size_t first = 0; first < own.size(); ++first) {
-      window_end = std::max(window_end, first);
-      while (window_end + 1 < own.size() &&
-             start_of(own[window_end + 1]) - start_of(own[first]) < kFlashWindowUs) {
-        ++window_end;
+  for (std::vector<Own>& transitions : own) {
+    if (transitions.size() > static_cast<std::size_t>(kFlashTransitionsAllowed)) {
+      // Runs of this placement, as positions in `transitions`.
+      std::vector<Run> placement_runs;
+      std::size_t window_end = 0;
+      for (std::size_t first = 0; first < transitions.size(); ++first) {
+        window_end = std::max(window_end, first);
+        while (window_end + 1 < transitions.size() &&
+               transitions[window_end + 1].start_us - transitions[first].start_us <
+                   kFlashWindowUs) {
+          ++window_end;
+        }
+        const std::size_t count = window_end - first + 1;
+        if (count <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
+        if (!placement_runs.empty() && first <= placement_runs.back().last) {
+          placement_runs.back().last = window_end;
+          placement_runs.back().window_max = std::max(placement_runs.back().window_max, count);
+        } else {
+          placement_runs.push_back(Run{.first = first, .last = window_end, .window_max = count});
+        }
       }
-      const std::size_t count = window_end - first + 1;
-      if (count <= static_cast<std::size_t>(kFlashTransitionsAllowed)) continue;
-      if (!placement_runs.empty() && first <= placement_runs.back().last) {
-        placement_runs.back().last = window_end;
-        placement_runs.back().window_max = std::max(placement_runs.back().window_max, count);
-      } else {
-        placement_runs.push_back(Run{first, window_end, 0, count});
+      for (Run run : placement_runs) {
+        for (std::size_t at = run.first; at <= run.last; ++at) {
+          run.cells_max = std::max(run.cells_max, transitions[at].cells);
+          run.luminance_change_max = std::max<double>(run.luminance_change_max,
+                                                      transitions[at].luminance_change);
+        }
+        run.transitions = run.last - run.first + 1;
+        run.first = transitions[run.first].frame;
+        run.last = transitions[run.last].frame;
+        runs.push_back(run);
       }
     }
-    for (const Run& run : placement_runs) {
-      runs.push_back(Run{own[run.first], own[run.last], run.last - run.first + 1,
-                         run.window_max});
-    }
+    transitions = {};
   }
 
   std::sort(runs.begin(), runs.end(),
@@ -200,24 +217,19 @@ void add_flash_spans(const Scan& scan, const std::vector<FlashTransition>& all,
       span.last = std::max(span.last, run.last);
       span.transitions = std::max(span.transitions, run.transitions);
       span.window_max = std::max(span.window_max, run.window_max);
+      span.cells_max = std::max(span.cells_max, run.cells_max);
+      span.luminance_change_max = std::max(span.luminance_change_max, run.luminance_change_max);
     } else {
       merged.push_back(run);
     }
   }
 
   for (const Run& run : merged) {
-    PictureSpan span = span_over(scan, SpanKind::flash, timed[run.first]->frame_index,
-                                 timed[run.last]->frame_index);
-    double change = 0.0;
-    double field = 0.0;
-    for (std::size_t transition = run.first; transition <= run.last; ++transition) {
-      change = std::max(change, timed[transition]->luminance_change);
-      field = std::max(field, timed[transition]->field_area);
-    }
+    PictureSpan span = span_over(scan, SpanKind::flash, run.first, run.last);
     span.measurements = {{"transition_count", run.transitions},
                          {"transitions_per_window_max", run.window_max},
-                         {"luminance_change_max", change},
-                         {"field_area_max", field}};
+                         {"luminance_change_max", run.luminance_change_max},
+                         {"field_area_max", static_cast<double>(run.cells_max) / kFieldCells}};
     spans.push_back(std::move(span));
   }
 }
