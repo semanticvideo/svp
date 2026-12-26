@@ -3,50 +3,90 @@
 #include "svp/vision/camera_shake/camera_shake_policy.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace svp::vision::camera_shake {
 namespace {
 
 constexpr double kMicrosecondsPerSecond = 1'000'000.0;
+constexpr std::size_t kMotions = kCameraMotionNames.size();
+
+// The speed of `position` (arc minutes) at each frame, in arc minutes a
+// second: from the frames on either side, or the one neighbour at an end.
+std::vector<double> speeds(const std::vector<double>& position,
+                           const std::vector<std::int64_t>& times) {
+  std::vector<double> speed(position.size(), 0.0);
+  for (std::size_t i = 0; i < position.size(); ++i) {
+    const std::size_t before = i == 0 ? 0 : i - 1;
+    const std::size_t after = i + 1 < position.size() ? i + 1 : i;
+    const auto elapsed_us = static_cast<double>(times[after] - times[before]);
+    if (elapsed_us > 0.0) {
+      speed[i] = (position[after] - position[before]) * kMicrosecondsPerSecond / elapsed_us;
+    }
+  }
+  return speed;
+}
+
+// Adds to `travel` how far the moves of one motion carry the picture: runs
+// of frames at deliberate speed in one direction, held for at least
+// kMinimumMoveUs. `forward` and `backward` are the motions credited with a
+// move in each direction.
+void add_moves(const std::vector<double>& position, const std::vector<std::int64_t>& times,
+               CameraMotion forward, CameraMotion backward,
+               std::array<double, kMotions>& travel) {
+  const std::vector<double> speed = speeds(position, times);
+  const auto direction = [&](std::size_t i) {
+    if (speed[i] >= kDeliberateMotionArcminPerSecond) return 1;
+    if (speed[i] <= -kDeliberateMotionArcminPerSecond) return -1;
+    return 0;
+  };
+  std::size_t from = 0;
+  for (std::size_t i = 1; i <= speed.size(); ++i) {
+    if (i < speed.size() && direction(i) == direction(from)) continue;
+    const int run = direction(from);
+    if (run != 0 && times[i - 1] - times[from] >= kMinimumMoveUs) {
+      const CameraMotion motion = run > 0 ? forward : backward;
+      travel[static_cast<std::size_t>(motion)] += std::abs(position[i - 1] - position[from]);
+    }
+    from = i;
+  }
+}
+
+std::vector<double> scaled(const std::vector<double>& values, double arcmin) {
+  std::vector<double> out(values.size());
+  for (std::size_t i = 0; i < values.size(); ++i) out[i] = values[i] * arcmin;
+  return out;
+}
 
 }  // namespace
 
 std::optional<CameraMotion> dominant_motion(std::span<const CameraPath* const> paths,
                                             PictureAngles angles) {
-  // How far the intentional path carried the picture over the measured
-  // stretches, signed, along each motion; zoom and roll by how far they move
-  // the middle of a side edge, half a picture width from the centre.
-  double pan = 0.0;
-  double tilt = 0.0;
-  double zoom = 0.0;
-  double roll = 0.0;
-  std::int64_t duration_us = 0;
+  if (paths.empty()) return std::nullopt;
+  // Zoom and roll move the middle of a side edge, half a picture width from
+  // the centre, by the log scale or the angle times that distance.
+  const double edge_arcmin = angles.width_arcmin / 2.0;
+  std::array<double, kMotions> travel{};
   for (const CameraPath* path : paths) {
-    pan += (path->smooth_x.back() - path->smooth_x.front()) * angles.width_arcmin;
-    tilt += (path->smooth_y.back() - path->smooth_y.front()) * angles.height_arcmin;
-    zoom += (path->smooth_log_scale.back() - path->smooth_log_scale.front()) *
-            angles.width_arcmin / 2.0;
-    roll += (path->smooth_rotation.back() - path->smooth_rotation.front()) *
-            angles.width_arcmin / 2.0;
-    duration_us += path->times_us.back() - path->times_us.front();
+    const std::vector<std::int64_t>& times = path->times_us;
+    add_moves(scaled(path->smooth_x, angles.width_arcmin), times, CameraMotion::pan,
+              CameraMotion::pan, travel);
+    add_moves(scaled(path->smooth_y, angles.height_arcmin), times, CameraMotion::tilt,
+              CameraMotion::tilt, travel);
+    add_moves(scaled(path->smooth_log_scale, edge_arcmin), times, CameraMotion::zoom_in,
+              CameraMotion::zoom_out, travel);
+    add_moves(scaled(path->smooth_rotation, edge_arcmin), times, CameraMotion::roll,
+              CameraMotion::roll, travel);
   }
-  if (paths.empty() || duration_us <= 0) return std::nullopt;
-
-  const double seconds = static_cast<double>(duration_us) / kMicrosecondsPerSecond;
-  CameraMotion fastest = CameraMotion::static_camera;
-  double speed = kDeliberateMotionArcminPerSecond;
-  const auto consider = [&](CameraMotion motion, double distance) {
-    const double value = std::abs(distance) / seconds;
-    if (value >= speed) {
-      speed = value;
-      fastest = motion;
+  CameraMotion dominant = CameraMotion::static_camera;
+  for (std::size_t motion = 0; motion < kMotions; ++motion) {
+    if (travel[motion] > travel[static_cast<std::size_t>(dominant)]) {
+      dominant = static_cast<CameraMotion>(motion);
     }
-  };
-  consider(CameraMotion::pan, pan);
-  consider(CameraMotion::tilt, tilt);
-  consider(zoom > 0.0 ? CameraMotion::zoom_in : CameraMotion::zoom_out, zoom);
-  consider(CameraMotion::roll, roll);
-  return fastest;
+  }
+  return dominant;
 }
 
 }  // namespace svp::vision::camera_shake

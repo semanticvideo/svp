@@ -3,6 +3,7 @@
 // the path, spans, and shot motion that known frame motions give.
 
 #include "svp/vision/camera_shake/camera_path.hpp"
+#include "svp/vision/camera_shake/camera_shake_analysis.hpp"
 #include "svp/vision/camera_shake/camera_shake_policy.hpp"
 #include "svp/vision/camera_shake/frame_motion.hpp"
 #include "svp/vision/camera_shake/motion_batches.hpp"
@@ -13,6 +14,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -173,17 +175,23 @@ void test_batches_measure_every_pair_as_alone() {
 struct Clip {
   std::vector<camera_shake::FrameMotion> motions;
   std::vector<std::optional<std::int64_t>> times;
+  std::int64_t frame_us = kFrameUs;
 };
 
 // Frame motions of a camera whose centre follows `x(t)` and `y(t)` (fractions
-// of the width and height) and whose scale follows `log_scale(t)`.
+// of the width and height) and whose scale follows `log_scale(t)`, a frame
+// every `frame_us`.
 template <typename X, typename Y, typename S>
-Clip clip(std::size_t frames, X x, Y y, S log_scale) {
+Clip clip(std::size_t frames, X x, Y y, S log_scale, std::int64_t frame_us = kFrameUs) {
   Clip out;
+  out.frame_us = frame_us;
+  const auto seconds = [frame_us](std::size_t frame) {
+    return static_cast<double>(static_cast<std::int64_t>(frame) * frame_us) / 1'000'000.0;
+  };
   for (std::size_t i = 0; i < frames; ++i) {
-    const double t = static_cast<double>(i) / kFramesPerSecond;
-    const double before = static_cast<double>(i == 0 ? 0 : i - 1) / kFramesPerSecond;
-    out.times.emplace_back(static_cast<std::int64_t>(i) * kFrameUs);
+    const double t = seconds(i);
+    const double before = seconds(i == 0 ? 0 : i - 1);
+    out.times.emplace_back(static_cast<std::int64_t>(i) * frame_us);
     if (i == 0) {
       out.motions.push_back({});
       continue;
@@ -217,24 +225,21 @@ camera_shake::CameraPath path_of(const Clip& clip) {
 
 std::vector<camera_shake::ShakeSpan> spans_of(const Clip& clip) {
   return camera_shake::shake_spans(
-      path_of(clip), picture_health::frame_intervals(clip.times, kFrameUs), kAngles);
+      path_of(clip), picture_health::frame_intervals(clip.times, clip.frame_us), kAngles);
 }
 
-// Jitter at a known amplitude and frequency is measured as such, and a
-// smooth pan under it does not add to it.
+// Jitter at a known amplitude and frequency is measured as such, to the
+// stretch's first and last frames, and a smooth pan under it does not add to
+// it.
 void test_jitter_is_measured_apart_from_a_pan() {
   const auto pan = [](double t) { return 0.03 * t; };
   const auto jitter = sine_jitter(3.0, 5.0);
   const Clip shaky = clip(300, [&](double t) { return pan(t) + jitter(t); }, kStill, kStill);
   const std::vector<camera_shake::ShakeSpan> spans = spans_of(shaky);
-  require(!spans.empty(), "a shaky clip has spans");
-  const camera_shake::ShakeSpan* longest = &spans.front();
-  for (const camera_shake::ShakeSpan& span : spans) {
-    if (span.frame_count > longest->frame_count) longest = &span;
-  }
-  require(longest->exceeds_limit, "3 arc minutes of jitter exceed the limit");
-  require(std::abs(longest->rms_arcmin - 3.0) < 0.3, "the jitter amplitude is measured");
-  require(longest->dominant_frequency_hz && std::abs(*longest->dominant_frequency_hz - 5.0) < 0.3,
+  require(spans.size() == 1 && spans[0].frame_count == 300, "the whole clip is one span");
+  require(spans[0].exceeds_limit, "3 arc minutes of jitter exceed the limit");
+  require(std::abs(spans[0].rms_arcmin - 3.0) < 0.3, "the jitter amplitude is measured");
+  require(spans[0].dominant_frequency_hz && std::abs(*spans[0].dominant_frequency_hz - 5.0) < 0.3,
           "the jitter frequency is measured");
 
   const Clip smooth = clip(300, pan, kStill, kStill);
@@ -266,6 +271,24 @@ void test_jitter_is_measured_apart_from_a_pan() {
   };
   for (const camera_shake::ShakeSpan& span : spans_of(clip(300, eased, kStill, kStill))) {
     require(!span.exceeds_limit, "an eased pan has no shake");
+  }
+}
+
+// A shake reads the same at the ends of a stretch as in its middle, at any
+// frame rate.
+void test_a_shake_is_measured_to_the_ends_at_any_frame_rate() {
+  constexpr double kSeconds = 4.0;
+  for (const double rate : {24.0, 30.0, 60.0}) {
+    const auto frame_us = static_cast<std::int64_t>(std::llround(1'000'000.0 / rate));
+    const auto frames = static_cast<std::size_t>(kSeconds * rate);
+    const Clip shaky = clip(frames, sine_jitter(5.0, 6.0), kStill, kStill, frame_us);
+    const std::vector<camera_shake::ShakeSpan> spans = spans_of(shaky);
+    require(spans.size() == 1 && spans[0].frame_count == frames && spans[0].exceeds_limit,
+            "every frame of a 5 arc minute shake at " + std::to_string(rate) +
+                " frames a second exceeds the limit");
+    require(spans[0].window_rms_arcmin_min > 4.0,
+            "the ends read near the shake's amplitude at " + std::to_string(rate) +
+                " frames a second");
   }
 }
 
@@ -315,6 +338,37 @@ void test_a_stretch_shorter_than_the_window_is_not_measured() {
           "two thirds of a second cannot tell jitter from intention");
 }
 
+// A frame whose time repeats or goes back is left out, so the spans on
+// either side of it never overlap.
+void test_a_repeated_or_earlier_time_splits_without_overlap() {
+  constexpr std::size_t kFrames = 120;
+  constexpr std::size_t kOdd = kFrames / 2;
+  const cv::Mat image = scene();
+  const Raster still = view(image, 0.0, 0.0);
+  std::vector<std::int64_t> repeated(kFrames);
+  for (std::size_t i = 0; i < kFrames; ++i) repeated[i] = static_cast<std::int64_t>(i) * kFrameUs;
+  std::vector<std::int64_t> earlier = repeated;
+  repeated[kOdd] = repeated[kOdd - 1];
+  earlier[kOdd] = (earlier[kOdd - 2] + earlier[kOdd - 1]) / 2;
+  for (const std::vector<std::int64_t>& times : {repeated, earlier}) {
+    camera_shake::CameraShakeAnalyzer analyzer{svp::media::MediaIngestPlan{}};
+    dense_scan::DenseScanResult scan;
+    scan.frames_decoded = kFrames;
+    scan.nominal_frame_duration_us = kFrameUs;
+    for (std::size_t i = 0; i < kFrames; ++i) {
+      analyzer.add({.index = i, .motion = still});
+      scan.frame_pts_us.emplace_back(times[i]);
+    }
+    const camera_shake::CameraShakeResult result = analyzer.finish(
+        scan, {{.first_frame = 0, .last_frame = kFrames - 1}}, {},
+        std::vector<bool>(kFrames, false));
+    require(result.frames_measured == kFrames - 1, "only the out-of-order frame is left out");
+    for (std::size_t i = 1; i < result.spans.size(); ++i) {
+      require(result.spans[i].start_us >= result.spans[i - 1].end_us, "spans never overlap");
+    }
+  }
+}
+
 std::optional<camera_shake::CameraMotion> motion_of(const Clip& clip) {
   const camera_shake::CameraPath path = path_of(clip);
   const camera_shake::CameraPath* paths[] = {&path};
@@ -345,6 +399,22 @@ void test_dominant_motion() {
   require(motion_of(clip(150, [&](double t) { return drift(t) + shake(t); }, kStill, kStill)) ==
               camera_shake::CameraMotion::static_camera,
           "a shaky handheld drift below the deliberate speed is static");
+
+  // A move names the shot however the camera holds or comes back around it.
+  const auto there_and_back = [&](double t) {
+    constexpr double kTurn = 2.0;
+    const double speed_x = 6 * speed / kAngles.width_arcmin;
+    return t <= kTurn ? speed_x * t : speed_x * (2 * kTurn - t);
+  };
+  require(motion_of(clip(120, there_and_back, kStill, kStill)) ==
+              camera_shake::CameraMotion::pan,
+          "a pan out and back is a pan");
+  const auto then_hold = [&](double t) {
+    constexpr double kStop = 3.0;
+    return 3 * speed * std::min(t, kStop) / kAngles.width_arcmin;
+  };
+  require(motion_of(clip(300, then_hold, kStill, kStill)) == camera_shake::CameraMotion::pan,
+          "a pan that then holds is a pan");
 }
 
 }  // namespace
@@ -357,9 +427,11 @@ int main() {
     test_a_slow_subject_is_left_out_against_the_reference();
     test_batches_measure_every_pair_as_alone();
     test_jitter_is_measured_apart_from_a_pan();
+    test_a_shake_is_measured_to_the_ends_at_any_frame_rate();
     test_spans_split_at_the_limit();
     test_unmeasured_pairs_follow_their_neighbours();
     test_a_stretch_shorter_than_the_window_is_not_measured();
+    test_a_repeated_or_earlier_time_splits_without_overlap();
     test_dominant_motion();
   } catch (const std::exception& error) {
     std::cerr << "camera shake test failed: " << error.what() << "\n";

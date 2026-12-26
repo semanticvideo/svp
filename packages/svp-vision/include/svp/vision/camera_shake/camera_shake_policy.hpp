@@ -35,12 +35,17 @@ inline constexpr std::string_view kPolicyVersion = "svp-camera-shake-v1";
 inline constexpr int kGridCellsWide = 16;
 inline constexpr int kGridCellsHigh = 9;
 inline constexpr int kPointsPerCell = 3;
-// A corner is kept when its strength is at least this share of the strongest
-// corner in its cell (Shi-Tomasi quality level). The share is low so that a
-// soft background, such as a defocused wall, still gives points.
-inline constexpr double kCornerQuality = 0.002;
-inline constexpr double kPointSpacingPx = 5.0;
+// Corners are found by their Shi-Tomasi strength, the smaller eigenvalue of
+// the image gradients over a block of 3 x 3 pixels: the smallest block with a
+// corner response, so the fine detail an area-averaged raster keeps still
+// counts. A corner is kept when its strength is at least this share of the
+// strongest corner in its cell (the quality level). The share is low so that
+// a soft background, such as a defocused wall, still gives points.
 inline constexpr int kCornerBlockPx = 3;
+inline constexpr double kCornerQuality = 0.002;
+// The points of a cell lie at least a third of a tracking window apart, so
+// they follow different detail rather than one corner three times.
+inline constexpr double kPointSpacingPx = 5.0;
 
 // --- Tracking ----------------------------------------------------------------
 // Pyramidal Lucas-Kanade: a 15 px window over 3 pyramid levels follows a
@@ -48,8 +53,16 @@ inline constexpr int kCornerBlockPx = 3;
 // width) between frames, more than any camera moves in a frame.
 inline constexpr int kTrackWindowPx = 15;
 inline constexpr int kTrackPyramidLevels = 3;
+// At each level a point's position is refined until a step moves it less
+// than a hundredth of a pixel, under a tenth of the 0.18 px the shake limit
+// spans on the raster, or for at most 30 steps; a point still moving after
+// 30 steps has not settled, and the round trip below drops it.
 inline constexpr int kTrackIterations = 30;
 inline constexpr double kTrackPrecisionPx = 0.01;
+// A window whose gradients are too weak to place a point (the smaller
+// eigenvalue of its gradient matrix, per pixel, under this value) is lost at
+// once: flat sky or wall gives no position at all.
+inline constexpr double kTrackMinEigenvalue = 1e-4;
 // A point is tracked forward and back again; one that does not return to
 // within half a pixel of where it started was lost, as at an edge that
 // slides along itself or behind something that moves.
@@ -60,8 +73,15 @@ inline constexpr double kRoundTripLimitPx = 0.5;
 // the whole picture) that the most tracked points follow, found by RANSAC
 // within a quarter pixel.
 inline constexpr double kFitTolerancePx = 0.25;
+// RANSAC stops once it has drawn, with this confidence, a pair of points
+// both on the background, or after this many draws. A similarity motion
+// needs two points, so 2000 draws reach that confidence while the
+// background holds as few as 6 percent of the points: 1 - (1 - 0.06^2)^2000
+// is above 0.999. The fit is then refined over its inliers by
+// Levenberg-Marquardt, which settles a similarity motion within these steps.
 inline constexpr int kFitIterations = 2000;
 inline constexpr double kFitConfidence = 0.999;
+inline constexpr int kFitRefineIterations = 10;
 // A subject that moves a fraction of a pixel a frame stays within that
 // tolerance of a still background from one frame to the next, and a sharp
 // subject carries more points than a plain wall, so it would pull the fit
@@ -109,7 +129,7 @@ inline constexpr double kArcminPerDegree = 60.0;
 // --- Intentional path and jitter -----------------------------------------------
 // The intentional path is fitted to the camera path around each frame by a
 // quadratic in time, weighted by a tricube kernel over a window of 1.5
-// seconds centred on the frame (local regression, Cleveland 1979). A
+// seconds around the frame (local regression, Cleveland 1979). A
 // quadratic follows a camera that holds still, moves steadily, or speeds up
 // and slows down into and out of a move, the three kinds of segment
 // Grundmann, Kwatra and Essa (CVPR 2011) build an intentional camera path
@@ -120,20 +140,26 @@ inline constexpr double kArcminPerDegree = 60.0;
 // visibly 3 to 9 Hz, in the image stabilisation literature. A pan eased in
 // over a second at 3 percent of the width a second keeps its jitter under a
 // fifth of the shake limit; a much faster move started or stopped within
-// half a second can reach it. Near either end of a measured stretch the
-// window shrinks to stay centred.
+// half a second can reach it. The window is centred on the frame, or near
+// either end of a measured stretch shifted to lie inside it, as the nearest
+// neighbours of local regression are, so the frames at an end are judged on
+// as much of the path as any other: a window that shrank to the end frame
+// would fit it exactly and read it as steady. A shifted window leaves more
+// of a 1 Hz sway as jitter, about seven tenths of it, and a fast move eased
+// in over half a second right at a stretch's start can read near the limit.
 inline constexpr std::int64_t kSmoothingWindowUs = 1'500'000;
 inline constexpr int kPathFitDegree = 2;
-// Jitter is judged by its root-mean-square over one second centred on each
-// frame: long enough to hold a full cycle of the slowest jitter the fit
-// leaves, short enough to place shake within a second.
+// Jitter is judged by its root-mean-square over one second around each
+// frame, placed like the fit's window: long enough to hold a full cycle of
+// the slowest jitter the fit leaves, short enough to place shake within a
+// second.
 inline constexpr std::int64_t kRmsWindowUs = 1'000'000;
 // A stretch shorter than one jitter window has no measured motion.
 inline constexpr std::int64_t kMinimumStretchUs = kRmsWindowUs;
 
 // --- Shake limit ---------------------------------------------------------------
 // A frame's jitter reaches the limit when its root-mean-square displacement
-// over the jitter window centred on it is at least one arc minute: the
+// over its jitter window is at least one arc minute: the
 // smallest displacement a viewer at rest sees, which video stability
 // assessment takes as the threshold of visible jitter (Huang, Zhang and
 // Zhao, CN105812788A, after Peli and Garcia-Perez, Experimental Brain
@@ -142,15 +168,21 @@ inline constexpr std::int64_t kMinimumStretchUs = kRmsWindowUs;
 inline constexpr double kShakeLimitArcmin = 1.0;
 
 // --- Dominant motion of a shot ---------------------------------------------------
-// A shot's camera is static unless its intentional path carries the picture
-// at least 20 arc minutes a second, on average over the shot's measured
-// frames, along one motion: pan, tilt, zoom or roll. That is the classical
-// limit at which motion is seen without a still reference (Aubert, 1886:
-// about 10 to 20 arc minutes a second, against 1 to 2 with one); slower
-// motion is seen only against the edge of the frame, as the drift of a
-// handheld camera holding its framing. Zoom and roll are measured by how far
-// they move the middle of the picture's side edges.
+// The camera moves deliberately along one motion (pan, tilt, zoom in, zoom
+// out or roll) while its intentional path carries the picture at least 20
+// arc minutes a second that way. That is the classical limit at which motion
+// is seen without a still reference (Aubert, 1886: about 10 to 20 arc minutes
+// a second, against 1 to 2 with one); slower motion is seen only against the
+// edge of the frame, as the drift of a handheld camera holding its framing.
+// Zoom and roll are measured by how far they move the middle of the
+// picture's side edges.
 inline constexpr double kDeliberateMotionArcminPerSecond = 20.0;
+// A move is a run of frames moving deliberately along one motion in one
+// direction for at least one jitter window: a briefer change of
+// the intentional path is a bump or a nudge of the framing. A shot's
+// dominant motion is the motion its moves carry the picture farthest along,
+// however long it holds still around them; a shot with no move is static.
+inline constexpr std::int64_t kMinimumMoveUs = kRmsWindowUs;
 
 // The policy as recorded in the summary and the processor record.
 [[nodiscard]] nlohmann::json policy_to_json();

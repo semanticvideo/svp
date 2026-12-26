@@ -39,7 +39,7 @@ std::vector<cv::Point2f> grid_points(const cv::Mat& image) {
       const int right = (column + 1) * kMotionRasterWidth / kGridCellsWide;
       cv::goodFeaturesToTrack(image(cv::Range(top, bottom), cv::Range(left, right)), found,
                               kPointsPerCell, kCornerQuality, kPointSpacingPx, cv::noArray(),
-                              kCornerBlockPx);
+                              kCornerBlockPx, /*useHarrisDetector=*/false);
       for (const cv::Point2f& point : found) {
         points.emplace_back(point.x + static_cast<float>(left), point.y + static_cast<float>(top));
       }
@@ -63,9 +63,9 @@ std::vector<std::optional<cv::Point2f>> track(const cv::Mat& from, const cv::Mat
   std::vector<unsigned char> found_back;
   std::vector<float> error;
   cv::calcOpticalFlowPyrLK(from, to, points, forward, found_forward, error, window,
-                           kTrackPyramidLevels, stop);
+                           kTrackPyramidLevels, stop, 0, kTrackMinEigenvalue);
   cv::calcOpticalFlowPyrLK(to, from, forward, back, found_back, error, window,
-                           kTrackPyramidLevels, stop);
+                           kTrackPyramidLevels, stop, 0, kTrackMinEigenvalue);
   std::vector<std::optional<cv::Point2f>> found(points.size());
   for (std::size_t i = 0; i < points.size(); ++i) {
     if (found_forward[i] == 0 || found_back[i] == 0) continue;
@@ -82,7 +82,8 @@ struct Matches {
 
 cv::Mat fit(const Matches& matches, cv::OutputArray inliers = cv::noArray()) {
   return cv::estimateAffinePartial2D(matches.from, matches.to, inliers, cv::RANSAC,
-                                     kFitTolerancePx, kFitIterations, kFitConfidence);
+                                     kFitTolerancePx, kFitIterations, kFitConfidence,
+                                     kFitRefineIterations);
 }
 
 // The points that follow one similarity motion from the earlier frame back

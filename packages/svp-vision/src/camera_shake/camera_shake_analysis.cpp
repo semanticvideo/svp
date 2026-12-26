@@ -20,8 +20,8 @@ double display_aspect_ratio(const media::MediaIngestPlan& plan) {
          static_cast<double>(dense_scan::kMotionRasterHeight);
 }
 
-// The stretches of one shot: runs of its frames that are timed, rising in
-// time, and neither black nor inside a transition.
+// The stretches of one shot: runs of its frames that are timed, later than
+// every frame before them, and neither black nor inside a transition.
 std::vector<Stretch> shot_stretches(const shot_detection::DetectedShot& shot,
                                     const std::vector<std::optional<std::int64_t>>& times,
                                     const std::vector<bool>& excluded) {
@@ -77,6 +77,20 @@ CameraShakeResult CameraShakeAnalyzer::finish(
   std::vector<bool> excluded(scan.frame_pts_us.size(), false);
   for (std::size_t f = 0; f < excluded.size() && f < dark_frames.size(); ++f) {
     excluded[f] = dark_frames[f];
+  }
+  // A frame whose time repeats or comes before a frame decoded earlier has
+  // no place on a path that runs forward in time, and its interval would
+  // overlap another frame's: it is left out, so every frame a stretch keeps
+  // starts after the end of every frame before it.
+  std::optional<std::int64_t> latest;
+  for (std::size_t f = 0; f < excluded.size(); ++f) {
+    const std::optional<std::int64_t>& time = scan.frame_pts_us[f];
+    if (!time) continue;
+    if (latest && *time <= *latest) {
+      excluded[f] = true;
+      continue;
+    }
+    latest = time;
   }
   for (const shot_detection::Transition& transition : transitions) {
     for (std::size_t f = transition.first; f <= transition.last && f < excluded.size(); ++f) {

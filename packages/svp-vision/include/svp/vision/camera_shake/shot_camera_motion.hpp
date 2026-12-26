@@ -2,8 +2,8 @@
 
 // A shot's dominant camera motion (RC2 §12.2 `dominant_motion`), from the
 // intentional paths (camera_path.hpp) of its measured stretches under
-// camera_shake_policy.hpp: the motion that carries the picture fastest, or
-// static when none reaches the deliberate motion speed.
+// camera_shake_policy.hpp: the motion whose deliberate moves carry the
+// picture farthest, or static when the camera makes no move.
 
 #include "svp/vision/camera_shake/camera_path.hpp"
 

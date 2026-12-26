@@ -9,33 +9,43 @@
 namespace svp::vision::camera_shake {
 namespace {
 
-// For each frame, how many frames on each side a centred window of
-// `window_us` takes: as many as lie within half the window on both sides, so
-// the window stays centred near either end of the stretch.
-std::vector<std::size_t> half_windows(const std::vector<std::int64_t>& times,
-                                      std::int64_t window_us) {
-  const std::int64_t half = window_us / 2;
-  std::vector<std::size_t> halves(times.size());
-  std::size_t left = 0;
-  std::size_t right = 0;
+// Frames [from, to) of a window.
+struct Window {
+  std::size_t from = 0;
+  std::size_t to = 0;
+};
+
+// For each frame, the frames of its window of `window_us`: centred on the
+// frame, or shifted to lie inside the stretch near either end, so a frame
+// near an end is judged on as much of the path as one in the middle; the
+// whole stretch when it is shorter than the window.
+std::vector<Window> windows(const std::vector<std::int64_t>& times, std::int64_t window_us) {
+  const std::int64_t first = times.front();
+  const std::int64_t last = times.back();
+  std::vector<Window> out(times.size());
   for (std::size_t i = 0; i < times.size(); ++i) {
-    while (times[i] - times[left] > half) ++left;
-    if (right < i) right = i;
-    while (right + 1 < times.size() && times[right + 1] - times[i] <= half) ++right;
-    halves[i] = std::min(i - left, right - i);
+    std::int64_t low = first;
+    std::int64_t high = last;
+    if (last - first > window_us) {
+      low = std::clamp(times[i] - window_us / 2, first, last - window_us);
+      high = low + window_us;
+    }
+    out[i].from = static_cast<std::size_t>(
+        std::lower_bound(times.begin(), times.end(), low) - times.begin());
+    out[i].to = static_cast<std::size_t>(
+        std::upper_bound(times.begin(), times.end(), high) - times.begin());
   }
-  return halves;
+  return out;
 }
 
-std::vector<double> centred_mean(const std::vector<double>& values,
-                                 const std::vector<std::size_t>& halves) {
+std::vector<double> window_means(const std::vector<double>& values,
+                                 const std::vector<Window>& frames) {
   std::vector<double> sums(values.size() + 1, 0.0);
   for (std::size_t i = 0; i < values.size(); ++i) sums[i + 1] = sums[i] + values[i];
   std::vector<double> means(values.size());
   for (std::size_t i = 0; i < values.size(); ++i) {
-    const std::size_t from = i - halves[i];
-    const std::size_t to = i + halves[i] + 1;
-    means[i] = (sums[to] - sums[from]) / static_cast<double>(to - from);
+    means[i] = (sums[frames[i].to] - sums[frames[i].from]) /
+               static_cast<double>(frames[i].to - frames[i].from);
   }
   return means;
 }
@@ -69,25 +79,31 @@ double constant_term(std::array<std::array<double, kFitTerms + 1>, kFitTerms>& n
 }
 
 // The local regression of camera_shake_policy.hpp at each frame: the
-// tricube-weighted polynomial in time through the frame's centred window,
-// taken at the frame. A window too short to fix the polynomial keeps the
-// frame's own value.
+// tricube-weighted polynomial in time through the frame's window, taken at
+// the frame. The kernel reaches half the window, or the farthest frame of a
+// window shifted to one side. A window with too few weighted frames to fix
+// the polynomial gives its mean.
 std::vector<double> local_fit(const std::vector<double>& values,
                               const std::vector<std::int64_t>& times,
-                              const std::vector<std::size_t>& halves) {
-  const double radius_us = static_cast<double>(kSmoothingWindowUs) / 2.0;
+                              const std::vector<Window>& frames) {
   std::vector<double> fitted(values.size());
   for (std::size_t i = 0; i < values.size(); ++i) {
-    if (2 * halves[i] + 1 < kFitTerms) {
-      fitted[i] = values[i];
-      continue;
+    const Window window = frames[i];
+    double radius_us = static_cast<double>(kSmoothingWindowUs) / 2.0;
+    for (const std::size_t j : {window.from, window.to - 1}) {
+      radius_us = std::max(radius_us, std::abs(static_cast<double>(times[j] - times[i])));
     }
     std::array<std::array<double, kFitTerms + 1>, kFitTerms> normal{};
-    for (std::size_t j = i - halves[i]; j <= i + halves[i]; ++j) {
+    std::size_t weighted = 0;
+    double sum = 0.0;
+    for (std::size_t j = window.from; j < window.to; ++j) {
+      sum += values[j];
       const double offset_us = static_cast<double>(times[j] - times[i]);
       const double reach = std::min(1.0, std::abs(offset_us) / radius_us);
       const double cube = 1.0 - reach * reach * reach;
       const double weight = cube * cube * cube;
+      if (weight <= 0.0) continue;
+      ++weighted;
       // Offsets in seconds keep the powers near 1.
       const double t = offset_us / 1e6;
       std::array<double, 2 * kFitTerms - 1> powers{};
@@ -100,7 +116,8 @@ std::vector<double> local_fit(const std::vector<double>& values,
         normal[row][kFitTerms] += powers[row] * values[j];
       }
     }
-    fitted[i] = constant_term(normal);
+    fitted[i] = weighted > kFitTerms ? constant_term(normal)
+                                     : sum / static_cast<double>(window.to - window.from);
   }
   return fitted;
 }
@@ -178,11 +195,11 @@ std::optional<CameraPath> camera_path(std::span<const FrameMotion> motions,
     path.log_scale[i] = path.log_scale[i - 1] + filled[i - 1].log_scale;
     path.rotation[i] = path.rotation[i - 1] + filled[i - 1].rotation;
   }
-  const std::vector<std::size_t> fit_halves = half_windows(path.times_us, kSmoothingWindowUs);
-  path.smooth_x = local_fit(path.x, path.times_us, fit_halves);
-  path.smooth_y = local_fit(path.y, path.times_us, fit_halves);
-  path.smooth_log_scale = local_fit(path.log_scale, path.times_us, fit_halves);
-  path.smooth_rotation = local_fit(path.rotation, path.times_us, fit_halves);
+  const std::vector<Window> fit_windows = windows(path.times_us, kSmoothingWindowUs);
+  path.smooth_x = local_fit(path.x, path.times_us, fit_windows);
+  path.smooth_y = local_fit(path.y, path.times_us, fit_windows);
+  path.smooth_log_scale = local_fit(path.log_scale, path.times_us, fit_windows);
+  path.smooth_rotation = local_fit(path.rotation, path.times_us, fit_windows);
 
   std::vector<double> squared(frames);
   path.jitter_x_arcmin.resize(frames);
@@ -193,7 +210,7 @@ std::optional<CameraPath> camera_path(std::span<const FrameMotion> motions,
     squared[i] = path.jitter_x_arcmin[i] * path.jitter_x_arcmin[i] +
                  path.jitter_y_arcmin[i] * path.jitter_y_arcmin[i];
   }
-  path.window_rms_arcmin = centred_mean(squared, half_windows(path.times_us, kRmsWindowUs));
+  path.window_rms_arcmin = window_means(squared, windows(path.times_us, kRmsWindowUs));
   for (double& value : path.window_rms_arcmin) value = std::sqrt(value);
   return path;
 }
