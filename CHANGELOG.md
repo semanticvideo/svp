@@ -12,6 +12,16 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
+### Added
+
+- Packages measure each original audio stream's signal health: sample peak,
+  runs of clipped samples, clicks, DC offset per channel, and how closely the
+  channels move together, in 400 ms windows beside loudness and spectrum, with
+  a per-stream summary that also notes signal at the very start or end of the
+  stream. The files are `media/audio/signal_health.jsonl` and
+  `media/audio/signal_health_summary.json`, and the validator checks them.
+  Packages built before this release lack them and no longer validate.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

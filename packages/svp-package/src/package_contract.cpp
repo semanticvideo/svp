@@ -5,7 +5,7 @@
 namespace svp::package {
 namespace {
 
-constexpr std::array<PackageLayoutRequirement, 24> kRequiredPackageLayout{{
+constexpr std::array<PackageLayoutRequirement, 26> kRequiredPackageLayout{{
     {"manifest.json", PackageLayoutRequirementKind::required_entry,
      PackageLayoutRequirementArea::core},
     {"mimetype", PackageLayoutRequirementKind::required_entry,
@@ -19,6 +19,10 @@ constexpr std::array<PackageLayoutRequirement, 24> kRequiredPackageLayout{{
     {"media/audio/spectrum.jsonl", PackageLayoutRequirementKind::required_entry,
      PackageLayoutRequirementArea::core},
     {"media/audio/spectrum_summary.json", PackageLayoutRequirementKind::required_entry,
+     PackageLayoutRequirementArea::core},
+    {"media/audio/signal_health.jsonl", PackageLayoutRequirementKind::required_entry,
+     PackageLayoutRequirementArea::core},
+    {"media/audio/signal_health_summary.json", PackageLayoutRequirementKind::required_entry,
      PackageLayoutRequirementArea::core},
     {"transcript", PackageLayoutRequirementKind::required_top_level_section,
      PackageLayoutRequirementArea::core},
