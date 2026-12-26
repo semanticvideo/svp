@@ -222,6 +222,8 @@ AudioExtractStageState run_audio_extract_stage(BuildPipelineContext& context) {
       extraction_run.loudness_written;
   audio_json["audio_extraction"]["spectrum_written"] =
       extraction_run.spectrum_written;
+  audio_json["audio_extraction"]["signal_health_written"] =
+      extraction_run.signal_health_written;
   audio_json["audio_extraction"]["processor_provenance_written"] =
       extraction_run.processor_provenance_written;
   for (const std::string& blocker : extraction_run.blockers) {

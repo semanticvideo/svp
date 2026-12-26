@@ -127,7 +127,7 @@ The `verify/` scripts check the bundled binaries against the reference Homebrew 
   - FLAC extraction;
   - 16 kHz mono s16le extraction, with and without `asetpts`/`aresample` and through `amix`;
   - `ebur128` through `ffprobe -f lavfi amovie`;
-  - FLAC-to-f32le spectrum input.
+  - FLAC-to-f32le spectrum and signal-health input.
 
 ### Recorded result (2026-09-30, macOS 27.0.1 on Apple Silicon, Apple clang 21.0.0)
 
