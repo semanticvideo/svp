@@ -5,9 +5,9 @@ name: Cache cleanup
 # Actions cache limit, where GitHub would otherwise evict the shared main and
 # develop caches that every new pull request starts from.
 #
-# pull_request_target runs this workflow's own code from the base branch and
-# never checks out the pull request, so it can hold the write permission
-# safely for pull requests from forks too.
+# pull_request_target runs this workflow from the default branch, whatever the
+# pull request's base, and never checks out the pull request, so it can hold
+# the write permission safely for pull requests from forks too.
 on:
   pull_request_target:
     types:
