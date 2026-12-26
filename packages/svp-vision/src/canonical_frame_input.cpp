@@ -115,6 +115,18 @@ SeekOptions seek_options(std::int64_t seek_us, std::optional<std::int64_t> selec
   return options;
 }
 
+// A frame's time on the source's own clock, in microseconds.
+std::optional<std::int64_t> source_clock_us(const std::optional<SourceFrameId>& frame) {
+  if (!frame || frame->timebase.numerator <= 0 || frame->timebase.denominator <= 0) {
+    return std::nullopt;
+  }
+  const std::int64_t magnitude =
+      media::pts_to_microseconds(frame->pts < 0 ? -frame->pts : frame->pts, frame->timebase);
+  return frame->pts < 0 ? -magnitude : magnitude;
+}
+
+// `out_decode_start_us`, when given, receives the time on the source's own
+// clock of the first frame ffmpeg decoded: where its decoding started.
 std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path,
                                          const std::filesystem::path& source_path,
                                          std::int64_t seek_us,
@@ -122,7 +134,9 @@ std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path
                                          int height,
                                          std::string& out_error,
                                          std::optional<SourceFrameId>* out_source_frame,
-                                         std::optional<std::int64_t> select_from_us = {}) {
+                                         std::optional<std::int64_t> select_from_us = {},
+                                         std::optional<std::int64_t>* out_decode_start_us =
+                                             nullptr) {
   const SeekOptions seek = seek_options(seek_us, select_from_us);
   const std::string cmd =
       shell_quote(ffmpeg_path) +
@@ -149,6 +163,10 @@ std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path
     detail::SourceFramesReader source_frames(command, kSourceFramesOutputs);
     bytes_read = command.read(kPixelsOutput, raw_bytes.data(), expected_bytes);
     source_frame = detail::source_frame_at(source_frames.finish(), 0);
+    if (out_decode_start_us != nullptr && source_frame) {
+      *out_decode_start_us = source_clock_us(
+          detail::first_decoded_frame(source_frames.packets(), source_frame->timebase));
+    }
     exit_code = command.wait();
   } catch (const std::runtime_error& error) {
     out_error = std::string("failed to start ffmpeg: ") + error.what();
@@ -176,21 +194,13 @@ std::vector<Srgb8Pixel> decode_frame_at(const std::filesystem::path& ffmpeg_path
   return pixels;
 }
 
-// A frame's time on the source's own clock, in microseconds.
-std::optional<std::int64_t> source_clock_us(const std::optional<SourceFrameId>& frame) {
-  if (!frame || frame->timebase.numerator <= 0 || frame->timebase.denominator <= 0) {
-    return std::nullopt;
-  }
-  const std::int64_t magnitude =
-      media::pts_to_microseconds(frame->pts < 0 ? -frame->pts : frame->pts, frame->timebase);
-  return frame->pts < 0 ? -magnitude : magnitude;
-}
-
 // A seek into a file without an index, such as an MPEG transport or program
 // stream, can land past the keyframe before a frame, so decoding starts at a
-// later keyframe and the frame is skipped. When the frame found is later than
-// the one asked for, the seek starts this much earlier, then twice as far each
-// time, until it finds the frame or starts at the beginning of the file.
+// later keyframe and the frame is skipped. The frame found is the first at or
+// after the time asked for when it is no later than that time, or when
+// decoding started no later than it. Otherwise the seek starts this much
+// earlier, then twice as far each time, until decoding starts early enough or
+// starts at the beginning of the file.
 constexpr std::int64_t kSeekBackoffUs = 1'000'000;
 
 std::vector<Srgb8Pixel> decode_frame_at_source_time(const std::filesystem::path& ffmpeg_path,
@@ -206,10 +216,14 @@ std::vector<Srgb8Pixel> decode_frame_at_source_time(const std::filesystem::path&
   std::int64_t backoff_us = kSeekBackoffUs;
   for (;;) {
     std::optional<SourceFrameId> found;
+    std::optional<std::int64_t> decode_start_us;
     std::vector<Srgb8Pixel> pixels = decode_frame_at(ffmpeg_path, source_path, seek_us, width,
-                                                     height, out_error, &found, wanted);
+                                                     height, out_error, &found, wanted,
+                                                     &decode_start_us);
     const std::optional<std::int64_t> found_us = source_clock_us(found);
-    if (pixels.empty() || !found_us || *found_us <= wanted + kFrameTimeMarginUs || seek_us == 0) {
+    const bool nothing_skipped = (found_us && *found_us <= wanted + kFrameTimeMarginUs) ||
+                                 (decode_start_us && *decode_start_us <= wanted);
+    if (pixels.empty() || !found_us || nothing_skipped || seek_us == 0) {
       if (out_source_frame != nullptr) *out_source_frame = found;
       return pixels;
     }

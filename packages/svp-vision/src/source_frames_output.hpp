@@ -15,6 +15,7 @@
 #include "svp/vision/source_frame_id.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <optional>
 #include <string>
@@ -41,6 +42,12 @@ struct SourceFramesOutputs {
 [[nodiscard]] std::vector<std::optional<SourceFrameId>> parse_source_frames(
     const std::string& pictures, const std::string& packets);
 
+// The source frame the decoder gave first, its time in `timebase`: where
+// decoding started, before any frame was dropped to reach the seek. Empty
+// when the log does not say.
+[[nodiscard]] std::optional<SourceFrameId> first_decoded_frame(const std::string& packets,
+                                                               media::Rational timebase);
+
 // Collects both outputs on a thread of its own, so the command never waits
 // for a reader of them.
 class SourceFramesReader {
@@ -53,6 +60,8 @@ class SourceFramesReader {
 
   // Waits for the end of both.
   [[nodiscard]] std::vector<std::optional<SourceFrameId>> finish();
+  // The packet log, once finish() returned.
+  [[nodiscard]] const std::string& packets() const { return texts_.at(1); }
 
  private:
   MultiOutputCommand& command_;

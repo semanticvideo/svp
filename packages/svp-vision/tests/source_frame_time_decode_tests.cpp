@@ -272,6 +272,40 @@ void another_streams_frames_are_not_claimed(const fs::path& ffmpeg, const fs::pa
   require(frame->stream_index == 1, "ffmpeg read the default stream, which is not the primary");
 }
 
+// A time between two frames finds the later one with a single decode when
+// the seek lands before it, rather than starting again from further back.
+void a_time_between_frames_needs_one_decode(const fs::path& ffmpeg, const fs::path& ffprobe,
+                                            const fs::path& clip, const fs::path& folder) {
+  const fs::path runs = folder / "runs";
+  const fs::path counting = folder / "counting-ffmpeg";
+  {
+    std::ofstream script(counting);
+    script << "#!/bin/sh\necho run >> " << quoted(runs) << "\nexec " << quoted(ffmpeg)
+           << " \"$@\"\n";
+  }
+  fs::permissions(counting, fs::perms::owner_all);
+  const Clip source(clip, ffmpeg, ffprobe);
+  constexpr std::int64_t kSeekUs = 1'100'000;
+  std::optional<SourceFrameId> frame;
+  const auto pixels = source.seek(kSeekUs, frame);
+  const SourceFrameTime time = source.source_time(frame);
+  // Half a millisecond before the frame: after the one before it at any rate
+  // below 2000 frames a second.
+  constexpr std::int64_t kBeforeUs = 500;
+  std::optional<SourceFrameId> found;
+  std::string error;
+  const auto decoded = decode_rgb_frame_at_source_time(
+      counting, source.plan().source_path, video_start_us(source.plan()), time.pts_us - kBeforeUs,
+      kWidth, kHeight, error, &found);
+  require(!decoded.empty() && found.has_value() && found->pts == frame->pts &&
+              same_pixels(decoded, pixels),
+          "a time just before a frame finds that frame: " + error);
+  std::ifstream lines(runs);
+  std::size_t count = 0;
+  for (std::string line; std::getline(lines, line);) ++count;
+  require(count == 1, "it takes one decode, not " + std::to_string(count));
+}
+
 }  // namespace
 
 int main() {
@@ -304,6 +338,7 @@ int main() {
     // A program stream states a time for some of its frames only.
     require(uneven("uneven.mpg", "mpeg2video").known > 0, "a stated time is known");
     another_streams_frames_are_not_claimed(ffmpeg, ffprobe, fixture, folder.path() / "two.mp4");
+    a_time_between_frames_needs_one_decode(ffmpeg, ffprobe, fixture, folder.path());
     require(different > 0, "one sampling time can stand for two source frames");
   } catch (const std::exception& error) {
     std::cerr << "FAILED: " << error.what() << '\n';

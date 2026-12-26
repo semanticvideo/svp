@@ -115,9 +115,10 @@ struct DecodedCanonicalFrames {
 // width x height. The seeks above count from the start of the whole file,
 // which differs when the video starts after another stream; use these where
 // a frame must be exactly the one at a known source time, such as a time
-// the dense scan gave. A time between frames finds the next frame, but may
-// decode from far earlier in a file without an index. `video_start` is
-// video_start_us() of the source's plan.
+// the dense scan gave. A time between frames finds the first frame after it.
+// Decoding starts again from further back only when the seek landed past the
+// time, as in a file without an index. `video_start` is video_start_us() of
+// the source's plan.
 [[nodiscard]] std::vector<Srgb8Pixel> decode_rgb_frame_at_source_time(
     const std::filesystem::path& ffmpeg_path,
     const std::filesystem::path& source_path,
