@@ -61,7 +61,11 @@ inline constexpr int kTrackIterations = 30;
 inline constexpr double kTrackPrecisionPx = 0.01;
 // A window whose gradients are too weak to place a point (the smaller
 // eigenvalue of its gradient matrix, per pixel, under this value) is lost at
-// once: flat sky or wall gives no position at all.
+// once: flat sky or wall gives no position at all. The value is OpenCV's
+// default for pyramidal Lucas-Kanade. It only decides how early a point that
+// cannot be placed is dropped: one it lets through drifts and fails the
+// round trip below, and the fit takes only points that agree, so the
+// measured motion does not hang on it.
 inline constexpr double kTrackMinEigenvalue = 1e-4;
 // A point is tracked forward and back again; one that does not return to
 // within half a pixel of where it started was lost, as at an edge that
@@ -78,7 +82,9 @@ inline constexpr double kFitTolerancePx = 0.25;
 // needs two points, so 2000 draws reach that confidence while the
 // background holds as few as 6 percent of the points: 1 - (1 - 0.06^2)^2000
 // is above 0.999. The fit is then refined over its inliers by
-// Levenberg-Marquardt, which settles a similarity motion within these steps.
+// Levenberg-Marquardt, at most this many steps, OpenCV's default: it starts
+// from a motion that already fits every inlier within the tolerance, so it
+// only polishes four parameters, which takes a few steps.
 inline constexpr int kFitIterations = 2000;
 inline constexpr double kFitConfidence = 0.999;
 inline constexpr int kFitRefineIterations = 10;
@@ -147,6 +153,10 @@ inline constexpr double kArcminPerDegree = 60.0;
 // would fit it exactly and read it as steady. A shifted window leaves more
 // of a 1 Hz sway as jitter, about seven tenths of it, and a fast move eased
 // in over half a second right at a stretch's start can read near the limit.
+// A window with too few frames of weight above 0 for a quadratic to leave
+// one of them free to differ from it, as at an end of a stretch below about
+// 3 frames a second, takes a straight line instead, which follows a steady
+// move just as closely, so a smooth pan never reads as jitter there.
 inline constexpr std::int64_t kSmoothingWindowUs = 1'500'000;
 inline constexpr int kPathFitDegree = 2;
 // Jitter is judged by its root-mean-square over one second around each
@@ -181,7 +191,11 @@ inline constexpr double kDeliberateMotionArcminPerSecond = 20.0;
 // direction for at least one jitter window: a briefer change of
 // the intentional path is a bump or a nudge of the framing. A shot's
 // dominant motion is the motion its moves carry the picture farthest along,
-// however long it holds still around them; a shot with no move is static.
+// however long it holds still around them or whether they come back; a zoom
+// in and a zoom out are one motion, as a pan left and right are. A shot with
+// no move is static. Drift and sway count by speed alone: a handheld sway
+// that carries the picture past the deliberate speed for a move's length is
+// seen as motion and names the shot.
 inline constexpr std::int64_t kMinimumMoveUs = kRmsWindowUs;
 
 // The policy as recorded in the summary and the processor record.

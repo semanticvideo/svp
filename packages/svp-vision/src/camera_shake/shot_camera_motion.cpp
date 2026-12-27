@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace svp::vision::camera_shake {
@@ -80,10 +81,25 @@ std::optional<CameraMotion> dominant_motion(std::span<const CameraPath* const> p
     add_moves(scaled(path->smooth_rotation, edge_arcmin), times, CameraMotion::roll,
               CameraMotion::roll, travel);
   }
+  // A zoom's two directions are one motion, as a pan's are, so a zoom in and
+  // back out counts all its travel; it is named by the direction that
+  // carried the picture farther, zoom_in when they are even.
+  const auto share = [&](CameraMotion motion) { return travel[static_cast<std::size_t>(motion)]; };
+  const CameraMotion zoom =
+      share(CameraMotion::zoom_out) > share(CameraMotion::zoom_in) ? CameraMotion::zoom_out
+                                                                    : CameraMotion::zoom_in;
+  const std::array<std::pair<CameraMotion, double>, 4> motions{{
+      {CameraMotion::pan, share(CameraMotion::pan)},
+      {CameraMotion::tilt, share(CameraMotion::tilt)},
+      {zoom, share(CameraMotion::zoom_in) + share(CameraMotion::zoom_out)},
+      {CameraMotion::roll, share(CameraMotion::roll)},
+  }};
   CameraMotion dominant = CameraMotion::static_camera;
-  for (std::size_t motion = 0; motion < kMotions; ++motion) {
-    if (travel[motion] > travel[static_cast<std::size_t>(dominant)]) {
-      dominant = static_cast<CameraMotion>(motion);
+  double farthest = 0.0;
+  for (const auto& [motion, distance] : motions) {
+    if (distance > farthest) {
+      dominant = motion;
+      farthest = distance;
     }
   }
   return dominant;

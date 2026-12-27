@@ -52,37 +52,49 @@ std::vector<double> window_means(const std::vector<double>& values,
 
 constexpr std::size_t kFitTerms = static_cast<std::size_t>(kPathFitDegree) + 1;
 
-// The constant term of the weighted least-squares polynomial through
-// `normal` (the normal equations, kFitTerms rows of kFitTerms + 1), by
-// Gaussian elimination with partial pivoting.
-double constant_term(std::array<std::array<double, kFitTerms + 1>, kFitTerms>& normal) {
-  for (std::size_t column = 0; column < kFitTerms; ++column) {
+// The constant term of the weighted least-squares polynomial of `terms`
+// terms (up to kFitTerms) through `normal`, the normal equations of the full
+// degree: their leading `terms` rows and columns are those of the lower
+// degree, and column kFitTerms holds the right-hand side. Solved by Gaussian
+// elimination with partial pivoting.
+double constant_term(std::array<std::array<double, kFitTerms + 1>, kFitTerms> normal,
+                     std::size_t terms) {
+  for (std::size_t column = 0; column < terms; ++column) {
     std::size_t pivot = column;
-    for (std::size_t row = column + 1; row < kFitTerms; ++row) {
+    for (std::size_t row = column + 1; row < terms; ++row) {
       if (std::abs(normal[row][column]) > std::abs(normal[pivot][column])) pivot = row;
     }
     std::swap(normal[column], normal[pivot]);
-    for (std::size_t row = column + 1; row < kFitTerms; ++row) {
+    for (std::size_t row = column + 1; row < terms; ++row) {
       const double factor = normal[row][column] / normal[column][column];
-      for (std::size_t k = column; k <= kFitTerms; ++k) {
-        normal[row][k] -= factor * normal[column][k];
-      }
+      for (std::size_t k = column; k < terms; ++k) normal[row][k] -= factor * normal[column][k];
+      normal[row][kFitTerms] -= factor * normal[column][kFitTerms];
     }
   }
-  std::array<double, kFitTerms> terms{};
-  for (std::size_t row = kFitTerms; row-- > 0;) {
+  std::array<double, kFitTerms> solved{};
+  for (std::size_t row = terms; row-- > 0;) {
     double value = normal[row][kFitTerms];
-    for (std::size_t k = row + 1; k < kFitTerms; ++k) value -= normal[row][k] * terms[k];
-    terms[row] = value / normal[row][row];
+    for (std::size_t k = row + 1; k < terms; ++k) value -= normal[row][k] * solved[k];
+    solved[row] = value / normal[row][row];
   }
-  return terms[0];
+  return solved[0];
+}
+
+// The terms of the fit through `weighted` frames of weight above 0: the
+// quadratic while it leaves the path a frame to differ from it by, so an
+// end frame is not fitted exactly and read as steady; with fewer frames, a
+// straight line, which follows a steady move as the quadratic does; and a
+// single frame's own value.
+constexpr std::size_t kLineTerms = 2;
+std::size_t fit_terms(std::size_t weighted) {
+  if (weighted > kFitTerms) return kFitTerms;
+  return std::min(weighted, kLineTerms);
 }
 
 // The local regression of camera_shake_policy.hpp at each frame: the
 // tricube-weighted polynomial in time through the frame's window, taken at
 // the frame. The kernel reaches half the window, or the farthest frame of a
-// window shifted to one side. A window with too few weighted frames to fix
-// the polynomial gives its mean.
+// window shifted to one side.
 std::vector<double> local_fit(const std::vector<double>& values,
                               const std::vector<std::int64_t>& times,
                               const std::vector<Window>& frames) {
@@ -95,9 +107,7 @@ std::vector<double> local_fit(const std::vector<double>& values,
     }
     std::array<std::array<double, kFitTerms + 1>, kFitTerms> normal{};
     std::size_t weighted = 0;
-    double sum = 0.0;
     for (std::size_t j = window.from; j < window.to; ++j) {
-      sum += values[j];
       const double offset_us = static_cast<double>(times[j] - times[i]);
       const double reach = std::min(1.0, std::abs(offset_us) / radius_us);
       const double cube = 1.0 - reach * reach * reach;
@@ -116,8 +126,7 @@ std::vector<double> local_fit(const std::vector<double>& values,
         normal[row][kFitTerms] += powers[row] * values[j];
       }
     }
-    fitted[i] = weighted > kFitTerms ? constant_term(normal)
-                                     : sum / static_cast<double>(window.to - window.from);
+    fitted[i] = constant_term(normal, fit_terms(weighted));
   }
   return fitted;
 }

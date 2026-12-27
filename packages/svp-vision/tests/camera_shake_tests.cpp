@@ -247,6 +247,17 @@ void test_jitter_is_measured_apart_from_a_pan() {
     require(!span.exceeds_limit && span.window_rms_arcmin_max < 0.01,
             "a steady pan has no jitter");
   }
+  // At a few frames a second an end frame's window holds too few frames for
+  // a quadratic; the fit that replaces it still follows the pan.
+  constexpr double kSeconds = 10.0;
+  for (const double rate : {2.0, 2.5, 3.0}) {
+    const auto frame_us = static_cast<std::int64_t>(std::llround(1'000'000.0 / rate));
+    const auto frames = static_cast<std::size_t>(kSeconds * rate);
+    for (const camera_shake::ShakeSpan& span : spans_of(clip(frames, pan, kStill, kStill, frame_us))) {
+      require(span.window_rms_arcmin_max < 0.01,
+              "a steady pan has no jitter at " + std::to_string(rate) + " frames a second");
+    }
+  }
 
   // The same pan eased in and out over a second, as an operator starts and
   // stops a move: speeding up and slowing down is intention, not jitter.
@@ -338,33 +349,66 @@ void test_a_stretch_shorter_than_the_window_is_not_measured() {
           "two thirds of a second cannot tell jitter from intention");
 }
 
-// A frame whose time repeats or goes back is left out, so the spans on
-// either side of it never overlap.
-void test_a_repeated_or_earlier_time_splits_without_overlap() {
+// A frame whose time repeats, goes back, or jumps forward is left out, and
+// only it: the frames after it are still measured, and the spans on either
+// side of it never overlap. After a reset, measuring resumes past the time
+// already measured.
+void test_an_out_of_order_time_leaves_out_only_that_frame() {
+  struct Case {
+    std::string name;
+    std::vector<std::int64_t> times;
+    std::size_t measured = 0;
+    // Where the last frame on the timeline ends.
+    std::int64_t end_us = 0;
+  };
   constexpr std::size_t kFrames = 120;
   constexpr std::size_t kOdd = kFrames / 2;
+  std::vector<std::int64_t> steady(kFrames);
+  for (std::size_t i = 0; i < kFrames; ++i) steady[i] = static_cast<std::int64_t>(i) * kFrameUs;
+  const std::int64_t steady_end_us = static_cast<std::int64_t>(kFrames) * kFrameUs;
+  std::vector<Case> cases{{"a repeated time", steady, kFrames - 1, steady_end_us},
+                          {"an earlier time", steady, kFrames - 1, steady_end_us},
+                          {"a jump forward", steady, kFrames - 1, steady_end_us}};
+  cases[0].times[kOdd] = cases[0].times[kOdd - 1];
+  cases[1].times[kOdd] = (cases[1].times[kOdd - 2] + cases[1].times[kOdd - 1]) / 2;
+  // An hour into a clip of a few seconds.
+  constexpr std::int64_t kHourUs = 3'600'000'000;
+  cases[2].times[kOdd] = kHourUs;
+  // A reset half way back: the frames after it that repeat measured time are
+  // left out, and those past it are measured.
+  constexpr std::size_t kResetFrames = 180;
+  constexpr std::size_t kReset = kResetFrames / 2;
+  constexpr std::size_t kBack = kReset / 2;
+  Case reset{"a reset", {}, kResetFrames - kBack,
+             static_cast<std::int64_t>(kResetFrames - kBack) * kFrameUs};
+  for (std::size_t i = 0; i < kResetFrames; ++i) {
+    const std::size_t place = i < kReset ? i : i - kBack;
+    reset.times.push_back(static_cast<std::int64_t>(place) * kFrameUs);
+  }
+  cases.push_back(reset);
+
   const cv::Mat image = scene();
   const Raster still = view(image, 0.0, 0.0);
-  std::vector<std::int64_t> repeated(kFrames);
-  for (std::size_t i = 0; i < kFrames; ++i) repeated[i] = static_cast<std::int64_t>(i) * kFrameUs;
-  std::vector<std::int64_t> earlier = repeated;
-  repeated[kOdd] = repeated[kOdd - 1];
-  earlier[kOdd] = (earlier[kOdd - 2] + earlier[kOdd - 1]) / 2;
-  for (const std::vector<std::int64_t>& times : {repeated, earlier}) {
+  for (const Case& test : cases) {
+    const std::size_t frames = test.times.size();
     camera_shake::CameraShakeAnalyzer analyzer{svp::media::MediaIngestPlan{}};
     dense_scan::DenseScanResult scan;
-    scan.frames_decoded = kFrames;
+    scan.frames_decoded = frames;
     scan.nominal_frame_duration_us = kFrameUs;
-    for (std::size_t i = 0; i < kFrames; ++i) {
+    for (std::size_t i = 0; i < frames; ++i) {
       analyzer.add({.index = i, .motion = still});
-      scan.frame_pts_us.emplace_back(times[i]);
+      scan.frame_pts_us.emplace_back(test.times[i]);
     }
     const camera_shake::CameraShakeResult result = analyzer.finish(
-        scan, {{.first_frame = 0, .last_frame = kFrames - 1}}, {},
-        std::vector<bool>(kFrames, false));
-    require(result.frames_measured == kFrames - 1, "only the out-of-order frame is left out");
+        scan, {{.first_frame = 0, .last_frame = frames - 1}}, {},
+        std::vector<bool>(frames, false));
+    require(result.frames_measured == test.measured,
+            "after " + test.name + ", every frame on the timeline is measured");
+    require(!result.spans.empty() && result.spans.back().end_us == test.end_us,
+            "after " + test.name + ", the spans run to the last frame's end");
     for (std::size_t i = 1; i < result.spans.size(); ++i) {
-      require(result.spans[i].start_us >= result.spans[i - 1].end_us, "spans never overlap");
+      require(result.spans[i].start_us >= result.spans[i - 1].end_us,
+              "spans never overlap after " + test.name);
     }
   }
 }
@@ -415,6 +459,49 @@ void test_dominant_motion() {
   };
   require(motion_of(clip(300, then_hold, kStill, kStill)) == camera_shake::CameraMotion::pan,
           "a pan that then holds is a pan");
+
+  // A zoom in and back out counts all its travel, as a pan and back does,
+  // and is named by the direction that went farther.
+  const double move_speed = 3 * speed;
+  const auto ramp = [](double t, double from, double to) {
+    return std::clamp(t, from, to) - from;
+  };
+  const auto zoom_and_pan = [&](double in_seconds, double out_seconds) {
+    const double pan_from = in_seconds + out_seconds + 0.5;
+    const double pan_seconds = 2.5;
+    const auto zoom = [=](double t) {
+      return move_speed * (ramp(t, 0.0, in_seconds) - ramp(t, in_seconds, in_seconds + out_seconds)) /
+             (kAngles.width_arcmin / 2);
+    };
+    const auto pan = [=](double t) {
+      return move_speed * ramp(t, pan_from, pan_from + pan_seconds) / kAngles.width_arcmin;
+    };
+    const auto frames = static_cast<std::size_t>((pan_from + pan_seconds + 1.0) * kFramesPerSecond);
+    return motion_of(clip(frames, pan, kStill, zoom));
+  };
+  require(zoom_and_pan(2.0, 1.5) == camera_shake::CameraMotion::zoom_in,
+          "120 arc minutes in and 90 back out beat a 150 arc minute pan, as a zoom in");
+  require(zoom_and_pan(1.5, 2.0) == camera_shake::CameraMotion::zoom_out,
+          "90 arc minutes in and 120 back out beat a 150 arc minute pan, as a zoom out");
+
+  // A handheld sway is named by its speed: one that stays under the
+  // deliberate speed holds the framing, and one that passes it for a move's
+  // length is seen as motion.
+  constexpr double kSwayHz = 0.25;
+  constexpr std::size_t kSwayFrames = 360;
+  const auto sway = [&](double arcmin) {
+    return [=](double t) {
+      return arcmin * std::sin(2.0 * std::numbers::pi * kSwayHz * t) / kAngles.width_arcmin;
+    };
+  };
+  // Peak speeds of 2 pi x 0.25 Hz x the amplitude: about 16 and 31 arc
+  // minutes a second.
+  require(motion_of(clip(kSwayFrames, sway(10.0), kStill, kStill)) ==
+              camera_shake::CameraMotion::static_camera,
+          "a sway under the deliberate speed is static");
+  require(motion_of(clip(kSwayFrames, sway(20.0), kStill, kStill)) ==
+              camera_shake::CameraMotion::pan,
+          "a sway past the deliberate speed for a move's length is a pan");
 }
 
 }  // namespace
@@ -431,7 +518,7 @@ int main() {
     test_spans_split_at_the_limit();
     test_unmeasured_pairs_follow_their_neighbours();
     test_a_stretch_shorter_than_the_window_is_not_measured();
-    test_a_repeated_or_earlier_time_splits_without_overlap();
+    test_an_out_of_order_time_leaves_out_only_that_frame();
     test_dominant_motion();
   } catch (const std::exception& error) {
     std::cerr << "camera shake test failed: " << error.what() << "\n";

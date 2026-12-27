@@ -1,6 +1,7 @@
 #include "svp/vision/camera_shake/camera_shake_analysis.hpp"
 
 #include "svp/vision/camera_shake/camera_shake_policy.hpp"
+#include "svp/vision/camera_shake/rising_frames.hpp"
 #include "svp/vision/dense_scan/dense_scan_policy.hpp"
 
 #include <algorithm>
@@ -20,8 +21,8 @@ double display_aspect_ratio(const media::MediaIngestPlan& plan) {
          static_cast<double>(dense_scan::kMotionRasterHeight);
 }
 
-// The stretches of one shot: runs of its frames that are timed, later than
-// every frame before them, and neither black nor inside a transition.
+// The stretches of one shot: runs of its frames that are timed, on the
+// forward timeline, and neither black nor inside a transition.
 std::vector<Stretch> shot_stretches(const shot_detection::DetectedShot& shot,
                                     const std::vector<std::optional<std::int64_t>>& times,
                                     const std::vector<bool>& excluded) {
@@ -70,28 +71,30 @@ CameraShakeResult CameraShakeAnalyzer::finish(
   for (const std::optional<std::int64_t>& time : scan.frame_pts_us) {
     if (time) ++result.frames_timed;
   }
-  const std::vector<std::optional<picture_health::FrameInterval>> intervals =
-      picture_health::frame_intervals(scan.frame_pts_us, scan.nominal_frame_duration_us);
-  result.coverage = picture_health::scan_range(intervals);
+  result.coverage = picture_health::scan_range(
+      picture_health::frame_intervals(scan.frame_pts_us, scan.nominal_frame_duration_us));
 
   std::vector<bool> excluded(scan.frame_pts_us.size(), false);
   for (std::size_t f = 0; f < excluded.size() && f < dark_frames.size(); ++f) {
     excluded[f] = dark_frames[f];
   }
-  // A frame whose time repeats or comes before a frame decoded earlier has
-  // no place on a path that runs forward in time, and its interval would
-  // overlap another frame's: it is left out, so every frame a stretch keeps
-  // starts after the end of every frame before it.
-  std::optional<std::int64_t> latest;
+  // A frame whose time repeats, comes before a frame decoded earlier, or
+  // jumps past the frames after it has no place on a path that runs forward
+  // in time, and its interval would overlap another frame's: it is left out,
+  // and only it, so the frames on either side are still measured and every
+  // frame kept starts after the end of every kept frame before it. Frames
+  // last until the next kept frame, so the frame before a jump does not
+  // reach to it.
+  const std::vector<bool> rising = rising_frames(scan.frame_pts_us);
+  std::vector<std::optional<std::int64_t>> timeline = scan.frame_pts_us;
   for (std::size_t f = 0; f < excluded.size(); ++f) {
-    const std::optional<std::int64_t>& time = scan.frame_pts_us[f];
-    if (!time) continue;
-    if (latest && *time <= *latest) {
+    if (timeline[f] && !rising[f]) {
       excluded[f] = true;
-      continue;
+      timeline[f].reset();
     }
-    latest = time;
   }
+  const std::vector<std::optional<picture_health::FrameInterval>> intervals =
+      picture_health::frame_intervals(timeline, scan.nominal_frame_duration_us);
   for (const shot_detection::Transition& transition : transitions) {
     for (std::size_t f = transition.first; f <= transition.last && f < excluded.size(); ++f) {
       excluded[f] = true;

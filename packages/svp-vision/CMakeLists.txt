@@ -84,6 +84,7 @@ add_library(svp-vision
   src/camera_shake/frame_motion.cpp
   src/camera_shake/jitter_frequency.cpp
   src/camera_shake/motion_batches.cpp
+  src/camera_shake/rising_frames.cpp
   src/camera_shake/shake_spans.cpp
   src/camera_shake/shot_camera_motion.cpp
   src/picture_health/flash_transitions.cpp
