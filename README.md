@@ -58,6 +58,7 @@ validator coverage.
 | `tools/svp-validator/` | CLI for validating `.svp` packages. |
 | `tools/svp-inspector/` | CLI for inspecting and querying package contents. |
 | `tools/svp-models-tool/` | Model-bundle verification utility. |
+| `tools/svp-bench/` | Developer benchmark that compares two installs on the same clips: stage timings, memory, CPU, and package equivalence. |
 | `fixtures/` | Small package fixtures for validator and reader behavior. |
 | `scripts/` | Utility scripts, spec checks, fixture generation, and reports. |
 
