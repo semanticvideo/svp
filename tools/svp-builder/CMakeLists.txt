@@ -341,12 +341,15 @@ if(BUILD_TESTING)
   set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
   # Its checks that decode video: also skips without ffmpeg and ffprobe
-  # (tests/real_media_fixture.hpp).
+  # (tests/real_media_fixture.hpp). Runs alone: its fake supply gives a real
+  # build a bounded time to reach its index, which other tests sharing the
+  # cores can push past.
   add_test(NAME svp-builder-distributed-build-failure-real-media-tests
            COMMAND svp-builder-distributed-build-failure-tests --real-media
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
-    SKIP_REGULAR_EXPRESSION "^Skipping:")
+    SKIP_REGULAR_EXPRESSION "^Skipping:"
+    RUN_SERIAL TRUE)
 
   # Decodes generated clips; skips without ffmpeg and ffprobe
   # (tests/real_media_fixture.hpp).

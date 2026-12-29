@@ -78,6 +78,7 @@ void VisualEntityWindowFold::add_window_provenance(EntityTrackResult& window_res
       {"scene_change_burst_frames", plan_.depth_schedule.scene_change_burst_frames}};
   window_result.parameters_json["window_assembly"] = {
       {"minimum_overlap_iou", assembly.minimum_overlap_iou},
+      {"overlap_sample_pairing", "nearest_within_half_sample_interval"},
       {"maximum_entity_area_ratio", assembly.maximum_entity_area_ratio},
       {"minimum_observation_count", assembly.minimum_observation_count},
       {"minimum_reacquisition_similarity", assembly.minimum_reacquisition_similarity},

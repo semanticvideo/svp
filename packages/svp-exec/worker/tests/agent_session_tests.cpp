@@ -61,6 +61,8 @@ class AgentHarness {
             },
         .launcher = {},
         .local_load = std::move(local_load)});
+    // The reserve grows with this Mac's memory, so ample room is counted past it.
+    available_ = core_->ledger().reserve_bytes() + kAmpleRoom;
     agent_ = std::thread([this, coordinator_id = std::move(coordinator_id)] {
       end_ = serve_agent_session(*core_, *channel_.right_reader, *channel_.right_writer,
                                  "ws-test-" + std::to_string(++sessions_),
@@ -99,7 +101,10 @@ class AgentHarness {
   TemporaryDirectory scratch_;
   std::unique_ptr<AgentCore> core_;
   FrameChannel channel_;
-  std::atomic<std::uint64_t> available_{64 * kGiB};
+  // Free memory past the reserve that every scenario's tasks fit in unless
+  // it sets its own.
+  static constexpr std::uint64_t kAmpleRoom = 64 * kGiB;
+  std::atomic<std::uint64_t> available_{0};
   std::thread agent_;
   AgentSessionEnd end_ = AgentSessionEnd::protocol_error;
   inline static std::atomic<int> sessions_{0};
@@ -317,7 +322,9 @@ void test_admission_rejects_a_task_that_does_not_fit() {
   (void)client.hello(hello_for(runtime));
   TransferStats stats;
   client.ensure_runtime(runtime, stats);
-  agent.set_available(3 * kGiB);
+  // The reserve grows with this Mac's memory, so room is measured past it:
+  // a fixed amount would leave nothing free on a Mac with more memory.
+  agent.set_available(agent.core().ledger().reserve_bytes() + 3 * kGiB);
   TaskSpec big = toy_spec("task.toy.a_001", 8);
   big.resources.est_peak_rss_mb = 4096;
   agent.writer().write(make_leased_assign_frame(big, lease("lease-big")));

@@ -30,6 +30,12 @@ replayable source-derived audio; that filtering happens in `svp-package`.
 `undecodable_audio_record.cpp` writes the others into `audio_absence.json` as
 `undecodable_audio_streams` (RC2 §10.2). A stream that has a decoder but fails
 to decode stays a failed extraction.
+Loudness, spectrum, and signal health (RC2 §10.5 to §10.7) are measured on
+each extracted original stream at its native rate and channels.
+`signal_health_analyzer.cpp` records sample peak, clipped runs, clicks, DC
+offset, and inter-channel correlation per 400 ms window, under the detector
+policy in `signal_health_policy.hpp`, which the summary and processor record
+repeat.
 In `svp-audio/tasks`, ASR calibration tasks can request chunk timings with the
 optional boolean `measure_chunks`. Ordinary ASR tasks keep their original
 parameter shape.
