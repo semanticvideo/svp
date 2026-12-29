@@ -1,11 +1,13 @@
 #include "svp/package/package_contract.hpp"
 
+#include "svp/vision/picture_health/picture_health_record_names.hpp"
+
 #include <array>
 
 namespace svp::package {
 namespace {
 
-constexpr std::array<PackageLayoutRequirement, 26> kRequiredPackageLayout{{
+constexpr std::array<PackageLayoutRequirement, 28> kRequiredPackageLayout{{
     {"manifest.json", PackageLayoutRequirementKind::required_entry,
      PackageLayoutRequirementArea::core},
     {"mimetype", PackageLayoutRequirementKind::required_entry,
@@ -24,6 +26,10 @@ constexpr std::array<PackageLayoutRequirement, 26> kRequiredPackageLayout{{
      PackageLayoutRequirementArea::core},
     {"media/audio/signal_health_summary.json", PackageLayoutRequirementKind::required_entry,
      PackageLayoutRequirementArea::core},
+    {svp::vision::picture_health::kPictureHealthEntry,
+     PackageLayoutRequirementKind::required_entry, PackageLayoutRequirementArea::core},
+    {svp::vision::picture_health::kPictureHealthSummaryEntry,
+     PackageLayoutRequirementKind::required_entry, PackageLayoutRequirementArea::core},
     {"transcript", PackageLayoutRequirementKind::required_top_level_section,
      PackageLayoutRequirementArea::core},
     {"timeline", PackageLayoutRequirementKind::required_top_level_section,

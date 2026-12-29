@@ -924,6 +924,36 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "A picture health span does not validate against picture-health-span.schema.json, its measurements are not exactly those its kind names, its ID repeats, or its target_id or processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "A picture health span has invalid timing, is out of order, overlaps a span of its kind, lies outside the scanned range, or misstates whether it starts at the head or ends at the tail.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "picture_health_summary.json does not validate against picture-health-summary.schema.json, its scan counts or range are inconsistent, its span counts disagree with the span records, or its processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_PROVENANCE_INVALID_CAPTURE",
       "severity": "error",
       "report_bucket": "errors",

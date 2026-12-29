@@ -1,0 +1,19 @@
+{
+  "id": "pich_00000001",
+  "start_us": 0.5,
+  "end_us": 1001000,
+  "start_sec": "0.000",
+  "end_sec": "1.001",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "kind": "black",
+  "frame_count": 30,
+  "starts_at_head": true,
+  "ends_at_tail": false,
+  "luma_mean": 0.0,
+  "measurements": {
+    "black_area_min": 1.0,
+    "luma_max": 0.0
+  },
+  "processor_id": "proc_picture_health_0001"
+}

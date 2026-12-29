@@ -4,6 +4,8 @@ find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d)
 add_library(svp-vision
   src/canonical_frame_input.cpp
   src/color_frame_sampling.cpp
+  src/dense_scan/dense_frame_scan.cpp
+  src/dense_scan/frame_signals.cpp
   src/face_capture/best_snapshots.cpp
   src/face_capture/face_appearance_builder.cpp
   src/face_capture/face_capture_parameters.cpp
@@ -72,6 +74,13 @@ add_library(svp-vision
   src/parallel_group_memory.cpp
   src/multi_output_command.cpp
   src/piped_process.cpp
+  src/picture_health/flash_transitions.cpp
+  src/picture_health/held_picture.cpp
+  src/picture_health/picture_health_analysis.cpp
+  src/picture_health/picture_health_policy.cpp
+  src/picture_health/picture_health_records.cpp
+  src/picture_health/picture_spans.cpp
+  src/picture_health/visual_field.cpp
   src/pp_ocr/detection.cpp
   src/pp_ocr/model_bundles.cpp
   src/pp_ocr/recognition.cpp
@@ -228,6 +237,11 @@ if(BUILD_TESTING)
   set_tests_properties(svp-vision-face-frame-analysis-tests
                        svp-vision-face-snapshot-encoder-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
+
+  add_executable(svp-vision-picture-health-tests tests/picture_health_tests.cpp)
+  target_compile_features(svp-vision-picture-health-tests PRIVATE cxx_std_20)
+  target_link_libraries(svp-vision-picture-health-tests PRIVATE svp::vision)
+  add_test(NAME svp-vision-picture-health-tests COMMAND svp-vision-picture-health-tests)
 
   add_executable(svp-vision-piped-process-tests tests/piped_process_tests.cpp)
   target_compile_features(svp-vision-piped-process-tests PRIVATE cxx_std_20)

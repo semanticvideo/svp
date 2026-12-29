@@ -98,6 +98,12 @@ inline constexpr std::string_view kCodeMediaInvalidSignalHealthSummary =
     "ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY";
 inline constexpr std::string_view kCodeMediaInvalidUndecodableAudio =
     "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthRecord =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthTiming =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthSummary =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY";
 inline constexpr std::string_view kCodeProvenanceInvalidCapture =
     "ERR_PROVENANCE_INVALID_CAPTURE";
 inline constexpr std::string_view kCodeEmbeddingRequiredCoverageMissing =

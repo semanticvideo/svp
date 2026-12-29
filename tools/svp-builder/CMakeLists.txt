@@ -20,6 +20,7 @@ add_library(svp-builder-lib
   src/build_thread_plan.cpp
   src/capture_provenance.cpp
   src/foundation_color_stage.cpp
+  src/picture_health_stage.cpp
   src/foundation_ocr_stage.cpp
   src/microphone_asr_stage.cpp
   src/build_interrupt.cpp
@@ -81,6 +82,7 @@ add_library(svp-builder-lib
   src/engine/stage_tasks_audio.cpp
   src/engine/stage_tasks_embeddings.cpp
   src/engine/stage_tasks_foundation.cpp
+  src/engine/stage_tasks_picture_health.cpp
   src/engine/stage_tasks_package.cpp
   src/engine/stage_tasks_svpi.cpp
   src/engine/stage_tasks_vision.cpp

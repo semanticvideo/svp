@@ -90,6 +90,7 @@ Current real builder output may include these layer families:
 | Text/OCR | `text_regions.jsonl`, `text_observations.jsonl`, `numeric_values.jsonl`, `evidence_crops.jsonl`, `text_absence.json` |
 | Color | `color_observations.jsonl`, `color_summary.json`, `color_absence.json` |
 | Timeline | `frames.jsonl`, `shots.jsonl`, `scenes.jsonl` |
+| Picture health | `media/video/picture_health.jsonl` (black, frozen, flashing, crushed, and clipped spans from a scan of every frame), `picture_health_summary.json` |
 | Spatial/depth/embeddings | depth blocks, and embeddings of transcript chunks, visible text, shot keyframes, scenes, entity crops, and speaker voices with their index |
 | Relationships | `relationships/relationships.jsonl` plus relationship processor provenance |
 | Index | SQLite/index manifest outputs |

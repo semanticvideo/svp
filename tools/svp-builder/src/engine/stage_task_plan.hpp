@@ -7,8 +7,9 @@
 // Package build, lanes overlapping (the default):
 //
 //   inventory ─ color ─┬─ audio.extract ─ transcript ───────────────┬─ entities
-//                      └─ frames ─┬─ depth ──────────┬─ tracking ───┘
-//                                 └─ ocr ─ embedding.text ┘
+//                      ├─ frames ─┬─ depth ──────────┬─ tracking ───┤
+//                      │          └─ ocr ─ embedding.text ┘         │
+//                      └─ picture_health ───────────────────────────┘
 //      ─ embeddings ─ relationships ─ index ─ validation ─ package.write
 //      [─ binding ─ svpi.write]                         (interlace create)
 //
@@ -22,11 +23,18 @@
 // lane. Relationships then read the committed embeddings and number their
 // embedding_source_is support edges after every base relationship.
 //
+// picture_health decodes every frame once, small (RC2 §10.8), and runs beside
+// both lanes. It follows color so that a video nothing can decode fails at
+// color, as before, whichever task the scheduler starts first. It is one task
+// on the coordinator whatever the build's workers, so its output does not
+// depend on how many machines run the build.
+//
 // The audio and vision lanes overlap only when the concurrency policy allows
 // two heavy lanes; otherwise the vision lane waits for the audio lane, as
-// before. `--serial` turns the whole build into one chain in today's serial
-// order (vision lane, then audio lane). Within the vision lane depth runs
-// beside OCR unless the build is serial, as before.
+// before, and picture_health runs before the audio lane. `--serial` turns the
+// whole build into one chain in today's serial order (vision lane, then audio
+// lane). Within the vision lane depth runs beside OCR unless the build is
+// serial, as before.
 //
 // Staging scopes (staging_scope.hpp) of tasks that may run at the same time
 // never overlap; plan_stage_tasks checks this for every pair. No lane task
@@ -51,6 +59,7 @@ namespace svp::builder::engine {
 enum class StageTaskKind {
   inventory,
   color,
+  picture_health,
   vision_plan,
   foundation_ocr,
   audio_extract,
