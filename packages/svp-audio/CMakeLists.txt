@@ -105,6 +105,14 @@ add_library(svp-audio
   src/speaker_voice_embedding.cpp
   src/speaker_voice_omission.cpp
   src/spectrum_analyzer.cpp
+  src/float_pcm_decode.cpp
+  src/signal_health_analyzer.cpp
+  src/signal_health_records.cpp
+  src/signal_health_stage.cpp
+  src/signal_health/click_detector.cpp
+  src/signal_health/clip_run_detector.cpp
+  src/signal_health/span_statistics.cpp
+  src/staged_audio_files.cpp
   src/sherpa_diarization/word_assignment/word_local_boundary_marking.cpp
   src/sherpa_diarization/word_assignment_replay.cpp
   src/sherpa_diarization/word_refinement.cpp
@@ -194,6 +202,16 @@ if(BUILD_TESTING)
   )
 
   add_test(NAME svp-audio-tests COMMAND svp-audio-tests)
+
+  add_executable(svp-audio-signal-health-tests tests/signal_health_analyzer_tests.cpp)
+  target_compile_features(svp-audio-signal-health-tests PRIVATE cxx_std_20)
+  target_compile_options(svp-audio-signal-health-tests PRIVATE -UNDEBUG)
+  target_compile_definitions(svp-audio-signal-health-tests
+    PRIVATE
+      SVP_REPO_ROOT="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(svp-audio-signal-health-tests PRIVATE svp::audio)
+  add_test(NAME svp-audio-signal-health-tests COMMAND svp-audio-signal-health-tests)
 
   add_executable(svp-audio-wordless-transcript-tests tests/wordless_transcript_tests.cpp)
   target_compile_features(svp-audio-wordless-transcript-tests PRIVATE cxx_std_20)

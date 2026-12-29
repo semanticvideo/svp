@@ -1,6 +1,8 @@
 #include "svp/audio/audio_extraction_executor.hpp"
 #include "svp/audio/loudness_meter.hpp"
 #include "svp/audio/waveform_envelope.hpp"
+#include "signal_health_stage.hpp"
+#include "staged_audio_files.hpp"
 #include "undecodable_audio_record.hpp"
 
 #include <nlohmann/json.hpp>
@@ -17,30 +19,6 @@
 
 namespace svp::audio {
 namespace {
-
-bool is_safe_output_ref(const std::string& output_ref) {
-  if (output_ref.empty()) {
-    return false;
-  }
-
-  const std::filesystem::path path(output_ref);
-  if (path.is_absolute()) {
-    return false;
-  }
-
-  for (const auto& component : path) {
-    if (component == "..") {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-std::filesystem::path staged_path_for_ref(const std::filesystem::path& staging_root,
-                                          const std::string& output_ref) {
-  return staging_root / std::filesystem::path(output_ref);
-}
 
 std::vector<std::string> rewrite_output_ref_arguments(
     const std::vector<std::string>& arguments,
@@ -185,27 +163,6 @@ nlohmann::json derived_artifact_run_to_json(const AudioDerivedArtifactRun& run) 
     encoded["skipped_reason"] = run.skipped_reason;
   }
   return encoded;
-}
-
-void write_json_file(const std::filesystem::path& path, const nlohmann::json& value) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream output(path);
-  if (!output) {
-    throw std::runtime_error("unable to open staged audio JSON artifact: " + path.string());
-  }
-  output << value.dump(2) << "\n";
-}
-
-void write_jsonl_file(const std::filesystem::path& path,
-                      const std::vector<nlohmann::json>& records) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream output(path);
-  if (!output) {
-    throw std::runtime_error("unable to open staged audio JSONL artifact: " + path.string());
-  }
-  for (const nlohmann::json& record : records) {
-    output << record.dump() << "\n";
-  }
 }
 
 nlohmann::json audio_absence_record(const AudioExtractionPlan& plan,
@@ -430,7 +387,8 @@ AudioDerivedArtifactRun stage_processor_provenance(const AudioExtractionPlan& pl
                     absence_processor_record(plan, run),
                     waveform_processor_record(plan, run),
                     loudness_processor_record(plan, run),
-                    spectrum_processor_record(plan, run)});
+                    spectrum_processor_record(plan, run),
+                    signal_health_processor_record(plan, run)});
   artifact.written = true;
   return artifact;
 }
@@ -687,6 +645,12 @@ AudioExtractionRun execute_audio_extraction_plan(const AudioExtractionPlan& plan
   if (!run.spectrum_written && !run.spectrum.skipped_reason.empty()) {
     run.blockers.push_back(plan.spectrum.task_id + ": " + run.spectrum.skipped_reason);
   }
+  run.signal_health = stage_signal_health_artifact(plan, staging_root);
+  run.signal_health_written = run.signal_health.written;
+  if (!run.signal_health_written && !run.signal_health.skipped_reason.empty()) {
+    run.blockers.push_back(plan.signal_health.task_id + ": " +
+                           run.signal_health.skipped_reason);
+  }
   run.processor_provenance = stage_processor_provenance(plan, run, staging_root);
   run.processor_provenance_written = run.processor_provenance.written;
   if (!run.processor_provenance_written && !run.processor_provenance.skipped_reason.empty()) {
@@ -716,6 +680,7 @@ nlohmann::json audio_extraction_run_to_json(const AudioExtractionRun& run) {
       {"waveform", derived_artifact_run_to_json(run.waveform)},
       {"loudness", derived_artifact_run_to_json(run.loudness)},
       {"spectrum", derived_artifact_run_to_json(run.spectrum)},
+      {"signal_health", derived_artifact_run_to_json(run.signal_health)},
       {"processor_provenance",
        derived_artifact_run_to_json(run.processor_provenance)},
       {"blockers", run.blockers},
@@ -728,6 +693,7 @@ nlohmann::json audio_extraction_run_to_json(const AudioExtractionRun& run) {
       {"waveform_written", run.waveform_written},
       {"loudness_written", run.loudness_written},
       {"spectrum_written", run.spectrum_written},
+      {"signal_health_written", run.signal_health_written},
       {"processor_provenance_written", run.processor_provenance_written},
   };
 }

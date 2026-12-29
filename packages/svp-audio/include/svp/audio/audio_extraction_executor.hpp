@@ -40,6 +40,7 @@ struct AudioExtractionRun {
   AudioDerivedArtifactRun waveform;
   AudioDerivedArtifactRun loudness;
   AudioDerivedArtifactRun spectrum;
+  AudioDerivedArtifactRun signal_health;
   AudioDerivedArtifactRun processor_provenance;
   std::vector<std::string> blockers;
   bool extraction_run = false;
@@ -50,6 +51,7 @@ struct AudioExtractionRun {
   bool waveform_written = false;
   bool loudness_written = false;
   bool spectrum_written = false;
+  bool signal_health_written = false;
   bool processor_provenance_written = false;
 };
 

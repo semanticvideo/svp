@@ -1,0 +1,21 @@
+{
+  "id": "health_00000000",
+  "start_us": 0,
+  "end_us": 400000,
+  "start_sec": "0.000",
+  "end_sec": "0.400",
+  "target_type": "video_stream",
+  "target_id": "astream_0001",
+  "sample_peak_dbfs": -0.42,
+  "clipped_sample_count": 14,
+  "clip_run_count": 3,
+  "click_count": 1,
+  "dc_offset": [
+    0.000412,
+    -3.7e-05
+  ],
+  "inter_channel_correlation": [
+    0.918204
+  ],
+  "processor_id": "proc_signal_health_0001"
+}
