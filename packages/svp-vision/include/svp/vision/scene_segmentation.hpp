@@ -48,6 +48,13 @@ struct SceneSegmentationResult {
 // min_scene_frames: scenes with fewer than this many frames are merged into
 //   the previous scene (prevents over-fragmentation from single-frame spikes).
 //   Set to 1 to disable merging.
+// L1 distance between the registered color bucket coverage of two frames:
+// 0 for the same distribution, kMaxColorCoverageDistance for disjoint ones.
+// Coverage shares each sum to 1, so their L1 distance is at most 2.
+inline constexpr double kMaxColorCoverageDistance = 2.0;
+[[nodiscard]] double color_coverage_distance(const ColorRasterFrame& a,
+                                             const ColorRasterFrame& b);
+
 [[nodiscard]] SceneSegmentationResult segment_frames_by_color_change(
     const std::vector<ColorRasterFrame>& frames,
     int min_scene_frames = 1);

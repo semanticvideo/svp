@@ -21,6 +21,8 @@ inline constexpr const char* kVisualEntityTrackingFramePurpose =
     "visual_entity_tracking";
 // Frames looked at for faces. With tracking on they are also the tracker's own.
 inline constexpr const char* kFaceCaptureFramePurpose = "face_capture";
+// The first and last frame of every shot, which shot records name.
+inline constexpr const char* kShotBoundaryFramePurpose = "shot_boundary";
 
 // The source frame one stage decoded for a catalog entry.
 struct FrameSource {
@@ -70,6 +72,16 @@ public:
 
   // Freezes the frames registered so far as the plan. Irreversible.
   void lock_to_plan();
+
+  // Adds frames to a locked plan, after every planned frame, in the order
+  // given; a timestamp the plan holds keeps its frame. It is for frames that
+  // depend on what a stage measured (the shot boundaries), which no plan can
+  // know before the build: one stage measures them, and every copy of the plan
+  // that registers or replays those frames extends it with the same
+  // timestamps in the same order first, so their IDs do not depend on which
+  // copy or task registers them. Does nothing in open mode, where
+  // registration assigns IDs.
+  void extend_plan(const std::vector<std::int64_t>& timestamps_us, const std::string& purpose);
 
   [[nodiscard]] bool locked_to_plan() const;
 

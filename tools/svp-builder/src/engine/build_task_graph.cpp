@@ -29,8 +29,8 @@ svp::exec::TaskGraph make_split_build_task_graph(const std::vector<PlannedStageT
     if (split.tracking_windows != nullptr &&
         split.tracking_windows->schedule == TrackingWindowSchedule::independent &&
         node.spec.task_id == stage_task_id(StageTaskKind::tracking)) {
-      // The fold's stage wrapper reads the color stage's shot timeline.
-      node.spec.depends_on = {std::string(stage_task_id(StageTaskKind::color))};
+      // The fold's stage wrapper reads the timeline stage's shots.
+      node.spec.depends_on = {std::string(stage_task_id(StageTaskKind::timeline))};
     }
     if (const auto found = subtasks.find(node.spec.task_id); found != subtasks.end()) {
       nodes.insert(nodes.end(), found->second->begin(), found->second->end());

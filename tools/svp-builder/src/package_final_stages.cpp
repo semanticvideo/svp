@@ -1,4 +1,5 @@
 #include "package_final_stages.hpp"
+#include "primary_media.hpp"
 #include "processor_provenance.hpp"
 
 #include "svp/package/entity_writer.hpp"
@@ -31,7 +32,7 @@ nlohmann::json make_package_manifest(const BuildPipelineOptions& options,
                          std::filesystem::path(options.source_path).stem().string() +
                          "_pkg"},
       {"created_utc", created_utc},
-      {"primary_media_id", "media_000001"},
+      {"primary_media_id", kPrimaryMediaId},
       {"timebase", {
         {"unit", "microseconds"},
         {"origin", "primary_presentation_start"},

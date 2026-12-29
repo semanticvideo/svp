@@ -151,6 +151,10 @@ std::vector<RawSegment> merge_short_segments(
 
 }  // namespace
 
+double color_coverage_distance(const ColorRasterFrame& a, const ColorRasterFrame& b) {
+  return l1_distance(bucket_coverage_vector(a), bucket_coverage_vector(b));
+}
+
 SceneSegmentationResult segment_frames_by_color_change(
     const std::vector<ColorRasterFrame>& frames,
     int min_scene_frames) {

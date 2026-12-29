@@ -39,9 +39,15 @@ StagingScope scope_for(StageTaskKind kind, bool microphone_stream_mode) {
     case StageTaskKind::media_binding:
       return {};
     case StageTaskKind::color:
+      // Hands its decoded frames to timeline as a task state.
+      return {};
+    case StageTaskKind::timeline:
       return {{"colors/", "timeline/", records_of(fragment::kColor)}};
     case StageTaskKind::foundation_ocr:
       return {{"text/", records_of(fragment::kFoundationOcr)}};
+    case StageTaskKind::frame_scan:
+      return {{"media/video/", records_of(fragment::kPictureHealth),
+               records_of(fragment::kCameraShake)}};
     case StageTaskKind::audio_extract:
       return {{"media/audio/", records_of(fragment::kAudioExtract)}};
     case StageTaskKind::audio_transcribe:
@@ -102,14 +108,22 @@ void plan_package_lanes(const StageTaskPlanInputs& inputs,
   deps[K::audio_transcribe] = {K::audio_extract};
   deps[K::depth] = {K::canonical_frames};
   deps[K::ocr] = {K::canonical_frames};
-  deps[K::text_embeddings] = {K::ocr};
-  deps[K::tracking] = {K::depth, K::text_embeddings};
+  // The vision embeddings include one per shot keyframe, so they read the
+  // shots.
+  deps[K::text_embeddings] = {K::ocr, K::timeline};
+  // Tracking reads the shots.
+  deps[K::tracking] = {K::depth, K::text_embeddings, K::timeline};
 
+  order.push_back(K::frame_scan);
+  order.push_back(K::timeline);
+  deps[K::frame_scan] = {K::color};
+  deps[K::timeline] = {K::color, K::frame_scan};
   if (inputs.serial_pipeline) {
-    // Today's serial order: the vision lane (depth before OCR), then audio.
+    // Today's serial order: the frame scan and timeline, the vision lane
+    // (depth before OCR), then audio.
     order.insert(order.end(), vision_lane.begin(), vision_lane.end());
     order.insert(order.end(), audio_lane.begin(), audio_lane.end());
-    deps[K::canonical_frames] = {K::color};
+    deps[K::canonical_frames] = {K::timeline};
     deps[K::ocr].push_back(K::depth);
     deps[K::audio_extract] = {K::color, K::tracking};
   } else if (inputs.single_video_heavy_lanes > 1) {
@@ -118,10 +132,11 @@ void plan_package_lanes(const StageTaskPlanInputs& inputs,
     deps[K::audio_extract] = {K::color};
     deps[K::canonical_frames] = {K::color};
   } else {
-    // One heavy lane: the audio lane, then the vision lane.
+    // One heavy lane: the frame scan and timeline, the audio lane, then the
+    // vision lane.
     order.insert(order.end(), audio_lane.begin(), audio_lane.end());
     order.insert(order.end(), vision_lane.begin(), vision_lane.end());
-    deps[K::audio_extract] = {K::color};
+    deps[K::audio_extract] = {K::timeline};
     deps[K::canonical_frames] = {K::color, K::audio_transcribe};
   }
 
@@ -129,8 +144,8 @@ void plan_package_lanes(const StageTaskPlanInputs& inputs,
                                     K::index,         K::validation, K::package_write};
   order.insert(order.end(), final_stages.begin(), final_stages.end());
   // The join reads every lane's results (states and staging files).
-  deps[K::entities] = {K::color, K::audio_transcribe, K::canonical_frames, K::depth,
-                       K::ocr, K::text_embeddings, K::tracking};
+  deps[K::entities] = {K::color, K::frame_scan, K::timeline, K::audio_transcribe, K::canonical_frames,
+                       K::depth, K::ocr, K::text_embeddings, K::tracking};
   // Downstream of both lanes: the embedding join reads the vectors the vision
   // lane inferred and the finalized sources, and changes neither lane.
   deps[K::embeddings] = {K::entities, K::text_embeddings};
@@ -194,6 +209,8 @@ std::string_view stage_task_id(StageTaskKind kind) noexcept {
   switch (kind) {
     case StageTaskKind::inventory: return "task.inventory.source_000";
     case StageTaskKind::color: return "task.color.vstream_000";
+    case StageTaskKind::frame_scan: return "task.frame_scan.vstream_000";
+    case StageTaskKind::timeline: return "task.timeline.vstream_000";
     case StageTaskKind::vision_plan: return "task.vision_plan.vstream_000";
     case StageTaskKind::foundation_ocr: return "task.ocr.vstream_000.foundation";
     case StageTaskKind::audio_extract: return "task.audio.extract.source_000";
@@ -218,7 +235,9 @@ std::string_view stage_task_id(StageTaskKind kind) noexcept {
 std::string_view stage_task_type(StageTaskKind kind) noexcept {
   switch (kind) {
     case StageTaskKind::inventory: return "inventory.media_ingest";
-    case StageTaskKind::color: return "color.timeline";
+    case StageTaskKind::color: return "color.frames";
+    case StageTaskKind::frame_scan: return "frame_scan.every_frame";
+    case StageTaskKind::timeline: return "timeline.shots_scenes";
     case StageTaskKind::vision_plan: return "vision.plan";
     case StageTaskKind::foundation_ocr: return "ocr.foundation";
     case StageTaskKind::audio_extract: return "audio.extract";
@@ -263,7 +282,12 @@ std::vector<PlannedStageTask> plan_stage_tasks(const StageTaskPlanInputs& inputs
       chain(K::audio_transcribe);
     }
     if (stage_plan.run_vision_plan) chain(K::vision_plan);
-    if (stage_plan.run_foundation_color) chain(K::color);
+    if (stage_plan.run_foundation_color) {
+      // The timeline needs the shots of the frame scan.
+      chain(K::color);
+      chain(K::frame_scan);
+      chain(K::timeline);
+    }
     if (stage_plan.run_foundation_ocr) chain(K::foundation_ocr);
   }
 

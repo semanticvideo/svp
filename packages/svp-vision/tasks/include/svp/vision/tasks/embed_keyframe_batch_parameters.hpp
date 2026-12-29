@@ -42,7 +42,8 @@ struct EmbedKeyframeBatchParameters {
 
 // Canonical parameters object:
 //   {"decode":{"ffmpeg_build"},"embedding_dim","execution_provider",
-//    "keyframes":[{"height","ordinal","pts_us","shot_id","width"}, ...],
+//    "keyframes":[{"height","ordinal","pts_us","shot_id","video_start_us"?,
+//                  "width"}, ...],
 //    "model_id","threads":{"inter_op","intra_op"}}
 // Throws std::invalid_argument when the values break the schema below.
 [[nodiscard]] nlohmann::json embed_keyframe_batch_parameters_to_json(

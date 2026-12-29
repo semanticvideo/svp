@@ -28,12 +28,19 @@ and finds the window behind any region. Entity crop embeddings use it to
 decode the same window again. When no window succeeded, the index list is empty
 and there are no sampling options.
 
+An entity continues into the next window when its boxes in the overlap match
+the new window's boxes at the same moments with a mean IoU of at least 0.5.
+Each window samples from its own start, and `medium`'s cadence does not divide
+the window advance, so its windows sample the overlap a few microseconds
+apart. Two samples less than half an interval apart count as the same moment.
+`parameters.window_assembly.overlap_sample_pairing` records this rule.
+
 In a distributed build, a ready worker can start a tracking window as soon
 as it has the verified video, models, and tracking capacity. These workers
 can run windows while the coordinator reads text. The coordinator keeps its
 own windows within its existing vision-stage order. Serial builds and
 journals with the earlier stage-ordered window graph retain that schedule.
-The coordinator waits for the color stage's shot timeline and the window
+The coordinator waits for the timeline stage's shots and the window
 results, then folds the results in window order and assigns IDs there.
 The synthetic capacity workload can request an outline with the optional
 `calibration_outlines` parameter.
@@ -128,14 +135,26 @@ The human-authored fixture is
 use temporal intervals and sparse spatial checkpoints; labels in the source
 notes are descriptive only and are not required pipeline output.
 
-On the Apple M4 Max reference machine using the FP32 detector:
+On an Apple M4 Mac mini (10 cores, 16 GB) at the default `medium` quality
+with the FP32 detector:
 
-| Input | Entity-only runtime | Peak RSS | Mean interval coverage | Mean checkpoint IoU | Repeated identity consistency |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `intro.mp4` | 68.21 s | 1.13 GiB | 92.19% | 0.716 | 100% |
-| `test-30.mp4` | 102.84 s | 1.14 GiB | 96.78% | 0.702 | 100% |
+| Input | Entity-only runtime | Peak RSS | Mean interval coverage | Mean checkpoint IoU | Repeated identity consistency | Entities |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `intro.mp4` | 22.7 s | 1.72 GiB | 59.67% | 0.378 | 0% | 13 |
+| `test-30.mp4` | 44.1 s | 1.71 GiB | 55.37% | 0.480 | 67% | 32 |
 
 These measurements use `svp-visual-entity-diagnostic`, not the full builder,
-so ASR and OCR do not affect the result. Dynamic motion groups allow one missed
+so ASR and OCR do not affect the result, and are scored with
+`svp-visual-entity-fixture-score`. Dynamic motion groups allow one missed
 5 Hz proposal when scoring a checkpoint, while still requiring nearby spatial
 evidence from the same entity.
+
+The scorer matches a tracked checkpoint only to regions within 100 ms of it,
+a bound sized for 5 Hz sampling. At `medium`'s cadence a checkpoint between
+two samples can be up to 167 ms from the nearest one; it then scores zero IoU
+and no entity, an interval anchored only on such checkpoints scores zero
+coverage, and a reference with several checkpoints fails identity consistency
+when any of them is unmatched. Scores taken at different qualities are
+therefore not comparable. Figures published here before were measured at the
+earlier 5 Hz default, with a scorer that credited each entity's whole
+first-to-last span as coverage.

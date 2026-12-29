@@ -20,6 +20,8 @@ add_library(svp-builder-lib
   src/build_thread_plan.cpp
   src/capture_provenance.cpp
   src/foundation_color_stage.cpp
+  src/frame_scan_stage.cpp
+  src/timeline_stage.cpp
   src/foundation_ocr_stage.cpp
   src/microphone_asr_stage.cpp
   src/build_interrupt.cpp
@@ -70,6 +72,7 @@ add_library(svp-builder-lib
   src/engine/distributed_audio_work.cpp
   src/engine/distributed_vision_work.cpp
   src/engine/frame_catalog_delta.cpp
+  src/engine/frame_plan_extension.cpp
   src/engine/ocr_batch_observer.cpp
   src/engine/ocr_execution_policy.cpp
   src/engine/ocr_frame_batch_plan.cpp
@@ -81,6 +84,8 @@ add_library(svp-builder-lib
   src/engine/stage_tasks_audio.cpp
   src/engine/stage_tasks_embeddings.cpp
   src/engine/stage_tasks_foundation.cpp
+  src/engine/stage_tasks_frame_scan.cpp
+  src/engine/stage_tasks_timeline.cpp
   src/engine/stage_tasks_package.cpp
   src/engine/stage_tasks_svpi.cpp
   src/engine/stage_tasks_vision.cpp
@@ -336,12 +341,15 @@ if(BUILD_TESTING)
   set_tests_properties(svp-builder-distributed-build-failure-tests PROPERTIES
     SKIP_REGULAR_EXPRESSION "^Skipping:")
   # Its checks that decode video: also skips without ffmpeg and ffprobe
-  # (tests/real_media_fixture.hpp).
+  # (tests/real_media_fixture.hpp). Runs alone: its fake supply gives a real
+  # build a bounded time to reach its index, which other tests sharing the
+  # cores can push past.
   add_test(NAME svp-builder-distributed-build-failure-real-media-tests
            COMMAND svp-builder-distributed-build-failure-tests --real-media
            WORKING_DIRECTORY ${SVP_BUILDER_RUNTIME_RESOURCE_TEST_CWD})
   set_tests_properties(svp-builder-distributed-build-failure-real-media-tests PROPERTIES
-    SKIP_REGULAR_EXPRESSION "^Skipping:")
+    SKIP_REGULAR_EXPRESSION "^Skipping:"
+    RUN_SERIAL TRUE)
 
   # Decodes generated clips; skips without ffmpeg and ffprobe
   # (tests/real_media_fixture.hpp).

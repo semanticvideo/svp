@@ -86,8 +86,30 @@ inline constexpr std::string_view kCodeMediaInvalidSpectrumTarget =
     "ERR_MEDIA_INVALID_SPECTRUM_TARGET";
 inline constexpr std::string_view kCodeMediaInvalidSpectrumSummary =
     "ERR_MEDIA_INVALID_SPECTRUM_SUMMARY";
+inline constexpr std::string_view kCodeMediaInvalidSignalHealthRecord =
+    "ERR_MEDIA_INVALID_SIGNAL_HEALTH_RECORD";
+inline constexpr std::string_view kCodeMediaInvalidSignalHealthTiming =
+    "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TIMING";
+inline constexpr std::string_view kCodeMediaInvalidSignalHealthValue =
+    "ERR_MEDIA_INVALID_SIGNAL_HEALTH_VALUE";
+inline constexpr std::string_view kCodeMediaInvalidSignalHealthTarget =
+    "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TARGET";
+inline constexpr std::string_view kCodeMediaInvalidSignalHealthSummary =
+    "ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY";
 inline constexpr std::string_view kCodeMediaInvalidUndecodableAudio =
     "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthRecord =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthTiming =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING";
+inline constexpr std::string_view kCodeMediaInvalidPictureHealthSummary =
+    "ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeRecord =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_RECORD";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeTiming =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_TIMING";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeSummary =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_SUMMARY";
 inline constexpr std::string_view kCodeProvenanceInvalidCapture =
     "ERR_PROVENANCE_INVALID_CAPTURE";
 inline constexpr std::string_view kCodeEmbeddingRequiredCoverageMissing =

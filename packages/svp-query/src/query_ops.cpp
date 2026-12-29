@@ -21,7 +21,7 @@ struct KnownLayer {
   std::string_view kind;
 };
 
-constexpr std::array<KnownLayer, 28> kKnownLayers{{
+constexpr std::array<KnownLayer, 30> kKnownLayers{{
     {"core", "manifest.json", "json"},
     {"core", "mimetype", "text"},
     {"media", "media/audio/audio_absence.json", "json"},
@@ -30,6 +30,8 @@ constexpr std::array<KnownLayer, 28> kKnownLayers{{
     {"media", "media/audio/loudness_summary.json", "json"},
     {"media", "media/audio/spectrum.jsonl", "jsonl"},
     {"media", "media/audio/spectrum_summary.json", "json"},
+    {"media", "media/audio/signal_health.jsonl", "jsonl"},
+    {"media", "media/audio/signal_health_summary.json", "json"},
     {"transcript", "transcript/transcript.json", "json"},
     {"transcript", "transcript/words.jsonl", "jsonl"},
     {"transcript", "transcript/speakers.jsonl", "jsonl"},

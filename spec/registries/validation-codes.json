@@ -864,6 +864,56 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record does not validate against signal-health-observation.schema.json, or its processor_id names no processor record.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record has invalid window timing, ordering, or overlap.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_VALUE",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health level, offset, or correlation is neither a finite number nor null where the rules allow null, or an array does not match the stream's channel count.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TARGET",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record target_id does not resolve to a recorded audio stream or to a stream of signal_health_summary.json.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "signal_health_summary.json does not validate against signal-health-summary.schema.json, names no processor record, or contradicts its window records.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO",
       "severity": "error",
       "report_bucket": "errors",
@@ -871,6 +921,66 @@
       "status_effect": "invalid",
       "section": "23.8",
       "description": "undecodable_audio_streams in audio_absence.json is empty, has an entry that does not validate against undecodable-audio-stream.schema.json, or contradicts the extracted audio streams.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "A picture health span does not validate against picture-health-span.schema.json, its measurements are not exactly those its kind names, its ID repeats, or its target_id or processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "A picture health span has invalid timing, is out of order, overlaps a span of its kind, lies outside the scanned range, or misstates whether it starts at the head or ends at the tail.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.10",
+      "description": "picture_health_summary.json does not validate against picture-health-summary.schema.json, its scan counts or range are inconsistent, its span counts disagree with the span records, or its processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "A camera shake span does not validate against camera-shake-span.schema.json, its jitter values contradict each other or its exceeds_limit mark under the summary's shake limit, its ID repeats, or its target_id or processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "A camera shake span has invalid timing, is out of order, overlaps an earlier span, or lies outside the scanned range.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "camera_shake_summary.json does not validate against camera-shake-summary.schema.json, its scan counts or range are inconsistent, its span counts, exceeds_limit_us or window_rms_arcmin_max disagree with the span records, or its processor_id does not resolve.",
       "introduced": "1.0-rc.2"
     },
     {

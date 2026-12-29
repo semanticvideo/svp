@@ -33,6 +33,10 @@
 | RC2 | 2026-12-15 | States how a strict validator checks the transcript language of a package without words (Section 11.2), from `asr_status`, `word_count`, and `speech_regions.jsonl`, and adds `ERR_TRANSCRIPT_LANGUAGE_INVALID`. The language rules themselves are unchanged. |
 | RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
+| RC2 | 2026-12-26 | Adds measured audio signal-health observations to SVP Core (Section 10.7): `media/audio/signal_health.jsonl` per-window sample peak, clipped runs, clicks, DC offset, and inter-channel correlation, and `media/audio/signal_health_summary.json` per-stream totals and edge peaks, under a normative detector policy. Adds `signal-health-observation.schema.json` and `signal-health-summary.schema.json` with the Section 23.9 validation rules. |
+| RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.8): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.10 validation rules. |
+| RC2 | 2026-12-26 | Adds measured camera shake observations to SVP Core (Section 10.9): `media/video/camera_shake.jsonl` spans of camera jitter, measured on a motion raster of the same dense scan, with their amplitude and frequency and whether they reach a one arc minute shake limit, and `media/video/camera_shake_summary.json` with the coverage and the policy. Defines the `dominant_motion` values of a shot (Section 12.2). Adds `camera-shake-span.schema.json` and `camera-shake-summary.schema.json` and the Section 23.11 validation rules. |
+| RC2 | 2026-12-26 | States what the shot fields mean (Section 12.2): shot coverage, the frames a shot names, each transition type, `visual_change_score`, `black_frame_ratio`, and that `dominant_motion` is left out when camera motion is not measured. Adds `shot_boundary` to the `sampled_by` stages (Section 12.1) and says that a scan which keeps no data for any single frame needs no frame records (Sections 5.4 and 12.1). |
 
 ## Normative artifacts for v1.0
 
@@ -59,7 +63,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `undecodable-audio-stream.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `signal-health-observation.schema.json`, `signal-health-summary.schema.json`, `undecodable-audio-stream.schema.json`, `picture-health-span.schema.json`, `picture-health-summary.schema.json`, `camera-shake-span.schema.json`, `camera-shake-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -351,6 +355,8 @@ Minimum scene length enforcement
 ```
 
 Shot boundaries are low-level visual edits. Scene boundaries group shots into larger units using shot adjacency, visual similarity, audio continuity, speaker continuity, and transcript embedding changes.
+
+The reference builder runs these detectors on the same scan of every frame that measures picture health (Section 10.8) and camera shake (Section 10.9), so the source is decoded once for all of them, and both call a frame black by the same rule, the one Section 10.8 states. It then decodes the first and last frame of each shot at the canonical analysis raster for the frame records that the shot names (Section 12.2).
 
 ### 5.5 Speech detection
 
@@ -876,7 +882,14 @@ video.svp
       loudness_summary.json
       spectrum.jsonl
       spectrum_summary.json
+      signal_health.jsonl
+      signal_health_summary.json
       audio_absence.json
+    video/
+      picture_health.jsonl
+      picture_health_summary.json
+      camera_shake.jsonl
+      camera_shake_summary.json
 
   transcript/
     speech_regions.jsonl
@@ -948,6 +961,8 @@ video.svp
 `labels/labels.jsonl` is the only non-core file tree. It MAY be absent. If present with a supported label schema version, it MUST validate against that label schema. If present with an unsupported future label schema version, it MUST be treated according to Section 19.1 and MUST NOT invalidate SVP Core.
 
 `text_absence.json` and `color_absence.json` MUST exist. For normal video media, they record that OCR and color processors ran even if no text regions were found or if color observations are near-uniform. `audio_absence.json` MUST exist. For normal media it records `source_audio_present: true`, the `original_audio_refs` of extracted streams, and `original_audio_stream_ids` holding the canonical `astream_NNNN` ID of each extracted stream in the same order as `original_audio_refs`. When the builder had no decoder for an audio stream of the source, it also lists that stream in `undecodable_audio_streams` (Section 10.2). For silent source media it records `source_audio_present: false`, and `original_stream_000.flac` MUST be a canonical silent FLAC asset with provenance. This keeps the audio section required without making silent video impossible.
+
+`media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` MUST exist (Section 10.8). The span file holds zero records when no scanned frame meets a span condition. `media/video/camera_shake.jsonl` and `media/video/camera_shake_summary.json` MUST exist (Section 10.9); the span file holds zero records when no stretch of the video was measured.
 
 `transcript/chunks.jsonl` MUST exist unless `provenance/embedding_coverage.json` records the `transcript_chunk` category as `omitted_by_request` (Section 16.2.4), in which case it MUST be absent. It contains zero records when the transcript has no word records. `transcript/speaker_voice_observations.jsonl` MUST exist when the coverage record lists the `speaker_voice` category as `enabled`, and MUST be absent when that category is `omitted_by_request` (Section 16.2.8). `provenance/embedding_coverage.json` MUST exist in every package written by a builder that implements Section 16.2.4. A package without it is a legacy package (Section 16.2.9).
 
@@ -1348,6 +1363,328 @@ Summary rules:
 
 Because band energy is additive, consumers MAY compute an approximate mean band level over any subrange `[T1, T2)` by energy-averaging stored window band values. Range integrations derived from stored windows MUST be described as approximations of a fresh measurement over the exact range.
 
+### 10.7 Signal health
+
+`media/audio/signal_health.jsonl` stores measured signal-health observations per original audio stream: sample peak, clipped runs, clicks, DC offset, and inter-channel correlation. `media/audio/signal_health_summary.json` stores the per-stream summary. Both files MUST exist.
+
+Signal health is measured on each extracted `media/audio/original_stream_NNN.flac` at its native sample rate and channel layout, as decoded samples scaled to `[-1, 1]` of full scale. It MUST NOT be measured on the mono 16 kHz analysis WAV; the analysis downmix hides per-channel clipping, offset, and phase and band-limits clicks.
+
+`signal_health.jsonl` stores one record per 400 ms measurement window per audio stream, on the same window grid as `loudness.jsonl` and `spectrum.jsonl`. Windows are non-overlapping and ordered by `start_us` within each `target_id`:
+
+```json
+{
+  "id": "health_00000001",
+  "start_us": 84120000,
+  "end_us": 84520000,
+  "start_sec": "84.120",
+  "end_sec": "84.520",
+  "target_type": "audio_stream",
+  "target_id": "astream_0001",
+  "sample_peak_dbfs": -0.42,
+  "clipped_sample_count": 14,
+  "clip_run_count": 3,
+  "click_count": 1,
+  "dc_offset": [0.000412, -0.000037],
+  "inter_channel_correlation": [0.918204],
+  "processor_id": "proc_signal_health_0001"
+}
+```
+
+Rules:
+
+1. `start_us` is inclusive, `end_us` is exclusive, and both follow the canonical time model in Section 7.
+2. Window `start_us` values are the source stream's normalized presentation start offset plus an integer multiple of the record `window_us` declared in `signal_health_summary.json`. A window whose computed `start_us` is negative lies before the canonical presentation origin and MUST be omitted; stored window timestamps MUST be non-negative per Section 7.
+3. `target_type` is `audio_stream` and `target_id` is the canonical `astream_NNNN` audio stream ID of the measured original stream.
+4. `sample_peak_dbfs` is `20 * log10` of the largest sample magnitude of any channel in the window, rounded to `0.01` dB. It is `null` when every sample of the window is zero.
+5. A clipped run is a run of at least `clip_min_run_samples` consecutive samples of one channel whose magnitude is at or above `clip_level_dbfs`. `clip_run_count` counts the runs whose first sample lies in the window. `clipped_sample_count` counts the window's samples, summed over channels, that belong to a clipped run; a run that crosses a window boundary contributes samples to each window it covers.
+6. A click is an impulsive discontinuity found on each channel's second difference `e[n] = x[n] - 2x[n-1] + x[n-2]`, defined from the stream's third sample on. Sample `n` is a click candidate when `|e[n]|` is at least `click_min_level_dbfs` and `e[n]^2` exceeds the mean of `e^2` over the background by more than `click_threshold_db`. The background is the `B` samples on each side of `n` beyond a guard of `click_guard_samples`: indices `n-G-B` through `n-G-1` and `n+G+1` through `n+G+B`, where `G` is `click_guard_samples` and `B` is `click_background_span_us` at the stream's sample rate, rounded up to whole samples. Indices outside the stream are left out of the background; a candidate with no background sample is not a click. Candidates of one channel within `G` samples of the previous candidate belong to the same click. A click whose first candidate lies from `G` samples before the first sample of a clipped run of the same channel through `G + 2` samples after its last sample is not counted: the corners of a clipped run are discontinuities that rule 5 already reports. `click_count` counts the clicks whose first candidate lies in the window.
+7. `dc_offset` holds the mean sample value of each channel over the window, in channel order, as a signed fraction of full scale rounded to `0.000001`.
+8. `inter_channel_correlation` holds the Pearson correlation coefficient of the window's samples for each channel pair `(i, j)` with `i < j`, in the order `(0,1)`, `(0,2)`, ..., `(0,N-1)`, `(1,2)`, ..., rounded to `0.000001`. A stream with `N` channels has `N * (N - 1) / 2` entries. An entry is `null` when either channel of the pair is constant over the window. The field is `null` for a mono stream. A coefficient of `1` means the channels move together and `-1` that one is the polarity-inverted copy of the other.
+9. Level, offset, and correlation fields are finite numbers or `null` only as stated above, and counts are non-negative integers. Implementations MUST NOT use sentinel numbers such as `-inf`, `-999`, or `0` to mean "no measurement".
+10. The final window of a stream MAY be shorter than `window_us`; `end_us` then equals the stream end.
+11. When the source contains no audio, `signal_health.jsonl` contains zero records, matching the `loudness.jsonl` convention for silent media.
+12. Signal-health records are observational measurements of the packaged audio. They MUST NOT be read as judgments of quality or as editorial decisions: clipping, clicks, offset, and correlation can be intended.
+
+The detector policy is normative. Every package states it in `detector_policy`, and the values MUST equal this table:
+
+| Field | Value | Reason |
+| --- | --- | --- |
+| `policy_version` | `svp-signal-health-policy-v1` | Names this table. |
+| `clip_level_dbfs` | `-0.01` | Below the largest positive sample of every integer format (16-bit `32767/32768` is `-0.0003` dBFS), so a waveform pinned to either rail counts; above the `-0.1` dBTP and lower ceilings that limiters and delivery specifications use, so audio limited to such a ceiling does not. |
+| `clip_min_run_samples` | `3` | One or two full-scale samples occur at the crest of legitimately peak-normalized audio; three in a row is the flat top that clipping leaves and the run length clip meters conventionally count. |
+| `click_guard_samples` | `3` | One impulsive sample spreads over three consecutive values of `e`; the guard keeps that energy out of the candidate's own background, joins those values into one click, and keeps the corners of a clipped run from counting as clicks. |
+| `click_background_span_us` | `1000` | Short enough that the background follows the program's local high-frequency activity, so a drum hit or consonant raises its own background; at least 8 samples per side at 8 kHz. |
+| `click_threshold_db` | `20` | Beyond any peak that Gaussian program noise reaches by chance over an hour of 48 kHz audio (about 6 standard deviations), so only a discontinuity the surrounding signal cannot explain passes. |
+| `click_min_level_dbfs` | `-60` | Keeps a step out of digital silence or dither-level noise from counting unless the step itself is large enough to hear. |
+| `edge_duration_us` | `10000` | Fades shorter than about 10 ms are heard as a click, so signal inside this span means the stream starts or ends without a fade. |
+
+`media/audio/signal_health_summary.json` stores the per-stream summary:
+
+```json
+{
+  "schema_version": "svp-signal-health-summary-v1",
+  "window_us": 400000,
+  "detector_policy": {
+    "policy_version": "svp-signal-health-policy-v1",
+    "clip_level_dbfs": -0.01,
+    "clip_min_run_samples": 3,
+    "click_guard_samples": 3,
+    "click_background_span_us": 1000,
+    "click_threshold_db": 20.0,
+    "click_min_level_dbfs": -60.0,
+    "edge_duration_us": 10000
+  },
+  "streams": [
+    {
+      "target_id": "astream_0001",
+      "sample_peak_dbfs": 0.0,
+      "clipped_sample_count": 212,
+      "clip_run_count": 41,
+      "click_count": 2,
+      "dc_offset": [0.000208, -0.000011],
+      "inter_channel_correlation": [0.874511],
+      "start_edge_peak_dbfs": -38.27,
+      "end_edge_peak_dbfs": null,
+      "channels": 2,
+      "sample_rate": 48000
+    }
+  ],
+  "processor_id": "proc_signal_health_0001"
+}
+```
+
+Summary rules:
+
+1. Stream values cover every sample of the stream, including samples before the presentation origin that have no window record. `sample_peak_dbfs`, `dc_offset`, and `inter_channel_correlation` follow the record rules over the whole stream, and the counts are stream totals. Totals can therefore exceed the sum of the stored records.
+2. `start_edge_peak_dbfs` and `end_edge_peak_dbfs` are the sample peak, as in record rule 4, over the first and last `edge_duration_us` of the stream, rounded up to whole samples. A value that is not `null` means the stream starts or ends with signal rather than digital silence.
+3. A `dc_offset` entry, `start_edge_peak_dbfs`, and `end_edge_peak_dbfs` are `null` for a stream with no decoded samples.
+4. `channels` and `sample_rate` record the measured stream's channel count and sample rate. The `dc_offset` records and summary of the stream have `channels` entries.
+5. When the source contains no audio, `streams` is an empty array.
+6. The signal-health processor MUST record a processor record in `provenance/processors.jsonl` identifying input refs, output refs, the window length, the detector policy, the runtime, and the processor version.
+
+The window records are additive: consumers MAY add the counts of stored windows over a subrange `[T1, T2)`, take the maximum of their `sample_peak_dbfs`, and average their `dc_offset` weighted by window length. Values derived this way MUST be described as approximations of a fresh measurement over the exact range, because a clipped run or click near a range edge is attributed to the window holding its first sample.
+
+### 10.8 Picture health
+
+`media/video/picture_health.jsonl` stores measured picture health spans of the primary video stream. `media/video/picture_health_summary.json` stores what was scanned and the policy that decided which spans were written. Both files MUST exist.
+
+Picture health is measured on a dense scan: one decode of every frame of the primary video stream, in presentation order and at the source frame rate, with no frame dropped or repeated to reach a constant rate. Each frame is scaled with area averaging to a 64 x 36 raster of 8-bit full-range RGB (`rgb24`), converted from the source's own colour matrix and range. The raster measures whole-picture statistics; a detail smaller than one raster cell cannot be measured from it. Each scanned frame takes its time from the source's own presentation timestamp by the rules of Section 7, and lasts until the next later time a scanned frame starts, so frames that share a timestamp share an interval and no two intervals partly overlap, even when timestamps repeat or go backwards; the latest frames last the source's nominal frame duration. Spans are runs of frames in time order. A frame the decoder cannot output is not scanned, and a frame without a usable timestamp belongs to no span.
+
+A span is a run of consecutive scanned frames that all meet one measured condition. It is an observation of the packaged picture, not a judgment of it: every span records what was measured inside it, and the summary records every threshold. Spans of one kind never overlap; spans of different kinds may, such as a black picture that is also frozen.
+
+| Kind | Condition | Minimum duration | `measurements` |
+| --- | --- | --- | --- |
+| `black` | At least 98% of the raster has luma at or below code 25 (10% of full scale). | none | `black_area_min`, `luma_max` |
+| `freeze` | Each frame's mean absolute RGB difference from the first frame of the held picture is at most 0.001 of full scale; a frame that differs by more holds a new picture, so a picture that changes slowly is not frozen once it has changed that much in total. The difference is measured on the scan raster, so a change within one raster cell, such as fine detail or a small moving inset, can go unmeasured. The span starts at the first frame of the held picture. A still picture measures the same as a frozen one. | 2 s | `delta_max` |
+| `flash` | More than 6 luminance transitions of the same area, that is more than three flashes, within some 1 s window, under the general flash threshold of WCAG 2.3.1. | none | `transition_count`, `transitions_per_window_max`, `luminance_change_max`, `field_area_max` |
+| `crushed` | The picture is not black, and every cell of at least one placement of the 10-degree visual field (21 x 12 contiguous raster cells) has luma at or below code 2. | 1 s | `crushed_area_max`, `crushed_area_mean` |
+| `clipped` | Every cell of at least one placement of the 10-degree visual field (21 x 12 contiguous raster cells) has luma at or above code 253. | 1 s | `clipped_area_max`, `clipped_area_mean` |
+
+Luma is the BT.709 weighting (0.2126, 0.7152, 0.0722) of the gamma-encoded raster, as an 8-bit code. Flash transitions use WCAG relative luminance, the same weighting of linearised sRGB. A raster cell makes a transition once its relative luminance has moved at least 0.10 from its extreme since its last transition in the other direction, with the darker state below 0.80. Every placement of the 10-degree visual field (WCAG's 341 x 256 field of a 1024 x 768 screen, 21 x 12 contiguous raster cells) follows its own area: it makes a transition when more than 25% of its cells have changed in the same direction, opposite to its own last transition, since that transition, each within the last `scan.flash_coincidence_frames` frames, and the mean relative luminance of all its cells has moved that way by at least `field_mean_change` (the smallest counted flash: `field_cells_counted` cells changing by `luminance_change`, the rest unchanged) from its extreme since the placement's last transition in the other direction, the cells' own rule applied to the field, so the result does not depend on how many frames a change is spread over. Its transitions alternate direction. A flash span covers the windows in which one placement makes more than 6 transitions; spans of different placements that share a frame are one span. Following each area on its own, and asking the area as a whole to change, keeps motion from counting as flashing: a moving object darkens and brightens different areas in turn, and a pan over a detailed picture darkens some cells of an area while it brightens others, while a flash darkens and brightens the same area. `flash_coincidence_frames` is `coincidence_us` (the 1 s window divided by 6: a window holds the transitions that start less than 1 s after its first, so 7 transitions fit in one only if the 6 gaps between them average less than that) in whole nominal frame durations of the stream, or 0, so that only changes in the same frame count, when the nominal frame duration is unknown or longer than `coincidence_us`; at a variable frame rate the age of a change follows the nominal rate. Red flashes, flashes covering no more than a quarter of a visual field, light or dark states shorter than one decoded frame, and changes that take longer than the coincidence frames to cover a field are not measured. Crushed and clipped areas also count only within one contiguous field placement, so the bars of letterboxed or pillarboxed video, narrower than a field, make no crushed span.
+
+`picture_health.jsonl` stores one record per span, ordered by `start_us`, then by kind in the order of the table, then by `end_us`:
+
+```json
+{
+  "id": "pich_00000001",
+  "start_us": 0,
+  "end_us": 1001000,
+  "start_sec": "0.000",
+  "end_sec": "1.001",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "kind": "black",
+  "frame_count": 30,
+  "starts_at_head": true,
+  "ends_at_tail": false,
+  "luma_mean": 0.0,
+  "measurements": {"black_area_min": 1.0, "luma_max": 0.0},
+  "processor_id": "proc_picture_health_0001"
+}
+```
+
+Rules:
+
+1. `start_us` is inclusive, `end_us` is exclusive, and both follow Section 7. `start_us` is the start of the span's first frame and `end_us` the end of its last.
+2. `target_type` is `video_stream` and `target_id` is the canonical ID of the primary video stream, the same as the summary's.
+3. `starts_at_head` is true exactly when the span's `start_us` is the summary's `scan.start_us`, and `ends_at_tail` exactly when its `end_us` is `scan.end_us`; black at the head or tail of the video is a `black` span with the flag set.
+4. `frame_count` counts the scanned frames in the span.
+5. `luma_mean` is the mean luma of the span's frames as a fraction of full scale.
+6. `measurements` holds exactly the values its kind names in the table. Areas are fractions of the raster (`field_area_max` of one visual field), luma and luminance are fractions of full scale, `delta_max` is the largest difference from the held picture inside the span, `luminance_change_max` and `field_area_max` the largest mean change and counted share of a field among the transitions of the placements that flash in the span, `transition_count` the most transitions one field placement makes in one run of its flashing windows, `transitions_per_window_max` the most it makes in one window, and the transition counts are integers. Measured values are rounded to six decimal places.
+7. Records are observations of the packaged picture, not editorial or compliance decisions.
+
+`media/video/picture_health_summary.json`:
+
+```json
+{
+  "schema_version": "svp-picture-health-summary-v1",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "scan": {
+    "policy_version": "svp-dense-scan-v1",
+    "raster_width": 64,
+    "raster_height": 36,
+    "pixel_format": "rgb24",
+    "scale_algorithm": "area",
+    "status": "complete",
+    "frames_decoded": 210,
+    "frames_timed": 210,
+    "frames_stated": 210,
+    "start_us": 0,
+    "end_us": 7007000,
+    "flash_coincidence_frames": 4
+  },
+  "policy": {
+    "version": "svp-picture-health-v1",
+    "luma": "bt709_luma_8bit_full_range",
+    "black": {"luma_ceiling_code": 25, "area_percent": 98, "minimum_duration_us": 0},
+    "freeze": {"delta_ceiling": 0.001, "minimum_duration_us": 2000000},
+    "flash": {
+      "standard": "WCAG 2.3.1 general flash threshold",
+      "luminance": "wcag_relative_luminance",
+      "luminance_change": 0.1,
+      "darker_luminance_ceiling": 0.8,
+      "window_us": 1000000,
+      "transitions_allowed": 6,
+      "coincidence_us": 166666,
+      "field_cells_wide": 21,
+      "field_cells_high": 12,
+      "field_area_percent": 25,
+      "field_cells_counted": 64,
+      "field_mean_change": 0.025396825396825397
+    },
+    "exposure": {
+      "crushed_luma_ceiling_code": 2,
+      "clipped_luma_floor_code": 253,
+      "field_cells": 252,
+      "minimum_duration_us": 1000000
+    }
+  },
+  "luma_mean": 0.412873,
+  "luma_min": 0.0,
+  "luma_max": 1.0,
+  "flash_transition_count": 0,
+  "span_counts": {"black": 1, "freeze": 0, "flash": 0, "crushed": 0, "clipped": 0},
+  "processor_id": "proc_picture_health_0001"
+}
+```
+
+Summary rules:
+
+1. `scan.status` is `complete` when the decoder read the stream to its end and `partial` when it stopped with an error after at least one frame; the spans then cover the frames before the error.
+2. `frames_decoded` counts the scanned frames, `frames_timed` those with a usable timestamp, and `frames_stated` is the frame count the source states, or `null`. `start_us` is the earliest start and `end_us` the latest end of a timed frame, and both are `null` when no frame is timed. `flash_coincidence_frames` is the coincidence limit applied to this stream's flash transitions.
+3. `policy` records every threshold that decided which spans were written. A builder that writes other values MUST record them here and in its processor record.
+4. `luma_mean`, `luma_min`, and `luma_max` are the mean of the frames' mean luma, the darkest raster cell, and the brightest, over the whole scan. `flash_transition_count` counts every frame at which some field placement made a transition, inside a flash span or not.
+5. `span_counts` holds the number of span records of each kind.
+6. The picture health processor MUST record a processor record in `provenance/processors.jsonl` identifying the scanned media, the output refs, the scan raster, pixel format, and scale algorithm, the policy, the runtime, and the processor version.
+
+### 10.9 Camera shake
+
+`media/video/camera_shake.jsonl` stores camera shake spans of the primary video stream. `media/video/camera_shake_summary.json` stores what was measured and the policy that measured it. Both files MUST exist.
+
+Camera motion is measured on the dense scan of Section 10.8: the same decode also scales every frame, with area averaging, to a 320 x 180 raster of 8-bit luma (`gray`). Between every two consecutive scanned frames, up to 3 points per cell of a 16 x 9 grid over the raster are tracked with pyramidal Lucas-Kanade and tracked back again, and a point that does not return to within 0.5 raster pixels is dropped. The same points are also tracked back to the frame one third of a second before (at the stream's stated frame rate, at least one frame), and the background is the points that follow one similarity motion, a shift, scale, and rotation of the whole picture, to that frame within 0.25 raster pixels (RANSAC). Over a third of a second a subject that moves even a quarter pixel a frame leaves that motion, so it cannot pull the camera's motion along. The camera's motion between the two frames is the similarity motion the background follows within 0.25 raster pixels. When the earlier frame is not available, shows another picture, or fewer than 16 points follow one motion to it, every tracked point is used instead. The motion is measured when at least 16 points were tracked and at least two thirds of all tracked points follow it to within one raster pixel. Otherwise, such as when an on-screen panel slides over half of a screen recording, the frame pair takes its motion from the nearest measured frame pairs on either side, along a straight line between them.
+
+The camera path is followed through stretches. A stretch is a run of consecutive scanned frames of one shot (Section 12.2) that are timed, on the forward timeline, and neither black (Section 10.8) nor inside a transition, so that it shows one continuous view. The forward timeline is the largest set of timed frames whose times rise in decode order, and among sets as large, the one that keeps the earliest decoded frames. A frame whose time repeats, goes back, or jumps ahead of the frames after it is so left out, and only it: the frames after it are still measured, and after a timestamp reset measuring resumes past the time already measured. A frame on the timeline lasts until the next frame on it starts, by the rule of Section 10.8 applied to those frames alone, so no two measured frames share time and a frame before a jump does not reach to it. A stretch shorter than one second, or with no measured frame pair, is not measured. In each stretch:
+
+1. The camera path is the running sum of the frame motions: the shift of the picture's centre as fractions of the picture's width and height, the log of its scale, and its rotation.
+2. The intentional path is a local regression of the camera path: at each frame, a quadratic in time fitted over a 1.5 second window centred on the frame, or shifted to lie inside the stretch near either end of it; the window is the whole stretch when the stretch is shorter. The tricube weights fall to 0 at 0.75 seconds from the frame, half the window, or at the window's farthest frame when that is farther. A frame near an end is so fitted to as much of the path as a frame in the middle, and a shake reads the same there. A window with no more than 3 frames of weight above 0, as near an end of a stretch below about 3 frames a second, is fitted with a straight line instead, and a lone frame with its own value: a line follows a steady move as the quadratic does, so it never reads as jitter. A quadratic follows a camera that holds still, moves steadily, or eases into and out of a move, so those are intention. Jitter is the camera path's distance from the intentional path: a sway slower than about 1 Hz stays mostly in the intentional path, and from 1.5 Hz up nearly all of it is jitter.
+3. Distances become visual angle under the viewing geometry of WCAG's 10-degree visual field (Section 10.8): the picture's width subtends 10 x 1024 / 341 degrees, about 30, and its height that angle divided by the display aspect ratio of the stream.
+4. A frame's windowed jitter is the root mean square of the jitter of the picture's centre over one second centred on the frame, or shifted the same way to lie inside the stretch.
+
+The shake limit is a windowed jitter of 1 arc minute, the smallest displacement a viewer at rest sees, which video stability assessment uses as the threshold of visible jitter. Spans cut each measured stretch into runs of frames whose windowed jitter is all at or above the limit or all below it, so every measured frame lies in exactly one span. A span is an observation of the packaged picture, not a judgment of it: it records the jitter measured inside it whether or not it reaches the limit, and the summary records the policy. Frames outside every measured stretch lie in no span.
+
+`camera_shake.jsonl` stores one record per span, ordered by `start_us`:
+
+```json
+{
+  "id": "cshk_00000001",
+  "start_us": 0,
+  "end_us": 3003000,
+  "start_sec": "0.000",
+  "end_sec": "3.003",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "frame_count": 90,
+  "exceeds_limit": true,
+  "measured_share": 0.988764,
+  "jitter": {
+    "rms_x": 0.002134,
+    "rms_y": 0.001208,
+    "peak_x": 0.005871,
+    "peak_y": 0.003322,
+    "rms_arcmin": 4.385201,
+    "peak_arcmin": 11.92033,
+    "window_rms_arcmin_min": 1.004112,
+    "window_rms_arcmin_max": 7.301845,
+    "dominant_frequency_hz": 4.995,
+    "mean_frequency_hz": 5.612307
+  },
+  "processor_id": "proc_camera_shake_0001"
+}
+```
+
+Rules:
+
+1. `start_us` is inclusive, `end_us` is exclusive, and both follow Section 7. A frame lasts as Section 10.8 states, `start_us` is the start of the span's first frame and `end_us` the end of its last. Spans never overlap.
+2. `target_type` is `video_stream` and `target_id` is the canonical ID of the primary video stream, the same as the summary's.
+3. `frame_count` counts the scanned frames in the span.
+4. `exceeds_limit` is true when every frame of the span has a windowed jitter at or above `policy.shake_limit_arcmin`, and false when every frame's is below it.
+5. `measured_share` is the share of the frame pairs ending in the span whose motion was measured rather than taken from the frame pairs on either side.
+6. In `jitter`, `rms_x` and `rms_y` are the root mean square jitter of the picture's centre over the span's frames, as fractions of the picture's width and height, and `peak_x` and `peak_y` the largest. `rms_arcmin` and `peak_arcmin` are the same for the centre's whole displacement as visual angle. `window_rms_arcmin_min` and `window_rms_arcmin_max` are the smallest and largest windowed jitter of the span's frames. `dominant_frequency_hz` is the frequency of the strongest component of the span's jitter, both axes' power added, after the span's mean is taken out, with the frames taken as evenly spaced at their mean interval and padded with zeros to a fast transform length; `mean_frequency_hz` is its power-weighted mean frequency. Both are `null` when the span has fewer than 4 frames or no jitter, and otherwise both are numbers above 0.
+7. Measured values are rounded to six decimal places.
+8. Records are observations of the packaged picture, not editorial or quality decisions.
+
+`media/video/camera_shake_summary.json`:
+
+```json
+{
+  "schema_version": "svp-camera-shake-summary-v1",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "scan": {
+    "policy_version": "svp-dense-scan-v1",
+    "raster_width": 320,
+    "raster_height": 180,
+    "pixel_format": "gray",
+    "scale_algorithm": "area",
+    "status": "complete",
+    "frames_decoded": 210,
+    "frames_timed": 210,
+    "start_us": 0,
+    "end_us": 7007000
+  },
+  "policy": {
+    "version": "svp-camera-shake-v1",
+    "points": {"grid_cells_wide": 16, "grid_cells_high": 9, "points_per_cell": 3, "corner_method": "shi_tomasi", "corner_block_px": 3, "corner_quality": 0.002, "point_spacing_px": 5.0},
+    "tracking": {"method": "pyramidal_lucas_kanade", "window_px": 15, "pyramid_levels": 3, "iterations": 30, "precision_px": 0.01, "min_eigenvalue": 0.0001, "round_trip_limit_px": 0.5},
+    "frame_motion": {"model": "similarity", "fit": "ransac", "fit_tolerance_px": 0.25, "fit_iterations": 2000, "fit_confidence": 0.999, "fit_refine_iterations": 10, "background_span_us": 333333, "agreement_tolerance_px": 1.0, "agreement_share": 0.6666666666666666, "minimum_tracked_points": 16},
+    "viewing": {"geometry": "WCAG 2.3.1 visual field", "picture_width_degrees": 30.03},
+    "path": {"smoothing": "tricube_local_regression", "smoothing_degree": 2, "smoothing_window_us": 1500000, "rms_window_us": 1000000, "minimum_stretch_us": 1000000},
+    "shake_limit_arcmin": 1.0,
+    "deliberate_motion_arcmin_per_second": 20.0,
+    "minimum_move_us": 1000000
+  },
+  "display_aspect_ratio": 1.777778,
+  "background_span_frames": 9,
+  "frames_measured": 210,
+  "frame_pairs_measured": 207,
+  "frame_pairs_filled": 2,
+  "span_counts": {"within_limit": 1, "exceeds_limit": 1},
+  "exceeds_limit_us": 3003000,
+  "window_rms_arcmin_max": 7.301845,
+  "processor_id": "proc_camera_shake_0001"
+}
+```
+
+Summary rules:
+
+1. `scan` describes the motion raster and the scan as Section 10.8 states for its summary: `scan.status`, `frames_decoded`, `frames_timed`, `start_us`, and `end_us` have the same meaning.
+2. `policy` records every value that measured the camera's motion and marked the spans. `picture_width_degrees` is the viewing geometry's picture width. `deliberate_motion_arcmin_per_second` and `minimum_move_us` decide a shot's `dominant_motion` (Section 12.2). A builder that uses other values MUST record them here and in its processor record.
+3. `display_aspect_ratio` is the stream's display width over its height, or the raster's when the stream states none. `background_span_frames` is how many frames back the background was chosen against, or `0` when the stream states no frame rate and every tracked point is used.
+4. `frames_measured` counts the frames of measured stretches. `frame_pairs_measured` and `frame_pairs_filled` count their frame pairs whose motion was measured, and taken from the frame pairs on either side.
+5. `span_counts` holds the number of spans below the limit and at or above it, `exceeds_limit_us` the total duration of the spans at or above it, and `window_rms_arcmin_max` the largest windowed jitter of any span, or `0` when there is none.
+6. The camera shake processor MUST record a processor record in `provenance/processors.jsonl` identifying the scanned media, the output refs, the motion raster, the policy, the runtime, and the processor version.
+
 ## 11. Transcript section
 
 ### 11.1 Speech regions
@@ -1604,6 +1941,8 @@ The spec intentionally forbids odd canonical analysis dimensions. This keeps ten
 
 Every decoded source frame MUST have a frame record. Spatial outputs may be stored at the canonical raster, but every record must map back to source dimensions and displayed dimensions.
 
+A scan that reads frames only to measure the stream as a whole, such as the picture health and shot boundary scan (Sections 5.4 and 10.8), and keeps no data for any single frame does not decode source frames for this rule. Its frames need no frame record. A frame that a record names, such as the first and last frame of a shot, has one.
+
 ```json
 {
   "id": "frame_00010234",
@@ -1648,7 +1987,7 @@ Every decoded source frame MUST have a frame record. Spatial outputs may be stor
 2. `source_frames` lists every source frame whose pixels a stage used for this record, once each, in ascending `pts`. Stages select a frame in their own ways, so one sampling time can have more than one source frame, and one source frame can appear in more than one record.
 3. `pts` is the source frame's presentation timestamp as the source states it, in units of `timebase`, the video stream's timebase written as a reduced fraction. A source whose clock jumps back can give two frames the same `pts`.
 4. A source frame's `pts_us` is its time from the primary presentation start, derived from `pts` and `timebase` by Section 7 rules 8 to 11.
-5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, or `visual_entity_tracking`.
+5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, `shot_boundary`, or `visual_entity_tracking`.
 6. A builder leaves out a source frame whose time it does not know, because the source or the decoder does not state one. It also leaves out a frame of another stream than `source_stream_id`, and a frame the source times before the primary presentation start. It MUST NOT put the sampling time or an estimate in its place. `source_frames` is empty when none is left.
 7. The reference builder MUST write `source_identity` in every frame record. When any frame record of a package has it, every one MUST. A package without it makes no statement about its source frames, and a reader MUST NOT take its `pts_us` as an exact source presentation timestamp.
 
@@ -1687,6 +2026,15 @@ unknown_transition
 source_start
 source_end
 ```
+
+Shot fields:
+
+1. Shots cover the source in order, without gaps or overlaps. The first starts at `0`. Each later shot starts at the presentation time of its first frame, and each shot ends where the next one starts. The last ends at the video duration.
+2. `start_frame_id` and `end_frame_id` name the frame records of the shot's first and last frames.
+3. `cut_type_in` and `cut_type_out` name the transition at each end of the shot, and both shots of a boundary name the same transition from their own side. `hard_cut` changes the picture from one frame to the next. `fade` ramps the picture to or from black. `black` cuts to or from black frames without a ramp. `cross_dissolve` blends one picture into the next. `unknown_transition` is a gradual change that is none of these. `source_start` and `source_end` mark the start of the first shot and the end of the last. A transition through black places the boundary in the middle of the black frames. Black held longer than a transition, such as a black slate, is a shot of its own, from its first black frame to its last, at the start or end of the source too, so the first and last pictures are shots of their own. A cut or a blend between two dark pictures, such as two titles on black or two night scenes, is a boundary like any other. Dark frames that hold such a cut or blend, however briefly, are pictures rather than a transition: the change from the picture before them into them and from them into the picture after are boundaries too. Black shorter than a transition at the start or end of the source stays with the shot beside it, even when that shot is a title on black.
+4. `visual_change_score` measures how much the picture changes across the shot's incoming transition, and is `0` for the first shot. Its scale belongs to the processor, which records it.
+5. `black_frame_ratio` is the share of the shot's frames that are black, from `0` to `1`. A frame is black when its picture is, as Section 10.8 defines a `black` span.
+6. `dominant_motion` is the camera's dominant motion over the shot: `static`, `pan`, `tilt`, `zoom_in`, `zoom_out`, or `roll`. It comes from the moves of the intentional camera path of the shot's measured stretches (Section 10.9). Each motion is followed as a distance: horizontally for `pan`, vertically for `tilt`, and for zoom and roll by how far they move the middle of the picture's side edges. A move is a run of frames over which the path's speed along one motion, from the frames on either side, stays at or above `deliberate_motion_arcmin_per_second` of the camera shake policy, 20 arc minutes a second, the speed at which motion is seen without a still reference, in one direction, for at least `minimum_move_us`, one second. The shot is named by the motion whose moves, added over its stretches, carry the picture farthest, however long the camera holds still around them or whether it comes back; a shot with no move is `static`. Zoom in and zoom out are one motion, as a pan's two directions are, so a zoom in and back out counts all its travel; a zoom move is in when the picture grows, and a shot named by zoom is `zoom_in` when its moves in carry the picture at least as far as its moves out, and `zoom_out` otherwise. Jitter does not count, and drift counts by its speed alone: a handheld shot whose drift or sway stays under the deliberate speed, or passes it for less than a move, holds its framing and is `static`, with its shake in the camera shake spans, while a sway that passes it for a move's length is seen as motion and names the shot. A shot with no measured stretch, and a builder that does not measure camera motion, leaves the field out rather than estimating it.
 
 ### 12.3 Scenes
 
@@ -4153,7 +4501,78 @@ The primary crop embedding of a face entity is checked under Section 23.6. Wheth
 4. No listed stream is in `original_audio_stream_ids`.
 5. `source_audio_stream_count` is the number of extracted streams plus the number of undecodable ones.
 
-A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3 and 23.4 already reject a loudness or spectrum record for such a stream, because its ID is not in `original_audio_stream_ids`.
+A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3, 23.4, and 23.9 already reject a loudness, spectrum, or signal-health record for such a stream, because its ID is not in `original_audio_stream_ids`.
+
+### 23.9 Audio signal health validation rules
+
+A strict validator MUST validate signal-health records with these checks:
+
+1. `media/audio/signal_health.jsonl` and `media/audio/signal_health_summary.json` exist.
+2. Every signal-health record validates against `signal-health-observation.schema.json`.
+3. `signal_health_summary.json` validates against `signal-health-summary.schema.json`, whose `detector_policy` values are the normative table of Section 10.7.
+4. Every signal-health record has `end_us` greater than `start_us`, and records for the same `target_id` are ordered by `start_us` without overlap.
+5. `sample_peak_dbfs`, `start_edge_peak_dbfs`, and `end_edge_peak_dbfs` are finite numbers at or below `0`, or `null`. Every `dc_offset` has one entry per channel of the stream's summary, each a finite number in `[-1, 1]`; only a summary stream with no decoded samples has `null` entries. `inter_channel_correlation` is `null` for a mono stream and otherwise has one entry per channel pair, each a finite number in `[-1, 1]` or `null`. No other value shape is valid.
+6. `target_id` is the canonical `astream_NNNN` ID of the measured original stream and MUST appear in the `original_audio_stream_ids` recorded by `audio_absence.json` and among the summary's `streams`. The summary has exactly one stream for each recorded original stream.
+7. The summary of a stream covers its records: its `sample_peak_dbfs` is at least the largest record peak and is not `null` when a record peak is not, its counts are at least the sums of the record counts, and its `clipped_sample_count` is at least `clip_run_count` times `clip_min_run_samples`.
+8. Record and summary `processor_id` values MUST reference valid processor provenance records.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_RECORD` | A record does not validate against its schema, or its `processor_id` names no processor record. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_TIMING` | A record has invalid window timing, ordering, or overlap. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_VALUE` | A level, offset, or correlation has a shape rule 5 does not allow. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_TARGET` | A `target_id` resolves to no recorded audio stream or to no summary stream. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY` | The summary does not validate against its schema, names no processor record, repeats or misses a stream, or contradicts its records under rule 7. |
+
+### 23.10 Picture health validation rules
+
+A strict validator MUST validate picture health records (Section 10.8) with these checks:
+
+1. `media/video/picture_health.jsonl` and `media/video/picture_health_summary.json` exist.
+2. Every span record validates against `picture-health-span.schema.json`, and `picture_health_summary.json` validates against `picture-health-summary.schema.json`.
+3. Span IDs are unique. Every span's `measurements` holds exactly the values its kind names, and `transitions_per_window_max` is not larger than `transition_count`.
+4. Every span has `end_us` greater than `start_us` and `start_sec` and `end_sec` that state them (Section 7). Spans are ordered by `start_us`, kind, and `end_us`, and no span overlaps an earlier span of its kind.
+5. Every span lies within the summary's `scan.start_us` and `scan.end_us` (so no span exists when they are `null`), and `starts_at_head` and `ends_at_tail` are true exactly when the span starts at `scan.start_us` or ends at `scan.end_us`.
+6. Every span's `target_id` is the summary's `target_id`.
+7. `scan.frames_timed` is not larger than `scan.frames_decoded`; `scan.start_us` and `scan.end_us` are integers, with `end_us` after a non-negative `start_us`, exactly when `frames_timed` is not zero, and `null` otherwise; `scan.frames_stated` is an integer or `null`.
+8. `span_counts` agrees with the number of span records of each kind.
+9. The `processor_id` of every span and of the summary references a record in `provenance/processors.jsonl`.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_RECORD` | A span fails its schema, its measurements do not match its kind, its ID repeats, or its `target_id` or `processor_id` does not resolve (checks 2, 3, 6, 9). |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING` | A span's timing, order, overlap, range, or head and tail flags are invalid (checks 4 and 5). |
+| `ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY` | The summary fails its schema, its scan counts or range are inconsistent, its span counts disagree with the records, or its `processor_id` does not resolve (checks 2, 7, 8, 9). |
+
+A missing file is reported as a missing required package entry. Whether a frame was decoded wrongly, or a span missed, cannot be checked from the package.
+
+### 23.11 Camera shake validation rules
+
+A strict validator MUST validate camera shake records (Section 10.9) with these checks:
+
+1. `media/video/camera_shake.jsonl` and `media/video/camera_shake_summary.json` exist.
+2. Every span record validates against `camera-shake-span.schema.json`, and `camera_shake_summary.json` validates against `camera-shake-summary.schema.json`.
+3. Span IDs are unique. In every span, `jitter.rms_arcmin` is not larger than `jitter.peak_arcmin` and `window_rms_arcmin_min` not larger than `window_rms_arcmin_max`; `jitter.dominant_frequency_hz` and `jitter.mean_frequency_hz` are both `null` or both numbers above 0, and `null` when `frame_count` is below 4; and `exceeds_limit` is true only when `window_rms_arcmin_min` is at or above the summary's `policy.shake_limit_arcmin`, and false only when `window_rms_arcmin_max` is below it, both within one rounding step.
+4. Every span has `end_us` greater than `start_us` and `start_sec` and `end_sec` that state them (Section 7), and starts no earlier than the end of the span before it.
+5. Every span lies within the summary's `scan.start_us` and `scan.end_us`, so no span exists when they are `null`.
+6. Every span's `target_id` is the summary's `target_id`.
+7. `scan.frames_timed` is not larger than `scan.frames_decoded`, and `frames_measured` not larger than `scan.frames_timed`; `scan.start_us` and `scan.end_us` are integers, with `end_us` after a non-negative `start_us`, exactly when `frames_timed` is not zero, and `null` otherwise.
+8. `span_counts` agrees with the number of spans that do and do not exceed the limit, `exceeds_limit_us` with their total duration, and `window_rms_arcmin_max` with the largest of the spans', within one rounding step.
+9. The `processor_id` of every span and of the summary references a record in `provenance/processors.jsonl`.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_MEDIA_INVALID_CAMERA_SHAKE_RECORD` | A span fails its schema, its jitter values contradict each other or its `exceeds_limit` mark, its ID repeats, or its `target_id` or `processor_id` does not resolve (checks 2, 3, 6, 9). |
+| `ERR_MEDIA_INVALID_CAMERA_SHAKE_TIMING` | A span's timing, order, overlap, or range is invalid (checks 4 and 5). |
+| `ERR_MEDIA_INVALID_CAMERA_SHAKE_SUMMARY` | The summary fails its schema, its scan counts or range are inconsistent, its span counts, `exceeds_limit_us`, or `window_rms_arcmin_max` disagree with the records, or its `processor_id` does not resolve (checks 2, 7, 8, 9). |
+
+A missing file is reported as a missing required package entry. Whether the camera's motion was measured rightly cannot be checked from the package.
 
 ## 24. Security and privacy requirements
 
@@ -4386,6 +4805,10 @@ model-bundle.schema.json
 model-lock.schema.json
 signature-sidecar.schema.json
 undecodable-audio-stream.schema.json
+picture-health-span.schema.json
+picture-health-summary.schema.json
+camera-shake-span.schema.json
+camera-shake-summary.schema.json
 capture.schema.json
 label.schema.json
 ```

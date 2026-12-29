@@ -1,0 +1,412 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/picture-health-summary.schema.json",
+  "title": "picture-health-summary",
+  "description": "media/video/picture_health_summary.json (SVP RC2 Section 10.8): what the dense scan covered, the policy that decided which spans were written, overall luma, and the span count of each kind.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "target_type",
+    "target_id",
+    "scan",
+    "policy",
+    "luma_mean",
+    "luma_min",
+    "luma_max",
+    "flash_transition_count",
+    "span_counts",
+    "processor_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": [
+        "svp-picture-health-summary-v1"
+      ]
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "video_stream"
+      ]
+    },
+    "target_id": {
+      "type": "string",
+      "pattern": "^vstream_[0-9]+$"
+    },
+    "scan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_version",
+        "raster_width",
+        "raster_height",
+        "pixel_format",
+        "scale_algorithm",
+        "status",
+        "frames_decoded",
+        "frames_timed",
+        "frames_stated",
+        "start_us",
+        "end_us",
+        "flash_coincidence_frames"
+      ],
+      "properties": {
+        "policy_version": {
+          "type": "string",
+          "enum": [
+            "svp-dense-scan-v1"
+          ]
+        },
+        "raster_width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "raster_height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pixel_format": {
+          "type": "string",
+          "enum": [
+            "rgb24"
+          ]
+        },
+        "scale_algorithm": {
+          "type": "string",
+          "enum": [
+            "area"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "frames_decoded": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frames_timed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frames_stated": {
+          "description": "An integer, or null when unknown; the validator checks the value."
+        },
+        "start_us": {
+          "description": "An integer, or null when unknown; the validator checks the value."
+        },
+        "end_us": {
+          "description": "An integer, or null when unknown; the validator checks the value."
+        },
+        "flash_coincidence_frames": {
+          "description": "How many frames back a cell's change still counts toward a flash transition: policy.flash.coincidence_us in whole nominal frame durations of the stream, 0 when the duration is unknown or longer.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "luma",
+        "black",
+        "freeze",
+        "flash",
+        "exposure"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "enum": [
+            "svp-picture-health-v1"
+          ]
+        },
+        "luma": {
+          "type": "string",
+          "enum": [
+            "bt709_luma_8bit_full_range"
+          ]
+        },
+        "black": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "luma_ceiling_code",
+            "area_percent",
+            "minimum_duration_us"
+          ],
+          "properties": {
+            "luma_ceiling_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "area_percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "minimum_duration_us": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "freeze": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "delta_ceiling",
+            "minimum_duration_us"
+          ],
+          "properties": {
+            "delta_ceiling": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minimum_duration_us": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "flash": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "standard",
+            "luminance",
+            "luminance_change",
+            "darker_luminance_ceiling",
+            "window_us",
+            "transitions_allowed",
+            "coincidence_us",
+            "field_cells_wide",
+            "field_cells_high",
+            "field_area_percent",
+            "field_cells_counted",
+            "field_mean_change"
+          ],
+          "properties": {
+            "standard": {
+              "type": "string",
+              "enum": [
+                "WCAG 2.3.1 general flash threshold"
+              ]
+            },
+            "luminance": {
+              "type": "string",
+              "enum": [
+                "wcag_relative_luminance"
+              ]
+            },
+            "luminance_change": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "darker_luminance_ceiling": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "window_us": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "transitions_allowed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "coincidence_us": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "field_cells_wide": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "field_cells_high": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "field_area_percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "field_cells_counted": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "field_mean_change": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "exposure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "crushed_luma_ceiling_code",
+            "clipped_luma_floor_code",
+            "field_cells",
+            "minimum_duration_us"
+          ],
+          "properties": {
+            "crushed_luma_ceiling_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "clipped_luma_floor_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "field_cells": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minimum_duration_us": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "luma_mean": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "luma_min": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "luma_max": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "flash_transition_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "span_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "black",
+        "freeze",
+        "flash",
+        "crushed",
+        "clipped"
+      ],
+      "properties": {
+        "black": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "freeze": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flash": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crushed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "processor_id": {
+      "type": "string",
+      "pattern": "^proc_[a-z0-9_]+$"
+    }
+  },
+  "examples": [
+    {
+      "schema_version": "svp-picture-health-summary-v1",
+      "target_type": "video_stream",
+      "target_id": "vstream_0001",
+      "scan": {
+        "policy_version": "svp-dense-scan-v1",
+        "raster_width": 64,
+        "raster_height": 36,
+        "pixel_format": "rgb24",
+        "scale_algorithm": "area",
+        "status": "complete",
+        "frames_decoded": 210,
+        "frames_timed": 210,
+        "frames_stated": 210,
+        "start_us": 0,
+        "end_us": 7007000,
+        "flash_coincidence_frames": 4
+      },
+      "policy": {
+        "version": "svp-picture-health-v1",
+        "luma": "bt709_luma_8bit_full_range",
+        "black": {
+          "luma_ceiling_code": 25,
+          "area_percent": 98,
+          "minimum_duration_us": 0
+        },
+        "freeze": {
+          "delta_ceiling": 0.001,
+          "minimum_duration_us": 2000000
+        },
+        "flash": {
+          "standard": "WCAG 2.3.1 general flash threshold",
+          "luminance": "wcag_relative_luminance",
+          "luminance_change": 0.1,
+          "darker_luminance_ceiling": 0.8,
+          "window_us": 1000000,
+          "transitions_allowed": 6,
+          "coincidence_us": 166666,
+          "field_cells_wide": 21,
+          "field_cells_high": 12,
+          "field_area_percent": 25,
+          "field_cells_counted": 64,
+          "field_mean_change": 0.025396825396825397
+        },
+        "exposure": {
+          "crushed_luma_ceiling_code": 2,
+          "clipped_luma_floor_code": 253,
+          "field_cells": 252,
+          "minimum_duration_us": 1000000
+        }
+      },
+      "luma_mean": 0.412873,
+      "luma_min": 0.0,
+      "luma_max": 1.0,
+      "flash_transition_count": 0,
+      "span_counts": {
+        "black": 1,
+        "freeze": 0,
+        "flash": 0,
+        "crushed": 0,
+        "clipped": 0
+      },
+      "processor_id": "proc_picture_health_0001"
+    }
+  ]
+}

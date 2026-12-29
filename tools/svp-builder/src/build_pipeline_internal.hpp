@@ -4,12 +4,16 @@
 #include "svp/builder/build_progress.hpp"
 #include "svp/media/media_ingest_plan.hpp"
 #include "svp/vision/frame_catalog.hpp"
+#include "svp/vision/real_frame_color_sampling.hpp"
+#include "svp/vision/shot_detection/shot_detection_result.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace svp::builder {
@@ -70,8 +74,19 @@ svp::media::MediaProbe load_or_run_probe(const std::string& source_path,
 bool executable_exists(const std::filesystem::path& executable_path);
 
 void run_vision_plan_stage(BuildPipelineContext& context);
-void run_foundation_color_stage(BuildPipelineContext& context);
+// The frames sampled for color. Throws when none decodes.
+svp::vision::RealFrameSamplingResult run_foundation_color_stage(BuildPipelineContext& context);
 void run_foundation_ocr_stage(BuildPipelineContext& context);
+// One scan of every frame of the primary video stream, run by the build task
+// `task_id`: writes its picture health (RC2 §10.8) and returns its shots.
+svp::vision::shot_detection::ShotDetectionResult run_frame_scan_stage(
+    BuildPipelineContext& context, std::string_view task_id);
+// Writes the timeline (RC2 §12) and color (RC2 §16B.1) sections from the
+// color frames and the frame scan's shots. Returns the shot boundary times it
+// added to the frame plan, in ascending order.
+std::vector<std::int64_t> run_timeline_stage(
+    BuildPipelineContext& context, const svp::vision::RealFrameSamplingResult& color,
+    const svp::vision::shot_detection::ShotDetectionResult& detection);
 void print_build_progress(const BuildPipelineContext& context,
                           const PackageSkeletonStageResult& package_result);
 

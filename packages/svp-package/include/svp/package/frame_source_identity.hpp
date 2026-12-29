@@ -20,10 +20,10 @@ inline constexpr std::string_view kFrameSourceIdentityVersion = "frame_source_id
 inline constexpr std::string_view kFramePtsBasisRequested = "requested_sample_time";
 
 // The stages a source frame may be listed for, in ascending order.
-inline constexpr std::array<std::string_view, 5> kFrameSamplingStages{
-    svp::vision::kCanonicalFramePurpose, svp::vision::kColorFramePurpose,
+inline constexpr std::array<std::string_view, 6> kFrameSamplingStages{
+    svp::vision::kCanonicalFramePurpose,  svp::vision::kColorFramePurpose,
     svp::vision::kFaceCaptureFramePurpose, svp::vision::kOcrFramePurpose,
-    svp::vision::kVisualEntityTrackingFramePurpose};
+    svp::vision::kShotBoundaryFramePurpose, svp::vision::kVisualEntityTrackingFramePurpose};
 
 // {"version","pts_us_basis","source_frames":[{"pts","timebase","pts_us",
 // "sampled_by":[...]}]}, the frames in ascending pts. A source frame that is

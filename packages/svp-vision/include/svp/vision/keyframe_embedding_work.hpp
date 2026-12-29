@@ -22,9 +22,13 @@ namespace svp::vision {
 
 struct KeyframeEmbeddingItem {
   std::string shot_id;
+  // The keyframe's time on the presentation timeline (RC2 §7).
   std::int64_t pts_us = 0;
   int width = 0;
   int height = 0;
+  // video_start_us() of the source, so the decode finds the frame at
+  // exactly pts_us (canonical_frame_input.hpp).
+  std::int64_t video_start_us = 0;
 
   bool operator==(const KeyframeEmbeddingItem&) const = default;
 };
@@ -38,8 +42,8 @@ struct KeyframeEmbeddingOutcome {
   bool operator==(const KeyframeEmbeddingOutcome&) const = default;
 };
 
-// The model input for one keyframe: the frame at pts_us decoded at width x
-// height, resized to the model's square input, CLIP-normalized CHW. Empty
+// The model input for one keyframe: the frame presented at pts_us decoded at
+// width x height, resized to the model's square input, CLIP-normalized CHW. Empty
 // when ffmpeg is unusable or yields no frame (a decode miss).
 [[nodiscard]] std::vector<float> keyframe_model_input(const std::filesystem::path& ffmpeg_path,
                                                       const std::filesystem::path& source_path,

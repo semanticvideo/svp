@@ -10,10 +10,10 @@
 
 namespace svp::vision {
 
-// Number of canonical frames decoded for the color sampling path. More frames
-// than kCanonicalDecodedFrameCount are used so that color-change-based scene
-// segmentation has enough temporal resolution to detect boundaries in a
-// 30-second video. The frame plan reproduces this schedule up front.
+// Number of canonical frames decoded for the color sampling path: frame-level
+// color observations spread over the whole source. Shots and scenes are
+// observed on their own first and last frames. The frame plan reproduces this
+// schedule up front.
 inline constexpr int kColorDecodedFrameCount = 15;
 
 // Result of attempting to sample real decoded frames from the source media.
@@ -33,8 +33,8 @@ inline constexpr int kColorDecodedFrameCount = 15;
 // skipped_reason    - why no decode was tried, or why the first missed frame
 //   was missed
 //
-// input holds the decoded canonical raster frames and the scenes and shots
-// segmented from them.  It is empty when real_decoding_succeeded is false:
+// input holds the decoded canonical raster frames, and no shot or scene: shots
+// come from shot detection.  It is empty when real_decoding_succeeded is false:
 // nothing was observed, so there is nothing to describe.
 struct RealFrameSamplingResult {
   ColorFrameSamplingInput input;
