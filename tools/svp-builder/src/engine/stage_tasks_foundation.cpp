@@ -1,6 +1,8 @@
 #include "capture_provenance.hpp"
+#include "engine/canonical_frames_codec.hpp"
 #include "engine/frame_catalog_delta.hpp"
 #include "engine/stage_tasks.hpp"
+#include "engine/timeline_task_states.hpp"
 
 namespace svp::builder::engine {
 namespace {
@@ -25,12 +27,28 @@ StageStates run_inventory_task(const StageTaskEnvironment& environment) {
   return states;
 }
 
+// The color frames go to the timeline task, which writes the color and
+// timeline sections once the shots are known.
 StageStates run_color_task(const StageTaskEnvironment& environment) {
   StageTaskContext task(environment);
   emit_stage_started(task.context(), ProgressStageId::color);
-  run_foundation_color_stage(task.context());
+  svp::vision::RealFrameSamplingResult sampled = run_foundation_color_stage(task.context());
   emit_stage_completed(task.context(), ProgressStageId::color);
-  return foundation_states(task);
+
+  svp::vision::DecodedCanonicalFrames frames;
+  frames.frames = std::move(sampled.input.frames);
+  frames.decoding_attempted = sampled.real_decoding_attempted;
+  frames.decoding_succeeded = sampled.real_decoding_succeeded;
+  frames.frames_attempted = sampled.frames_attempted;
+  frames.frames_decoded = sampled.frames_decoded;
+  frames.frames_missed = sampled.frames_missed;
+  frames.skipped_reason = sampled.skipped_reason;
+  EncodedCanonicalFrames encoded = encode_canonical_frames(frames);
+
+  StageStates states = foundation_states(task);
+  states[timeline_state::kColorFramesIndex] = json_state_bytes(encoded.index);
+  states[timeline_state::kColorFramePixels] = std::move(encoded.pixels);
+  return states;
 }
 
 StageStates run_vision_plan_task(const StageTaskEnvironment& environment) {

@@ -20,6 +20,9 @@ constexpr std::int64_t kNoFrame = std::numeric_limits<std::int64_t>::max();
 // every shift. ffmpeg logs the two one after the other.
 constexpr std::string_view kPacketRead = "demuxer -> ist_index:";
 constexpr std::string_view kPacketShifted = "demuxer+ffmpeg -> ist_index:";
+// How the log names a frame as the decoder gives it, on the shifted clock.
+constexpr std::string_view kFrameDecoded = "decoder -> ";
+constexpr std::string_view kDecodedPts = "pts:";
 
 // What stands before the text of a line about an input stream, when ffmpeg
 // names the stream, and the colour codes it can write around both.
@@ -173,6 +176,27 @@ std::vector<std::optional<SourceFrameId>> parse_source_frames(const std::string&
     frames.push_back(known ? shifts.source(pts, timebase) : std::nullopt);
   }
   return frames;
+}
+
+std::optional<SourceFrameId> first_decoded_frame(const std::string& packets,
+                                                 media::Rational timebase) {
+  std::istringstream lines(packets);
+  for (std::string text; std::getline(lines, text);) {
+    std::string_view line = without_color(text);
+    // The decoder's lines stand after the names of the stream and the decoder.
+    while (line.starts_with('[')) {
+      const std::size_t end = line.find(kStreamPrefixEnd);
+      if (end == std::string_view::npos) break;
+      line = without_color(line.substr(end + kStreamPrefixEnd.size()));
+    }
+    if (!line.starts_with(kFrameDecoded)) continue;
+    line.remove_prefix(kFrameDecoded.size());
+    if (!line.starts_with(kDecodedPts)) return std::nullopt;
+    const auto pts = leading_integer(line.substr(kDecodedPts.size()));
+    if (!pts) return std::nullopt;
+    return PacketShifts(packets).source(*pts, timebase);
+  }
+  return std::nullopt;
 }
 
 SourceFramesReader::SourceFramesReader(MultiOutputCommand& command,

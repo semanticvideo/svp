@@ -35,6 +35,7 @@
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
 | RC2 | 2026-12-26 | Adds measured audio signal-health observations to SVP Core (Section 10.7): `media/audio/signal_health.jsonl` per-window sample peak, clipped runs, clicks, DC offset, and inter-channel correlation, and `media/audio/signal_health_summary.json` per-stream totals and edge peaks, under a normative detector policy. Adds `signal-health-observation.schema.json` and `signal-health-summary.schema.json` with the Section 23.9 validation rules. |
 | RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.8): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.10 validation rules. |
+| RC2 | 2026-12-26 | States what the shot fields mean (Section 12.2): shot coverage, the frames a shot names, each transition type, `visual_change_score`, `black_frame_ratio`, and that `dominant_motion` is left out when camera motion is not measured. Adds `shot_boundary` to the `sampled_by` stages (Section 12.1) and says that a scan which keeps no data for any single frame needs no frame records (Sections 5.4 and 12.1). |
 
 ## Normative artifacts for v1.0
 
@@ -353,6 +354,8 @@ Minimum scene length enforcement
 ```
 
 Shot boundaries are low-level visual edits. Scene boundaries group shots into larger units using shot adjacency, visual similarity, audio continuity, speaker continuity, and transcript embedding changes.
+
+The reference builder runs these detectors on the same scan of every frame that measures picture health (Section 10.8), so the source is decoded once for both, and both call a frame black by the same rule, the one Section 10.8 states. It then decodes the first and last frame of each shot at the canonical analysis raster for the frame records that the shot names (Section 12.2).
 
 ### 5.5 Speech detection
 
@@ -1828,6 +1831,8 @@ The spec intentionally forbids odd canonical analysis dimensions. This keeps ten
 
 Every decoded source frame MUST have a frame record. Spatial outputs may be stored at the canonical raster, but every record must map back to source dimensions and displayed dimensions.
 
+A scan that reads frames only to measure the stream as a whole, such as the picture health and shot boundary scan (Sections 5.4 and 10.8), and keeps no data for any single frame does not decode source frames for this rule. Its frames need no frame record. A frame that a record names, such as the first and last frame of a shot, has one.
+
 ```json
 {
   "id": "frame_00010234",
@@ -1872,7 +1877,7 @@ Every decoded source frame MUST have a frame record. Spatial outputs may be stor
 2. `source_frames` lists every source frame whose pixels a stage used for this record, once each, in ascending `pts`. Stages select a frame in their own ways, so one sampling time can have more than one source frame, and one source frame can appear in more than one record.
 3. `pts` is the source frame's presentation timestamp as the source states it, in units of `timebase`, the video stream's timebase written as a reduced fraction. A source whose clock jumps back can give two frames the same `pts`.
 4. A source frame's `pts_us` is its time from the primary presentation start, derived from `pts` and `timebase` by Section 7 rules 8 to 11.
-5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, or `visual_entity_tracking`.
+5. `sampled_by` names the stages that used the frame, in ascending order without repeats: `canonical`, `color`, `face_capture`, `ocr`, `shot_boundary`, or `visual_entity_tracking`.
 6. A builder leaves out a source frame whose time it does not know, because the source or the decoder does not state one. It also leaves out a frame of another stream than `source_stream_id`, and a frame the source times before the primary presentation start. It MUST NOT put the sampling time or an estimate in its place. `source_frames` is empty when none is left.
 7. The reference builder MUST write `source_identity` in every frame record. When any frame record of a package has it, every one MUST. A package without it makes no statement about its source frames, and a reader MUST NOT take its `pts_us` as an exact source presentation timestamp.
 
@@ -1911,6 +1916,15 @@ unknown_transition
 source_start
 source_end
 ```
+
+Shot fields:
+
+1. Shots cover the source in order, without gaps or overlaps. The first starts at `0`. Each later shot starts at the presentation time of its first frame, and each shot ends where the next one starts. The last ends at the video duration.
+2. `start_frame_id` and `end_frame_id` name the frame records of the shot's first and last frames.
+3. `cut_type_in` and `cut_type_out` name the transition at each end of the shot, and both shots of a boundary name the same transition from their own side. `hard_cut` changes the picture from one frame to the next. `fade` ramps the picture to or from black. `black` cuts to or from black frames without a ramp. `cross_dissolve` blends one picture into the next. `unknown_transition` is a gradual change that is none of these. `source_start` and `source_end` mark the start of the first shot and the end of the last. A transition through black places the boundary in the middle of the black frames. Black held longer than a transition, such as a black slate, is a shot of its own, from its first black frame to its last, at the start or end of the source too, so the first and last pictures are shots of their own. A cut or a blend between two dark pictures, such as two titles on black or two night scenes, is a boundary like any other. Dark frames that hold such a cut or blend, however briefly, are pictures rather than a transition: the change from the picture before them into them and from them into the picture after are boundaries too. Black shorter than a transition at the start or end of the source stays with the shot beside it, even when that shot is a title on black.
+4. `visual_change_score` measures how much the picture changes across the shot's incoming transition, and is `0` for the first shot. Its scale belongs to the processor, which records it.
+5. `black_frame_ratio` is the share of the shot's frames that are black, from `0` to `1`. A frame is black when its picture is, as Section 10.8 defines a `black` span.
+6. `dominant_motion` describes camera motion. A builder that does not measure camera motion leaves the field out rather than estimating it.
 
 ### 12.3 Scenes
 

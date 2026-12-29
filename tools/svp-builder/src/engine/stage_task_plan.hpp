@@ -9,7 +9,8 @@
 //   inventory ─ color ─┬─ audio.extract ─ transcript ───────────────┬─ entities
 //                      ├─ frames ─┬─ depth ──────────┬─ tracking ───┤
 //                      │          └─ ocr ─ embedding.text ┘         │
-//                      └─ picture_health ───────────────────────────┘
+//                      └─ frame_scan ─ timeline ────────────────────┘
+//      (timeline also comes before embedding.text and tracking)
 //      ─ embeddings ─ relationships ─ index ─ validation ─ package.write
 //      [─ binding ─ svpi.write]                         (interlace create)
 //
@@ -23,17 +24,21 @@
 // lane. Relationships then read the committed embeddings and number their
 // embedding_source_is support edges after every base relationship.
 //
-// picture_health decodes every frame once, small (RC2 §10.8), and runs beside
-// both lanes. It follows color so that a video nothing can decode fails at
-// color, as before, whichever task the scheduler starts first. It is one task
-// on the coordinator whatever the build's workers, so its output does not
-// depend on how many machines run the build.
+// frame_scan decodes every frame once, small, and runs beside both lanes: it
+// writes the picture health spans (RC2 §10.8) and finds the shot boundaries
+// (RC2 §5.4). It follows color so that a video nothing can decode fails at
+// color, as before, whichever task the scheduler starts first. timeline then
+// decodes the first and last frame of every shot and writes the frames, shots,
+// scenes and color observations. embedding.text embeds every shot's keyframe
+// and tracking reads the shots, so both follow timeline. frame_scan and
+// timeline are tasks on the coordinator whatever the build's workers, so
+// their output does not depend on how many machines run the build.
 //
 // The audio and vision lanes overlap only when the concurrency policy allows
 // two heavy lanes; otherwise the vision lane waits for the audio lane, as
-// before, and picture_health runs before the audio lane. `--serial` turns the
-// whole build into one chain in today's serial order (vision lane, then audio
-// lane). Within the vision lane depth runs beside OCR unless the build is
+// before, and frame_scan and timeline run before the audio lane. `--serial`
+// turns the whole build into one chain in today's serial order (vision lane,
+// then audio lane). Within the vision lane depth runs beside OCR unless the build is
 // serial, as before.
 //
 // Staging scopes (staging_scope.hpp) of tasks that may run at the same time
@@ -59,7 +64,8 @@ namespace svp::builder::engine {
 enum class StageTaskKind {
   inventory,
   color,
-  picture_health,
+  frame_scan,
+  timeline,
   vision_plan,
   foundation_ocr,
   audio_extract,
@@ -88,18 +94,22 @@ enum class StageTaskKind {
 // one speaker, and another speaker note; 4: the language, speakers and speech
 // regions of a transcript without words; the stages that decode frames and the
 // one that writes the frame records 2: frames carry their source frames;
-// audio_extract 2: a single stream's analysis audio keeps its start offset).
+// audio_extract 2: a single stream's analysis audio keeps its start offset;
+// color 3: it hands its frames to timeline instead of writing the timeline;
+// tracking and entities 3: shots come from shot detection, and the frame
+// records include every shot's first and last frame).
 [[nodiscard]] constexpr std::uint64_t stage_task_type_version(StageTaskKind kind) {
   switch (kind) {
     case StageTaskKind::audio_transcribe:
       return 4;
     case StageTaskKind::color:
+    case StageTaskKind::tracking:
+    case StageTaskKind::entities:
+      return 3;
     case StageTaskKind::vision_plan:
     case StageTaskKind::foundation_ocr:
     case StageTaskKind::canonical_frames:
     case StageTaskKind::ocr:
-    case StageTaskKind::tracking:
-    case StageTaskKind::entities:
     case StageTaskKind::audio_extract:
       return 2;
     default:

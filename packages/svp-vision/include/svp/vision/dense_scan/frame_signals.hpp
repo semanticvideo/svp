@@ -42,6 +42,13 @@ struct HsvComponents {
   double value = 0.0;
 };
 
+// HSV of one gamma-encoded 8-bit RGB cell (the hexcone model).
+[[nodiscard]] HsvComponents hsv_components(std::uint8_t red, std::uint8_t green,
+                                           std::uint8_t blue);
+
+// Distance between two hues on the hue circle, scaled so opposite hues are 1.
+[[nodiscard]] double hue_distance(double left, double right);
+
 // How the frame differs from the frame before it in the scan.
 struct FrameChange {
   // Mean absolute difference over every channel of every cell, 0..1.

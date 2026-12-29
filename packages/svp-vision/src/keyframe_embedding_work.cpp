@@ -15,8 +15,9 @@ std::vector<float> keyframe_model_input(const std::filesystem::path& ffmpeg_path
     return {};
   }
   std::string decode_error;
-  std::vector<Srgb8Pixel> pixels = decode_rgb_frame_at(ffmpeg_path, source_path, item.pts_us,
-                                                       item.width, item.height, decode_error);
+  std::vector<Srgb8Pixel> pixels =
+      decode_rgb_frame_at_source_time(ffmpeg_path, source_path, item.video_start_us, item.pts_us,
+                                      item.width, item.height, decode_error);
   if (pixels.empty()) {
     return {};
   }

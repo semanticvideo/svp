@@ -102,7 +102,8 @@ StageStates run_stage_task(StageTaskKind kind, const StageTaskEnvironment& envir
     case StageTaskKind::color: return run_color_task(environment);
     case StageTaskKind::vision_plan: return run_vision_plan_task(environment);
     case StageTaskKind::foundation_ocr: return run_foundation_ocr_task(environment);
-    case StageTaskKind::picture_health: return run_picture_health_task(environment);
+    case StageTaskKind::frame_scan: return run_frame_scan_task(environment);
+    case StageTaskKind::timeline: return run_timeline_task(environment);
     case StageTaskKind::audio_extract: return run_audio_extract_task(environment);
     case StageTaskKind::audio_transcribe: return run_audio_transcribe_task(environment);
     case StageTaskKind::canonical_frames: return run_canonical_frames_task(environment);

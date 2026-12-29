@@ -1,6 +1,8 @@
 #include "engine/frame_catalog_delta.hpp"
+#include "engine/frame_plan_extension.hpp"
 #include "engine/package_task_states.hpp"
 #include "engine/stage_tasks.hpp"
+#include "engine/timeline_task_states.hpp"
 #include "engine/vision_task_states.hpp"
 #include "package_final_stages.hpp"
 
@@ -41,9 +43,15 @@ StageStates run_entities_task(const StageTaskEnvironment& environment) {
                                ? environment.plan_json.at("canonical_analysis_raster")
                                : nlohmann::json());
 
-  // The frames every stage decoded, replayed onto this task's plan copy.
-  for (const StageTaskKind decoder : {StageTaskKind::color, StageTaskKind::canonical_frames,
-                                      StageTaskKind::ocr, StageTaskKind::tracking}) {
+  // The frames every stage decoded, replayed onto this task's plan copy once
+  // it holds the frames the timeline task added.
+  apply_frame_plan_extension(
+      task.context().frame_catalog,
+      environment.results.json_state(stage_task_id(StageTaskKind::timeline),
+                                     timeline_state::kFramePlanExtension));
+  for (const StageTaskKind decoder :
+       {StageTaskKind::color, StageTaskKind::timeline, StageTaskKind::canonical_frames,
+        StageTaskKind::ocr, StageTaskKind::tracking}) {
     apply_frame_catalog_delta(
         task.context().frame_catalog,
         environment.results.json_state(stage_task_id(decoder), state_name::kFrameCatalog));

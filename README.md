@@ -89,7 +89,7 @@ Current real builder output may include these layer families:
 | Transcript | `transcript/transcript.json`, `words.jsonl`, `speakers.jsonl`, `speaker_segments.jsonl` |
 | Text/OCR | `text_regions.jsonl`, `text_observations.jsonl`, `numeric_values.jsonl`, `evidence_crops.jsonl`, `text_absence.json` |
 | Color | `color_observations.jsonl`, `color_summary.json`, `color_absence.json` |
-| Timeline | `frames.jsonl`, `shots.jsonl`, `scenes.jsonl` |
+| Timeline | `frames.jsonl`, `shots.jsonl` (hard cuts, fades, dissolves, and cuts through black, found on a scan of every frame), `scenes.jsonl` (shots grouped by color) |
 | Picture health | `media/video/picture_health.jsonl` (black, frozen, flashing, crushed, and clipped spans from a scan of every frame), `picture_health_summary.json` |
 | Spatial/depth/embeddings | depth blocks, and embeddings of transcript chunks, visible text, shot keyframes, scenes, entity crops, and speaker voices with their index |
 | Relationships | `relationships/relationships.jsonl` plus relationship processor provenance |
@@ -1076,7 +1076,7 @@ important lanes are:
 1. Deterministic entity and entity-track quality.
 2. Relationship traversal and graph-health hardening over package output.
 3. Mask, spatial-region, and spatial-relationship foundations.
-4. Timeline/scene quality hardening beyond sampled-frame interval evidence.
+4. Scene grouping beyond shot color: audio, speaker, and transcript continuity.
 5. Transcript, OCR, color, vision, and embedding quality improvements.
 6. Strict validator coverage for speaker, diarization, relationship, entity,
    model-bundle, SVPI, and package-hygiene rules.

@@ -1,7 +1,6 @@
 #include "svp/vision/real_frame_color_sampling.hpp"
 
 #include "svp/vision/canonical_frame_input.hpp"
-#include "svp/vision/scene_segmentation.hpp"
 
 namespace svp::vision {
 
@@ -33,30 +32,9 @@ RealFrameSamplingResult build_real_frame_color_sampling_input(
     return result;
   }
 
-  // Segment decoded frames into scenes and shots using deterministic
-  // dominant-bucket-change detection.  min_scene_frames=1 allows
-  // single-frame scenes so that short color-block segments (e.g. a 2-second
-  // pink/green/blue block in a 30-second video) are not merged away.
-  const SceneSegmentationResult segmentation =
-      segment_frames_by_color_change(decoded.frames, 1);
-
-  // Convert SceneSegment objects to ColorTimelineRange for the color pipeline.
-  std::vector<ColorTimelineRange> scene_ranges;
-  scene_ranges.reserve(segmentation.scenes.size());
-  for (const SceneSegment& seg : segmentation.scenes) {
-    scene_ranges.push_back(ColorTimelineRange{
-        seg.scene_id,
-        seg.start_us,
-        seg.end_us,
-        seg.frame_ids,
-    });
-  }
-
-  result.input = ColorFrameSamplingInput{
-      std::move(decoded.frames),
-      std::move(scene_ranges),
-      std::move(segmentation.shots),
-  };
+  // Shots and scenes come from shot detection over every frame, not from
+  // these samples (timeline_stage in the builder).
+  result.input.frames = std::move(decoded.frames);
   return result;
 }
 

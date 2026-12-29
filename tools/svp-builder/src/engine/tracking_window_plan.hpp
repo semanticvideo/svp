@@ -11,7 +11,7 @@
 //
 // In a parallel build, source video, model bundles and planned parameters
 // are supplied directly to each window. The fold waits for the committed
-// windows and the color stage's shot timeline. Serial builds and journals
+// windows and the timeline stage's shots. Serial builds and journals
 // recorded with the old graph preserve the original stage order.
 // A window is the plan's own unit (its length and cadence belong to
 // the tracking quality policy), so the task count is the window count and

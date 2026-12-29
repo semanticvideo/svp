@@ -40,7 +40,7 @@ as it has the verified video, models, and tracking capacity. These workers
 can run windows while the coordinator reads text. The coordinator keeps its
 own windows within its existing vision-stage order. Serial builds and
 journals with the earlier stage-ordered window graph retain that schedule.
-The coordinator waits for the color stage's shot timeline and the window
+The coordinator waits for the timeline stage's shots and the window
 results, then folds the results in window order and assigns IDs there.
 The synthetic capacity workload can request an outline with the optional
 `calibration_outlines` parameter.

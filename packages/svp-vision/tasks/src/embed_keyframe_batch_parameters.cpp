@@ -3,7 +3,10 @@
 #include "onnx_model_parameters_json.hpp"
 #include "parameter_fields.hpp"
 
+#include <limits>
+#include <set>
 #include <stdexcept>
+#include <string>
 
 namespace svp::vision::tasks {
 namespace {
@@ -15,10 +18,17 @@ const detail::ParameterFields& fields() {
   return kFields;
 }
 
+// A source whose video starts at 0 leaves video_start_us out.
+constexpr std::string_view kVideoStartField = "video_start_us";
+
 Json keyframe_to_json(const OrderedKeyframeItem& keyframe) {
-  return Json{{"height", keyframe.item.height},   {"ordinal", keyframe.ordinal},
-              {"pts_us", keyframe.item.pts_us},   {"shot_id", keyframe.item.shot_id},
-              {"width", keyframe.item.width}};
+  Json value{{"height", keyframe.item.height},   {"ordinal", keyframe.ordinal},
+             {"pts_us", keyframe.item.pts_us},   {"shot_id", keyframe.item.shot_id},
+             {"width", keyframe.item.width}};
+  if (keyframe.item.video_start_us != 0) {
+    value[std::string(kVideoStartField)] = keyframe.item.video_start_us;
+  }
+  return value;
 }
 
 }  // namespace
@@ -57,13 +67,23 @@ EmbedKeyframeBatchParameters embed_keyframe_batch_parameters_from_json(const Jso
   for (std::size_t index = 0; index < keyframes.size(); ++index) {
     const std::string where = "keyframes[" + std::to_string(index) + "]";
     const Json& keyframe = keyframes[index];
-    fields().require_fields(keyframe, {"height", "ordinal", "pts_us", "shot_id", "width"}, where);
+    std::set<std::string> expected{"height", "ordinal", "pts_us", "shot_id", "width"};
+    const bool has_video_start =
+        keyframe.is_object() && keyframe.contains(std::string(kVideoStartField));
+    if (has_video_start) expected.emplace(kVideoStartField);
+    fields().require_fields(keyframe, expected, where);
     OrderedKeyframeItem item{
         .ordinal = fields().integer_at<std::uint64_t>(keyframe, "ordinal", where, 0),
         .item = {.shot_id = fields().string_at(keyframe, "shot_id", where),
                  .pts_us = fields().integer_at<std::int64_t>(keyframe, "pts_us", where, 0),
                  .width = fields().integer_at<int>(keyframe, "width", where, 1),
-                 .height = fields().integer_at<int>(keyframe, "height", where, 1)}};
+                 .height = fields().integer_at<int>(keyframe, "height", where, 1),
+                 .video_start_us =
+                     has_video_start
+                         ? fields().integer_at<std::int64_t>(
+                               keyframe, std::string(kVideoStartField), where,
+                               std::numeric_limits<std::int64_t>::min())
+                         : 0}};
     if (!parameters.keyframes.empty() && item.ordinal <= parameters.keyframes.back().ordinal) {
       fields().reject(where + " is not strictly after the keyframe before it");
     }

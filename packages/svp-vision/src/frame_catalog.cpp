@@ -57,6 +57,24 @@ void FrameCatalog::lock_to_plan() {
     entry.decoded = false;
 }
 
+void FrameCatalog::extend_plan(const std::vector<std::int64_t>& timestamps_us,
+                               const std::string& purpose) {
+  if (!locked_to_plan_)
+    return;
+  for (const std::int64_t timestamp_us : timestamps_us) {
+    if (timestamp_to_index_.contains(timestamp_us))
+      continue;
+    const std::size_t index = entries_.size();
+    FrameCatalogEntry entry;
+    entry.frame_id = make_frame_id(index);
+    entry.frame_index = index;
+    entry.timestamp_us = timestamp_us;
+    entry.purposes.insert(purpose);
+    timestamp_to_index_[timestamp_us] = index;
+    entries_.push_back(std::move(entry));
+  }
+}
+
 bool FrameCatalog::locked_to_plan() const {
   return locked_to_plan_;
 }
