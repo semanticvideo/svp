@@ -104,17 +104,34 @@ double area_similarity(
 
 }  // namespace
 
+bool samples_show_same_moment(
+    std::int64_t left_us,
+    std::int64_t right_us,
+    std::int64_t sample_interval_us) {
+  if (left_us == right_us) return true;
+  const std::int64_t distance_us =
+      left_us > right_us ? left_us - right_us : right_us - left_us;
+  // Strictly less than half an interval: at most one sample of the other
+  // window can qualify, because its own samples are a full interval apart.
+  return distance_us < sample_interval_us - distance_us;
+}
+
 double overlap_score(
     const std::vector<TrackedRegion>& previous,
     const std::vector<TrackedRegion>& current,
-    std::int64_t overlap_start_us) {
+    std::int64_t overlap_start_us,
+    std::int64_t sample_interval_us) {
   double score_sum = 0.0;
   std::size_t matches = 0;
   for (const auto& current_region : current) {
     if (current_region.timestamp_us < overlap_start_us) continue;
     double best_at_timestamp = 0.0;
     for (const auto& previous_region : previous) {
-      if (previous_region.timestamp_us != current_region.timestamp_us) continue;
+      if (!samples_show_same_moment(previous_region.timestamp_us,
+                                    current_region.timestamp_us,
+                                    sample_interval_us)) {
+        continue;
+      }
       best_at_timestamp =
           std::max(best_at_timestamp, box_iou(previous_region, current_region));
     }

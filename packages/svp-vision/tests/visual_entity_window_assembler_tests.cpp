@@ -1,3 +1,4 @@
+#include "svp/vision/visual_entity_identity_reconciliation.hpp"
 #include "svp/vision/visual_entity_window_assembler.hpp"
 
 #include <cstdint>
@@ -84,6 +85,47 @@ void test_overlap_preserves_identity_and_deduplicates_regions() {
   check(result.tracker_result.regions.size() == 4,
         "overlap observations are emitted once");
   check(result.masks.size() == 4, "retained masks remain aligned to regions");
+}
+
+// A cadence that does not divide the window advance starts the next window
+// between two ticks of the previous one, so the shared moments are sampled a
+// few microseconds apart. Identity must still hand off.
+void test_overlap_hands_off_identity_between_offset_sample_grids() {
+  constexpr std::int64_t interval = 333333;
+  constexpr std::int64_t offset = 19;
+  svp::vision::VisualEntityWindowAssembler assembler(in_memory_options());
+  assembler.append_window(
+      window({region("local_a", 0, 0.10, 0.40, 0.18),
+              region("local_a", interval, 0.12, 0.42, 0.18),
+              region("local_a", 2 * interval, 0.14, 0.44, 0.18)}),
+      {0, interval, 2 * interval}, 0, -1);
+  assembler.append_window(
+      window({region("local_b", interval + offset, 0.12, 0.42, 0.18),
+              region("local_b", 2 * interval + offset, 0.14, 0.44, 0.18),
+              region("local_b", 3 * interval + offset, 0.16, 0.46, 0.18)}),
+      {interval + offset, 2 * interval + offset, 3 * interval + offset},
+      interval + offset, 2 * interval + offset);
+
+  auto result = assembler.finish();
+  check(result.tracker_result.entities.size() == 1,
+        "offset overlap samples keep one entity");
+  check(result.tracker_result.tracks.size() == 1,
+        "offset overlap samples keep one track");
+  check(result.tracker_result.regions.size() == 4,
+        "offset overlap observations are emitted once");
+}
+
+void test_same_moment_is_nearest_sample_within_half_interval() {
+  using svp::vision::identity_reconciliation::samples_show_same_moment;
+  check(samples_show_same_moment(1000, 1000, 0),
+        "equal times are one moment without a cadence");
+  check(!samples_show_same_moment(1000, 1001, 0),
+        "without a cadence only equal times are one moment");
+  check(samples_show_same_moment(1000, 1049, 100) &&
+            samples_show_same_moment(1049, 1000, 100),
+        "samples under half an interval apart are one moment");
+  check(!samples_show_same_moment(1000, 1050, 100),
+        "samples half an interval apart are not one moment");
 }
 
 void test_distinct_overlap_regions_do_not_merge() {
@@ -323,6 +365,8 @@ void test_streams_finalized_artifacts_before_finish() {
 
 int main() {
   test_overlap_preserves_identity_and_deduplicates_regions();
+  test_overlap_hands_off_identity_between_offset_sample_grids();
+  test_same_moment_is_nearest_sample_within_half_interval();
   test_distinct_overlap_regions_do_not_merge();
   test_singletons_and_full_frame_regions_are_suppressed();
   test_appearance_reacquires_detector_object_after_gap();
