@@ -104,6 +104,12 @@ inline constexpr std::string_view kCodeMediaInvalidPictureHealthTiming =
     "ERR_MEDIA_INVALID_PICTURE_HEALTH_TIMING";
 inline constexpr std::string_view kCodeMediaInvalidPictureHealthSummary =
     "ERR_MEDIA_INVALID_PICTURE_HEALTH_SUMMARY";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeRecord =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_RECORD";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeTiming =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_TIMING";
+inline constexpr std::string_view kCodeMediaInvalidCameraShakeSummary =
+    "ERR_MEDIA_INVALID_CAMERA_SHAKE_SUMMARY";
 inline constexpr std::string_view kCodeProvenanceInvalidCapture =
     "ERR_PROVENANCE_INVALID_CAPTURE";
 inline constexpr std::string_view kCodeEmbeddingRequiredCoverageMissing =

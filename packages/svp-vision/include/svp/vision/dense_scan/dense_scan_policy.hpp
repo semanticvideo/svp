@@ -50,4 +50,23 @@ inline constexpr std::size_t kFrameBytes =
 inline constexpr std::size_t kRasterCells =
     static_cast<std::size_t>(kRasterWidth) * static_cast<std::size_t>(kRasterHeight);
 
+// --- Motion raster -------------------------------------------------------------
+// The same decode also scales every frame to a second, larger raster of luma
+// alone, on which camera motion is tracked (camera_shake/frame_motion.hpp).
+// Points are tracked to a few hundredths of a raster pixel, and the smallest
+// camera jitter reported as visible is one arc minute, about 1/1800 of the
+// picture width (camera_shake_policy.hpp): 0.18 px at 320 px wide. Measured on
+// fixture footage, a still camera reads under a third of that limit at this
+// size, and known added jitter is measured within about a tenth of its
+// amplitude on average; a 64 px raster cannot place a point to a fraction of
+// a pixel there, and larger rasters cost more time for little gain. The
+// colour raster above is scaled from the same decoded frame as before, so
+// every measurement made on it is unchanged.
+inline constexpr int kMotionRasterWidth = 320;
+inline constexpr int kMotionRasterHeight = 180;
+// 8-bit luma (FFmpeg's gray), area averaged like the colour raster.
+inline constexpr std::string_view kMotionPixelFormat = "gray";
+inline constexpr std::size_t kMotionFrameBytes =
+    static_cast<std::size_t>(kMotionRasterWidth) * static_cast<std::size_t>(kMotionRasterHeight);
+
 }  // namespace svp::vision::dense_scan

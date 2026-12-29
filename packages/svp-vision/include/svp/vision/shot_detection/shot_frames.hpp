@@ -27,6 +27,8 @@ struct TimelineShot {
   // stands for the whole source.
   std::optional<double> visual_change_score;
   std::optional<double> black_frame_ratio;
+  // Empty when the camera's motion was not measured.
+  std::optional<std::string> dominant_motion;
 };
 
 // The times to decode: every shot's first and last frame, ascending, without

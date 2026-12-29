@@ -4,7 +4,7 @@
 // stream, each scaled to the scan raster (dense_scan_policy.hpp) and handed to
 // a visitor as it arrives. Anything that needs a per-frame signal over the
 // whole stream reads it from one scan instead of decoding the source again:
-// picture health today, shot boundaries later.
+// picture health, shot boundaries and camera motion.
 //
 // Coverage contract: every frame the decoder outputs is visited once, in
 // presentation order, at the source frame rate (no frame is dropped or
@@ -32,10 +32,13 @@ struct DenseScanFrame {
   // Position in decode output order, from 0.
   std::size_t index = 0;
   std::span<const std::uint8_t> rgb;
+  // The same frame on the motion raster.
+  std::span<const std::uint8_t> motion;
 };
 
 // Called once per decoded frame, in order. `frame.rgb` holds kFrameBytes of
-// kPixelFormat in row order and is valid only during the call.
+// kPixelFormat and `frame.motion` kMotionFrameBytes of kMotionPixelFormat, in
+// row order; both are valid only during the call.
 using DenseFrameVisitor = std::function<void(const DenseScanFrame& frame)>;
 
 enum class DenseScanStatus {

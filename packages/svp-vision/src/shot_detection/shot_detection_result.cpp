@@ -28,7 +28,7 @@ nlohmann::json counts_to_json(const SourceFrameCounts& counts) {
 nlohmann::json shot_detection_to_json(const ShotDetectionResult& result) {
   nlohmann::json shots = nlohmann::json::array();
   for (const DetectedShot& shot : result.shots) {
-    shots.push_back({{"first_frame", shot.first_frame},
+    nlohmann::json entry = {{"first_frame", shot.first_frame},
                      {"last_frame", shot.last_frame},
                      {"first_frame_us", shot.first_frame_us},
                      {"last_frame_us", shot.last_frame_us},
@@ -38,7 +38,9 @@ nlohmann::json shot_detection_to_json(const ShotDetectionResult& result) {
                      {"cut_out", cut_type_name(shot.cut_out)},
                      {"visual_change_score", shot.visual_change_score},
                      {"scanned_frames", shot.scanned_frames},
-                     {"dark_frames", shot.dark_frames}});
+                     {"dark_frames", shot.dark_frames}};
+    if (shot.dominant_motion) entry["dominant_motion"] = *shot.dominant_motion;
+    shots.push_back(std::move(entry));
   }
   return {{"shots", std::move(shots)},
           {"frame_rate_stated", result.frame_rate_stated},
@@ -60,6 +62,9 @@ ShotDetectionResult shot_detection_from_json(const nlohmann::json& value) {
                             .visual_change_score = shot.at("visual_change_score").get<double>(),
                             .scanned_frames = shot.at("scanned_frames").get<std::size_t>(),
                             .dark_frames = shot.at("dark_frames").get<std::size_t>()});
+    if (shot.contains("dominant_motion")) {
+      result.shots.back().dominant_motion = shot.at("dominant_motion").get<std::string>();
+    }
   }
   result.frame_rate_stated = value.at("frame_rate_stated").get<bool>();
   const nlohmann::json& counts = value.at("frame_counts");

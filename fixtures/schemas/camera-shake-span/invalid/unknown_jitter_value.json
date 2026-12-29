@@ -1,0 +1,26 @@
+{
+  "id": "cshk_00000001",
+  "start_us": 4720000,
+  "end_us": 11440000,
+  "start_sec": "4.720",
+  "end_sec": "11.440",
+  "target_type": "video_stream",
+  "target_id": "vstream_0001",
+  "frame_count": 168,
+  "exceeds_limit": true,
+  "measured_share": 1.0,
+  "jitter": {
+    "rms_x": 0.000934,
+    "rms_y": 0.001697,
+    "peak_x": 0.003044,
+    "peak_y": 0.005137,
+    "rms_arcmin": 2.406515,
+    "peak_arcmin": 5.543165,
+    "window_rms_arcmin_min": 1.001063,
+    "window_rms_arcmin_max": 3.414624,
+    "dominant_frequency_hz": 5.138889,
+    "mean_frequency_hz": 5.666216,
+    "tremor_hz": 8.0
+  },
+  "processor_id": "proc_camera_shake_0001"
+}

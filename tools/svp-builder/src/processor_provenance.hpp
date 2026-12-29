@@ -36,6 +36,7 @@ namespace processor_fragment {
 inline constexpr std::string_view kColor = "color";
 inline constexpr std::string_view kFoundationOcr = "foundation_ocr";
 inline constexpr std::string_view kPictureHealth = "picture_health";
+inline constexpr std::string_view kCameraShake = "camera_shake";
 inline constexpr std::string_view kAudioExtract = "audio_extract";
 inline constexpr std::string_view kAudioTranscribe = "audio_transcribe";
 // The voice processor record (RC2 §16.2.8), written by audio transcription

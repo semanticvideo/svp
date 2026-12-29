@@ -954,6 +954,36 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "A camera shake span does not validate against camera-shake-span.schema.json, its jitter values contradict each other or its exceeds_limit mark under the summary's shake limit, its ID repeats, or its target_id or processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "A camera shake span has invalid timing, is out of order, overlaps an earlier span, or lies outside the scanned range.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_CAMERA_SHAKE_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.11",
+      "description": "camera_shake_summary.json does not validate against camera-shake-summary.schema.json, its scan counts or range are inconsistent, its span counts, exceeds_limit_us or window_rms_arcmin_max disagree with the span records, or its processor_id does not resolve.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_PROVENANCE_INVALID_CAPTURE",
       "severity": "error",
       "report_bucket": "errors",

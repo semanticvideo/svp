@@ -15,12 +15,13 @@
 namespace svp::vision::dense_scan {
 namespace {
 
-// The command's outputs: the scanned pixels on its stdout, the time of every
-// picture, and FFmpeg's error log.
+// The command's outputs: the colour raster on its stdout, the time of every
+// picture, FFmpeg's error log, and the motion raster.
 constexpr std::size_t kPixelsOutput = 0;
 constexpr std::size_t kTimesOutput = 1;
 constexpr std::size_t kLogOutput = 2;
-constexpr std::size_t kOutputs = 3;
+constexpr std::size_t kMotionOutput = 3;
+constexpr std::size_t kOutputs = 4;
 
 // What FFmpeg writes for a picture without a time and for one it knows no
 // frame of (source_frames_output.cpp reads the same values).
@@ -45,18 +46,26 @@ std::string shell_quote(const std::string& text) {
 // picture (ptsi, in the stream timebase tbi) is the presentation time the
 // source states for its frame. -fps_mode passthrough hands on every decoded
 // frame once, without dropping or repeating any to reach a constant rate.
+// Each decoded frame is split and scaled to both rasters, so the two outputs
+// carry the same frames in the same order.
 std::string scan_command(const media::MediaIngestPlan& plan,
                          const std::filesystem::path& ffmpeg_path) {
+  std::ostringstream graph;
+  graph << "[0:" << plan.primary_video_stream.index << "]split=2[colour_in][motion_in];"
+        << "[colour_in]scale=" << kRasterWidth << ":" << kRasterHeight
+        << ":flags=" << kScaleAlgorithm << "[colour];"
+        << "[motion_in]scale=" << kMotionRasterWidth << ":" << kMotionRasterHeight
+        << ":flags=" << kScaleAlgorithm << "[motion]";
   std::ostringstream command;
   command << shell_quote(ffmpeg_path.string()) << " -hide_banner -nostats -v error -copyts"
-          << " -i " << shell_quote(plan.source_path.string()) << " -map 0:"
-          << plan.primary_video_stream.index << " -fps_mode passthrough"
-          << " -vf scale=" << kRasterWidth << ":" << kRasterHeight
-          << ":flags=" << kScaleAlgorithm << " -stats_enc_pre:v pipe:"
-          << detail::output_descriptor(kTimesOutput)
+          << " -i " << shell_quote(plan.source_path.string()) << " -filter_complex "
+          << shell_quote(graph.str()) << " -map '[colour]' -fps_mode passthrough"
+          << " -stats_enc_pre:v pipe:" << detail::output_descriptor(kTimesOutput)
           << " -stats_enc_pre_fmt:v '{ptsi} {tbi}'"
           << " -f rawvideo -pix_fmt " << kPixelFormat << " pipe:1"
-          << " 2>&" << detail::output_descriptor(kLogOutput);
+          << " -map '[motion]' -fps_mode passthrough -f rawvideo -pix_fmt " << kMotionPixelFormat
+          << " pipe:" << detail::output_descriptor(kMotionOutput) << " 2>&"
+          << detail::output_descriptor(kLogOutput);
   return command.str();
 }
 
@@ -148,10 +157,14 @@ DenseScanResult scan_every_frame(const media::MediaIngestPlan& plan,
   {
     TextOutputs text_outputs(command);
     std::vector<std::uint8_t> pixels(kFrameBytes);
-    // A visitor that throws leaves through the destructors, which stop the
+    std::vector<std::uint8_t> motion(kMotionFrameBytes);
+    // The two rasters are read in step: FFmpeg writes each frame to both, so
+    // neither output runs more than its pipe's buffer ahead of the other. A
+    // visitor that throws leaves through the destructors, which stop the
     // command and collect it.
-    while (command.read(kPixelsOutput, pixels.data(), pixels.size()) == pixels.size()) {
-      visit(DenseScanFrame{.index = result.frames_decoded, .rgb = pixels});
+    while (command.read(kPixelsOutput, pixels.data(), pixels.size()) == pixels.size() &&
+           command.read(kMotionOutput, motion.data(), motion.size()) == motion.size()) {
+      visit(DenseScanFrame{.index = result.frames_decoded, .rgb = pixels, .motion = motion});
       ++result.frames_decoded;
     }
     texts = text_outputs.finish();
