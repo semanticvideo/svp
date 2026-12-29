@@ -49,25 +49,6 @@ required file path, role, and BLAKE3. The lock is never copied into bundles.
 11. Publish the complete staged cache transactionally only after every prior
     check passes.
 
-## RC2 public artifact procedure
-
-RC1 is preserved as historical release material and MUST NOT be regenerated.
-After changing the active RC2 Markdown or its packaged normative files, create
-an isolated release-tool environment and regenerate every public RC2 artifact
-with one command:
-
-```bash
-python3.11 -m venv /tmp/svp-rc2-artifacts-venv
-/tmp/svp-rc2-artifacts-venv/bin/pip install -r scripts/requirements-rc2-artifacts.txt
-/tmp/svp-rc2-artifacts-venv/bin/python scripts/generate-rc2-release-artifacts.py
-```
-
-The generator renders `spec/SVP_v1_0_RC2.md` into the tracked DOCX and PDF,
-semantically checks all three forms for the current model-lock contract, and
-rebuilds `releases/SVP_v1_0_RC2_Release_Package.zip` with fixed ZIP metadata and
-the active RC2 companion, registries, schemas, review notes, and implementation
-update documents.
-
 ## Proven artifact inventory
 
 | Model | Source identity | License material | Status |

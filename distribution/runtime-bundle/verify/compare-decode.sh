@@ -133,7 +133,7 @@ for src in "$@"; do
     # loudness_meter.cpp: ebur128 through ffprobe lavfi, on the same input file
     # for both sides so only the measuring binary differs.
     run_pair "$clip" loudness_ebur128 json '"$FP" -v error -f lavfi -i "amovie='"$wav_ref"':si=0,ebur128=metadata=1:peak=true" -show_frames -of json > "$O"'
-    # spectrum_analyzer.cpp: decode FLAC to f32le.
+    # float_pcm_decode.cpp (spectrum and signal health): decode FLAC to f32le.
     run_pair "$clip" spectrum_f32le f32 '"$FF" -v error -i '"$(printf '%q' "$flac_ref")"' -map 0:a:0 -f f32le -acodec pcm_f32le - > "$O"'
   fi
 done

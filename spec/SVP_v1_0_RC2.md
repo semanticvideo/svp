@@ -33,6 +33,7 @@
 | RC2 | 2026-12-15 | States how a strict validator checks the transcript language of a package without words (Section 11.2), from `asr_status`, `word_count`, and `speech_regions.jsonl`, and adds `ERR_TRANSCRIPT_LANGUAGE_INVALID`. The language rules themselves are unchanged. |
 | RC2 | 2026-12-15 | States which source frames stand behind a frame record (Section 12.1): `pts_us` is the requested sampling time, and the new, versioned `source_identity` lists every source frame decoded for it, with its exact `pts` and `timebase` and the stages that used it. Adds the `ERR_FRAME_SOURCE_IDENTITY` validation code. |
 | RC2 | 2026-12-15 | Records audio streams a builder has no decoder for (Section 10.2): they are listed with their codec in `undecodable_audio_streams` of `audio_absence.json` instead of being extracted, and the streams that can be decoded are analysed as usual. Adds `undecodable-audio-stream.schema.json` and the Section 23.8 validation rules. A source whose audio streams can all be decoded is unchanged. |
+| RC2 | 2026-12-26 | Adds measured audio signal-health observations to SVP Core (Section 10.7): `media/audio/signal_health.jsonl` per-window sample peak, clipped runs, clicks, DC offset, and inter-channel correlation, and `media/audio/signal_health_summary.json` per-stream totals and edge peaks, under a normative detector policy. Adds `signal-health-observation.schema.json` and `signal-health-summary.schema.json` with the Section 23.9 validation rules. |
 | RC2 | 2026-12-26 | Adds measured picture health observations to SVP Core (Section 10.8): `media/video/picture_health.jsonl` spans of black, frozen, flashing (WCAG 2.3.1 general flash threshold), crushed, and clipped picture, measured on a dense scan of every frame of the primary video stream, and `media/video/picture_health_summary.json` with the scan coverage and the threshold policy. Adds `picture-health-span.schema.json` and `picture-health-summary.schema.json` and the Section 23.10 validation rules. |
 | RC2 | 2026-12-26 | States what the shot fields mean (Section 12.2): shot coverage, the frames a shot names, each transition type, `visual_change_score`, `black_frame_ratio`, and that `dominant_motion` is left out when camera motion is not measured. Adds `shot_boundary` to the `sampled_by` stages (Section 12.1) and says that a scan which keeps no data for any single frame needs no frame records (Sections 5.4 and 12.1). |
 
@@ -61,7 +62,7 @@ A complete SVP v1.0 release should ship these artifacts together in one public r
 
 This document is the release-candidate seed for `/spec/svp-v1.md`.
 
-`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `undecodable-audio-stream.schema.json`, `picture-health-span.schema.json`, `picture-health-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
+`/spec/validation-codes.json`, `/spec/equivalence-profile.json`, `/spec/block-types.json`, `/spec/color-buckets.json`, `/spec/color-spaces.json`, `/spec/ocr-observation-types.json`, `/spec/svp-model-bundle-v1.md`, and `/spec/svp-signature-v1.md` are normative machine-readable companions to this document. `index-manifest.schema.json`, `text-region.schema.json`, `text-observation.schema.json`, `numeric-value.schema.json`, `text-absence.schema.json`, `color-observation.schema.json`, `color-summary.schema.json`, `color-absence.schema.json`, `loudness-observation.schema.json`, `loudness-summary.schema.json`, `spectrum-observation.schema.json`, `spectrum-summary.schema.json`, `signal-health-observation.schema.json`, `signal-health-summary.schema.json`, `undecodable-audio-stream.schema.json`, `picture-health-span.schema.json`, `picture-health-summary.schema.json`, `capture.schema.json`, `transcript-chunk-record.schema.json`, `embedding-coverage.schema.json`, `embedding-set.schema.json`, `embedding-index-record.schema.json`, `speaker.schema.json`, `speaker-voice-observation.schema.json`, `face-appearance.schema.json`, `face-detection.schema.json`, `face-snapshot.schema.json`, and `face-capture.schema.json` are required in `/schemas`. If a registry file, schema file, and the prose conflict, the release is defective and MUST be corrected before a final v1.0 tag.
 
 ## RC2 change summary
 
@@ -880,6 +881,8 @@ video.svp
       loudness_summary.json
       spectrum.jsonl
       spectrum_summary.json
+      signal_health.jsonl
+      signal_health_summary.json
       audio_absence.json
     video/
       picture_health.jsonl
@@ -1356,6 +1359,107 @@ Summary rules:
 5. The spectrum processor MUST record a processor record in `provenance/processors.jsonl` identifying input refs, output refs, the measurement standard, the window length, the band table, the runtime, and the processor version.
 
 Because band energy is additive, consumers MAY compute an approximate mean band level over any subrange `[T1, T2)` by energy-averaging stored window band values. Range integrations derived from stored windows MUST be described as approximations of a fresh measurement over the exact range.
+
+### 10.7 Signal health
+
+`media/audio/signal_health.jsonl` stores measured signal-health observations per original audio stream: sample peak, clipped runs, clicks, DC offset, and inter-channel correlation. `media/audio/signal_health_summary.json` stores the per-stream summary. Both files MUST exist.
+
+Signal health is measured on each extracted `media/audio/original_stream_NNN.flac` at its native sample rate and channel layout, as decoded samples scaled to `[-1, 1]` of full scale. It MUST NOT be measured on the mono 16 kHz analysis WAV; the analysis downmix hides per-channel clipping, offset, and phase and band-limits clicks.
+
+`signal_health.jsonl` stores one record per 400 ms measurement window per audio stream, on the same window grid as `loudness.jsonl` and `spectrum.jsonl`. Windows are non-overlapping and ordered by `start_us` within each `target_id`:
+
+```json
+{
+  "id": "health_00000001",
+  "start_us": 84120000,
+  "end_us": 84520000,
+  "start_sec": "84.120",
+  "end_sec": "84.520",
+  "target_type": "audio_stream",
+  "target_id": "astream_0001",
+  "sample_peak_dbfs": -0.42,
+  "clipped_sample_count": 14,
+  "clip_run_count": 3,
+  "click_count": 1,
+  "dc_offset": [0.000412, -0.000037],
+  "inter_channel_correlation": [0.918204],
+  "processor_id": "proc_signal_health_0001"
+}
+```
+
+Rules:
+
+1. `start_us` is inclusive, `end_us` is exclusive, and both follow the canonical time model in Section 7.
+2. Window `start_us` values are the source stream's normalized presentation start offset plus an integer multiple of the record `window_us` declared in `signal_health_summary.json`. A window whose computed `start_us` is negative lies before the canonical presentation origin and MUST be omitted; stored window timestamps MUST be non-negative per Section 7.
+3. `target_type` is `audio_stream` and `target_id` is the canonical `astream_NNNN` audio stream ID of the measured original stream.
+4. `sample_peak_dbfs` is `20 * log10` of the largest sample magnitude of any channel in the window, rounded to `0.01` dB. It is `null` when every sample of the window is zero.
+5. A clipped run is a run of at least `clip_min_run_samples` consecutive samples of one channel whose magnitude is at or above `clip_level_dbfs`. `clip_run_count` counts the runs whose first sample lies in the window. `clipped_sample_count` counts the window's samples, summed over channels, that belong to a clipped run; a run that crosses a window boundary contributes samples to each window it covers.
+6. A click is an impulsive discontinuity found on each channel's second difference `e[n] = x[n] - 2x[n-1] + x[n-2]`, defined from the stream's third sample on. Sample `n` is a click candidate when `|e[n]|` is at least `click_min_level_dbfs` and `e[n]^2` exceeds the mean of `e^2` over the background by more than `click_threshold_db`. The background is the `B` samples on each side of `n` beyond a guard of `click_guard_samples`: indices `n-G-B` through `n-G-1` and `n+G+1` through `n+G+B`, where `G` is `click_guard_samples` and `B` is `click_background_span_us` at the stream's sample rate, rounded up to whole samples. Indices outside the stream are left out of the background; a candidate with no background sample is not a click. Candidates of one channel within `G` samples of the previous candidate belong to the same click. A click whose first candidate lies from `G` samples before the first sample of a clipped run of the same channel through `G + 2` samples after its last sample is not counted: the corners of a clipped run are discontinuities that rule 5 already reports. `click_count` counts the clicks whose first candidate lies in the window.
+7. `dc_offset` holds the mean sample value of each channel over the window, in channel order, as a signed fraction of full scale rounded to `0.000001`.
+8. `inter_channel_correlation` holds the Pearson correlation coefficient of the window's samples for each channel pair `(i, j)` with `i < j`, in the order `(0,1)`, `(0,2)`, ..., `(0,N-1)`, `(1,2)`, ..., rounded to `0.000001`. A stream with `N` channels has `N * (N - 1) / 2` entries. An entry is `null` when either channel of the pair is constant over the window. The field is `null` for a mono stream. A coefficient of `1` means the channels move together and `-1` that one is the polarity-inverted copy of the other.
+9. Level, offset, and correlation fields are finite numbers or `null` only as stated above, and counts are non-negative integers. Implementations MUST NOT use sentinel numbers such as `-inf`, `-999`, or `0` to mean "no measurement".
+10. The final window of a stream MAY be shorter than `window_us`; `end_us` then equals the stream end.
+11. When the source contains no audio, `signal_health.jsonl` contains zero records, matching the `loudness.jsonl` convention for silent media.
+12. Signal-health records are observational measurements of the packaged audio. They MUST NOT be read as judgments of quality or as editorial decisions: clipping, clicks, offset, and correlation can be intended.
+
+The detector policy is normative. Every package states it in `detector_policy`, and the values MUST equal this table:
+
+| Field | Value | Reason |
+| --- | --- | --- |
+| `policy_version` | `svp-signal-health-policy-v1` | Names this table. |
+| `clip_level_dbfs` | `-0.01` | Below the largest positive sample of every integer format (16-bit `32767/32768` is `-0.0003` dBFS), so a waveform pinned to either rail counts; above the `-0.1` dBTP and lower ceilings that limiters and delivery specifications use, so audio limited to such a ceiling does not. |
+| `clip_min_run_samples` | `3` | One or two full-scale samples occur at the crest of legitimately peak-normalized audio; three in a row is the flat top that clipping leaves and the run length clip meters conventionally count. |
+| `click_guard_samples` | `3` | One impulsive sample spreads over three consecutive values of `e`; the guard keeps that energy out of the candidate's own background, joins those values into one click, and keeps the corners of a clipped run from counting as clicks. |
+| `click_background_span_us` | `1000` | Short enough that the background follows the program's local high-frequency activity, so a drum hit or consonant raises its own background; at least 8 samples per side at 8 kHz. |
+| `click_threshold_db` | `20` | Beyond any peak that Gaussian program noise reaches by chance over an hour of 48 kHz audio (about 6 standard deviations), so only a discontinuity the surrounding signal cannot explain passes. |
+| `click_min_level_dbfs` | `-60` | Keeps a step out of digital silence or dither-level noise from counting unless the step itself is large enough to hear. |
+| `edge_duration_us` | `10000` | Fades shorter than about 10 ms are heard as a click, so signal inside this span means the stream starts or ends without a fade. |
+
+`media/audio/signal_health_summary.json` stores the per-stream summary:
+
+```json
+{
+  "schema_version": "svp-signal-health-summary-v1",
+  "window_us": 400000,
+  "detector_policy": {
+    "policy_version": "svp-signal-health-policy-v1",
+    "clip_level_dbfs": -0.01,
+    "clip_min_run_samples": 3,
+    "click_guard_samples": 3,
+    "click_background_span_us": 1000,
+    "click_threshold_db": 20.0,
+    "click_min_level_dbfs": -60.0,
+    "edge_duration_us": 10000
+  },
+  "streams": [
+    {
+      "target_id": "astream_0001",
+      "sample_peak_dbfs": 0.0,
+      "clipped_sample_count": 212,
+      "clip_run_count": 41,
+      "click_count": 2,
+      "dc_offset": [0.000208, -0.000011],
+      "inter_channel_correlation": [0.874511],
+      "start_edge_peak_dbfs": -38.27,
+      "end_edge_peak_dbfs": null,
+      "channels": 2,
+      "sample_rate": 48000
+    }
+  ],
+  "processor_id": "proc_signal_health_0001"
+}
+```
+
+Summary rules:
+
+1. Stream values cover every sample of the stream, including samples before the presentation origin that have no window record. `sample_peak_dbfs`, `dc_offset`, and `inter_channel_correlation` follow the record rules over the whole stream, and the counts are stream totals. Totals can therefore exceed the sum of the stored records.
+2. `start_edge_peak_dbfs` and `end_edge_peak_dbfs` are the sample peak, as in record rule 4, over the first and last `edge_duration_us` of the stream, rounded up to whole samples. A value that is not `null` means the stream starts or ends with signal rather than digital silence.
+3. A `dc_offset` entry, `start_edge_peak_dbfs`, and `end_edge_peak_dbfs` are `null` for a stream with no decoded samples.
+4. `channels` and `sample_rate` record the measured stream's channel count and sample rate. The `dc_offset` records and summary of the stream have `channels` entries.
+5. When the source contains no audio, `streams` is an empty array.
+6. The signal-health processor MUST record a processor record in `provenance/processors.jsonl` identifying input refs, output refs, the window length, the detector policy, the runtime, and the processor version.
+
+The window records are additive: consumers MAY add the counts of stored windows over a subrange `[T1, T2)`, take the maximum of their `sample_peak_dbfs`, and average their `dc_offset` weighted by window length. Values derived this way MUST be described as approximations of a fresh measurement over the exact range, because a clipped run or click near a range edge is attributed to the window holding its first sample.
 
 ### 10.8 Picture health
 
@@ -4287,7 +4391,30 @@ The primary crop embedding of a face entity is checked under Section 23.6. Wheth
 4. No listed stream is in `original_audio_stream_ids`.
 5. `source_audio_stream_count` is the number of extracted streams plus the number of undecodable ones.
 
-A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3 and 23.4 already reject a loudness or spectrum record for such a stream, because its ID is not in `original_audio_stream_ids`.
+A finding is `ERR_MEDIA_INVALID_UNDECODABLE_AUDIO`. Sections 23.3, 23.4, and 23.9 already reject a loudness, spectrum, or signal-health record for such a stream, because its ID is not in `original_audio_stream_ids`.
+
+### 23.9 Audio signal health validation rules
+
+A strict validator MUST validate signal-health records with these checks:
+
+1. `media/audio/signal_health.jsonl` and `media/audio/signal_health_summary.json` exist.
+2. Every signal-health record validates against `signal-health-observation.schema.json`.
+3. `signal_health_summary.json` validates against `signal-health-summary.schema.json`, whose `detector_policy` values are the normative table of Section 10.7.
+4. Every signal-health record has `end_us` greater than `start_us`, and records for the same `target_id` are ordered by `start_us` without overlap.
+5. `sample_peak_dbfs`, `start_edge_peak_dbfs`, and `end_edge_peak_dbfs` are finite numbers at or below `0`, or `null`. Every `dc_offset` has one entry per channel of the stream's summary, each a finite number in `[-1, 1]`; only a summary stream with no decoded samples has `null` entries. `inter_channel_correlation` is `null` for a mono stream and otherwise has one entry per channel pair, each a finite number in `[-1, 1]` or `null`. No other value shape is valid.
+6. `target_id` is the canonical `astream_NNNN` ID of the measured original stream and MUST appear in the `original_audio_stream_ids` recorded by `audio_absence.json` and among the summary's `streams`. The summary has exactly one stream for each recorded original stream.
+7. The summary of a stream covers its records: its `sample_peak_dbfs` is at least the largest record peak and is not `null` when a record peak is not, its counts are at least the sums of the record counts, and its `clipped_sample_count` is at least `clip_run_count` times `clip_min_run_samples`.
+8. Record and summary `processor_id` values MUST reference valid processor provenance records.
+
+Findings:
+
+| Code | Condition |
+| --- | --- |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_RECORD` | A record does not validate against its schema, or its `processor_id` names no processor record. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_TIMING` | A record has invalid window timing, ordering, or overlap. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_VALUE` | A level, offset, or correlation has a shape rule 5 does not allow. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_TARGET` | A `target_id` resolves to no recorded audio stream or to no summary stream. |
+| `ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY` | The summary does not validate against its schema, names no processor record, repeats or misses a stream, or contradicts its records under rule 7. |
 
 ### 23.10 Picture health validation rules
 

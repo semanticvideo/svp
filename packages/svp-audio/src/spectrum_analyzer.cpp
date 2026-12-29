@@ -1,23 +1,16 @@
 #include "svp/audio/spectrum_analyzer.hpp"
 
+#include "float_pcm_decode.hpp"
 #include "svp/media/canonical_timing.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include "pocketfft/pocketfft_hdronly.h"
 
-#include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cmath>
 #include <complex>
-#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -29,18 +22,6 @@ namespace {
 
 constexpr double kSqrt2 = 1.4142135623730950488;
 constexpr double kPi = 3.14159265358979323846;
-
-// A child that stops producing output must not block the build forever: any
-// read that waits longer than this inactivity budget is treated as a hang.
-// Generous enough for multi-hour sources on slow media.
-constexpr int kSubprocessReadTimeoutMs = 300000;
-
-void terminate_child(pid_t pid) {
-  kill(pid, SIGKILL);
-  int status = 0;
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-  }
-}
 
 // A Hann-windowed full-scale sine reads exactly 0 dBFS after this correction:
 // Parseval folds its mean-square (1/2) into the normalization factor.
@@ -265,108 +246,6 @@ class SpectrumEngine {
   std::array<std::int64_t, kSpectrumBandCount> band_measured_windows_{};
 };
 
-// Streams decoded PCM bytes into the engine so a long file never has to fit
-// in memory. Bytes that split a float or a channel frame carry over to the
-// next read.
-void run_decode_feeding_engine(const std::vector<std::string>& arguments,
-                               SpectrumEngine& engine, std::int32_t channels) {
-  int pipe_fds[2] = {-1, -1};
-  if (pipe(pipe_fds) != 0) {
-    throw std::runtime_error(std::string("pipe failed: ") + std::strerror(errno));
-  }
-
-  std::vector<char*> argv;
-  argv.reserve(arguments.size() + 1);
-  for (const std::string& argument : arguments) {
-    argv.push_back(const_cast<char*>(argument.c_str()));
-  }
-  argv.push_back(nullptr);
-
-  const pid_t pid = fork();
-  if (pid < 0) {
-    close(pipe_fds[0]);
-    close(pipe_fds[1]);
-    throw std::runtime_error(std::string("fork failed: ") + std::strerror(errno));
-  }
-
-  if (pid == 0) {
-    close(pipe_fds[0]);
-    dup2(pipe_fds[1], STDOUT_FILENO);
-    const int devnull = open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-      dup2(devnull, STDERR_FILENO);
-      close(devnull);
-    }
-    close(pipe_fds[1]);
-    execvp(argv[0], argv.data());
-    _exit(127);
-  }
-
-  close(pipe_fds[1]);
-  const std::int64_t frame_bytes =
-      static_cast<std::int64_t>(channels) * static_cast<std::int64_t>(sizeof(float));
-  std::vector<char> carry;
-  carry.reserve(static_cast<std::size_t>(frame_bytes));
-  std::array<char, 65536> buffer{};
-  while (true) {
-    pollfd descriptor{};
-    descriptor.fd = pipe_fds[0];
-    descriptor.events = POLLIN;
-    const int ready = poll(&descriptor, 1, kSubprocessReadTimeoutMs);
-    if (ready < 0 && errno == EINTR) {
-      continue;
-    }
-    if (ready == 0) {
-      close(pipe_fds[0]);
-      terminate_child(pid);
-      throw std::runtime_error(
-          "ffmpeg spectrum decode produced no output before the read deadline");
-    }
-    if (ready < 0 || (descriptor.revents & (POLLERR | POLLNVAL)) != 0) {
-      close(pipe_fds[0]);
-      terminate_child(pid);
-      throw std::runtime_error(
-          std::string("poll on ffmpeg output failed: ") + std::strerror(errno));
-    }
-    const ssize_t count = read(pipe_fds[0], buffer.data(), buffer.size());
-    if (count > 0) {
-      carry.insert(carry.end(), buffer.data(), buffer.data() + count);
-      const std::int64_t complete =
-          static_cast<std::int64_t>(carry.size()) / frame_bytes * frame_bytes;
-      if (complete > 0) {
-        const std::int64_t sample_count =
-            complete / static_cast<std::int64_t>(sizeof(float));
-        std::vector<float> samples(static_cast<std::size_t>(sample_count));
-        std::memcpy(samples.data(), carry.data(),
-                    static_cast<std::size_t>(complete));
-        engine.accept(samples.data(), complete / frame_bytes);
-        carry.erase(carry.begin(), carry.begin() + complete);
-      }
-      continue;
-    }
-    if (count < 0 && errno == EINTR) {
-      continue;
-    }
-    break;
-  }
-  close(pipe_fds[0]);
-
-  int status = 0;
-  pid_t waited = 0;
-  do {
-    waited = waitpid(pid, &status, 0);
-  } while (waited < 0 && errno == EINTR);
-
-  if (waited < 0) {
-    throw std::runtime_error(std::string("waitpid failed: ") + std::strerror(errno));
-  }
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    throw std::runtime_error("ffmpeg spectrum decode failed with exit code " +
-                             std::to_string(code));
-  }
-}
-
 }  // namespace
 
 SpectrumMeasurement measure_spectrum_pcm(const float* interleaved_pcm,
@@ -399,18 +278,11 @@ SpectrumMeasurement measure_spectrum(const std::filesystem::path& ffmpeg_path,
     throw std::invalid_argument("spectrum measurement requires a positive sample rate");
   }
 
-  const std::vector<std::string> arguments{
-      ffmpeg_path.string(),
-      "-v", "error",
-      "-i", audio_path.string(),
-      "-map", "0:a:0",
-      "-f", "f32le",
-      "-acodec", "pcm_f32le",
-      "-",
-  };
-
   SpectrumEngine engine(channels, sample_rate, stream_start_offset_us);
-  run_decode_feeding_engine(arguments, engine, channels);
+  decode_float_pcm(ffmpeg_path, audio_path, channels, "spectrum",
+                   [&engine](const float* pcm, std::int64_t frames) {
+                     engine.accept(pcm, frames);
+                   });
   return engine.finish(target_id);
 }
 

@@ -17,9 +17,11 @@ using VisualEntityArtifactSink = std::function<void(
     const std::vector<MaskWriteEntry>&)>;
 
 struct VisualEntityWindowAssemblerOptions {
-  // Overlap frames are decoded identically in adjacent windows. Requiring
-  // 0.5 IoU makes identity handoff conservative while tolerating mask and
-  // flow-boundary variation at the start of a window.
+  // Overlap frames show the same moments in adjacent windows; a window that
+  // starts between ticks of the previous window's cadence samples them up to
+  // half an interval apart. Requiring 0.5 IoU makes identity handoff
+  // conservative while tolerating mask and flow-boundary variation at the
+  // start of a window.
   double minimum_overlap_iou = 0.5;
 
   // A region occupying virtually the whole raster is scene/background

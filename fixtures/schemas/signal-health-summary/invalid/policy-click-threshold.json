@@ -1,0 +1,35 @@
+{
+  "schema_version": "svp-signal-health-summary-v1",
+  "window_us": 400000,
+  "detector_policy": {
+    "policy_version": "svp-signal-health-policy-v1",
+    "clip_level_dbfs": -0.01,
+    "clip_min_run_samples": 3,
+    "click_guard_samples": 3,
+    "click_background_span_us": 1000,
+    "click_threshold_db": 12.0,
+    "click_min_level_dbfs": -60.0,
+    "edge_duration_us": 10000
+  },
+  "streams": [
+    {
+      "target_id": "astream_0001",
+      "sample_peak_dbfs": 0.0,
+      "clipped_sample_count": 212,
+      "clip_run_count": 41,
+      "click_count": 2,
+      "dc_offset": [
+        0.000208,
+        -1.1e-05
+      ],
+      "inter_channel_correlation": [
+        0.874511
+      ],
+      "start_edge_peak_dbfs": -38.27,
+      "end_edge_peak_dbfs": null,
+      "channels": 2,
+      "sample_rate": 48000
+    }
+  ],
+  "processor_id": "proc_signal_health_0001"
+}
