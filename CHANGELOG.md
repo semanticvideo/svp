@@ -12,6 +12,50 @@ protocol, or output details; a patch version only fixes defects.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- Every package records audio signal health for each original audio stream:
+  per 400 ms window, the sample peak, clipped runs, clicks, DC offset, and how
+  closely the channels match, plus the peak at the very start and end of each
+  stream (`media/audio/signal_health.jsonl` and its summary).
+- Every package records picture health: spans of black, frozen, flashing,
+  crushed, and clipped picture, measured on a scan of every frame
+  (`media/video/picture_health.jsonl` and its summary). Flashing follows the
+  WCAG 2.3.1 general flash threshold.
+- Every package records camera shake: spans of measured camera jitter, as a
+  share of the picture and as visual angle, marked where it reaches the
+  smallest movement a viewer can see (`media/video/camera_shake.jsonl` and
+  its summary).
+- Each shot names its main camera motion: static, pan, tilt, zoom in, zoom
+  out, or roll.
+- `svp-validator` checks the audio signal health, picture health, and camera
+  shake records.
+- `tools/svp-bench` compares the build time, memory, and output of two
+  installs on the same clips, and reports a change only when it is beyond run
+  to run noise.
+
+### Changed
+
+- Packages made by earlier releases lack the signal health, picture health,
+  and camera shake files, so strict validation reports them as incomplete.
+  Rebuild them from their source media.
+- Shots are found on a scan of every frame: hard cuts, fades, dissolves, and
+  cuts through black, each at its exact frame, instead of one shot for the
+  whole video. Long black at the start or end is a shot of its own, and
+  scenes group shots by color.
+- The RC2 specification is published as Markdown only. The generated Word
+  and PDF copies and their release zip are gone.
+
+### Fixed
+
+- Tracked people and objects keep the same identity across the 20-second
+  tracking windows at the default quality, instead of starting over as new
+  entities at each window boundary.
+- Shot frames and keyframes are taken from the right time when a video's
+  picture starts after the start of its file.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added
@@ -181,7 +225,8 @@ SVP v1.0 RC2 specification.
   bundle of FFmpeg, sherpa-onnx, and ONNX Runtime, their third-party notices
   and source, checksums, and a signed build provenance attestation.
 
-[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/semanticvideo/svp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/semanticvideo/svp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/semanticvideo/svp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/semanticvideo/svp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/semanticvideo/svp/compare/v0.1.0...v0.2.0
