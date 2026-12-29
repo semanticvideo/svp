@@ -1,6 +1,7 @@
 #pragma once
 
 #include "svp/audio/loudness_meter.hpp"
+#include "svp/audio/signal_health_policy.hpp"
 #include "svp/audio/spectrum_analyzer.hpp"
 #include "svp/media/media_probe.hpp"
 
@@ -77,6 +78,18 @@ struct SpectrumArtifactPlan {
   std::int64_t window_duration_us = kSpectrumWindowDurationUs;
 };
 
+// Section 10.7 signal health, measured on the same targets and grid as
+// loudness and spectrum.
+struct SignalHealthArtifactPlan {
+  std::string task_id;
+  std::vector<std::string> depends_on;
+  std::string processor_id;
+  std::vector<LoudnessStreamTarget> targets;
+  std::string output_ref;
+  std::string summary_output_ref;
+  std::int64_t window_duration_us = signal_health_policy::kWindowDurationUs;
+};
+
 struct AudioProvenanceArtifactPlan {
   std::string task_id;
   std::vector<std::string> depends_on;
@@ -98,6 +111,7 @@ struct AudioExtractionPlan {
   WaveformArtifactPlan waveform;
   LoudnessArtifactPlan loudness;
   SpectrumArtifactPlan spectrum;
+  SignalHealthArtifactPlan signal_health;
   AudioProvenanceArtifactPlan processor_provenance;
   std::vector<std::string> blockers;
 };

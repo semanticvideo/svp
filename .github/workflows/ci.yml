@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - develop
 
 permissions:
   contents: read
@@ -17,6 +18,10 @@ jobs:
   build-and-test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # actions: write lets a run delete the compiler cache it replaces.
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +96,45 @@ jobs:
           cmake -E make_directory "$env:VCPKG_DEFAULT_BINARY_CACHE"
           & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
 
+      # Compiled objects are reused between runs: a run recompiles only what
+      # its change touches. Pull requests start from their base branch's
+      # cache, which is why develop and main also run on push.
+      - name: Set up compiler cache
+        if: matrix.full
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends ccache
+          else
+            brew install ccache
+          fi
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=true"
+            # The cap holds a full debug build of one preset with room for a
+            # change's new objects beside the previous ones; ccache evicts
+            # the least recently used past it.
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore compiler cache
+        if: matrix.full
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ matrix.preset }}-
+
+      # The restored cache carries the totals of every earlier run; zeroing
+      # them makes the statistics below describe this run alone.
+      - name: Reset compiler cache statistics
+        if: matrix.full
+        run: ccache --zero-stats
+
       - name: Configure
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-binary-cache
@@ -122,6 +166,41 @@ jobs:
           cmake --build --preset "${{ matrix.preset }}"
           --parallel "${{ env.SVP_CI_BUILD_PARALLELISM }}"
 
+      # Saved even when a later step fails, so the next push to the same
+      # pull request still reuses this run's objects.
+      - name: Show compiler cache statistics
+        if: always() && matrix.full
+        run: ccache --show-stats --verbose
+
+      - name: Save compiler cache
+        id: save-ccache
+        if: always() && matrix.full
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.run_id }}
+
+      # Each run saves a new cache, since a saved cache cannot be replaced.
+      # Only the newest per preset and branch is ever restored, so older ones
+      # are deleted rather than left to fill the repository's cache limit.
+      # Pull requests from forks get a read-only token and keep theirs until
+      # the cleanup workflow removes them on close.
+      - name: Delete older compiler caches for this branch
+        if: always() && matrix.full && steps.save-ccache.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CACHE_REF: ${{ github.ref }}
+          CACHE_PREFIX: ccache-${{ matrix.preset }}-
+          CURRENT_KEY: ccache-${{ matrix.preset }}-${{ github.run_id }}
+        run: |
+          gh cache list --ref "$CACHE_REF" --key "$CACHE_PREFIX" --limit 100 --json id,key \
+            --jq ".[] | select(.key != \"$CURRENT_KEY\") | .id" |
+            while read -r id; do
+              gh cache delete "$id"
+            done
+
       # Tests that decode real video skip themselves without ffmpeg, and the
       # hosted images do not include it.
       - name: Install ffmpeg on ubuntu
@@ -139,7 +218,10 @@ jobs:
           SVP_MODEL_CACHE_DIR: ""
           SVP_MODEL_CACHE_ROOT: ${{ runner.temp }}/svp-no-model-assets
           SVP_SHERPA_DIARIZATION_MODEL_DIR: ""
-        run: ctest --preset "${{ matrix.preset }}"
+        # Tests are independent processes; run as many at once as the runner
+        # has cores. Tests that must run alone are marked RUN_SERIAL.
+        shell: bash
+        run: ctest --preset "${{ matrix.preset }}" --parallel "$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)"
 
       - name: Verify specification files
         shell: bash

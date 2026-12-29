@@ -294,6 +294,33 @@ nlohmann::json spectrum_plan_to_json(const SpectrumArtifactPlan& plan) {
   };
 }
 
+nlohmann::json signal_health_plan_to_json(const SignalHealthArtifactPlan& plan) {
+  nlohmann::json targets = nlohmann::json::array();
+  for (const LoudnessStreamTarget& target : plan.targets) {
+    targets.push_back({
+        {"source_audio_stream_id", target.source_audio_stream_id},
+        {"source_stream_index", target.source_stream_index},
+        {"channels", target.channels},
+        {"sample_rate", target.sample_rate},
+        {"stream_start_us", target.stream_start_us},
+        {"input_ref", target.input_ref},
+    });
+  }
+  return {
+      {"task_id", plan.task_id},
+      {"depends_on", plan.depends_on},
+      {"processor_id", plan.processor_id},
+      {"targets", targets},
+      {"output_ref", plan.output_ref},
+      {"summary_output_ref", plan.summary_output_ref},
+      {"window_duration_us", plan.window_duration_us},
+      {"signal_health_run", false},
+      {"signal_health_written", false},
+      {"pending_reason",
+       "signal health measurement requires staged original audio streams"},
+  };
+}
+
 nlohmann::json provenance_plan_to_json(const AudioProvenanceArtifactPlan& plan) {
   return {
       {"task_id", plan.task_id},
@@ -444,6 +471,13 @@ AudioExtractionPlan build_audio_extraction_plan(const std::filesystem::path& sou
   plan.spectrum.summary_output_ref = "media/audio/spectrum_summary.json";
   plan.spectrum.targets = plan.loudness.targets;
 
+  plan.signal_health.task_id = "task.audio.signal_health.original_streams";
+  plan.signal_health.depends_on = extraction_task_ids;
+  plan.signal_health.processor_id = "proc_signal_health_0001";
+  plan.signal_health.output_ref = "media/audio/signal_health.jsonl";
+  plan.signal_health.summary_output_ref = "media/audio/signal_health_summary.json";
+  plan.signal_health.targets = plan.loudness.targets;
+
   plan.processor_provenance.task_id = "task.audio.provenance.plan";
   plan.processor_provenance.depends_on = extraction_task_ids;
   for (const auto& microphone : plan.microphone_analysis_streams) {
@@ -456,6 +490,7 @@ AudioExtractionPlan build_audio_extraction_plan(const std::filesystem::path& sou
   plan.processor_provenance.depends_on.push_back(plan.waveform.task_id);
   plan.processor_provenance.depends_on.push_back(plan.loudness.task_id);
   plan.processor_provenance.depends_on.push_back(plan.spectrum.task_id);
+  plan.processor_provenance.depends_on.push_back(plan.signal_health.task_id);
   plan.processor_provenance.output_ref = "provenance/processors.jsonl";
 
   if (!ffmpeg_available) {
@@ -502,6 +537,7 @@ nlohmann::json audio_extraction_plan_to_json(const AudioExtractionPlan& plan) {
       {"waveform", waveform_plan_to_json(plan.waveform)},
       {"loudness", loudness_plan_to_json(plan.loudness)},
       {"spectrum", spectrum_plan_to_json(plan.spectrum)},
+      {"signal_health", signal_health_plan_to_json(plan.signal_health)},
       {"processor_provenance", provenance_plan_to_json(plan.processor_provenance)},
       {"blockers", plan.blockers},
       {"extraction_run", false},

@@ -864,6 +864,56 @@
       "introduced": "1.0-rc.2"
     },
     {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_RECORD",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record does not validate against signal-health-observation.schema.json, or its processor_id names no processor record.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TIMING",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record has invalid window timing, ordering, or overlap.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_VALUE",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health level, offset, or correlation is neither a finite number nor null where the rules allow null, or an array does not match the stream's channel count.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_TARGET",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "A signal health record target_id does not resolve to a recorded audio stream or to a stream of signal_health_summary.json.",
+      "introduced": "1.0-rc.2"
+    },
+    {
+      "code": "ERR_MEDIA_INVALID_SIGNAL_HEALTH_SUMMARY",
+      "severity": "error",
+      "report_bucket": "errors",
+      "affects_core_status": true,
+      "status_effect": "invalid",
+      "section": "23.9",
+      "description": "signal_health_summary.json does not validate against signal-health-summary.schema.json, names no processor record, or contradicts its window records.",
+      "introduced": "1.0-rc.2"
+    },
+    {
       "code": "ERR_MEDIA_INVALID_UNDECODABLE_AUDIO",
       "severity": "error",
       "report_bucket": "errors",

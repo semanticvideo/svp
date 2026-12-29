@@ -26,6 +26,8 @@ constexpr std::array<SpecAsset, 30> kRequiredRc2SpecAssets{{
     {"loudness-summary.schema.json", SpecAssetKind::schema},
     {"spectrum-observation.schema.json", SpecAssetKind::schema},
     {"spectrum-summary.schema.json", SpecAssetKind::schema},
+    {"signal-health-observation.schema.json", SpecAssetKind::schema},
+    {"signal-health-summary.schema.json", SpecAssetKind::schema},
     {"undecodable-audio-stream.schema.json", SpecAssetKind::schema},
     {"picture-health-span.schema.json", SpecAssetKind::schema},
     {"picture-health-summary.schema.json", SpecAssetKind::schema},

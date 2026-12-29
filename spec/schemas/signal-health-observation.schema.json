@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svp.dev/schemas/signal-health-observation.schema.json",
+  "title": "signal-health-observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "start_us",
+    "end_us",
+    "start_sec",
+    "end_sec",
+    "target_type",
+    "target_id",
+    "sample_peak_dbfs",
+    "clipped_sample_count",
+    "clip_run_count",
+    "click_count",
+    "dc_offset",
+    "inter_channel_correlation",
+    "processor_id"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^health_[0-9]{8,}$"
+    },
+    "start_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_us": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start_sec": {
+      "type": "string"
+    },
+    "end_sec": {
+      "type": "string"
+    },
+    "target_type": {
+      "type": "string",
+      "enum": [
+        "audio_stream"
+      ]
+    },
+    "target_id": {
+      "type": "string"
+    },
+    "sample_peak_dbfs": {
+      "maximum": 0
+    },
+    "clipped_sample_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "clip_run_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "click_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dc_offset": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1
+      }
+    },
+    "inter_channel_correlation": {},
+    "processor_id": {
+      "type": "string"
+    }
+  }
+}
